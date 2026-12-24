@@ -24,7 +24,7 @@ mission runs, this script also listens on loopback port 7807 for wingman
 goals from the collector, applies each new goal once through a fixed
 bridged chunk (only range-checked integers spliced), moves fly steering
 points once a second of model time, and resets a wingman whose goal has not
-been resent for `GOAL_RELEASE_S`. Inbound, one JSON object per datagram
+been resent for `GOAL_RELEASE_S` of real time. Inbound, one JSON object per datagram
 (`collector.command_sender.WingmanSender`):
     {"op": "wingman", "sequence": <int>, "number": <int>, "goal_id": <int>,
      "kind": "fly"|"fly_to"|"hold"|"rejoin",
@@ -280,8 +280,11 @@ local MAX_WINGMAN_DATAGRAMS_PER_FRAME = 20
 
 --: Model-time cadence of the steering check and the release check.
 local STEER_INTERVAL_S = 1.0
---: A goal body-layer has not resent for this long (model time) is released:
---: the wingman goes back to formation rather than flying a heading for ever.
+--: A goal body-layer has not resent for this long is released: the wingman
+--: goes back to formation rather than flying a heading for ever. Real time,
+--: the clock body-layer resends on, so time acceleration cannot release a
+--: goal that is still being resent. A released goal is forgotten: if
+--: body-layer resends it after all, it is applied again.
 local GOAL_RELEASE_S = 10.0
 
 --: Input bounds for an inbound command. Out-of-range values are clamped
@@ -300,7 +303,8 @@ local censusPending = false
 local nextCensusAt = 0
 local censusWaitLogged = false
 local listenSocket = nil
---: Per flight number: `{ goalId, kind, lastSeen }` of the goal last applied.
+--: Per flight number: `{ goalId, kind, lastSeen }` of the goal last applied;
+--: `lastSeen` is real time (`DCS.getRealTime`).
 local goals = {}
 local nextSteerAt = 0
 
@@ -491,6 +495,7 @@ end
 
 --: Applies one command unless it belongs to another mission or repeats the
 --: goal already applied, in which case it only refreshes the release clock.
+--: `now` is real time.
 local function applyWingman(decoded, now)
     if decoded.sequence ~= sequence then
         return
@@ -516,7 +521,7 @@ local function applyWingman(decoded, now)
 end
 
 --: Drains pending commands; per flight number only the last one this frame
---: is applied.
+--: is applied. `now` is real time.
 local function pollWingmanCommands(now)
     if listenSocket == nil then
         return
@@ -540,18 +545,18 @@ local function pollWingmanCommands(now)
     end
 end
 
---: Once a second of model time: release goals body-layer stopped resending,
---: then move steering points.
-local function steerAndRelease(now)
-    if now < nextSteerAt then
+--: Once a second of model time: release goals body-layer stopped resending
+--: for `GOAL_RELEASE_S` of real time, then move steering points.
+local function steerAndRelease(modelNow, realNow)
+    if modelNow < nextSteerAt then
         return
     end
-    nextSteerAt = now + STEER_INTERVAL_S
+    nextSteerAt = modelNow + STEER_INTERVAL_S
     local steering = false
     for number, goal in pairs(goals) do
-        if goal.kind ~= "rejoin" and now - goal.lastSeen >= GOAL_RELEASE_S then
+        if goal.kind ~= "rejoin" and realNow - goal.lastSeen >= GOAL_RELEASE_S then
             local ok, result = dostring("scripting", goalChunk(number, REJOIN_BODY))
-            goal.kind = "rejoin"
+            goals[number] = nil
             logi("wingman " .. tostring(number) .. " released: " .. tostring(ok) .. " " .. tostring(result))
         elseif goal.kind == "fly" then
             steering = true
@@ -588,9 +593,9 @@ local function closeListener()
 end
 
 local function wingmanFrame()
-    local now = DCS.getModelTime()
-    pollWingmanCommands(now)
-    steerAndRelease(now)
+    local realNow = DCS.getRealTime()
+    pollWingmanCommands(realNow)
+    steerAndRelease(DCS.getModelTime(), realNow)
 end
 
 function petrobrainMissionStart.onSimulationFrame()

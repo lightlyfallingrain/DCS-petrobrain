@@ -817,6 +817,11 @@ WINGBRAIN_TICK_S = 1.0
 # source: wingbrain/wingbrain.py:ARRIVAL_RADIUS_M
 ARRIVAL_RADIUS_M = 300.0
 
+# Shortest time between two `wingman-damaged` triggers.
+# status: judgement | range: 5.0 .. 300.0
+# source: wingbrain/wingbrain.py:DAMAGED_COOLDOWN_S
+DAMAGED_COOLDOWN_S = 30.0
+
 # How close it must come back before `wingman-separated` can fire again; below `SEPARATED_M` (a larger value acts as `SEPARATED_M`).
 # status: judgement | range: 200.0 .. 20000.0
 # source: wingbrain/wingbrain.py:REJOINED_M

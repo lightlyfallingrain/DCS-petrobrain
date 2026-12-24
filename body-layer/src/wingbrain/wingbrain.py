@@ -86,6 +86,17 @@ REJOINED_M: Final[float] = tuning.real(
     status="judgement",
 )
 
+#: Shortest time between two `wingman-damaged` triggers. A burning unit
+#: loses life every tick; one call per drop would repeat it every second.
+#: Drops inside the window are not reported later.
+DAMAGED_COOLDOWN_S: Final[float] = tuning.real(
+    "wingbrain.wingbrain.DAMAGED_COOLDOWN_S",
+    30.0,
+    lo=5.0,
+    hi=300.0,
+    status="judgement",
+)
+
 #: Mean Earth radius for the short ground distances the separation check
 #: measures.
 _EARTH_RADIUS_M: Final = 6_371_000.0
@@ -150,6 +161,7 @@ class Wingbrain:
         self._seen = False
         self._missing_since: float | None = None
         self._separated = False
+        self._damaged_at: float | None = None
         #: Wingman triggers recorded since the manager last collected them.
         self._triggers: list[str] = []
 
@@ -214,7 +226,7 @@ class Wingbrain:
         """Update the wingman's state from this poll's snapshots, decide
         whether it is gone, and switch a fly-to at its point. `now` is
         `time.monotonic()`."""
-        self._update_state(world_objects, unit_velocity, theatre)
+        self._update_state(world_objects, unit_velocity, theatre, now)
         self._check_arrival()
         self._check_separation(world_objects)
         if self._absent(unit_velocity):
@@ -274,7 +286,8 @@ class Wingbrain:
         self,
         world_objects: dict[str, Any] | None,
         unit_velocity: dict[str, Any] | None,
-        theatre: str | None = None,
+        theatre: str | None,
+        now: float,
     ) -> None:
         if world_objects is None:
             return
@@ -316,7 +329,15 @@ class Wingbrain:
             grid_north_rad=grid_north,
         )
         life = self.state.life
-        if previous_life is not None and life is not None and life < previous_life:
+        if (
+            previous_life is not None
+            and life is not None
+            and life < previous_life
+            and (
+                self._damaged_at is None or now - self._damaged_at >= DAMAGED_COOLDOWN_S
+            )
+        ):
+            self._damaged_at = now
             self._triggers.append(WINGMAN_DAMAGED)
 
     def _absent(self, unit_velocity: dict[str, Any] | None) -> bool:

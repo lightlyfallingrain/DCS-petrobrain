@@ -58,8 +58,9 @@ flowchart LR
   another sequence.
 - **Resend.** The wingbrain resends its goal every tick, `rejoin` for 3 ticks. A lost datagram costs a
   tick, not the command.
-- **Release.** The hook resets a wingman whose goal has not been resent for 10 s of model time (body-layer
-  gone), and body-layer sends `rejoin` to every commanded wingman when it stops. Either way the
+- **Release.** The hook resets a wingman whose goal has not been resent for 10 s of real time (body-layer
+  gone; real time, so time acceleration does not release it) and forgets the goal, so a later resend
+  applies it again; and body-layer sends `rejoin` to every commanded wingman when it stops. Either way the
   wingman goes back to formation instead of flying a heading for ever.
 - **Clamps (hook, by category).** Helicopter: 40–320 km/h, 10–3,000 m AGL, up to 6,000 m MSL. Aircraft:
   200–1,100 km/h, 50–12,000 m AGL, up to 15,000 m MSL. `agl` → waypoint `alt_type = "RADIO"`, `msl` →

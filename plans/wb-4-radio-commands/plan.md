@@ -101,7 +101,7 @@ the one wingman it happened to:
 |---|---|
 | `wingman-start` | its wingbrain starts: at mission start, or when the wingman appears later |
 | `wingman-arrived` | it reaches a fly-to point (`ARRIVAL_RADIUS_M`), after the goal switches to hold or rejoin; a command from the rule replaces that |
-| `wingman-damaged` | its DCS `life` is lower than at the last known reading; once per drop |
+| `wingman-damaged` | its DCS `life` is lower than at the last known reading; at most once per `DAMAGED_COOLDOWN_S` (tuning, 30 s; user 2026-12-24) |
 | `wingman-separated` | it has no goal (flying formation) and is farther than `SEPARATED_M` (tuning, 3000 m, 500–20000) from the player; fires once, re-arms within `REJOINED_M` (tuning, 2000 m, must be below `SEPARATED_M`) |
 | `wingman-lost` | its wingbrain stops because the unit is gone (WB-2's absent check); not on mission stop or shutdown |
 

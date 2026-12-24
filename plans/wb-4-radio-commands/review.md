@@ -34,8 +34,8 @@ Role: self-review (non-agentic workflow; not an independent DoD). Revision: f474
   but then dropped by WB-3's fill rule (logged). Only in the first second of a mission.
 - **Minor, accepted:** radio clips skip the targeted second pass (letters/numbers); radio rules have
   no letter slots.
-- **Watch in flight:** `wingman-damaged` fires once per drop in DCS `life`; a slowly burning unit
-  could repeat "I'm hit." each tick.
+- **Resolved (branch review F3):** `wingman-damaged` has a `DAMAGED_COOLDOWN_S` cooldown, so a
+  burning unit does not repeat "I'm hit." each tick.
 - Radio utterances are in the normal log, not `--speech-log`.
 
 ## New player-facing behaviour

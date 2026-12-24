@@ -34,6 +34,7 @@ from wingbrain.triggers import (
     WINGMAN_START,
 )
 from wingbrain.wingbrain import (
+    DAMAGED_COOLDOWN_S,
     REJOINED_M,
     SEPARATED_M,
     WINGMAN_GONE_AFTER_S,
@@ -314,6 +315,22 @@ class TestTriggerEvents:
         feeds.units["Two"] = (10, 30.0)
         now = _poll(manager, now, 2)
         assert manager.take_triggers() == [(WINGMAN_DAMAGED, 2)]
+
+    def test_damaged_again_only_after_the_cooldown(self, feeds: PlayerFeeds) -> None:
+        manager = _manager(feeds, "Two")
+        now = _poll(manager, 0.0, 2)
+        manager.take_triggers()
+        life = 30.0
+        burning_ticks = int(DAMAGED_COOLDOWN_S / WINGBRAIN_TICK_S)
+        fired = []
+        for _ in range(burning_ticks + 1):
+            life -= 0.1
+            feeds.units["Two"] = (10, life)
+            now = _poll(manager, now)
+            fired.append(manager.take_triggers())
+        assert fired[0] == [(WINGMAN_DAMAGED, 2)]
+        assert fired[1:-1] == [[]] * (burning_ticks - 1)
+        assert fired[-1] == [(WINGMAN_DAMAGED, 2)]
 
     def test_lost_when_gone(self, feeds: PlayerFeeds) -> None:
         manager = _manager(feeds, "Two")

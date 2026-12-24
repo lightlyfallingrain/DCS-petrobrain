@@ -7329,33 +7329,6 @@ def _run_crew_text_poll_loop(
                             expected_area_log_base=expected_area_log_base,
                         )
                     )
-                # WB-2: start/stop wingbrains for the current mission. Own
-                # guard: a wingbrain fault must never cost Petrovich's poll.
-                try:
-                    wingbrain_manager.poll(
-                        runner.last_mission_start_sequence, time.monotonic()
-                    )
-                except Exception:
-                    logger.warning("wingbrain poll failed (continuing)", exc_info=True)
-                # WB-4: the wingman triggers of that poll run their rules
-                # here, after every wingbrain has ticked.
-                for (
-                    wingman_trigger,
-                    wingman_number,
-                ) in wingbrain_manager.take_triggers():
-                    if crew_console.wingman_trigger_runner is None:
-                        continue
-                    petrovich_lines, wingman_error = (
-                        crew_console.wingman_trigger_runner(
-                            wingman_trigger, wingman_number
-                        )
-                    )
-                    if petrovich_lines and runner.last_t_sim is not None:
-                        crew_console.drain_effector_speech(
-                            runner.last_t_sim, tuple(petrovich_lines)
-                        )
-                    if wingman_error:
-                        crew_console.action_file_error_pending = True
                 # One call per poll, unconditional on whether a mission
                 # (re)start fired this poll (the common case is "no," every
                 # poll of an already-running mission). A true no-op while
@@ -7401,6 +7374,34 @@ def _run_crew_text_poll_loop(
                     flying=_crew_state_before_poll.has_controls,
                     seat=_crew_state_before_poll.seat,
                 )
+                # WB-2: start/stop wingbrains for the current mission, after
+                # `run_once` so they tick on this poll's belief (WB-5). Own
+                # guard: a wingbrain fault must never cost Petrovich's poll.
+                try:
+                    wingbrain_manager.poll(
+                        runner.last_mission_start_sequence, time.monotonic()
+                    )
+                except Exception:
+                    logger.warning("wingbrain poll failed (continuing)", exc_info=True)
+                # WB-4: the wingman triggers of that poll run their rules
+                # here, after every wingbrain has ticked.
+                for (
+                    wingman_trigger,
+                    wingman_number,
+                ) in wingbrain_manager.take_triggers():
+                    if crew_console.wingman_trigger_runner is None:
+                        continue
+                    petrovich_lines, wingman_error = (
+                        crew_console.wingman_trigger_runner(
+                            wingman_trigger, wingman_number
+                        )
+                    )
+                    if petrovich_lines and runner.last_t_sim is not None:
+                        crew_console.drain_effector_speech(
+                            runner.last_t_sim, tuple(petrovich_lines)
+                        )
+                    if wingman_error:
+                        crew_console.action_file_error_pending = True
                 if runner.optic_state.point_clear_label is not None:
                     # A bounded `look <o'clock>`/`look <compass>` just
                     # completed `POINT_SWEEP_COUNT` traversals with nothing

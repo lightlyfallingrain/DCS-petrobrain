@@ -122,8 +122,11 @@ function start()
     CALLBACKS.onSimulationStart()
     CALLBACKS.onSimulationFrame()
 end
-function frame(dt)
+-- `dt` of model time; `realDt` of real time, `dt` unless given (time
+-- acceleration: real time runs slower).
+function frame(dt, realDt)
     MODEL = MODEL + (dt or 0)
+    REAL = REAL + (realDt or dt or 0)
     CALLBACKS.onSimulationFrame()
 end
 function send(t)
@@ -287,6 +290,23 @@ class TestRelease:
     def test_resent_goal_is_kept(self) -> None:
         scenario = _FLY + "frame(0)\n" + (_FLY + "frame(5.0)\n") * 4
         assert len(_calls(_run(scenario))) == 1
+
+    def test_resent_goal_is_kept_under_time_acceleration(self) -> None:
+        # 16x: 16 s of model time between resends, one second of real time.
+        scenario = _FLY + "frame(0)\n" + (_FLY + "frame(16.0, 1.0)\n") * 4
+        assert len(_calls(_run(scenario))) == 1
+
+    def test_goal_resent_after_release_is_applied_again(self) -> None:
+        scenario = (
+            _FLY
+            + "frame(0)\nframe(9.5)\nframe(1.0)\nframe(1.0)\n"
+            + _FLY
+            + "frame(0.5)\n"
+        )
+        assert _calls(_run(scenario))[1:] == [
+            "Two resetTask",
+            "Two setTask Mission x=1000.00 z=3500.00 alt=300.00 RADIO speed=55.56",
+        ]
 
 
 class TestRejected:
