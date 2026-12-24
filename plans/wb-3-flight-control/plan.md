@@ -82,12 +82,12 @@ flowchart LR
 
 ## Stages
 
-1. **aircraft-layer:** census number field and unit table; hook listener, goal templates, steering
+1. **aircraft-layer** (done, 0ed1a276): census number field and unit table; hook listener, goal templates, steering
    loop, release watchdog, clamps; `POST /command/wingman` with validation; `WingmanSender`. Lua tests
    on stubbed controllers; loopback wire tests.
-2. **body-layer:** goal model and fill rules, arrival switch, command queue, `wingman.*` actions,
+2. **body-layer** (done, 58eb5cf4): goal model and fill rules, arrival switch, command queue, `wingman.*` actions,
    `POST /debug/wingman`, client method, rejoin on stop. Tuning: `ARRIVAL_RADIUS_M`.
-3. Self-review; full suites; ask before integrating.
+3. Self-review PASS (`review.md`); full suites green; ask before integrating.
 
 ## Verification
 
