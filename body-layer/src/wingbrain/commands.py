@@ -1,4 +1,5 @@
-"""Wingman commands and goals (WB-3, `plans/wb-3-flight-control/plan.md`).
+"""Wingman commands and goals (WB-3, `plans/wb-3-flight-control/plan.md`;
+`attack` WB-6, `plans/wb-6-attack/plan.md`).
 
 A `WingmanCommand` is what a rule action or the debug API asks for: any
 field may be left out. A `Goal` is what a wingbrain holds once it has filled
@@ -10,11 +11,18 @@ the gaps (`resolve`): from its current goal, else from the wingman's state.
 | fly_to | x, z (DCS metres), then, speed_kmh, altitude_m + ref | all |
 | hold | x and z, or neither (where it is) | as given |
 | rejoin | – | – |
+| attack | target (DCS unit name), weapon | target, weapons |
 
 `altitude_m` and `ref` (`agl`/`msl`) come together or not at all (U4); an
 altitude filled from the wingman's state is `msl`. `then` is what a fly-to
 does at the point: `hold` there or `rejoin` (the default, U2). `number`
-picks one wingman by flight number; left out, every wingman."""
+picks one wingman by flight number; left out, every wingman.
+
+An attack's `weapon`, when given, is the only one the wingman uses (U5:
+so it does not attack AAA with a short-range weapon); left out, the goal
+lists `DEFAULT_WEAPON_ORDER` and the wingman takes the first it carries.
+The target name goes to DCS only, the narrow no-omniscience exception
+WB-6 allows; which units a wingbrain knows still comes from its belief."""
 
 from __future__ import annotations
 
@@ -26,9 +34,10 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 if TYPE_CHECKING:
     from wingbrain.wingbrain import WingmanState
 
-Kind = Literal["fly", "fly_to", "hold", "rejoin"]
+Kind = Literal["fly", "fly_to", "hold", "rejoin", "attack"]
 Ref = Literal["agl", "msl"]
 Then = Literal["hold", "rejoin"]
+Weapon = Literal["atgm", "cannon", "rockets"]
 
 #: Input bounds. The aircraft layer checks the same bounds, and its hook
 #: clamps to the unit's category, so these are limits on input, not flight.
@@ -36,13 +45,22 @@ MAX_FLIGHT_NUMBER: Final = 16
 MAX_SPEED_KMH: Final = 2000
 MAX_ALTITUDE_M: Final = 20_000
 MAX_COORD_ABS_M: Final = 2_000_000
+#: The aircraft layer checks the same bound before splicing the name.
+MAX_TARGET_BYTES: Final = 128
 
-_KINDS: Final[tuple[Kind, ...]] = ("fly", "fly_to", "hold", "rejoin")
+WEAPONS: Final[tuple[Weapon, ...]] = ("atgm", "cannon", "rockets")
+#: Without a named weapon: ATGM and cannon each killed a single vehicle in
+#: the 2026-12-22 probe, 33 rockets hit nothing
+#: (`wingbrain/research/2026-12-19-wingman-attack-control.md`).
+DEFAULT_WEAPON_ORDER: Final[tuple[Weapon, ...]] = ("atgm", "cannon", "rockets")
+
+_KINDS: Final[tuple[Kind, ...]] = ("fly", "fly_to", "hold", "rejoin", "attack")
 _FIELDS: Final[dict[str, tuple[str, ...]]] = {
     "fly": ("heading_deg", "speed_kmh", "altitude_m", "ref"),
     "fly_to": ("x", "z", "then", "speed_kmh", "altitude_m", "ref"),
     "hold": ("x", "z"),
     "rejoin": (),
+    "attack": ("target", "weapon"),
 }
 _BOUNDS: Final[dict[str, tuple[int, int]]] = {
     "number": (1, MAX_FLIGHT_NUMBER),
@@ -69,6 +87,8 @@ class WingmanCommand:
     x: int | None = None
     z: int | None = None
     then: Then = "rejoin"
+    target: str | None = None
+    weapon: Weapon | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +101,8 @@ class Goal:
     x: int | None = None
     z: int | None = None
     then: Then = "rejoin"
+    target: str | None = None
+    weapons: tuple[Weapon, ...] = ()
 
     def describe(self) -> dict[str, object]:
         return {
@@ -94,6 +116,8 @@ class Goal:
                 ("x", self.x),
                 ("z", self.z),
                 ("then", self.then if self.kind == "fly_to" else None),
+                ("target", self.target),
+                ("weapons", list(self.weapons) if self.weapons else None),
             )
             if value is not None
         }
@@ -120,6 +144,8 @@ def parse_command(data: Mapping[str, object]) -> WingmanCommand:
         raise WingmanCommandError("'x' and 'z' are required for 'fly_to'")
     if kind == "hold" and ("x" in values) != ("z" in values):
         raise WingmanCommandError("'x' and 'z' come together or not at all")
+    if kind == "attack" and "target" not in values:
+        raise WingmanCommandError("'target' is required for 'attack'")
     return WingmanCommand(kind=kind, **values)  # type: ignore[arg-type]
 
 
@@ -132,6 +158,23 @@ def _checked(key: str, value: object) -> object:
         if value not in ("hold", "rejoin"):
             raise WingmanCommandError(
                 f"'then' must be 'hold' or 'rejoin', got {value!r}"
+            )
+        return value
+    if key == "target":
+        if (
+            not isinstance(value, str)
+            or not 1 <= len(value.encode("utf-8")) <= MAX_TARGET_BYTES
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+        ):
+            raise WingmanCommandError(
+                f"'target' must be a unit name of 1-{MAX_TARGET_BYTES} bytes"
+                f" without control characters, got {value!r}"
+            )
+        return value
+    if key == "weapon":
+        if value not in WEAPONS:
+            raise WingmanCommandError(
+                f"'weapon' must be one of {WEAPONS}, got {value!r}"
             )
         return value
     lo, hi = _BOUNDS[key]
@@ -156,6 +199,12 @@ def resolve(
         return Goal(kind="rejoin")
     if command.kind == "hold":
         return Goal(kind="hold", x=command.x, z=command.z)
+    if command.kind == "attack":
+        return Goal(
+            kind="attack",
+            target=command.target,
+            weapons=(command.weapon,) if command.weapon else DEFAULT_WEAPON_ORDER,
+        )
     flying = (
         current if current is not None and current.kind in ("fly", "fly_to") else None
     )

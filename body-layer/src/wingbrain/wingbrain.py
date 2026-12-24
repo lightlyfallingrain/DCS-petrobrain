@@ -16,6 +16,12 @@ lost message costs a tick; the aircraft layer applies each `goal_id` once.
 fly-to switches to hold-at-point or rejoin once the wingman is within
 `ARRIVAL_RADIUS_M` of the point.
 
+WB-6 (`plans/wb-6-attack/plan.md`): an attack goal ends -- the wingbrain
+adopts `rejoin` -- when the target's life reaches 0 or the target is
+missing from the unit-velocity feed for `WINGMAN_GONE_AFTER_S`. No time
+limit (U4): otherwise it lasts until a new goal. After a kill DCS ends the
+task and the wingman rejoins by itself; the `rejoin` only matches that.
+
 WB-4 (`plans/wb-4-radio-commands/plan.md`): the tick records the wingman
 triggers of its own state -- arrived, damaged, separated -- for the manager
 to collect (`take_triggers`); the rules run after the manager's poll."""
@@ -45,6 +51,7 @@ logger = logging.getLogger(__name__)
 #: feed lists only units that exist), or report no life, before its
 #: wingbrain counts it gone and stops. Long enough to ride out a dropped
 #: poll or two; short enough that a wingbrain does not fly a dead wingman.
+#: An attack's target missing this long ends the attack (WB-6).
 WINGMAN_GONE_AFTER_S: Final[float] = tuning.real(
     "wingbrain.wingbrain.WINGMAN_GONE_AFTER_S",
     5.0,
@@ -132,8 +139,8 @@ class WingmanState:
 
 
 class Wingbrain:
-    """One AI wingman's brain: identity, state, tick clock (WB-2) and the
-    goal it flies (WB-3). Belief comes with WB-5."""
+    """One AI wingman's brain: identity, state, tick clock (WB-2), the goal
+    it flies or attacks (WB-3, WB-6) and its belief (WB-5)."""
 
     def __init__(
         self,
@@ -162,6 +169,7 @@ class Wingbrain:
         self._missing_since: float | None = None
         self._separated = False
         self._damaged_at: float | None = None
+        self._target_missing_since: float | None = None
         #: Wingman triggers recorded since the manager last collected them.
         self._triggers: list[str] = []
 
@@ -214,6 +222,8 @@ class Wingbrain:
             )
         if goal.x is not None and goal.z is not None:
             message.update(x=goal.x, z=goal.z)
+        if goal.kind == "attack":
+            message.update(target=goal.target, weapons=list(goal.weapons))
         return message
 
     def tick(
@@ -228,6 +238,7 @@ class Wingbrain:
         `time.monotonic()`."""
         self._update_state(world_objects, unit_velocity, theatre, now)
         self._check_arrival()
+        self._check_attack(unit_velocity, now)
         self._check_separation(world_objects)
         if self._absent(unit_velocity):
             if self._missing_since is None:
@@ -241,6 +252,7 @@ class Wingbrain:
         self.goal = goal
         self.goal_id = next(_GOAL_IDS)
         self._sends_left = REJOIN_SENDS if goal.kind == "rejoin" else None
+        self._target_missing_since = None
         logger.info(
             "wingman %d (%s) goal %d: %s",
             self.number,
@@ -263,6 +275,37 @@ class Wingbrain:
         else:
             self._adopt(Goal(kind="rejoin"))
         self._triggers.append(WINGMAN_ARRIVED)
+
+    def _check_attack(self, unit_velocity: dict[str, Any] | None, now: float) -> None:
+        """End an attack whose target is dead or gone. An unavailable feed
+        proves nothing either way."""
+        goal = self.goal
+        if goal is None or goal.kind != "attack" or unit_velocity is None:
+            return
+        samples = unit_velocity.get("samples")
+        if not isinstance(samples, dict):
+            return
+        sample = samples.get(goal.target)
+        if isinstance(sample, dict):
+            self._target_missing_since = None
+            life = _number(sample.get("life"))
+            if life is None or life > 0.0:
+                return
+            reason = "target destroyed"
+        else:
+            if self._target_missing_since is None:
+                self._target_missing_since = now
+            if now - self._target_missing_since < WINGMAN_GONE_AFTER_S:
+                return
+            reason = "target gone"
+        logger.info(
+            "wingman %d (%s): attack on %s ended: %s",
+            self.number,
+            self.unit_name,
+            goal.target,
+            reason,
+        )
+        self._adopt(Goal(kind="rejoin"))
 
     def _check_separation(self, world_objects: dict[str, Any] | None) -> None:
         """`wingman-separated` once when a wingman flying formation (no goal,

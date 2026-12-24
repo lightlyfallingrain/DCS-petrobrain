@@ -12,7 +12,7 @@ answers two reads and one write:
 - `GET /debug/said?since=<n>` -- every line the crew session printed
   (what he said, and the typed-surface replies), numbered and stamped
   with model time.
-- `POST /debug/wingman` -- one WB-3 wingman command
+- `POST /debug/wingman` -- one wingman command (WB-3; `attack` WB-6)
   (`wingbrain.commands`, e.g. `{"kind": "fly", "heading_deg": 90,
   "number": 2}`), queued exactly as a `wingman.*` rule action queues it.
   The one write here: a command without speaking it on the radio (WB-4).
