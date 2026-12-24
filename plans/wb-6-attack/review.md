@@ -1,7 +1,7 @@
 # WB-6 — Self-review
 
 Role: self-review (non-agentic workflow; not an independent review or DoD). Assessed revision:
-`6c3ddc79` (`feature/wb-6-attack`). **Verdict: PASS.**
+`8ef34752` (`feature/wb-6-attack`). **Verdict: PASS.** Earlier pass at `6c3ddc79` (PASS) is in Git.
 
 ## Decision coverage
 
@@ -10,7 +10,8 @@ Role: self-review (non-agentic workflow; not an independent review or DoD). Asse
 | U1 no end-of-attack triggers | none added |
 | U2 dropped order logged only | hook logs `ERR|...` / DCS drop not reported; risk in plan |
 | U3 synthetic only | no flight card |
-| U4 no time limit | `Wingbrain._check_attack` ends on life ≤ 0 or target gone only; `test_no_time_limit` (600 s) |
+| U4 no time limit | `Wingbrain._check_attack` ends on burning, life ≤ 0 or target gone only; `test_no_time_limit` (600 s) |
+| U6 burning ends it | `perception.emitters.is_burning` (one copy of the `FIRE_LIFE_FRACTION_MAX` check, also used by `burning_emitters`); `test_target_burning_rejoins`, `test_damaged_but_not_burning_keeps_attacking` |
 | U5 named weapon used alone | body sends one-item list; hook skips the ammo check for one weapon; `test_named_weapon_is_used_alone_even_if_not_carried` |
 | Design (`%q` splice, friendly/missing refused, default order) | hook `ATTACK_BODY`, `buildGoal`; tests below |
 
@@ -32,4 +33,7 @@ Role: self-review (non-agentic workflow; not an independent review or DoD). Asse
 
 - aircraft-layer at `6c3ddc79`: `subproject-checks.sh --verify` passed; full suite 2312 passed, 12 xfailed;
   `luac5.1 -p` on the hook; bridged chunks compiled and run by the Lua tests.
-- body-layer at `e260b8ff` (unchanged since): `--verify` passed; full suite 5041 passed, 4 xfailed.
+- body-layer at `8ef34752`: `--verify` passed; full suite 5043 passed, 4 xfailed (run before a
+  lint-only import reorder in the same commit).
+- `is_burning` now also refuses bool `life`/`life0`; the feed parser never produces bools, so
+  `burning_emitters` behaviour is unchanged (emitter tests pass).
