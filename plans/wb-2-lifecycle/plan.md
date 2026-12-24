@@ -84,7 +84,7 @@ flowchart LR
 
 ## Stages
 
-1. ~~Investigator~~: done, see findings.
+1. ~~Investigator~~: done, see findings. Stages 2-3 done (`5c64614c`, `e31323a7`); self-review `review.md`.
 2. **aircraft-layer:** hook census/stop, `FlightRosterState` schema, receiver dispatch, cache,
    `GET /flight_roster/latest`. Lua syntax check, loopback wire tests.
 3. **body-layer:** client method, `wingbrain` package (`Wingbrain`, `WingmanState`, `WingbrainManager`),
