@@ -217,19 +217,18 @@ def main(argv: list[str] | None = None) -> int:
     client = TranscribeClient(args.adapter_url)
 
     key_ptt: KeyTogglePTT | None = None
-    discard_if: Callable[[], bool] | None = None
+    channel_of: Callable[[], str] | None = None
     ptt: PTTSource
     if args.ptt == "dcs":
         dcs_ptt = DcsPTT(args.collector_url)
         ptt = dcs_ptt
         # Only this source can say a clip was for the radio, so only this
         # branch wires the hook.
-        discard_if = dcs_ptt.discard_requested
+        channel_of = dcs_ptt.take_channel
         print(
             f"PTT: the aircraft's intercom trigger, via {args.collector_url}/ptt/state.\n"
-            "  Right-press the stick trigger (the intercom stop) and hold.\n"
-            "  A full press is the radio -- it will not talk to Petrovich, and\n"
-            "  reaching it mid-utterance discards the clip."
+            "  Right-press the stick trigger (the intercom stop) and hold to talk\n"
+            "  to Petrovich. A full press is the radio: it talks to the wingmen."
         )
     elif args.ptt == "joystick":
         try:
@@ -261,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         gate=gate,
         sink=client.transcribe,
         tail_s=args.tail_s,
-        discard_if=discard_if,
+        channel_of=channel_of,
     )
     poll_hz = _resolve_poll_hz(args.ptt, args.poll_hz)
     interval = 1.0 / poll_hz if poll_hz > 0 else 0.0

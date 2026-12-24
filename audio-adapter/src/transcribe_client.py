@@ -52,8 +52,10 @@ class TranscribeClient:
         wav: bytes,
         correlation_id: str | None = None,
         t_ptt_release_wall: float | None = None,
+        channel: str = "ics",
     ) -> None:
-        """`POST /transcribe` with `{"wav_b64": <base64 WAV>}`, plus the two
+        """`POST /transcribe` with `{"wav_b64": <base64 WAV>, "channel"}`
+        (`"ics"` or `"radio"`, `[[WB-4]]`), plus the two
         optional latency-instrumentation fields (`plans/
         voice-latency-instrumentation/plan.md`) when the caller supplies
         them -- `capture_loop.CaptureLoop`'s own `ClipSink` contract.
@@ -63,7 +65,10 @@ class TranscribeClient:
         for body-layer to poll. Raises `TranscribeError` on any failure.
         """
         url = f"{self._base_url}{_TRANSCRIBE_PATH}"
-        body: dict[str, object] = {"wav_b64": base64.b64encode(wav).decode("ascii")}
+        body: dict[str, object] = {
+            "wav_b64": base64.b64encode(wav).decode("ascii"),
+            "channel": channel,
+        }
         if correlation_id is not None:
             body["correlation_id"] = correlation_id
         if t_ptt_release_wall is not None:

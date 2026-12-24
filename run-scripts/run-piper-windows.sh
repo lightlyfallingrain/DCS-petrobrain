@@ -5,7 +5,7 @@
 # cd piper-venv/Scripts
 # ./pip.exe install "piper-tts[http]"
 # mkdir <suitable-location>/piper-voices
-# ./python.exe -m piper.download_voices en_GB-northern_english_male-medium --download-dir <suitable-location>/piper-voices
+# ./python.exe -m piper.download_voices en_GB-northern_english_male-medium en_US-ryan-medium --download-dir <suitable-location>/piper-voices
 #
 # Add to DCS-Petrobrain/run-scripts/petrobrain.env:
 # export PIPER_VENV_PYTHON=<suitable-location>/piper-venv/Scripts/python.exe

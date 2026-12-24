@@ -20,7 +20,8 @@ Synthesis is always via `tts_engine.PiperEngine`, an HTTP client for
 Piper's own long-lived `piper.http_server` process (started separately by
 `run-scripts/run-piper-mac.sh`/`run-piper-windows.sh`, Decision 1/5) --
 never spawned, supervised, or health-checked by this process.
-`--piper-url` and `--piper-voice` select the server and voice.
+`--piper-url` and `--piper-voice` select the server and voice;
+`--wingman-voice` is the wingmen's radio readback voice (`[[WB-4]]`).
 
 **Inbound speech** (`plans/inbound-speech/plan.md`): passing
 `--whisper-model` also wires a `WhisperCliEngine` into the server, enabling
@@ -45,7 +46,8 @@ is kept as a WAV plus a `clips.jsonl` row in
 it off.
 
 Usage: python -m audio_adapter [--host HOST] [--port PORT] [--target local]
-       [--piper-url URL] [--piper-voice VOICE] [--whisper-model PATH]
+       [--piper-url URL] [--piper-voice VOICE] [--wingman-voice VOICE]
+       [--whisper-model PATH]
        [--whisper-binary NAME]
    or: python -m audio_adapter --target aircraft-layer --aircraft-layer-url URL
 """
@@ -65,8 +67,19 @@ from rule_patterns import CachedRulePromptProvider, RuleRegistry
 from server import DEFAULT_HOST, DEFAULT_PORT, AudioSink, TTSAdapterServer
 from stt_engine import DEFAULT_WHISPER_BINARY, WhisperCliEngine
 from transcript_queue import TranscriptQueue
-from tts_engine import DEFAULT_PIPER_URL, DEFAULT_PIPER_VOICE, PiperEngine
-from whisper_prompt import RulePromptFitter, WhisperTokenCounter, first_pass_prompt
+from tts_engine import (
+    DEFAULT_PIPER_URL,
+    DEFAULT_PIPER_VOICE,
+    DEFAULT_WINGMAN_VOICE,
+    PiperEngine,
+)
+from whisper_prompt import (
+    RulePromptFitter,
+    WhisperTokenCounter,
+    first_pass_prompt,
+    radio_prompt,
+    radio_prompt_overflow,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +127,12 @@ def main() -> None:
         default=DEFAULT_PIPER_VOICE,
         help="Piper voice model name, sent as the 'voice' field on every "
         "/synthesize request (e.g. en_GB-northern_english_male-medium)",
+    )
+    parser.add_argument(
+        "--wingman-voice",
+        default=DEFAULT_WINGMAN_VOICE,
+        help="Piper voice for the wingmen's radio readbacks; download it into "
+        "the Piper voices folder like the default",
     )
     parser.add_argument(
         "--whisper-binary",
@@ -220,6 +239,10 @@ def main() -> None:
     # it rather than capturing a snapshot, so a rule pushed mid-sortie
     # changes the very next `/transcribe` call's prompt.
     rule_registry = RuleRegistry()
+    # The radio channel's own rule set and prompt (`[[WB-4]]`): the wingmen's
+    # commands, matched apart from Petrovich's.
+    radio_registry = RuleRegistry()
+    radio_prompt_provider = CachedRulePromptProvider(radio_registry, radio_prompt)
 
     # The prompt is fitted inside whisper.cpp's 224-token prompt budget,
     # counted with the model's own vocabulary (read from the same file
@@ -240,7 +263,9 @@ def main() -> None:
 
     def _prompt_truncation() -> tuple[str, ...]:
         assert fitter is not None
-        return fitter.overflow(rule_registry.rules)
+        return fitter.overflow(rule_registry.rules) + radio_prompt_overflow(
+            radio_registry.rules, fitter.counter
+        )
 
     stt_engine = (
         WhisperCliEngine(
@@ -296,6 +321,9 @@ def main() -> None:
         clip_log=clip_log,
         prompt_info=_prompt_info,
         playback_event_sink=playback_event_sink,
+        radio_registry=radio_registry,
+        radio_prompt=radio_prompt_provider,
+        voices={"wingman": args.wingman_voice},
     )
     server.open()
     logger.info(

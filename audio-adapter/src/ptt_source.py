@@ -382,17 +382,17 @@ class DcsPTT:
     as `audio-adapter/ROADMAP/AA-3.md` argues, this class is what
     disappears.)
 
-    **Two behaviours beyond "is it pressed", both from measurement:**
+    **Two stops, two channels** (`[[WB-4]]`):
 
     - **The intercom stop is debounced** (`INTERCOM_DEBOUNCE_S`), because a
-      full press transits it.
-    - **A full press latches a discard.** Debouncing stops a capture
-      *starting* on a fast radio press; it cannot help a slow one that
-      dwells past the window. So if the trigger ever reaches the radio stop
-      while a capture is running, `discard_requested()` returns True and the
-      clip is dropped. What that stop *does* varies by setup -- with VOIP it
-      transmits to someone else, without it it opens the DCS radio menu --
-      and the invariant holds for both: it is not speech aimed at the crew.
+      full press transits it on its way to the radio stop.
+    - **The radio stop records at once and latches the radio channel.** A
+      press that reaches it at any point is a radio transmission, so
+      `take_channel()` answers `"radio"` at release -- also for a slow press
+      that dwelt past the debounce and began recording as intercom. Radio
+      clips go to the wingmen, never to Petrovich. Whatever the stop does in
+      DCS itself (VOIP transmits; without VOIP the radio menu opens) still
+      happens.
 
     A failed read raises `PTTError` rather than reporting "not pressed":
     a dead collector and a released trigger must not look the same.
@@ -436,11 +436,11 @@ class DcsPTT:
             return False
 
         if bool(payload.get("radio")):
-            # Latched, not returned: the discard is consumed at release, by
+            # Latched as well as returned: the channel is read at release, by
             # which time the trigger has usually passed back through 0.
             self._radio_latched = True
             self._intercom_since = None
-            return False
+            return True
 
         if not bool(payload.get("intercom")):
             self._intercom_since = None
@@ -451,10 +451,10 @@ class DcsPTT:
             self._intercom_since = now
         return (now - self._intercom_since) >= self._debounce_s
 
-    def discard_requested(self) -> bool:
-        """True once if the trigger reached the radio stop since the last
-        call. Consumed by reading it -- the capture loop asks exactly once,
-        at release."""
+    def take_channel(self) -> str:
+        """`"radio"` once if the trigger reached the radio stop since the
+        last call, else `"ics"`. Consumed by reading it -- the capture loop
+        asks exactly once, at release."""
         latched = self._radio_latched
         self._radio_latched = False
-        return latched
+        return "radio" if latched else "ics"

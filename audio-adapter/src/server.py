@@ -56,7 +56,7 @@ import binascii
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
@@ -66,13 +66,14 @@ from urllib.parse import parse_qs, urlparse
 import vocabulary
 from body_events import validate_playback_event
 from clip_log import ClipLogWriter
-from command_matcher import MatchResult, match_transcript
+from command_matcher import MatchResult, match_radio_transcript, match_transcript
 from latency_log import LatencyLogWriter
 from rule_patterns import (
     KNOWN_MODES,
     CompiledRule,
     RoutingProbeResult,
     RuleRegistry,
+    RuleRejection,
     compile_rules,
     digit_hazards,
 )
@@ -80,6 +81,7 @@ from second_pass import SecondPass, choose, plan_second_pass, targeted_prompt
 from stt_engine import STTEngine, STTRecognitionError, Transcript
 from transcript_queue import TranscriptEvent, TranscriptQueue
 from tts_engine import TTSEngine, TTSSynthesisError
+from whisper_prompt import radio_prompt as build_radio_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -118,12 +120,14 @@ RULES_VERSION_HEADER = "X-Rules-Version"
 #: scope, but cheap to close outright).
 _MAX_CORRELATION_ID_LEN = 128
 
-#: The talk channels a clip may arrive on. Only the
-#: intercom has a vocabulary; the radio's comes with `docs/concept/
-#: wingbrain.md`, and until then a clip naming any other channel is refused
-#: (capture already keeps radio clips away from Petrovich).
-KNOWN_CHANNELS: tuple[str, ...] = ("ics",)
+#: The talk channels a clip may arrive on (`[[WB-4]]`): the intercom
+#: (Petrovich) and the radio (the wingmen). Each has its own rule set,
+#: collision-checked, matched and prompted apart, so the same wording may
+#: mean one thing to Petrovich and another to the wingmen.
+KNOWN_CHANNELS: tuple[str, ...] = ("ics", "radio")
 DEFAULT_CHANNEL = "ics"
+#: Longest voice role name `/speak` accepts.
+_MAX_VOICE_LEN = 32
 
 
 def _parse_modes(query: str, unknown_seen: set[str]) -> frozenset[str] | None:
@@ -246,8 +250,20 @@ def _make_handler(
     clip_log: ClipLogWriter | None = None,
     prompt_info: Callable[[], dict[str, Any]] | None = None,
     playback_event_sink: Callable[[str, str, str], None] | None = None,
+    radio_registry: RuleRegistry | None = None,
+    radio_prompt: Callable[[], str] | None = None,
+    voices: Mapping[str, str] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     rule_state = rule_registry if rule_registry is not None else RuleRegistry()
+    radio_state = radio_registry if radio_registry is not None else RuleRegistry()
+    channel_states = {"ics": rule_state, "radio": radio_state}
+    voice_names: Mapping[str, str] = voices if voices is not None else {}
+
+    def radio_prompt_text() -> str:
+        if radio_prompt is not None:
+            return radio_prompt()
+        return build_radio_prompt(radio_state.rules, frozenset())
+
     unknown_modes_seen: set[str] = set()
 
     class SpeakRequestHandler(BaseHTTPRequestHandler):
@@ -386,9 +402,28 @@ def _make_handler(
                 self._respond_json(400, {"error": error})
                 return
 
+            # Optional voice role (`[[WB-4]]`: "wingman"); absent is
+            # Petrovich's voice. The role names a configured Piper voice,
+            # never a model name taken from the request.
+            voice_role = data.get("voice")
+            if voice_role is not None and (
+                not isinstance(voice_role, str)
+                or len(voice_role) > _MAX_VOICE_LEN
+                or voice_role not in voice_names
+            ):
+                self._respond_json(
+                    400,
+                    {"error": f"'voice' must be one of {sorted(voice_names)}"},
+                )
+                return
+
             synth_start = time.monotonic()
             try:
-                audio = engine.synthesize(text)
+                audio = (
+                    engine.synthesize(text)
+                    if voice_role is None
+                    else engine.synthesize(text, voice=voice_names[voice_role])
+                )
             except TTSSynthesisError as exc:
                 logger.warning("TTS synthesis failed for %r: %s", text, exc)
                 _log_latency(
@@ -437,7 +472,7 @@ def _make_handler(
             self._respond_json(200, {"ok": True})
 
         def _handle_transcribe(self) -> None:
-            """`POST /transcribe` (`{"wav_b64": str, "channel"?: "ics"}`) -- decode -> `STTEngine.
+            """`POST /transcribe` (`{"wav_b64": str, "channel"?: "ics"|"radio"}`) -- decode -> `STTEngine.
             transcribe` -> `command_matcher.match_transcript` -> enqueue one
             `TranscriptEvent`. Mirrors `_handle_audio_play`'s own base64
             decode shape (`aircraft-layer/src/api/server.py`), the existing
@@ -501,16 +536,30 @@ def _make_handler(
                 return
 
             # The prompt this clip is decoded with, read before the decode
-            # so a mid-decode `PUT /rules` cannot mislabel it.
-            clip_prompt: dict[str, Any] = (
-                prompt_info()
-                if clip_log is not None and prompt_info is not None
-                else {}
-            )
+            # so a mid-decode `PUT /rules` cannot mislabel it. A radio clip
+            # is decoded with the radio rules' own prompt.
+            state = channel_states[channel]
+            explicit_prompt = radio_prompt_text() if channel == "radio" else None
+            clip_prompt: dict[str, Any]
+            if channel == "radio":
+                clip_prompt = {
+                    "prompt": explicit_prompt,
+                    "rules_version": state.version,
+                }
+            else:
+                clip_prompt = (
+                    prompt_info()
+                    if clip_log is not None and prompt_info is not None
+                    else {}
+                )
             clip_prompt["channel"] = channel
             transcribe_start = time.monotonic()
             try:
-                transcript = stt_engine.transcribe(wav)
+                transcript = (
+                    stt_engine.transcribe(wav)
+                    if explicit_prompt is None
+                    else stt_engine.transcribe(wav, prompt=explicit_prompt)
+                )
             except STTRecognitionError as exc:
                 logger.warning("speech recognition failed: %s", exc)
                 if clip_log is not None:
@@ -534,15 +583,21 @@ def _make_handler(
                 return
             transcribe_duration_s = time.monotonic() - transcribe_start
 
-            rules = rule_state.rules
-            anchor_words = rule_state.anchor_words
+            rules = state.rules
+            anchor_words = state.anchor_words
             match_start = time.monotonic()
-            match = match_transcript(
-                transcript.text, rules=rules, anchor_words=anchor_words
+            match = (
+                match_radio_transcript(transcript.text, rules)
+                if channel == "radio"
+                else match_transcript(
+                    transcript.text, rules=rules, anchor_words=anchor_words
+                )
             )
             match_duration_s = time.monotonic() - match_start
             first_transcript, first_match = transcript, match
-            second = plan_second_pass(match, rules)
+            # The second pass re-decodes with Petrovich's spelling-alphabet
+            # prompt; radio rules have no letter slots.
+            second = plan_second_pass(match, rules) if channel == "ics" else None
             second_row: dict[str, Any] | None = None
             if second is not None:
                 transcript, match, second_row = self._second_pass(
@@ -592,6 +647,7 @@ def _make_handler(
                         if t_ptt_release_wall is not None
                         else None
                     ),
+                    channel=channel,
                 )
             )
             _log_latency(
@@ -655,12 +711,12 @@ def _make_handler(
             return (transcript_2 if used else transcript), chosen, row
 
         def _handle_debug_say(self) -> None:
-            """`POST /debug/say` (`{"text": str}`, testing aid) -- the text
-            goes through `command_matcher.match_transcript` with the rules in
-            force and onto `TranscriptQueue` exactly as `_handle_transcribe`
-            does after speech recognition, at confidence 1.0, so body-layer
-            acts on it as a spoken command. Answers with what the matcher
-            made of it."""
+            """`POST /debug/say` (`{"text": str, "channel"?: "ics"|"radio"}`,
+            testing aid) -- the text goes through `command_matcher.
+            match_transcript` with that channel's rules and onto
+            `TranscriptQueue` exactly as `_handle_transcribe` does after
+            speech recognition, at confidence 1.0, so body-layer acts on it
+            as a spoken command. Answers with what the matcher made of it."""
             raw_body = self._read_body()
             if raw_body is None:
                 return
@@ -678,9 +734,19 @@ def _make_handler(
                     400, {"error": f"'text' is over {_MAX_DEBUG_SAY_LEN} characters"}
                 )
                 return
+            assert isinstance(data, dict)  # `text` was read from it
+            channel = data.get("channel", DEFAULT_CHANNEL)
+            if channel not in KNOWN_CHANNELS:
+                self._respond_json(400, {"error": f"unknown channel {channel!r}"})
+                return
+            state = channel_states[channel]
             text = text.strip()
-            match = match_transcript(
-                text, rules=rule_state.rules, anchor_words=rule_state.anchor_words
+            match = (
+                match_radio_transcript(text, state.rules)
+                if channel == "radio"
+                else match_transcript(
+                    text, rules=state.rules, anchor_words=state.anchor_words
+                )
             )
             transcript_queue.push(
                 TranscriptEvent(
@@ -699,9 +765,10 @@ def _make_handler(
                     match_step=match.match_step,
                     alternatives=match.alternatives,
                     pick_candidates=match.pick_candidates,
+                    channel=channel,
                 )
             )
-            logger.info("debug say: %r -> %s", text, match.token)
+            logger.info("debug say (%s): %r -> %s", channel, text, match.token)
             self._respond_json(
                 200,
                 {
@@ -730,7 +797,7 @@ def _make_handler(
 
         def _handle_put_rules(self) -> None:
             """`PUT /rules` (`{"version": str, "rules": [{"id", "patterns",
-            "category", "mode"?}, ...]}`, D1/D2/D16/D21/D25; no backward
+            "category", "mode"?, "channel"?}, ...]}`, D1/D2/D16/D21/D25; no backward
             compatibility -- both ends of this wire are reloaded together
             on every push) -- parses and runs the collision check
             (`rule_patterns.compile_rules`, D9) over the full set body-layer
@@ -751,7 +818,11 @@ def _make_handler(
             plays no part in `compile_rules`'s own matching/collision
             logic -- it is attached to each accepted `CompiledRule` by
             `dataclasses.replace` *after* `compile_rules` returns, purely
-            so it rides along; nothing in this subproject reads it."""
+            so it rides along; nothing in this subproject reads it.
+
+            `channel` (`[[WB-4]]`, default `"ics"`) splits the push into one
+            rule set per talk channel: each is collision-checked on its own
+            and swapped into its own registry under the same version."""
             raw_body = self._read_body()
             if raw_body is None:
                 return
@@ -775,7 +846,9 @@ def _make_handler(
                 self._respond_json(400, {"error": "'rules' must be a list"})
                 return
 
-            raw_pairs: list[tuple[str, tuple[str, ...]]] = []
+            raw_pairs: dict[str, list[tuple[str, tuple[str, ...]]]] = {
+                name: [] for name in KNOWN_CHANNELS
+            }
             categories: dict[str, str] = {}
             rule_modes: dict[str, str | None] = {}
             for entry in rules_raw:
@@ -824,20 +897,39 @@ def _make_handler(
                         },
                     )
                     return
-                raw_pairs.append((rule_id, tuple(patterns_raw)))
+                channel = entry.get("channel", DEFAULT_CHANNEL)
+                if channel not in KNOWN_CHANNELS:
+                    self._respond_json(
+                        400,
+                        {
+                            "error": (
+                                f"rule {rule_id!r}: 'channel' must be one of "
+                                f"{list(KNOWN_CHANNELS)}"
+                            )
+                        },
+                    )
+                    return
+                raw_pairs[channel].append((rule_id, tuple(patterns_raw)))
                 categories[rule_id] = category
                 rule_modes[rule_id] = mode
 
-            accepted, rejected = compile_rules(
-                raw_pairs,
-                routing_probe=_routing_probe,
-                free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
-            )
-            accepted = [
-                replace(rule, category=categories[rule.id], mode=rule_modes[rule.id])
-                for rule in accepted
-            ]
-            rule_state.swap(tuple(accepted), version)
+            accepted: list[CompiledRule] = []
+            rejected: list[RuleRejection] = []
+            for name in KNOWN_CHANNELS:
+                channel_accepted, channel_rejected = compile_rules(
+                    raw_pairs[name],
+                    routing_probe=_routing_probe,
+                    free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
+                )
+                channel_accepted = [
+                    replace(
+                        rule, category=categories[rule.id], mode=rule_modes[rule.id]
+                    )
+                    for rule in channel_accepted
+                ]
+                channel_states[name].swap(tuple(channel_accepted), version)
+                accepted.extend(channel_accepted)
+                rejected.extend(channel_rejected)
             # The words whisper would still cut off the front of the
             # prompt in some mode, even after fitting it; non-empty is a
             # failure body-layer reports loudly, never silently. Judged
@@ -918,8 +1010,17 @@ class TTSAdapterServer:
         clip_log: ClipLogWriter | None = None,
         prompt_info: Callable[[], dict[str, Any]] | None = None,
         playback_event_sink: Callable[[str, str, str], None] | None = None,
+        radio_registry: RuleRegistry | None = None,
+        radio_prompt: Callable[[], str] | None = None,
+        voices: Mapping[str, str] | None = None,
     ) -> None:
         self._engine = engine
+        #: The radio channel's rules and prompt (`[[WB-4]]`); `None` is a
+        #: fresh empty registry and a prompt built from it.
+        self._radio_registry = radio_registry
+        self._radio_prompt = radio_prompt
+        #: `/speak`'s voice roles -> Piper voice names (`"wingman"`).
+        self._voices = voices
         #: Where `POST /playback/events` goes (`BodyEventPusher.
         #: push_playback`); `None` accepts and discards.
         self._playback_event_sink = playback_event_sink
@@ -984,6 +1085,9 @@ class TTSAdapterServer:
                 self._clip_log,
                 self._prompt_info,
                 self._playback_event_sink,
+                self._radio_registry,
+                self._radio_prompt,
+                self._voices,
             ),
         )
         logger.info("audio-adapter listening on %s:%d", self._host, self.port)
