@@ -1,7 +1,7 @@
 """WB-6 wingman attack control in body-layer (`plans/wb-6-attack/plan.md`),
 DCS World video game add-on: the `attack` command through
 `WingbrainManager.submit`, the goal message, the weapon order and the end of
-an attack on the target's death or disappearance -- never on time."""
+an attack when the target burns, dies or disappears -- never on time."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import pytest
 from test_wingbrain_flight_control import _manager, _tick
 from test_wingbrain_lifecycle import FakeFeeds
 
+from perception.emitters import FIRE_LIFE_FRACTION_MAX
 from wingbrain.commands import DEFAULT_WEAPON_ORDER, WingmanCommandError
 from wingbrain.manager import WingbrainManager
 from wingbrain.wingbrain import WINGMAN_GONE_AFTER_S
@@ -23,7 +24,7 @@ def feeds() -> FakeFeeds:
 
 def _attacking(feeds: FakeFeeds, **command: Any) -> WingbrainManager:
     manager = _manager(feeds, "Two")
-    feeds.units["Tank"] = (50, 40.0)
+    feeds.units["Tank"] = (50, 50.0)
     manager.submit({"kind": "attack", "target": "Tank", **command})
     manager.poll(1, 0.1)
     return manager
@@ -97,6 +98,19 @@ class TestEnd:
         _tick(manager)
         assert [m["kind"] for m in feeds.sent] == ["attack", "rejoin"]
 
+    def test_target_burning_rejoins(self, feeds: FakeFeeds) -> None:
+        # FakeFeeds reports life0 50; at the burning fraction it burns.
+        manager = _attacking(feeds)
+        feeds.units["Tank"] = (50, 50.0 * FIRE_LIFE_FRACTION_MAX)
+        _tick(manager)
+        assert [m["kind"] for m in feeds.sent] == ["attack", "rejoin"]
+
+    def test_damaged_but_not_burning_keeps_attacking(self, feeds: FakeFeeds) -> None:
+        manager = _attacking(feeds)
+        feeds.units["Tank"] = (50, 50.0 * FIRE_LIFE_FRACTION_MAX + 1.0)
+        _tick(manager, ticks=3)
+        assert {m["kind"] for m in feeds.sent} == {"attack"}
+
     def test_target_gone_rejoins_after_the_gone_window(self, feeds: FakeFeeds) -> None:
         manager = _attacking(feeds)
         del feeds.units["Tank"]
@@ -112,7 +126,7 @@ class TestEnd:
         manager = _attacking(feeds)
         del feeds.units["Tank"]
         now = _tick(manager, ticks=2)
-        feeds.units["Tank"] = (50, 40.0)
+        feeds.units["Tank"] = (50, 50.0)
         now = _tick(manager, start=now)
         del feeds.units["Tank"]
         _tick(manager, ticks=int(WINGMAN_GONE_AFTER_S) - 1, start=now)

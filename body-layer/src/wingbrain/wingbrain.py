@@ -17,10 +17,11 @@ fly-to switches to hold-at-point or rejoin once the wingman is within
 `ARRIVAL_RADIUS_M` of the point.
 
 WB-6 (`plans/wb-6-attack/plan.md`): an attack goal ends -- the wingbrain
-adopts `rejoin` -- when the target's life reaches 0 or the target is
-missing from the unit-velocity feed for `WINGMAN_GONE_AFTER_S`. No time
-limit (U4): otherwise it lasts until a new goal. After a kill DCS ends the
-task and the wingman rejoins by itself; the `rejoin` only matches that.
+adopts `rejoin`, which resets the wingman's task -- when the target burns
+(`perception.emitters.is_burning`, the threshold Petrovich's perception
+uses; U6), its life reaches 0, or it is missing from the unit-velocity
+feed for `WINGMAN_GONE_AFTER_S`. No time limit (U4): otherwise it lasts
+until a new goal.
 
 WB-4 (`plans/wb-4-radio-commands/plan.md`): the tick records the wingman
 triggers of its own state -- arrived, damaged, separated -- for the manager
@@ -37,6 +38,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 import tuning
 from dcs_coords import wgs84_to_dcs
+from perception.emitters import is_burning
 from perception.motion import Vec3
 from perception.naked_eye_source import _resolve_velocity_by_object_id
 from wingbrain.commands import CannotFill, Goal, WingmanCommand, resolve
@@ -277,8 +279,8 @@ class Wingbrain:
         self._triggers.append(WINGMAN_ARRIVED)
 
     def _check_attack(self, unit_velocity: dict[str, Any] | None, now: float) -> None:
-        """End an attack whose target is dead or gone. An unavailable feed
-        proves nothing either way."""
+        """End an attack whose target burns, is dead or is gone. An
+        unavailable feed proves nothing either way."""
         goal = self.goal
         if goal is None or goal.kind != "attack" or unit_velocity is None:
             return
@@ -289,9 +291,12 @@ class Wingbrain:
         if isinstance(sample, dict):
             self._target_missing_since = None
             life = _number(sample.get("life"))
-            if life is None or life > 0.0:
+            if is_burning(sample.get("life"), sample.get("life0")):
+                reason = "target burning"
+            elif life is not None and life <= 0.0:
+                reason = "target destroyed"
+            else:
                 return
-            reason = "target destroyed"
         else:
             if self._target_missing_since is None:
                 self._target_missing_since = now

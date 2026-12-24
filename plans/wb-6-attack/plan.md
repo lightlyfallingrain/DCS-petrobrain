@@ -18,14 +18,17 @@ carries from a preference order, and knows when the attack is over.
 - **U4 time limit.** **Answered:** none. An attack lasts until the target is dead or gone, or a new goal.
 - **U5 named weapon.** **Answered:** a weapon the player names is the only one used, never swapped
   (so a wingman does not attack AAA with a short-range weapon). Not carried → DCS drops the order.
-- **Design.** **Answered:** approved with U4 and U5.
+- **U6 burning ends it.** **Answered (2026-12-25):** an attack ends when the target burns, at the
+  threshold Petrovich's perception uses (`perception.emitters.FIRE_LIFE_FRACTION_MAX`, life/life0 ≤
+  0.765, measured bracket 0.69–0.84), not only at life 0.
+- **Design.** **Answered:** approved with U4–U6.
 
 ## Design
 
 ```mermaid
 flowchart LR
   D["POST /debug/wingman {kind: attack, target, weapon?}"] --> Q[(queue)]
-  Q --> W["Wingbrain: attack goal; ends it on target dead / gone"]
+  Q --> W["Wingbrain: attack goal; ends it on target burning / dead / gone"]
   W -- "goal, resent each tick" --> C["collector POST /command/wingman: validate"]
   C -- "UDP 127.0.0.1:7807" --> H["mission-start hook: check target, pick weapon from ammo"]
   H -- "resetTask + pushTask AttackUnit" --> DCS[(wingman)]
@@ -34,7 +37,7 @@ flowchart LR
 | Layer | Owns |
 |---|---|
 | Debug API | Test trigger, as WB-3. A `wingman.attack` rule action waits for WB-7, which resolves the target from belief. |
-| Wingbrain | Goal `attack`: target unit name, weapon preference list. Ends it (adopts `rejoin`) when the target's life ≤ 0 or the target is missing from the unit-velocity feed for `WINGMAN_GONE_AFTER_S` (U4: no time limit). |
+| Wingbrain | Goal `attack`: target unit name, weapon preference list. Ends it (adopts `rejoin`, which resets the task) when the target burns (`perception.emitters.is_burning`, U6), its life ≤ 0, or it is missing from the unit-velocity feed for `WINGMAN_GONE_AFTER_S` (U4: no time limit). |
 | Collector | Validates shape and bounds; forwards. |
 | Hook (Lua) | Action and one state query: target must exist and not share the wingman's coalition; one weapon listed → that one (U5); several → the first the wingman carries (`getAmmo`), else the first listed; `resetTask` then `pushTask` `AttackUnit` with `unitId = target:getID()` and that weapon's flag. |
 
@@ -56,10 +59,10 @@ body-layer default order `atgm`, `cannon`, `rockets` (research: ATGM and cannon 
   order. A named weapon skips the ammo check.
 - **Cancel / replace**: any new goal replaces it (`fly`/`fly_to` `setTask` wipes the task; `hold` and
   `rejoin` reset). Release watchdog unchanged: an attack not resent for 10 s is reset.
-- **After a kill** DCS ends the task and the wingman rejoins by itself (probe); body-layer's `rejoin`
-  then is a harmless `resetTask`.
-- **Knowledge bound**: the target id goes to DCS only (WB-6's narrow exception). Target death and
-  disappearance come from the unit-velocity feed, so the wingbrain stops when DCS's AI stops.
+- **Burning target**: DCS would keep attacking until life 0; body-layer's `rejoin` resets the task.
+  After a kill DCS ends the task itself (probe); the `rejoin` is then harmless.
+- **Knowledge bound**: the target id goes to DCS only (WB-6's narrow exception). Burning, death and
+  disappearance come from the unit-velocity feed: a burning target is visible to the wingman.
 
 **Where this departs from existing patterns:** the attack chunk splices one string, the target name,
 with Lua `%q` (made for safe read-back), after the hook checks it is a string of 1–128 characters with
@@ -83,7 +86,7 @@ no control characters. WB-3 spliced only integers. Body-layer and collector chec
 
 - Synthetic: attack end to end to bridged code (stubbed DCS); weapon pick and fallback; friendly/missing
   target refused; named weapon never swapped; bad names rejected at all three layers; end on life ≤ 0 and
-  on gone, not on time; a new
+  on gone, on burning (not while only damaged), not on time; a new
   goal replaces an attack; separation trigger silent during an attack.
 - Live: U3.
 
