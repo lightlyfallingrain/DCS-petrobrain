@@ -39,6 +39,11 @@ DEFAULT_PIPER_URL = "http://127.0.0.1:7800"
 #: Russian-accented character voice) can use.
 DEFAULT_PIPER_VOICE = "en_GB-northern_english_male-medium"
 
+#: The wingmen's voice (`[[WB-4]]`, user-approved 2026-12-24) -- a second
+#: voice so a radio readback is never mistaken for Petrovich. Must be
+#: downloaded into the Piper voices folder like the default.
+DEFAULT_WINGMAN_VOICE = "en_US-ryan-medium"
+
 _SYNTHESIS_PATH = "/synthesize"
 
 #: Piper's own HTTP request should never hang the server indefinitely.
@@ -57,8 +62,9 @@ class TTSSynthesisError(RuntimeError):
 
 
 class TTSEngine(Protocol):
-    def synthesize(self, text: str) -> bytes:
-        """Return WAV file bytes for `text`. Raises `TTSSynthesisError` on
+    def synthesize(self, text: str, voice: str | None = None) -> bytes:
+        """Return WAV file bytes for `text`, in `voice` (a Piper voice name)
+        or the engine's own when `None`. Raises `TTSSynthesisError` on
         any failure -- never returns empty/partial bytes silently."""
         ...
 
@@ -102,12 +108,14 @@ class PiperEngine:
         self._lock = threading.Lock()
         self._down = False
 
-    def synthesize(self, text: str) -> bytes:
+    def synthesize(self, text: str, voice: str | None = None) -> bytes:
         if not text.strip():
             raise TTSSynthesisError("cannot synthesize empty text")
 
         url = f"{self._base_url}{_SYNTHESIS_PATH}"
-        body = json.dumps({"text": text, "voice": self._voice}).encode("utf-8")
+        body = json.dumps(
+            {"text": text, "voice": voice if voice is not None else self._voice}
+        ).encode("utf-8")
         request = urllib.request.Request(
             url,
             data=body,

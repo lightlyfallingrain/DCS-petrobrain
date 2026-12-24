@@ -3,16 +3,23 @@ add-on; nothing here controls real hardware), exposed only when the command
 line asks for it.
 
 On only with `--debug-api`: a loopback HTTP server (`DEFAULT_PORT`) that
-answers two reads, and changes nothing:
+answers two reads and one write:
 
 - `GET /debug/state` -- Petrovich's side of the flight: who has the
   controls, the mode, the desired heading/altitude/speed as `Export.lua`
-  last reported them, the model time, refusal mode.
+  last reported them, the model time, refusal mode; `wingmen`, the
+  running wingbrains (`WingbrainManager.view`).
 - `GET /debug/said?since=<n>` -- every line the crew session printed
   (what he said, and the typed-surface replies), numbered and stamped
   with model time.
+- `POST /debug/wingman` -- one WB-3 wingman command
+  (`wingbrain.commands`, e.g. `{"kind": "fly", "heading_deg": 90,
+  "number": 2}`), queued exactly as a `wingman.*` rule action queues it.
+  The one write here: a command without speaking it on the radio (WB-4).
+  `200` with the queue's answer (`ok`, or `ok: false` and a `reason`),
+  `400` on a malformed command.
 
-Commands go in through Petrovich's normal command path instead:
+Petrovich's commands go in through his normal command path instead:
 audio-adapter's `POST /debug/say` (same matcher, same queue as speech).
 Control pulses and law settings are the collector's `/debug/*`.
 
@@ -105,9 +112,11 @@ class DebugStateServer:
         said: SaidLog,
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
+        wingman: Callable[[dict[str, object]], dict[str, object]] | None = None,
     ) -> None:
         self._state = state
         self._said = said
+        self._wingman = wingman
         self._host = host
         self._port = port
         self._httpd: ThreadingHTTPServer | None = None
@@ -120,9 +129,28 @@ class DebugStateServer:
         return int(self._httpd.server_address[1])
 
     def open(self) -> None:
-        state, said = self._state, self._said
+        state, said, wingman = self._state, self._said, self._wingman
 
         class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                parsed = urlparse(self.path)
+                if parsed.path != "/debug/wingman" or wingman is None:
+                    self._respond(404, {"error": f"not found: {parsed.path}"})
+                    return
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                try:
+                    data = json.loads(self.rfile.read(length).decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    self._respond(400, {"error": "body must be valid JSON"})
+                    return
+                if not isinstance(data, dict):
+                    self._respond(400, {"error": "body must be a JSON object"})
+                    return
+                try:
+                    self._respond(200, wingman(data))
+                except ValueError as exc:
+                    self._respond(400, {"error": str(exc)})
+
             def do_GET(self) -> None:
                 parsed = urlparse(self.path)
                 if parsed.path == "/debug/state":

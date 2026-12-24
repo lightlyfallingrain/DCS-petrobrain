@@ -4,9 +4,9 @@ Against a real loopback `http.server`, matching this subproject's posture
 for anything that is fundamentally a wire contract. The two behaviours
 worth the most attention are the two that came from measurement rather
 than design: a full press *transits* the intercom stop for 19-32 ms on its
-way to the radio stop, so the stop must be debounced; and debouncing alone
-cannot catch a slow full press, so reaching the radio stop latches a
-discard. Both are in
+way to the radio stop, so the stop must be debounced; and a slow full press
+dwells past the debounce, so reaching the radio stop latches the radio
+channel for the whole press (WB-4). Both are in
 `aircraft-layer/research/2026-09-19-ptt-gate-feasibility.md`'s third
 addendum.
 """
@@ -124,8 +124,8 @@ def test_a_transit_through_the_intercom_stop_never_reads_as_down(
     collector: tuple[str, _State],
 ) -> None:
     """The measured failure this debounce exists for: a full press passes
-    through 0.5 for 19-32 ms. Without the debounce every radio call to ATC
-    would open a capture."""
+    through 0.5 for 19-32 ms. Without the debounce every radio call would
+    open an intercom capture first."""
     url, state = collector
     clock = _Clock()
     ptt = DcsPTT(url, monotonic=clock)
@@ -134,10 +134,11 @@ def test_a_transit_through_the_intercom_stop_never_reads_as_down(
     assert ptt.is_down() is False
     clock.now += 0.032  # the worst transit actually observed
     state.payload = _radio()
-    assert ptt.is_down() is False
+    assert ptt.is_down() is True  # the radio stop records at once (WB-4)
     clock.now += 1.0
     state.payload = _released()
     assert ptt.is_down() is False
+    assert ptt.take_channel() == "radio"
 
 
 def test_the_debounce_restarts_after_a_release(
@@ -159,24 +160,42 @@ def test_the_debounce_restarts_after_a_release(
     assert ptt.is_down() is False  # timer restarted, not carried over
 
 
-def test_radio_latches_a_discard_and_the_latch_is_consumed_once(
+def test_radio_latches_the_radio_channel_and_the_latch_is_consumed_once(
     collector: tuple[str, _State],
 ) -> None:
-    """Debouncing stops a capture *starting* on a fast radio press; it
-    cannot help a slow one that dwells past the window. So reaching the
-    radio stop latches, and the capture loop consumes the latch at
-    release."""
+    """A press that reaches the radio stop is a radio transmission (WB-4);
+    the capture loop reads the channel once, at release."""
     url, state = collector
     ptt = DcsPTT(url)
 
     state.payload = _radio()
+    assert ptt.is_down() is True
+
+    assert ptt.take_channel() == "radio"
+    assert ptt.take_channel() == "ics"  # consumed by reading
+
+
+def test_a_slow_press_that_began_on_the_intercom_is_still_radio(
+    collector: tuple[str, _State],
+) -> None:
+    """Dwelling past the debounce starts the clip as intercom; reaching the
+    radio stop afterwards makes the whole press a radio call."""
+    url, state = collector
+    clock = _Clock()
+    ptt = DcsPTT(url, monotonic=clock)
+    state.payload = _intercom()
     ptt.is_down()
+    clock.now += 0.5
+    assert ptt.is_down() is True
+    state.payload = _radio()
+    assert ptt.is_down() is True
+    state.payload = _released()
+    assert ptt.is_down() is False
 
-    assert ptt.discard_requested() is True
-    assert ptt.discard_requested() is False  # consumed by reading
+    assert ptt.take_channel() == "radio"
 
 
-def test_no_discard_is_requested_for_an_ordinary_intercom_press(
+def test_an_ordinary_intercom_press_is_the_intercom_channel(
     collector: tuple[str, _State],
 ) -> None:
     url, state = collector
@@ -189,7 +208,7 @@ def test_no_discard_is_requested_for_an_ordinary_intercom_press(
     state.payload = _released()
     ptt.is_down()
 
-    assert ptt.discard_requested() is False
+    assert ptt.take_channel() == "ics"
 
 
 def test_an_unreachable_collector_raises_rather_than_reading_released() -> None:

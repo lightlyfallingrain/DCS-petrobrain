@@ -711,6 +711,9 @@ class FakeConsoleAircraftClient:
             "received_wall_clock_s": 0.0,
         }
 
+    def get_flight_roster_latest(self) -> dict[str, Any] | None:
+        return None
+
     def get_petrovich_indication_latest(self) -> dict[str, Any] | None:
         return None
 

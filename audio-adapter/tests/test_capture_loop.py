@@ -55,15 +55,21 @@ class FakeSink:
         #: existing assertion on `sent == [...]` (bytes only) keeps working
         #: unchanged.
         self.correlation_ids: list[tuple[str, float]] = []
+        self.channels: list[str] = []
         self.error: Exception | None = None
 
     def __call__(
-        self, wav: bytes, correlation_id: str, t_ptt_release_wall: float
+        self,
+        wav: bytes,
+        correlation_id: str,
+        t_ptt_release_wall: float,
+        channel: str = "ics",
     ) -> None:
         if self.error is not None:
             raise self.error
         self.sent.append(wav)
         self.correlation_ids.append((correlation_id, t_ptt_release_wall))
+        self.channels.append(channel)
 
 
 def build(
@@ -238,65 +244,77 @@ def test_ptt_failure_propagates() -> None:
         loop.tick()
 
 
-class _Discarding:
-    """A `discard_if` hook the test drives directly."""
+class _Channel:
+    """A `channel_of` hook the test drives directly."""
 
-    def __init__(self, value: bool = False) -> None:
+    def __init__(self, value: str = "ics") -> None:
         self.value = value
         self.calls = 0
 
-    def __call__(self) -> bool:
+    def __call__(self) -> str:
         self.calls += 1
         return self.value
 
 
-def test_a_radio_press_discards_the_clip() -> None:
-    """Stage 5: reaching the full-press stop mid-utterance means the clip
-    was not addressed to the crew -- a VOIP transmission to someone else,
-    or the DCS radio menu where there is no VOIP. The clip is dropped rather than posted --
-    and dropped for a stated reason, so it is distinguishable from a clip
-    the gate rejected."""
+def test_a_radio_press_is_sent_on_the_radio_channel() -> None:
+    """WB-4: a press that reached the radio stop is a transmission to the
+    wingmen -- sent, tagged radio, not dropped."""
     sink = FakeSink()
     loop, ptt, _, _, _ = build(sink=sink)
-    discard = _Discarding(value=True)
-    loop._discard_if = discard
+    loop._channel_of = _Channel("radio")
 
     ptt.down = True
     loop.tick()
     ptt.down = False
     events = loop.tick()
 
-    assert [event.kind for event in events] == ["dropped"]
-    assert "full press" in events[0].detail
-    assert sink.sent == []
+    assert [event.kind for event in events] == ["sent"]
+    assert events[0].detail.endswith(", radio")
+    assert sink.sent == [b"RIFFfake"]
+    assert sink.channels == ["radio"]
 
 
-def test_the_discard_hook_is_asked_once_per_release() -> None:
+def test_the_channel_hook_is_asked_once_per_release() -> None:
     """It consumes a latch on the `DcsPTT` side, so asking twice would
     throw one away."""
     loop, ptt, _, _, _ = build()
-    discard = _Discarding(value=False)
-    loop._discard_if = discard
+    channel = _Channel()
+    loop._channel_of = channel
 
     ptt.down = True
     loop.tick()
     loop.tick()  # still held: nothing to ask about yet
-    assert discard.calls == 0
+    assert channel.calls == 0
 
     ptt.down = False
     loop.tick()
-    assert discard.calls == 1
+    assert channel.calls == 1
 
 
-def test_no_hook_means_no_discard() -> None:
-    """The joystick and keyboard sources have nothing to say about a
-    full press, so they pass no hook and nothing changes for them."""
+def test_the_channel_is_asked_even_when_the_gate_drops_the_clip() -> None:
+    """Otherwise a dropped radio clip would leave the latch set and tag the
+    next intercom press as radio."""
+    loop, ptt, _, sink, _ = build(gate=ClipGate(min_duration_s=5.0))
+    channel = _Channel("radio")
+    loop._channel_of = channel
+
+    ptt.down = True
+    loop.tick()
+    ptt.down = False
+    assert [event.kind for event in loop.tick()] == ["dropped"]
+    assert channel.calls == 1
+    assert sink.sent == []
+
+
+def test_no_hook_means_the_intercom() -> None:
+    """The joystick and keyboard sources have one channel, the intercom."""
     loop, ptt, _, sink, _ = build()
     ptt.down = True
     loop.tick()
     ptt.down = False
     assert [event.kind for event in loop.tick()] == ["sent"]
     assert sink.sent == [b"RIFFfake"]
+    assert sink.channels == ["ics"]
 
 
 class _Clock:

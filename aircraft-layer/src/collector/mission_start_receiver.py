@@ -49,7 +49,12 @@ from typing import Self
 
 from collector.cache import MissionStartCache
 from collector.mission_file import MissionFileCache, compute_mission_file_result
-from schema import MissionStartEvent, MissionStartParseError
+from schema import (
+    FlightRosterParseError,
+    FlightRosterState,
+    MissionStartEvent,
+    MissionStartParseError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +167,9 @@ class MissionStartReceiver:
         if not isinstance(payload, dict):
             logger.debug("dropping non-object mission start datagram: %r", data)
             return
+        if "kind" in payload:
+            self._handle_roster(payload, data)
+            return
 
         try:
             event = MissionStartEvent.from_dict(
@@ -195,3 +203,20 @@ class MissionStartReceiver:
             event.mission_key,
         )
         self._cache.push(event)
+
+    def _handle_roster(self, payload: dict[str, object], data: bytes) -> None:
+        """WB-2 `roster`/`stop` messages (`schema.flight_roster`)."""
+        try:
+            state = FlightRosterState.from_dict(
+                payload, received_wall_clock_s=time.time()
+            )
+        except FlightRosterParseError:
+            logger.debug("dropping malformed flight roster datagram: %r", data)
+            return
+        logger.debug(
+            "flight roster: sequence=%d phase=%s members=%d",
+            state.sequence,
+            state.phase,
+            len(state.members),
+        )
+        self._cache.push_roster(state)

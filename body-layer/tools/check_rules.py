@@ -87,8 +87,11 @@ from rules.engine import (
     RuleUnable,
     serves,
 )
+from rules.gates import rule_channel
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
+from wingbrain.commands import parse_command
+from wingbrain.triggers import WINGMAN_LOST
 
 #: The aircraft no configuration names, which every dry run also plays.
 UNCONFIGURED_AIRCRAFT = "an unconfigured aircraft"
@@ -234,12 +237,24 @@ def _failing_namespaces() -> dict[str, tuple[Action, ...]]:
     }
 
 
+def _dry_wingman_command(data: dict[str, object]) -> dict[str, object]:
+    """`wingman.*` in a dry run: the command is checked as the wingbrain
+    manager checks it (a malformed one is a finding) and reaches wingman 2."""
+    parse_command(data)
+    return {"ok": True, "numbers": [2]}
+
+
 def rules_payload(rule_set: RuleSet) -> list[dict[str, Any]]:
     """The `PUT /rules` rule list, sorted by id (rule files carry no
     meaningful order): the one form every audio-adapter consumer (server,
     tools, test fixture) reads."""
     return [
-        {"id": rule_id, "patterns": list(patterns), "category": category}
+        {
+            "id": rule_id,
+            "patterns": list(patterns),
+            "category": category,
+            "channel": rule_channel(category),
+        }
         for rule_id, patterns, category in sorted(rule_set.ids_and_pattern_lists())
     ]
 
@@ -357,6 +372,7 @@ def _dry_run_aircraft(
         ctx = ActionContext(
             console=console,
             request_effector_write=request_effector_write,
+            wingman_command=_dry_wingman_command,
         )
         namespaces = _failing_namespaces() if all_fail else ACTION_NAMESPACES
         rule_set = RuleSet.load(
@@ -462,6 +478,7 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
         request_effector_write=request_effector_write,
         validate_effector_row=validate_row,
         request_effector_table=request_table,
+        wingman_command=_dry_wingman_command,
     )
     rule_set = RuleSet.load(
         rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
@@ -478,6 +495,30 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
         console.aircraft_config = aircraft
         current["file"] = binding.file
         current["where"] = f"trigger {binding.trigger!r}"
+        if binding.role == "wingman":
+            ctx.wingman_scope.begin(2, lost=binding.trigger == WINGMAN_LOST)
+            sink.lines = []
+            try:
+                with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
+                    binding.handler()
+            except RuleUnable:
+                pass
+            except Exception as exc:  # noqa: BLE001 -- report every failure
+                message = _first_line(exc)
+                if (current["where"], message) not in reported:
+                    reported.add((current["where"], message))
+                    findings.append(
+                        Finding(
+                            binding.file,
+                            None,
+                            f"trigger {binding.trigger!r}: {message} "
+                            f"(dry run: wingman 2, {aircraft.type_name})",
+                        )
+                    )
+            finally:
+                sink.lines = None
+                ctx.wingman_scope.end()
+            continue
         for seat in _PLAYER_SEATS:
             for flies_label, fd_mode in _WHO_FLIES:
                 for role in ("pilot", "copilot"):

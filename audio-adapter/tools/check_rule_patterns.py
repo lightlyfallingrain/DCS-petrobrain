@@ -1,6 +1,7 @@
 """Offline half of the rule checker ("Rule checker, without flying"):
 reads the rules body-layer loaded -- a JSON list of
-`{"id", "patterns", "category"}` on stdin (D21/D25) -- and runs the same `compile_rules` collision
+`{"id", "patterns", "category", "channel"?}` on stdin (D21/D25; `channel`
+`[[WB-4]]`, each channel checked on its own) -- and runs the same `compile_rules` collision
 check `PUT /rules` runs, with no server and no whisper. Also expands
 every accepted rule's own patterns into concrete sample utterances (each
 word-set alternative, optional groups in and out, every pattern) and
@@ -111,12 +112,22 @@ def _samples(rule: CompiledRule) -> list[dict[str, Any]]:
 
 def main() -> int:
     raw = json.load(sys.stdin)
-    pairs = [(str(item["id"]), tuple(str(p) for p in item["patterns"])) for item in raw]
-    accepted, rejected = compile_rules(
-        pairs,
-        routing_probe=_routing_probe,
-        free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
-    )
+    accepted: list[CompiledRule] = []
+    rejected: list[Any] = []
+    # One collision check per talk channel, as `PUT /rules` does (`[[WB-4]]`).
+    for channel in sorted({str(item.get("channel", "ics")) for item in raw}):
+        pairs = [
+            (str(item["id"]), tuple(str(p) for p in item["patterns"]))
+            for item in raw
+            if str(item.get("channel", "ics")) == channel
+        ]
+        channel_accepted, channel_rejected = compile_rules(
+            pairs,
+            routing_probe=_routing_probe,
+            free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
+        )
+        accepted.extend(channel_accepted)
+        rejected.extend(channel_rejected)
     result = {
         "rejected": [{"id": r.id, "reason": r.reason} for r in rejected],
         "samples": {rule.id: _samples(rule) for rule in accepted},

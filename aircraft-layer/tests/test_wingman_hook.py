@@ -1,0 +1,363 @@
+"""WB-3 wingman commands in `petrobrain-mission-start-hook.lua`
+(`plans/wb-3-flight-control/plan.md`), DCS World video game add-on.
+
+Loads the whole hook in a Lua interpreter against stubbed DCS: the socket
+stub delivers decoded commands, `net.dostring_in` runs every bridged chunk in
+a stubbed scripting state, and each controller call is printed as one
+`CALL` line. Asserts what reaches the wingman's controller."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+_HOOK = (
+    Path(__file__).resolve().parent.parent
+    / "dcs-export"
+    / "petrobrain-mission-start-hook.lua"
+)
+_EXEC_TOOLS = ("luajit", "lua5.1")
+
+_HARNESS = r"""
+local function fmt(v)
+    if type(v) == "number" then return string.format("%.2f", v) end
+    return tostring(v)
+end
+LOGS = {}
+log = { INFO = 1, write = function(_, _, msg) print("LOG " .. msg) end }
+REAL, MODEL = 0, 0
+INBOX, SENT = {}, {}
+local sock = {
+    sendto = function(_, data) SENT[#SENT + 1] = data; return 1 end,
+    setsockname = function() return 1 end,
+    settimeout = function() end,
+    receivefrom = function() return table.remove(INBOX, 1) end,
+    close = function() print("CLOSED") end,
+}
+package.preload["socket"] = function() return { udp = function() return sock end } end
+local dcs = {
+    getRealTime = function() return REAL end,
+    getModelTime = function() return MODEL end,
+    setUserCallbacks = function(cb) CALLBACKS = cb end,
+    getMissionFilename = function() return nil end,
+}
+package.preload["DCS"] = function() return dcs end
+lfs = { currentdir = function() return "C:" end, tempdir = function() return "T\\" end }
+local json = { encode = function(_, t) return t end, decode = function(_, t) return t end }
+local realLoadfile = loadfile
+loadfile = function(path)
+    if path == "Scripts\\JSON.lua" then return function() return json end end
+    return realLoadfile(path)
+end
+
+local function controller(name)
+    local function call(method, detail) print("CALL " .. name .. " " .. method .. (detail or "")) end
+    return {
+        setTask = function(_, t)
+            local pt = t.params.route.points[1]
+            call("setTask", string.format(" %s x=%s z=%s alt=%s %s speed=%s",
+                t.id, fmt(pt.x), fmt(pt.y), fmt(pt.alt), pt.alt_type, fmt(pt.speed)))
+        end,
+        pushTask = function(_, t)
+            local pr = t.params
+            call("pushTask", string.format(" %s %s x=%s z=%s alt=%s speed=%s",
+                t.id, pr.pattern, fmt(pr.point.x), fmt(pr.point.y), fmt(pr.altitude), fmt(pr.speed)))
+        end,
+        resetTask = function() call("resetTask") end,
+    }
+end
+
+UNITS = {}
+function unit(name, category, playerName)
+    local u = { point = { x = 1000, y = 500, z = 2000 }, exists = true }
+    local ctrl = controller(name)
+    u.getName = function() return name end
+    u.getTypeName = function() return "Mi-24P" end
+    u.getPlayerName = function() return playerName end
+    u.isExist = function() return u.exists end
+    u.getController = function() return ctrl end
+    u.getPoint = function() return u.point end
+    u.getDesc = function() return { category = category } end
+    UNITS[name] = u
+    return u
+end
+
+local lead = unit("Lead", 1, "me")
+local two = unit("Two", 1, nil)
+local three = unit("Three", 1, "friend")
+local four = unit("Four", 0, nil)
+local group = { getUnits = function() return { lead, two, three, four } end }
+lead.getGroup = function() return group end
+
+SCRIPT = {
+    world = { getPlayer = function() return lead end },
+    Unit = {
+        getByName = function(name) return UNITS[name] end,
+        Category = { AIRPLANE = 0, HELICOPTER = 1 },
+    },
+    AI = { Task = { OrbitPattern = { CIRCLE = "Circle" } } },
+    env = { mission = { theatre = "Syria", weather = { qnh = 760, atmosphere_type = 0 } } },
+    pairs = pairs, ipairs = ipairs, math = math, tostring = tostring, pcall = pcall,
+    error = error, table = table, string = string, type = type,
+}
+SCRIPT._G = SCRIPT
+net = {
+    dostring_in = function(_, code)
+        local fn, err = loadstring(code)
+        if fn == nil then return "compile: " .. err, false end
+        setfenv(fn, SCRIPT)
+        local ok, result = pcall(fn)
+        if not ok then return tostring(result), false end
+        return result, true
+    end,
+}
+
+dofile(HOOK)
+
+function start()
+    CALLBACKS.onSimulationStart()
+    CALLBACKS.onSimulationFrame()
+end
+-- `dt` of model time; `realDt` of real time, `dt` unless given (time
+-- acceleration: real time runs slower).
+function frame(dt, realDt)
+    MODEL = MODEL + (dt or 0)
+    REAL = REAL + (realDt or dt or 0)
+    CALLBACKS.onSimulationFrame()
+end
+function send(t)
+    t.op = t.op or "wingman"
+    t.sequence = t.sequence or 1
+    t.number = t.number or 2
+    INBOX[#INBOX + 1] = t
+end
+"""
+
+
+def _run(scenario: str) -> list[str]:
+    exe = next((found for tool in _EXEC_TOOLS if (found := shutil.which(tool))), None)
+    if exe is None:
+        pytest.skip(f"no Lua 5.1 interpreter on PATH (tried: {', '.join(_EXEC_TOOLS)})")
+    script = f"HOOK = [[{_HOOK}]]\n" + _HARNESS + "\nstart()\n" + scenario
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".lua", delete=False, encoding="utf-8"
+    ) as handle:
+        handle.write(script)
+        path = handle.name
+    try:
+        result = subprocess.run(
+            [exe, path], capture_output=True, text=True, check=False
+        )
+    finally:
+        Path(path).unlink(missing_ok=True)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.splitlines()
+
+
+def _calls(lines: list[str]) -> list[str]:
+    return [line.removeprefix("CALL ") for line in lines if line.startswith("CALL ")]
+
+
+def _logs(lines: list[str]) -> list[str]:
+    return [line.removeprefix("LOG ") for line in lines if line.startswith("LOG ")]
+
+
+_FLY = (
+    'send({ goal_id = 5, kind = "fly", heading_deg = 90, speed_kmh = 200,'
+    ' altitude_m = 300, ref = "agl" })\n'
+)
+
+
+class TestCensusTable:
+    def test_census_numbers_members_and_stores_ai_only(self) -> None:
+        lines = _run(
+            'print("UNITS", SCRIPT.PetrobrainFlight.units[1],'
+            " SCRIPT.PetrobrainFlight.units[2], SCRIPT.PetrobrainFlight.units[3],"
+            " SCRIPT.PetrobrainFlight.units[4])\n"
+            'print("SENT", SENT[#SENT].payload)\n'
+        )
+        assert "UNITS\tnil\tTwo\tnil\tFour" in lines
+        sent = next(line for line in lines if line.startswith("SENT"))
+        assert sent == "SENT\tLead"
+        assert "Two\tMi-24P\t0\t2" in lines
+        assert "Three\tMi-24P\t1\t3" in lines
+        assert "Four\tMi-24P\t0\t4" in lines
+
+
+class TestGoals:
+    def test_fly_sets_a_steering_point_ahead(self) -> None:
+        calls = _calls(_run(_FLY + "frame(0)\n"))
+        # Heading 090 grid: 1.5 km along +z; 200 km/h; 300 m above ground.
+        assert calls == [
+            "Two setTask Mission x=1000.00 z=3500.00 alt=300.00 RADIO speed=55.56"
+        ]
+
+    def test_repeated_goal_is_applied_once(self) -> None:
+        calls = _calls(_run(_FLY + "frame(0)\n" + _FLY + "frame(0.1)\n"))
+        assert len(calls) == 1
+
+    def test_other_mission_is_dropped(self) -> None:
+        scenario = 'send({ sequence = 7, goal_id = 5, kind = "rejoin" })\nframe(0)\n'
+        assert _calls(_run(scenario)) == []
+
+    def test_steering_point_moves_when_under_800_m(self) -> None:
+        scenario = (
+            _FLY
+            + "frame(0)\n"
+            + "UNITS.Two.point.z = 2900\n"  # 600 m short of the point
+            + _FLY
+            + "frame(1.0)\n"
+        )
+        calls = _calls(_run(scenario))
+        assert calls[-1] == (
+            "Two setTask Mission x=1000.00 z=4400.00 alt=300.00 RADIO speed=55.56"
+        )
+
+    def test_steering_point_stays_beyond_800_m(self) -> None:
+        scenario = _FLY + "frame(0)\n" + _FLY + "frame(1.0)\n"
+        assert len(_calls(_run(scenario))) == 1
+
+    def test_fly_to_flies_to_the_point_msl(self) -> None:
+        scenario = (
+            'send({ goal_id = 6, kind = "fly_to", x = 5000, z = -7000,'
+            ' speed_kmh = 250, altitude_m = 800, ref = "msl" })\nframe(0)\n'
+        )
+        assert _calls(_run(scenario)) == [
+            "Two setTask Mission x=5000.00 z=-7000.00 alt=800.00 BARO speed=69.44"
+        ]
+
+    def test_hold_where_it_is_hovers_a_helicopter(self) -> None:
+        scenario = 'send({ goal_id = 7, kind = "hold" })\nframe(0)\n'
+        assert _calls(_run(scenario)) == [
+            "Two resetTask",
+            "Two pushTask Orbit Circle x=1000.00 z=2000.00 alt=500.00 speed=0.00",
+        ]
+
+    def test_hold_at_a_point_circles_an_aircraft(self) -> None:
+        scenario = (
+            'send({ number = 4, goal_id = 8, kind = "hold", x = 10, z = 20 })\n'
+            "frame(0)\n"
+        )
+        assert _calls(_run(scenario)) == [
+            "Four resetTask",
+            "Four pushTask Orbit Circle x=10.00 z=20.00 alt=500.00 speed=nil",
+        ]
+
+    def test_rejoin_resets_and_stops_steering(self) -> None:
+        scenario = (
+            _FLY
+            + "frame(0)\n"
+            + 'send({ goal_id = 9, kind = "rejoin" })\nframe(0.1)\n'
+            + "UNITS.Two.point.z = 3400\n"
+            + 'send({ goal_id = 9, kind = "rejoin" })\nframe(1.0)\n'
+        )
+        calls = _calls(_run(scenario))
+        assert calls[1:] == ["Two resetTask"]
+
+
+class TestClamps:
+    @pytest.mark.parametrize(
+        ("number", "speed", "alt", "ref", "expected"),
+        [
+            (2, 1000, 5, "agl", "alt=10.00 RADIO speed=88.89"),
+            (2, 10, 9000, "msl", "alt=6000.00 BARO speed=11.11"),
+            (4, 100, 20, "agl", "alt=50.00 RADIO speed=55.56"),
+            (4, 5000, 99999, "msl", "alt=15000.00 BARO speed=305.56"),
+        ],
+    )
+    def test_values_clamped_by_category(
+        self, number: int, speed: int, alt: int, ref: str, expected: str
+    ) -> None:
+        scenario = (
+            f'send({{ number = {number}, goal_id = 1, kind = "fly_to", x = 0, z = 0,'
+            f' speed_kmh = {speed}, altitude_m = {alt}, ref = "{ref}" }})\nframe(0)\n'
+        )
+        calls = _calls(_run(scenario))
+        assert len(calls) == 1 and calls[0].endswith(expected), calls
+
+
+class TestRelease:
+    def test_goal_not_resent_is_released_after_10_s(self) -> None:
+        scenario = _FLY + "frame(0)\nframe(9.5)\nframe(1.0)\nframe(1.0)\n"
+        lines = _run(scenario)
+        assert _calls(lines)[1:] == ["Two resetTask"]
+        assert any("wingman 2 released" in log for log in _logs(lines))
+
+    def test_resent_goal_is_kept(self) -> None:
+        scenario = _FLY + "frame(0)\n" + (_FLY + "frame(5.0)\n") * 4
+        assert len(_calls(_run(scenario))) == 1
+
+    def test_resent_goal_is_kept_under_time_acceleration(self) -> None:
+        # 16x: 16 s of model time between resends, one second of real time.
+        scenario = _FLY + "frame(0)\n" + (_FLY + "frame(16.0, 1.0)\n") * 4
+        assert len(_calls(_run(scenario))) == 1
+
+    def test_goal_resent_after_release_is_applied_again(self) -> None:
+        scenario = (
+            _FLY
+            + "frame(0)\nframe(9.5)\nframe(1.0)\nframe(1.0)\n"
+            + _FLY
+            + "frame(0.5)\n"
+        )
+        assert _calls(_run(scenario))[1:] == [
+            "Two resetTask",
+            "Two setTask Mission x=1000.00 z=3500.00 alt=300.00 RADIO speed=55.56",
+        ]
+
+
+class TestRejected:
+    @pytest.mark.parametrize(
+        "command",
+        [
+            '{ number = 0, goal_id = 1, kind = "rejoin" }',
+            '{ number = 2.5, goal_id = 1, kind = "rejoin" }',
+            '{ number = 2, goal_id = "1", kind = "rejoin" }',
+            '{ number = 2, goal_id = 1, kind = "loop" }',
+            (
+                '{ number = 2, goal_id = 1, kind = "fly", heading_deg = "east",'
+                ' speed_kmh = 200, altitude_m = 100, ref = "msl" }'
+            ),
+            (
+                '{ number = 2, goal_id = 1, kind = "fly", heading_deg = 0/0,'
+                ' speed_kmh = 200, altitude_m = 100, ref = "msl" }'
+            ),
+            (
+                '{ number = 2, goal_id = 1, kind = "fly_to", x = 1, z = 1,'
+                ' speed_kmh = 200, altitude_m = 100, ref = "qfe" }'
+            ),
+            '{ number = 2, goal_id = 1, kind = "hold", x = 1 }',
+            '{ op = "look_direction", number = 2, goal_id = 1, kind = "rejoin" }',
+        ],
+    )
+    def test_malformed_command_reaches_no_controller(self, command: str) -> None:
+        assert _calls(_run(f"send({command})\nframe(0)\n")) == []
+
+    def test_human_member_is_not_addressable(self) -> None:
+        lines = _run('send({ number = 3, goal_id = 1, kind = "rejoin" })\nframe(0)\n')
+        assert _calls(lines) == []
+        assert any("ERR|unit gone" in log for log in _logs(lines))
+
+    def test_dead_wingman_is_logged_not_raised(self) -> None:
+        lines = _run("UNITS.Two.exists = false\n" + _FLY + "frame(0)\n")
+        assert _calls(lines) == []
+        assert any("ERR|unit gone" in log for log in _logs(lines))
+
+
+class TestLifecycle:
+    def test_stop_closes_the_listener_and_forgets_goals(self) -> None:
+        scenario = (
+            _FLY
+            + "frame(0)\n"
+            + "CALLBACKS.onSimulationStop()\n"
+            + "start()\n"
+            + _FLY.replace("goal_id = 5", "goal_id = 5, sequence = 2")
+            + "frame(0)\n"
+        )
+        lines = _run(scenario)
+        assert "CLOSED" in lines
+        # Same goal id, new mission: applied again.
+        assert len(_calls(lines)) == 2

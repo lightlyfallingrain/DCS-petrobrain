@@ -401,6 +401,8 @@ from store.reader import load_only_region
 from tuning import render_print_tuning, render_startup_block, validate_against_defaults
 from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
+from wingbrain.manager import WingbrainManager
+from wingbrain.radio import WingmanRadio, WingmanSpeech
 
 logger = logging.getLogger(__name__)
 
@@ -6696,6 +6698,14 @@ def _dispatch_transcripts(
             ):
                 continue
             slots = slots_raw
+        if item.get("channel", "ics") == "radio":
+            # `[[WB-4]]`: a radio call is for the wingmen, never Petrovich.
+            logger.info('radio -> "%s", confidence %.2f', transcript, float(confidence))
+            if crew_console.radio_rule_runner is None:
+                logger.info("radio: no wingmen wired, dropped")
+            elif crew_console.radio_rule_runner(transcript, token, ambiguous, slots):
+                crew_console.action_file_error_pending = True
+            continue
         # Every incoming player utterance, in the normal log, always on --
         # `--speech-log` stays the full per-utterance record; this is the
         # line you read live. Here rather than in `CrewConsole.
@@ -7074,6 +7084,7 @@ def _run_crew_text_poll_loop(
     expected_area_log_base: Path | None = None,
     rule_runtime: RuleRuntime | None = None,
     mission_reading_client: MissionInterpreterClient | None = None,
+    wingbrain_manager: WingbrainManager | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -7233,6 +7244,8 @@ def _run_crew_text_poll_loop(
     #: random id, since nothing here needs unguessability, only
     #: uniqueness within this process's lifetime.
     _next_atgm_request_id = itertools.count()
+    if wingbrain_manager is None:
+        wingbrain_manager = WingbrainManager(aircraft_client, belief=runner.store)
     try:
         if theatre is not None and world_model_db is not None:
             world_model_conn = open_world_model(world_model_db)
@@ -7361,6 +7374,34 @@ def _run_crew_text_poll_loop(
                     flying=_crew_state_before_poll.has_controls,
                     seat=_crew_state_before_poll.seat,
                 )
+                # WB-2: start/stop wingbrains for the current mission, after
+                # `run_once` so they tick on this poll's belief (WB-5). Own
+                # guard: a wingbrain fault must never cost Petrovich's poll.
+                try:
+                    wingbrain_manager.poll(
+                        runner.last_mission_start_sequence, time.monotonic()
+                    )
+                except Exception:
+                    logger.warning("wingbrain poll failed (continuing)", exc_info=True)
+                # WB-4: the wingman triggers of that poll run their rules
+                # here, after every wingbrain has ticked.
+                for (
+                    wingman_trigger,
+                    wingman_number,
+                ) in wingbrain_manager.take_triggers():
+                    if crew_console.wingman_trigger_runner is None:
+                        continue
+                    petrovich_lines, wingman_error = (
+                        crew_console.wingman_trigger_runner(
+                            wingman_trigger, wingman_number
+                        )
+                    )
+                    if petrovich_lines and runner.last_t_sim is not None:
+                        crew_console.drain_effector_speech(
+                            runner.last_t_sim, tuple(petrovich_lines)
+                        )
+                    if wingman_error:
+                        crew_console.action_file_error_pending = True
                 if runner.optic_state.point_clear_label is not None:
                     # A bounded `look <o'clock>`/`look <compass>` just
                     # completed `POINT_SWEEP_COUNT` traversals with nothing
@@ -8822,6 +8863,7 @@ def _run_crew_text_poll_loop(
                 ),
             )
     finally:
+        wingbrain_manager.shutdown()
         _log_live_los_coverage_summary(runner.sources)
         if trace_writer is not None:
             trace_writer.close()
@@ -9567,9 +9609,10 @@ def main() -> None:
         "--debug-api",
         action="store_true",
         help=(
-            "testing aid: serve GET /debug/state and GET /debug/said on "
-            f"127.0.0.1:{DEBUG_API_DEFAULT_PORT} -- debug_api.py. Commands go "
-            "in through audio-adapter's --debug-api (POST /debug/say). "
+            "testing aid: serve GET /debug/state, GET /debug/said and POST "
+            f"/debug/wingman on 127.0.0.1:{DEBUG_API_DEFAULT_PORT} -- "
+            "debug_api.py. Petrovich's commands go in through "
+            "audio-adapter's --debug-api (POST /debug/say). "
             "Defaults off, a true no-op when absent."
         ),
     )
@@ -9996,6 +10039,13 @@ def main() -> None:
         crew_console.queue_effector_table(table)
         return None
 
+    # WB-2/WB-3: polled on the poll thread; rule actions and the debug API
+    # only queue commands into it.
+    wingbrain_manager = WingbrainManager(
+        aircraft_client,
+        theatre=lambda: crew_runner.theatre,
+        belief=crew_console.store,  # WB-5: Petrovich's belief is theirs
+    )
     rules_sandbox = RuleSandbox()
     rules_ctx = ActionContext(
         console=crew_console,
@@ -10006,6 +10056,7 @@ def main() -> None:
         theatre=lambda: crew_runner.theatre,
         mission_phase=lambda: _mission_phase_name(crew_runner),
         waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
+        wingman_command=wingbrain_manager.submit,
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,
@@ -10046,6 +10097,19 @@ def main() -> None:
         return outcome.lines, outcome.error
 
     crew_console.trigger_rule_runner = _run_trigger_rules
+    # WB-4: the wingmen on the radio -- radio commands, wingman triggers and
+    # their readbacks in the wingman voice.
+    wingman_speech = WingmanSpeech(audio_adapter_client, ptt_gate=ptt_gate)
+    wingman_speech.open()
+    wingman_radio = WingmanRadio(
+        lambda: rule_runtime.rule_set,
+        rule_runtime.sandbox,
+        rules_ctx.wingman_scope,
+        wingman_speech.say,
+        flown_type,
+    )
+    crew_console.radio_rule_runner = wingman_radio.command
+    crew_console.wingman_trigger_runner = wingman_radio.trigger
     _push_rules(rule_runtime, audio_adapter_client, crew_console)
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -10081,6 +10145,7 @@ def main() -> None:
             expected_area_log_base,
             rule_runtime,
             mission_reading_client,
+            wingbrain_manager,
         ),
         daemon=True,
     )
@@ -10108,9 +10173,12 @@ def main() -> None:
                 "refused": crew_console.refused,
                 "commands_ready": crew.commands_ready,
                 "flight_authority": crew_console.flight_authority_state,
+                "wingmen": list(wingbrain_manager.view),
             }
 
-        DebugStateServer(_debug_state, said_log).open()
+        DebugStateServer(
+            _debug_state, said_log, wingman=wingbrain_manager.submit
+        ).open()
     print(CREW_TEXT_HELP_TEXT, file=sys.stdout)
     try:
         _run_crew_text_repl(crew_runner, crew_console)
@@ -10120,6 +10188,7 @@ def main() -> None:
             audio_events.wake.set()  # `_wait_for_next_tick` waits on it
         poll_thread.join()
         speech_worker.close()
+        wingman_speech.close()
 
 
 if __name__ == "__main__":

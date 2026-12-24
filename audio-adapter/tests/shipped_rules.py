@@ -15,25 +15,40 @@ from rule_patterns import (
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "shipped_rules.json"
 
+_RULES = json.loads(_FIXTURE.read_text())
+
+#: The intercom (Petrovich) rules; the radio's are `RADIO_PATTERNS`.
 SHIPPED_PATTERNS: dict[str, tuple[str, ...]] = {
-    rule["id"]: tuple(rule["patterns"]) for rule in json.loads(_FIXTURE.read_text())
+    rule["id"]: tuple(rule["patterns"])
+    for rule in _RULES
+    if rule.get("channel", "ics") == "ics"
+}
+#: The radio (wingman) rules (`[[WB-4]]`).
+RADIO_PATTERNS: dict[str, tuple[str, ...]] = {
+    rule["id"]: tuple(rule["patterns"])
+    for rule in _RULES
+    if rule.get("channel", "ics") == "radio"
 }
 
 
-def _compile(ids: list[str]) -> tuple[CompiledRule, ...]:
+def _compile(
+    ids: list[str], patterns: dict[str, tuple[str, ...]] = SHIPPED_PATTERNS
+) -> tuple[CompiledRule, ...]:
     return tuple(
         CompiledRule(
             id=rule_id,
             patterns=tuple(
-                CompiledPattern(p, parse_pattern(p)) for p in SHIPPED_PATTERNS[rule_id]
+                CompiledPattern(p, parse_pattern(p)) for p in patterns[rule_id]
             ),
         )
         for rule_id in ids
     )
 
 
-#: Every shipped rule.
+#: Every shipped intercom rule.
 SHIPPED = _compile(list(SHIPPED_PATTERNS))
+#: Every shipped radio rule.
+RADIO = _compile(list(RADIO_PATTERNS), RADIO_PATTERNS)
 
 DIRECTION_PATTERNS = {
     k: v

@@ -177,8 +177,11 @@ def test_transcribe_then_poll_round_trips_a_matched_command(
         "t_ptt_release_wall",
         # `[[BL-B171]]`: which matching step resolved the token.
         "match_step",
+        # `[[WB-4]]`: the talk channel.
+        "channel",
     }
     assert event["match_step"] == "exact"
+    assert event["channel"] == "ics"
 
 
 def test_transcribe_carries_a_parsed_bearing_through_to_poll(
@@ -603,13 +606,14 @@ def test_transcribe_on_the_intercom_channel_is_accepted(
     assert status == 200
 
 
-def test_transcribe_on_a_channel_with_no_vocabulary_is_a_400(
+def test_transcribe_on_an_unknown_channel_is_a_400(
     running_server_with_stt: tuple[TTSAdapterServer, _FakeSTTEngine],
 ) -> None:
-    """`[[BL-B175]]` A/E10 -- the radio has no vocabulary until wingbrain."""
+    """`[[BL-B175]]` A/E10 -- only the intercom and (`[[WB-4]]`) the radio
+    have a rule set."""
     server, engine = running_server_with_stt
     status, body = _post(
-        server, "/transcribe", {"wav_b64": _wav_b64(), "channel": "radio"}
+        server, "/transcribe", {"wav_b64": _wav_b64(), "channel": "satcom"}
     )
     assert status == 400
     assert isinstance(body, dict) and "channel" in str(body["error"])

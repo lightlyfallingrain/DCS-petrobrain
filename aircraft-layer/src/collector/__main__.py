@@ -88,8 +88,11 @@ from collector.command_sender import DEFAULT_PORT as COMMAND_DEFAULT_PORT
 from collector.command_sender import (
     LOOK_DIRECTION_DEFAULT_HOST,
     LOOK_DIRECTION_DEFAULT_PORT,
+    WINGMAN_DEFAULT_HOST,
+    WINGMAN_DEFAULT_PORT,
     CommandSender,
     LookDirectionSender,
+    WingmanSender,
 )
 from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import DEFAULT_HOST as FIRING_DEFAULT_HOST
@@ -170,6 +173,17 @@ def main() -> None:
         type=int,
         default=LOOK_DIRECTION_DEFAULT_PORT,
         help="line-of-sight Hook script's inbound command listener port",
+    )
+    parser.add_argument(
+        "--wingman-host",
+        default=WINGMAN_DEFAULT_HOST,
+        help="mission-start Hook script's inbound wingman listener host (loopback)",
+    )
+    parser.add_argument(
+        "--wingman-port",
+        type=int,
+        default=WINGMAN_DEFAULT_PORT,
+        help="mission-start Hook script's inbound wingman listener port",
     )
     parser.add_argument(
         "--mission-start-host",
@@ -277,6 +291,8 @@ def main() -> None:
         host=args.look_direction_host, port=args.look_direction_port
     )
     look_direction_sender.open()
+    wingman_sender = WingmanSender(host=args.wingman_host, port=args.wingman_port)
+    wingman_sender.open()
     emitter_tracker = EmitterTracker()
     firing_events_receiver = FiringEventsReceiver(
         emitter_tracker, host=args.firing_host, port=args.firing_port
@@ -383,6 +399,7 @@ def main() -> None:
         flight_control_cache=flight_control_cache,
         flight_desired_cache=flight_desired_cache,
         debug_buffer=debug_buffer,
+        wingman_sender=wingman_sender,
     )
     api.open()
     api_thread = threading.Thread(target=api.serve_forever, daemon=True)
@@ -407,6 +424,7 @@ def main() -> None:
         unit_velocity_receiver.close()
         line_of_sight_receiver.close()
         look_direction_sender.close()
+        wingman_sender.close()
         firing_events_receiver.close()
         mission_start_receiver.close()
 

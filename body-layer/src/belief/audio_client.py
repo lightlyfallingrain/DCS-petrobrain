@@ -50,7 +50,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
-from rules.gates import CATEGORY_MODE
+from rules.gates import CATEGORY_MODE, rule_channel
 
 _DEFAULT_TIMEOUT_S = 5.0
 
@@ -87,18 +87,26 @@ class AudioAdapterClient:
     stop_timeout_s: float = _DEFAULT_STOP_TIMEOUT_S
 
     def push_speech(
-        self, text: str, urgent: bool, correlation_id: str | None = None
+        self,
+        text: str,
+        urgent: bool,
+        correlation_id: str | None = None,
+        voice: str | None = None,
     ) -> None:
         """`POST /speak` with `{"text": text, "urgent": urgent}`, plus an
         optional `correlation_id` so audio-adapter's own `--latency-log` can be
-        joined back to this utterance. Raises `AudioAdapterError` on any
-        failure -- see the module docstring for why this call, unlike a
-        swallow-internally design, does not catch its own failure."""
+        joined back to this utterance, and an optional voice role
+        (`"wingman"`, `[[WB-4]]`; absent is Petrovich). Raises
+        `AudioAdapterError` on any failure -- see the module docstring for
+        why this call, unlike a swallow-internally design, does not catch its
+        own failure."""
         url = f"{self.base_url}/speak"
         text = _TILDE_RE.sub("about ", text)
         body: dict[str, object] = {"text": text, "urgent": urgent}
         if correlation_id is not None:
             body["correlation_id"] = correlation_id
+        if voice is not None:
+            body["voice"] = voice
         data = json.dumps(body).encode("utf-8")
         request = urllib.request.Request(
             url,
@@ -202,6 +210,7 @@ class AudioAdapterClient:
                     "patterns": list(patterns),
                     "category": category,
                     "mode": CATEGORY_MODE.get(category),
+                    "channel": rule_channel(category),
                 }
                 for rule_id, patterns, category in rules
             ],

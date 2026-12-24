@@ -1,0 +1,300 @@
+"""The radio channel (`[[WB-4]]`): the wingmen's rules matched, prompted
+and collision-checked apart from Petrovich's, the wingman voice on
+`/speak`, and `/debug/say` on the radio. A real loopback server with
+recording doubles, as `test_transcribe_api.py`."""
+
+from __future__ import annotations
+
+import base64
+import json
+import threading
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+
+import pytest
+from shipped_rules import RADIO, SHIPPED
+
+from command_matcher import match_radio_transcript
+from rule_patterns import RoutingProbeResult, RuleRegistry, compile_rules
+from server import TTSAdapterServer
+from stt_engine import Transcript
+from whisper_prompt import radio_prompt
+
+
+class _FakeSTT:
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.prompts: list[str | None] = []
+
+    def transcribe(self, wav: bytes, prompt: str | None = None) -> Transcript:
+        self.prompts.append(prompt)
+        return Transcript(text=self.text, confidence=0.9, engine="fake")
+
+
+class _FakeTTS:
+    def __init__(self) -> None:
+        self.voices: list[str | None] = []
+
+    def synthesize(self, text: str, voice: str | None = None) -> bytes:
+        self.voices.append(voice)
+        return b"WAV"
+
+
+class _NullSink:
+    def deliver(
+        self, audio: bytes, urgent: bool, correlation_id: str | None = None
+    ) -> None:
+        pass
+
+    def interrupt(self) -> None:
+        pass
+
+
+_RULES = {
+    "version": "v1",
+    "rules": [
+        {
+            "id": "set_speed",
+            "patterns": ["speed <speed_kmh:quantity>"],
+            "category": "flight_control",
+        },
+        {
+            "id": "wingman_speed",
+            "patterns": ["speed <speed_kmh:quantity>"],
+            "category": "wingman",
+            "channel": "radio",
+        },
+        {
+            "id": "wingman_heading",
+            "patterns": ["heading <heading_deg:heading>"],
+            "category": "wingman",
+            "channel": "radio",
+        },
+    ],
+}
+
+
+@pytest.fixture
+def stt() -> _FakeSTT:
+    return _FakeSTT("speed 200")
+
+
+@pytest.fixture
+def tts() -> _FakeTTS:
+    return _FakeTTS()
+
+
+@pytest.fixture
+def server(stt: _FakeSTT, tts: _FakeTTS) -> Iterator[TTSAdapterServer]:
+    srv = TTSAdapterServer(
+        tts,
+        _NullSink(),
+        host="127.0.0.1",
+        port=0,
+        stt_engine=stt,
+        debug_api=True,
+        voices={"wingman": "en_US-ryan-medium"},
+    )
+    srv.open()
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield srv
+    finally:
+        srv.close()
+        thread.join(timeout=5)
+
+
+def _call(
+    srv: TTSAdapterServer, method: str, path: str, body: object
+) -> tuple[int, object]:
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{srv.port}{path}",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+
+
+def _poll(srv: TTSAdapterServer) -> list[dict[str, object]]:
+    with urllib.request.urlopen(
+        f"http://127.0.0.1:{srv.port}/transcripts/poll"
+    ) as response:
+        rows: list[dict[str, object]] = json.loads(response.read())
+        return rows
+
+
+def _clip(srv: TTSAdapterServer, channel: str) -> dict[str, object]:
+    wav = base64.b64encode(b"CLIP").decode("ascii")
+    status, _ = _call(srv, "POST", "/transcribe", {"wav_b64": wav, "channel": channel})
+    assert status == 200
+    (row,) = _poll(srv)
+    return row
+
+
+def test_the_same_wording_on_two_channels_does_not_collide(
+    server: TTSAdapterServer,
+) -> None:
+    status, body = _call(server, "PUT", "/rules", _RULES)
+    assert status == 200
+    assert isinstance(body, dict)
+    assert sorted(body["accepted"]) == ["set_speed", "wingman_heading", "wingman_speed"]
+    assert body["rejected"] == []
+
+
+def test_an_unknown_rule_channel_is_a_400(server: TTSAdapterServer) -> None:
+    rules = {
+        "version": "v1",
+        "rules": [
+            {"id": "x", "patterns": ["xyzzy"], "category": "always", "channel": "hf"}
+        ],
+    }
+    status, body = _call(server, "PUT", "/rules", rules)
+    assert status == 400
+    assert isinstance(body, dict) and "channel" in str(body["error"])
+
+
+def test_a_radio_clip_matches_the_radio_rule_with_the_radio_prompt(
+    server: TTSAdapterServer, stt: _FakeSTT
+) -> None:
+    _call(server, "PUT", "/rules", _RULES)
+    row = _clip(server, "radio")
+    assert row["token"] == "wingman_speed"
+    assert row["slots"] == {"speed_kmh": 200}
+    assert row["channel"] == "radio"
+    (prompt,) = stt.prompts
+    assert prompt is not None
+    assert set(prompt.split()) == {"speed", "heading"}
+
+
+def test_an_intercom_clip_matches_petrovichs_rule(
+    server: TTSAdapterServer, stt: _FakeSTT
+) -> None:
+    _call(server, "PUT", "/rules", _RULES)
+    row = _clip(server, "ics")
+    assert row["token"] == "set_speed"
+    assert row["channel"] == "ics"
+    assert stt.prompts == [None]  # the engine's own intercom prompt
+
+
+def test_a_petrovich_command_on_the_radio_matches_nothing(
+    server: TTSAdapterServer, stt: _FakeSTT
+) -> None:
+    """Legacy commands, routing words and sound guesses are the intercom's."""
+    _call(server, "PUT", "/rules", _RULES)
+    stt.text = "scan north"
+    row = _clip(server, "radio")
+    assert row["token"] is None
+    assert row["addressed"] is False
+
+
+def test_a_radio_clip_before_any_push_matches_nothing(
+    server: TTSAdapterServer,
+) -> None:
+    row = _clip(server, "radio")
+    assert row["token"] is None
+    assert row["channel"] == "radio"
+
+
+def test_speak_in_the_wingman_voice(server: TTSAdapterServer, tts: _FakeTTS) -> None:
+    status, _ = _call(server, "POST", "/speak", {"text": "Two.", "voice": "wingman"})
+    assert status == 200
+    status, _ = _call(server, "POST", "/speak", {"text": "Copy."})
+    assert status == 200
+    assert tts.voices == ["en_US-ryan-medium", None]
+
+
+@pytest.mark.parametrize("voice", ["en_GB-alan-medium", 3, "x" * 40])
+def test_speak_refuses_a_voice_that_is_not_a_configured_role(
+    server: TTSAdapterServer, tts: _FakeTTS, voice: object
+) -> None:
+    """A role, never a model name from the request."""
+    status, _ = _call(server, "POST", "/speak", {"text": "Two.", "voice": voice})
+    assert status == 400
+    assert tts.voices == []
+
+
+def test_debug_say_on_the_radio(server: TTSAdapterServer) -> None:
+    _call(server, "PUT", "/rules", _RULES)
+    status, body = _call(
+        server, "POST", "/debug/say", {"text": "heading 320", "channel": "radio"}
+    )
+    assert status == 200
+    assert isinstance(body, dict) and body["token"] == "wingman_heading"
+    (row,) = _poll(server)
+    assert row["channel"] == "radio"
+    assert row["slots"] == {"heading_deg": 320}
+
+
+def test_debug_say_refuses_an_unknown_channel(server: TTSAdapterServer) -> None:
+    status, _ = _call(
+        server, "POST", "/debug/say", {"text": "heading 320", "channel": "hf"}
+    )
+    assert status == 400
+
+
+def _compiled(*pairs: tuple[str, str]) -> RuleRegistry:
+    accepted, rejected = compile_rules(
+        [(rule_id, (pattern,)) for rule_id, pattern in pairs],
+        routing_probe=lambda text: RoutingProbeResult(None, False, 0.0),
+        free_speech_guard=(),
+    )
+    assert rejected == []
+    registry = RuleRegistry()
+    registry.swap(tuple(accepted), "v")
+    return registry
+
+
+def test_the_radio_prompt_is_the_rules_words_only() -> None:
+    registry = _compiled(
+        ("a", "speed <s:quantity>"),
+        ("b", "altitude <m:quantity> [<reference:radar|barometric>]"),
+    )
+    assert radio_prompt(registry.rules, frozenset()).split() == [
+        "speed",
+        "altitude",
+        "radar",
+        "barometric",
+    ]
+
+
+def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -> None:
+    registry = _compiled(("wingman_speed", "speed <speed_kmh:quantity>"))
+    assert match_radio_transcript("speed 250", registry.rules).token == "wingman_speed"
+    assert match_radio_transcript("speed", registry.rules).token is None
+    assert match_radio_transcript("", registry.rules).token is None
+
+
+@pytest.mark.parametrize(
+    ("heard", "token", "slots"),
+    [
+        ("speed 200", "wingman_speed", {"speed_kmh": 200}),
+        ("heading 320", "wingman_heading", {"heading_deg": 320}),
+        ("altitude 300", "wingman_altitude", {"altitude_m": 300}),
+        (
+            "altitude 800 barometric",
+            "wingman_altitude",
+            {"altitude_m": 800, "reference": "barometric"},
+        ),
+    ],
+)
+def test_the_shipped_radio_rules_match_their_wording(
+    heard: str, token: str, slots: dict[str, object]
+) -> None:
+    match = match_radio_transcript(heard, RADIO)
+    assert (match.token, dict(match.slots or {})) == (token, slots)
+
+
+def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
+    assert {rule.id for rule in RADIO} == {
+        "wingman_speed",
+        "wingman_heading",
+        "wingman_altitude",
+    }
+    assert not {rule.id for rule in SHIPPED} & {rule.id for rule in RADIO}

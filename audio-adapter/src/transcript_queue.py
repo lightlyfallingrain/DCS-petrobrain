@@ -94,6 +94,9 @@ class TranscriptEvent:
     alternatives: tuple[Mapping[str, object], ...] = ()
     #: `command_matcher.MatchResult.pick_candidates`.
     pick_candidates: tuple[Mapping[str, object], ...] = ()
+    #: The talk channel the clip came on (`[[WB-4]]`): `"ics"` (Petrovich)
+    #: or `"radio"` (the wingmen). Matched against that channel's rules only.
+    channel: str = "ics"
 
     def to_dict(self) -> dict[str, Any]:
         row = self._base_dict()
@@ -124,6 +127,7 @@ class TranscriptEvent:
             "correlation_id": self.correlation_id,
             "addressed": self.addressed,
             "t_ptt_release_wall": self.t_ptt_release_wall,
+            "channel": self.channel,
         }
 
 

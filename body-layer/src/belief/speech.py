@@ -435,6 +435,10 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     "NOT_ON_MAP": "Unable, not on this map.",
     # A waypoint number not in the list.
     "NO_SUCH_WAYPOINT": "Unable, no such waypoint.",
+    # A `wingman.*` action with no AI wingman flying (WB-3), or naming a
+    # flight number that is not one.
+    "NO_WINGMAN": "Unable, no wingman.",
+    "NO_SUCH_WINGMAN": "Unable, no such wingman.",
     # "Say again" while silenced: spoken aloud despite silence -- the one
     # stated exception, see `belief.crew_console`'s module docstring.
     # Distinct wording from the bare "Unable." below so the pilot knows

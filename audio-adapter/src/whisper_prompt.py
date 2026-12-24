@@ -233,6 +233,10 @@ class RulePromptFitter:
         self._counter = counter
         self.last: PromptFit | None = None
 
+    @property
+    def counter(self) -> WhisperTokenCounter:
+        return self._counter
+
     def __call__(self, rules: Sequence[CompiledRule], modes: frozenset[str]) -> str:
         fit = fit_prompt(rules, modes, self._counter)
         self.last = fit
@@ -265,6 +269,32 @@ def first_pass_prompt(rules: Sequence[CompiledRule], modes: frozenset[str]) -> s
         (w for rule in rules for w in rule_words(rule, letters=False)),
         lead_words=_lead_words(rules),
     )
+
+
+def radio_prompt(rules: Sequence[CompiledRule], modes: frozenset[str]) -> str:
+    """The prompt for a radio clip (`[[WB-4]]`): the radio rules' own words
+    once each, without the intercom vocabulary -- a radio call is a wingman
+    command, and Petrovich's words would only bias whisper toward commands
+    that cannot match there. `modes` is accepted for the
+    `CachedRulePromptProvider` shape; radio rules have no crew mode."""
+    return " ".join(
+        dict.fromkeys(
+            word.lower() for rule in rules for word in rule_words(rule, letters=False)
+        )
+    )
+
+
+def radio_prompt_overflow(
+    rules: Sequence[CompiledRule],
+    counter: WhisperTokenCounter,
+    budget: int = PROMPT_TOKEN_BUDGET,
+) -> tuple[str, ...]:
+    """Words whisper would drop from the radio prompt -- reported on
+    `PUT /rules` beside the intercom prompt's overflow (fail loud)."""
+    prompt = radio_prompt(rules, frozenset())
+    if not prompt or counter.count(prompt) <= budget:
+        return ()
+    return _front_words_over(prompt, counter, budget)
 
 
 def _front_words_over(

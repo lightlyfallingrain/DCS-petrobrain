@@ -46,6 +46,7 @@ from schema import (
     AiPilotWheelState,
     FlightControlState,
     FlightDesiredState,
+    FlightRosterState,
     LineOfSightSnapshot,
     MissionStartEvent,
     PayloadSample,
@@ -239,10 +240,21 @@ class LineOfSightCache:
 class MissionStartCache:
     """Holds the latest `MissionStartEvent`: `push`/`latest`, since
     body-layer only cares whether `sequence` has moved since it last
-    looked, not about draining a backlog of past events."""
+    looked, not about draining a backlog of past events. Also holds the
+    latest `FlightRosterState` from the same channel (WB-2):
+    `push_roster`/`latest_roster`, same latest-of-one shape."""
 
     def __init__(self) -> None:
         self._latest: MissionStartEvent | None = None
+        self._latest_roster: FlightRosterState | None = None
+
+    def push_roster(self, state: FlightRosterState) -> None:
+        """Record the latest roster or stop message."""
+        self._latest_roster = state
+
+    def latest_roster(self) -> FlightRosterState | None:
+        """The latest roster or stop message, or `None` before the first."""
+        return self._latest_roster
 
     def push(self, event: MissionStartEvent) -> None:
         """Record a newly-received mission-start event as the current
