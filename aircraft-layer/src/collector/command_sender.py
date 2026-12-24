@@ -706,3 +706,46 @@ class LookDirectionSender:
             raise CommandSendError(
                 f"failed to send terrain points seq={seq!r} points={points!r}: {exc}"
             ) from exc
+
+
+#: WB-3 wingman commands go to `petrobrain-mission-start-hook.lua`'s own
+#: listener (it holds the mission sequence and the flight's unit table).
+#: Loopback only, a distinct port from every other Hook listener above.
+WINGMAN_DEFAULT_HOST = "127.0.0.1"
+WINGMAN_DEFAULT_PORT = 7807
+
+
+class WingmanSender:
+    """Sends wingman goals (`schema.wingman_command`) to the mission-start
+    Hook's listener over UDP. Same open-once lifecycle and raise-on-failure
+    posture as `LookDirectionSender`; `api.server` checks every command
+    before it gets here, and the Hook checks and clamps again."""
+
+    def __init__(
+        self, host: str = WINGMAN_DEFAULT_HOST, port: int = WINGMAN_DEFAULT_PORT
+    ) -> None:
+        self._host = host
+        self._port = port
+        self._socket: socket.socket | None = None
+
+    def open(self) -> None:
+        self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def close(self) -> None:
+        if self._socket is not None:
+            self._socket.close()
+            self._socket = None
+
+    def send_wingman(self, command: dict[str, object]) -> None:
+        """Send `command` with `"op": "wingman"` added. Raises
+        `CommandSendError` if the socket send fails."""
+        if self._socket is None:
+            self.open()
+        sock = self._socket
+        assert sock is not None  # `open()` above always sets it
+        payload = json.dumps({"op": "wingman", **command}).encode("utf-8")
+        try:
+            sock.sendto(payload, (self._host, self._port))
+        except OSError as exc:
+            logger.warning("wingman command send failed: %r", command, exc_info=True)
+            raise CommandSendError(f"failed to send wingman command: {exc}") from exc

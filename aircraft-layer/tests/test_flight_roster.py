@@ -99,7 +99,7 @@ class TestCensusChunk:
             'unit("Three", "Mi-8MT", "friend"), unit("Dead", "Mi-24P", nil, false)',
             "units[1]",
         )
-        assert _run_census(stubs) == "Lead\nTwo\tMi-24P\t0\nThree\tMi-8MT\t1"
+        assert _run_census(stubs) == "Lead\nTwo\tMi-24P\t0\t2\nThree\tMi-8MT\t1\t3"
 
     def test_parses_as_roster(self) -> None:
         stubs = _group_stub(
@@ -119,15 +119,15 @@ class TestSchema:
             {
                 "kind": "roster",
                 "sequence": 3,
-                "payload": "Lead\nTwo\tMi-24P\t0\nThree\tMi-8MT\t1",
+                "payload": "Lead\nTwo\tMi-24P\t0\t2\nThree\tMi-8MT\t1\t3",
             },
             received_wall_clock_s=5.0,
         )
         assert state.phase == "roster"
         assert state.sequence == 3
         assert state.to_dict()["members"] == [
-            {"unit_name": "Two", "unit_type": "Mi-24P", "human": False},
-            {"unit_name": "Three", "unit_type": "Mi-8MT", "human": True},
+            {"unit_name": "Two", "unit_type": "Mi-24P", "human": False, "number": 2},
+            {"unit_name": "Three", "unit_type": "Mi-8MT", "human": True, "number": 3},
         ]
 
     def test_flight_of_one(self) -> None:
@@ -155,8 +155,16 @@ class TestSchema:
             {"kind": "roster", "sequence": 1},
             {"kind": "roster", "sequence": 1, "payload": ""},
             {"kind": "roster", "sequence": 1, "payload": "Lead\nTwo\tMi-24P"},
-            {"kind": "roster", "sequence": 1, "payload": "Lead\nTwo\tMi-24P\tyes"},
-            {"kind": "roster", "sequence": 1, "payload": "Lead\n\tMi-24P\t0"},
+            {"kind": "roster", "sequence": 1, "payload": "Lead\nTwo\tMi-24P\t0"},
+            {"kind": "roster", "sequence": 1, "payload": "Lead\nTwo\tMi-24P\tyes\t2"},
+            {"kind": "roster", "sequence": 1, "payload": "Lead\n\tMi-24P\t0\t2"},
+            {"kind": "roster", "sequence": 1, "payload": "Lead\nTwo\tMi-24P\t0\t0"},
+            {"kind": "roster", "sequence": 1, "payload": "Lead\nTwo\tMi-24P\t0\t17"},
+            {
+                "kind": "roster",
+                "sequence": 1,
+                "payload": "Lead\nTwo\tMi-24P\t0\t\u00b2",
+            },
         ],
     )
     def test_malformed_is_rejected(self, message: dict[str, object]) -> None:
@@ -191,7 +199,7 @@ class TestReceiver:
         cache = _receive(
             [
                 {"sequence": 4, "theatre": "Syria"},
-                {"kind": "roster", "sequence": 4, "payload": "Lead\nTwo\tMi-24P\t0"},
+                {"kind": "roster", "sequence": 4, "payload": "Lead\nTwo\tMi-24P\t0\t2"},
             ]
         )
         event = cache.latest()
@@ -203,7 +211,7 @@ class TestReceiver:
     def test_stop_replaces_roster(self) -> None:
         cache = _receive(
             [
-                {"kind": "roster", "sequence": 4, "payload": "Lead\nTwo\tMi-24P\t0"},
+                {"kind": "roster", "sequence": 4, "payload": "Lead\nTwo\tMi-24P\t0\t2"},
                 {"kind": "stop", "sequence": 4},
             ]
         )
@@ -233,7 +241,7 @@ def test_endpoint_serves_latest_roster() -> None:
             assert json.loads(response.read()) is None
         mission_start_cache.push_roster(
             FlightRosterState.from_dict(
-                {"kind": "roster", "sequence": 2, "payload": "Lead\nTwo\tMi-24P\t0"},
+                {"kind": "roster", "sequence": 2, "payload": "Lead\nTwo\tMi-24P\t0\t2"},
                 received_wall_clock_s=7.0,
             )
         )
@@ -246,5 +254,7 @@ def test_endpoint_serves_latest_roster() -> None:
         "phase": "roster",
         "received_wall_clock_s": 7.0,
         "player_unit": "Lead",
-        "members": [{"unit_name": "Two", "unit_type": "Mi-24P", "human": False}],
+        "members": [
+            {"unit_name": "Two", "unit_type": "Mi-24P", "human": False, "number": 2}
+        ],
     }

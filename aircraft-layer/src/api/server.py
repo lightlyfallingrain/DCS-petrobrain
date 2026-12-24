@@ -73,6 +73,8 @@ swallow) -- except the audio paths, below.
   -- to the LOS Hook script's own listener (not Export.lua's).
 - `POST /command/probe_points`, `POST /command/terrain_points` -- sibling
   ops on the LOS Hook listener.
+- `POST /command/wingman` -- one WB-3 wingman goal (`schema.wingman_command`)
+  to the mission-start Hook's listener.
 - `POST /command/cockpit_switch` `{"device", "cmd", "value"}` -- writes *any*
   clickable cockpit control; **no allow-list**, by user direction (see
   `aircraft-layer/CLAUDE.md`'s "What this is" section).
@@ -152,12 +154,14 @@ from collector.command_sender import (
     CommandSendError,
     LookDirectionSender,
     SearchMode,
+    WingmanSender,
 )
 from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import EmitterTracker
 from collector.mission_file import MissionFileCache
 from schema import MAX_WATCHED_ARG_NUMBER, MAX_WATCHED_ARGS
 from schema.line_of_sight import MAX_PROBE_POINTS, MAX_TERRAIN_POINTS
+from schema.wingman_command import WingmanCommandError, parse_wingman_command
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +199,7 @@ _QUERY_READ_ARGS_PATH = "/query/read_args"
 _COMMAND_SIGHT_TARGET_PATH = "/command/sight_target"
 _COMMAND_AI_PILOT_GOAL_PATH = "/command/ai_pilot_goal"
 _COMMAND_RESET_PATH = "/command/reset"
+_COMMAND_WINGMAN_PATH = "/command/wingman"
 _AUDIO_PLAY_PATH = "/audio/play"
 _AUDIO_STOP_PATH = "/audio/stop"
 
@@ -669,6 +674,7 @@ def _make_handler(
     flight_control_cache: FlightControlCache,
     flight_desired_cache: FlightDesiredCache,
     debug_buffer: DebugBuffer | None = None,
+    wingman_sender: WingmanSender | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     class TelemetryRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -822,7 +828,33 @@ def _make_handler(
             if path == _COMMAND_RESET_PATH:
                 self._handle_command_reset()
                 return
+            if path == _COMMAND_WINGMAN_PATH:
+                self._handle_command_wingman()
+                return
             self._respond_json(404, {"error": f"not found: {path}"})
+
+        def _handle_command_wingman(self) -> None:
+            if wingman_sender is None:
+                self._respond_json(503, {"error": "wingman channel not configured"})
+                return
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                data = json.loads(raw_body.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            try:
+                command = parse_wingman_command(data)
+            except WingmanCommandError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+            try:
+                wingman_sender.send_wingman(command)
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
 
         def _handle_command_petrovich_search(self) -> None:
             if command_sender is None:
@@ -2050,6 +2082,7 @@ class TelemetryAPIServer:
         flight_control_cache: FlightControlCache | None = None,
         flight_desired_cache: FlightDesiredCache | None = None,
         debug_buffer: DebugBuffer | None = None,
+        wingman_sender: WingmanSender | None = None,
     ) -> None:
         # `world_objects_cache`/`petrovich_indication_cache`/
         # `petrovich_wheel_cache`/`unit_velocity_cache`/`spu8_cache`
@@ -2140,6 +2173,7 @@ class TelemetryAPIServer:
         self._command_sender = command_sender
         self._audio_sender = audio_sender
         self._look_direction_sender = look_direction_sender
+        self._wingman_sender = wingman_sender
         self._host = host
         self._port = port
         self._httpd: ThreadingHTTPServer | None = None
@@ -2190,6 +2224,7 @@ class TelemetryAPIServer:
                 self._flight_control_cache,
                 self._flight_desired_cache,
                 self._debug_buffer,
+                self._wingman_sender,
             ),
         )
         logger.info("telemetry API listening on %s:%d", self._host, self.port)

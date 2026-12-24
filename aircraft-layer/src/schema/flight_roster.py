@@ -10,9 +10,12 @@ mission-start channel, each carrying the mission start's own `sequence`:
 exists. Its `payload` is the census string the Hook's `CENSUS_CODE` returns
 from the mission-scripting state, relayed unparsed (the same split
 `schema.unit_velocity` uses): the player's unit name on the first line, then
-one line per other unit of the player's group, `<unit_name>\\t<type>\\t<human>`,
-`human` being `1` when DCS names a player in that unit. A flight of one is a
-roster with no members. `stop` is sent from `onSimulationStop`.
+one line per other unit of the player's group,
+`<unit_name>\\t<type>\\t<human>\\t<number>`, `human` being `1` when DCS names
+a player in that unit and `number` the unit's position in the group (its
+flight number, which WB-3 wingman commands address,
+`plans/wb-3-flight-control/plan.md`). A flight of one is a roster with no
+members. `stop` is sent from `onSimulationStop`.
 
 Unit names are mission-editor text. A name holding a tab or a newline
 would not survive the line format; that roster is rejected as malformed
@@ -26,6 +29,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
+#: Largest flight number accepted: an input bound well above any DCS
+#: group size, not a model of one.
+MAX_FLIGHT_NUMBER = 16
+
 
 class FlightRosterParseError(ValueError):
     """Raised when a roster or stop message does not match the wire shape."""
@@ -38,12 +45,14 @@ class FlightRosterMember:
     unit_name: str
     unit_type: str
     human: bool
+    number: int
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "unit_name": self.unit_name,
             "unit_type": self.unit_type,
             "human": self.human,
+            "number": self.number,
         }
 
 
@@ -110,11 +119,20 @@ def _parse_census(payload: str) -> tuple[str, tuple[FlightRosterMember, ...]]:
     members = []
     for line in lines[1:]:
         fields = line.split("\t")
-        if len(fields) != 3 or not fields[0] or fields[2] not in ("0", "1"):
+        if (
+            len(fields) != 4
+            or not fields[0]
+            or fields[2] not in ("0", "1")
+            or not (fields[3].isascii() and fields[3].isdigit())
+            or not 1 <= int(fields[3]) <= MAX_FLIGHT_NUMBER
+        ):
             raise FlightRosterParseError(f"malformed census member line {line!r}")
         members.append(
             FlightRosterMember(
-                unit_name=fields[0], unit_type=fields[1], human=fields[2] == "1"
+                unit_name=fields[0],
+                unit_type=fields[1],
+                human=fields[2] == "1",
+                number=int(fields[3]),
             )
         )
     return player_unit, tuple(members)
