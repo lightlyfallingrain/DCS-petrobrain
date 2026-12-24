@@ -7245,7 +7245,7 @@ def _run_crew_text_poll_loop(
     #: uniqueness within this process's lifetime.
     _next_atgm_request_id = itertools.count()
     if wingbrain_manager is None:
-        wingbrain_manager = WingbrainManager(aircraft_client)
+        wingbrain_manager = WingbrainManager(aircraft_client, belief=runner.store)
     try:
         if theatre is not None and world_model_db is not None:
             world_model_conn = open_world_model(world_model_db)
@@ -10041,7 +10041,9 @@ def main() -> None:
     # WB-2/WB-3: polled on the poll thread; rule actions and the debug API
     # only queue commands into it.
     wingbrain_manager = WingbrainManager(
-        aircraft_client, theatre=lambda: crew_runner.theatre
+        aircraft_client,
+        theatre=lambda: crew_runner.theatre,
+        belief=crew_console.store,  # WB-5: Petrovich's belief is theirs
     )
     rules_sandbox = RuleSandbox()
     rules_ctx = ActionContext(

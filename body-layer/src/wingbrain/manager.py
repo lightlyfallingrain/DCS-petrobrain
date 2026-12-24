@@ -32,13 +32,16 @@ from __future__ import annotations
 import logging
 import queue
 from collections.abc import Callable, Mapping
-from typing import Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
 import tuning
 from aircraft_client import AircraftLayerError
 from wingbrain.commands import WingmanCommand, parse_command
 from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
 from wingbrain.wingbrain import Wingbrain
+
+if TYPE_CHECKING:
+    from belief.contacts import ContactStore
 
 logger = logging.getLogger(__name__)
 
@@ -85,9 +88,11 @@ class WingbrainManager:
         self,
         feeds: FlightFeeds,
         theatre: Callable[[], str | None] = lambda: None,
+        belief: ContactStore | None = None,
     ) -> None:
         self._feeds = feeds
         self._theatre = theatre
+        self._belief = belief
         self._wingbrains: dict[str, Wingbrain] = {}
         self._finished: set[str] = set()
         self._finished_sequence: int | None = None
@@ -105,7 +110,7 @@ class WingbrainManager:
     @property
     def view(self) -> tuple[dict[str, object], ...]:
         """The running wingbrains as of the last poll: flight number, unit,
-        type and goal."""
+        type, goal and how many contacts its belief holds."""
         return self._view
 
     def submit(self, data: Mapping[str, object]) -> dict[str, object]:
@@ -161,7 +166,11 @@ class WingbrainManager:
             if name not in self._wingbrains:
                 offset = WINGBRAIN_TICK_S * index / max(len(wanted), 1)
                 self._wingbrains[name] = Wingbrain(
-                    name, unit_type, number=number, next_tick_at=now + offset
+                    name,
+                    unit_type,
+                    number=number,
+                    next_tick_at=now + offset,
+                    belief=self._belief,
                 )
                 logger.info("wingbrain started: %s (%s, #%d)", name, unit_type, number)
                 self._triggers.append((WINGMAN_START, number))
@@ -239,6 +248,9 @@ class WingbrainManager:
                 "unit_name": brain.unit_name,
                 "unit_type": brain.unit_type,
                 "goal": brain.goal.describe() if brain.goal is not None else None,
+                "belief_contacts": (
+                    len(brain.belief.contacts) if brain.belief is not None else 0
+                ),
             }
             for brain in self._wingbrains.values()
         )

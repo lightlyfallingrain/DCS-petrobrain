@@ -7,14 +7,15 @@ answers two reads and one write:
 
 - `GET /debug/state` -- Petrovich's side of the flight: who has the
   controls, the mode, the desired heading/altitude/speed as `Export.lua`
-  last reported them, the model time, refusal mode.
+  last reported them, the model time, refusal mode; `wingmen`, the
+  running wingbrains (`WingbrainManager.view`).
 - `GET /debug/said?since=<n>` -- every line the crew session printed
   (what he said, and the typed-surface replies), numbered and stamped
   with model time.
 - `POST /debug/wingman` -- one WB-3 wingman command
   (`wingbrain.commands`, e.g. `{"kind": "fly", "heading_deg": 90,
   "number": 2}`), queued exactly as a `wingman.*` rule action queues it.
-  The one write here: wingmen have no spoken command path until WB-4.
+  The one write here: a command without speaking it on the radio (WB-4).
   `200` with the queue's answer (`ok`, or `ok: false` and a `reason`),
   `400` on a malformed command.
 

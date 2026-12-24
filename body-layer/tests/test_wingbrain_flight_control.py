@@ -261,7 +261,13 @@ class TestShutdownAndView:
     def test_view_lists_number_unit_and_goal(self, feeds: FakeFeeds) -> None:
         manager = _manager(feeds, "Two")
         assert manager.view == (
-            {"number": 2, "unit_name": "Two", "unit_type": "Mi-24P", "goal": None},
+            {
+                "number": 2,
+                "unit_name": "Two",
+                "unit_type": "Mi-24P",
+                "goal": None,
+                "belief_contacts": 0,
+            },
         )
         manager.submit({"kind": "hold", "x": 1, "z": 2})
         manager.poll(1, 0.1)

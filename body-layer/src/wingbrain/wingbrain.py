@@ -27,7 +27,7 @@ import logging
 import math
 import time
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import tuning
 from dcs_coords import wgs84_to_dcs
@@ -35,6 +35,9 @@ from perception.motion import Vec3
 from perception.naked_eye_source import _resolve_velocity_by_object_id
 from wingbrain.commands import CannotFill, Goal, WingmanCommand, resolve
 from wingbrain.triggers import WINGMAN_ARRIVED, WINGMAN_DAMAGED, WINGMAN_SEPARATED
+
+if TYPE_CHECKING:
+    from belief.contacts import ContactStore
 
 logger = logging.getLogger(__name__)
 
@@ -122,12 +125,23 @@ class Wingbrain:
     goal it flies (WB-3). Belief comes with WB-5."""
 
     def __init__(
-        self, unit_name: str, unit_type: str, *, number: int, next_tick_at: float
+        self,
+        unit_name: str,
+        unit_type: str,
+        *,
+        number: int,
+        next_tick_at: float,
+        belief: ContactStore | None = None,
     ) -> None:
         self.unit_name = unit_name
         self.unit_type = unit_type
         self.number = number
         self.next_tick_at = next_tick_at
+        #: What this wingman believes is out there (WB-5): Petrovich's own
+        #: store, shared until wingbrains detect for themselves (WB-10).
+        #: Read only -- a wingbrain never writes it. Updated on the same
+        #: poll thread before the wingbrains tick, so it needs no lock.
+        self.belief = belief
         self.state: WingmanState | None = None
         self.gone = False
         self.goal: Goal | None = None
