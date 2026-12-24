@@ -29,6 +29,11 @@
 
   - With two or more wingmen and no addressing yet (that is `[[WB-9]]`), every command goes to
     every wingbrain. Acceptable for stage 1, or address by number from the start?
+  - A `wingman` role for rules (from `[[WB-3]]`, raised 2026-12-24): `[[BL-17]]` trigger rules
+    filter by Petrovich's seat (`when.trigger(name, role)`, `pilot`/`copilot`/`any`); a
+    `wingman` role would let the same rule files and engine drive wingbrains. Speech rules have
+    only category gates, so how radio commands are gated is this plan's question. WB-3's
+    `wingman.*` actions take an optional flight number, else every wingman.
   - How a wingbrain answers before the radio layer exists — a readback through the audio adapter
     the way Petrovich speaks, or no answer yet.
   - Today a capture that reaches the trigger's radio position is discarded

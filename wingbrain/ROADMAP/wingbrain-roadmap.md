@@ -10,7 +10,7 @@
 - [[WB-10]] — Own detection: statistical, cheap, each wingbrain holds its own belief
 - [[WB-12]] — Belief transfer over the radio, including Petrovich transmitting target data
 - [[WB-2]] — Wingbrain lifecycle: one per wingman, started and stopped with the mission
-- [[WB-3]] — Flight control: fly heading/altitude/speed, fly to a point then hold or continue
+- [[WB-3]] — Flight control: fly heading/altitude/speed, fly to a point then hold or rejoin
 - [[WB-6]] — Attack control: engage a given unit, with a given weapon if possible
 - [[WB-11]] — Line of sight for wingbrain detection, shared or cached
 
