@@ -47,17 +47,49 @@ All **Answered** 2026-12-23: approved as recommended.
 - **Mission start:** hangs off body-layer's existing mission-start sequence and its
   awaiting-aircraft latch; the census runs once the player's aircraft exists.
 
+## Stage 1 findings (self-review, from code and flown logs; no probe flight needed)
+
+| Question | Answer | Evidence |
+|---|---|---|
+| Bridge path for a one-shot census | Hook calls `net.dostring_in("scripting", ...)` synchronously and pushes the result over UDP, as the mission-start hook already does. No request from body-layer. | `petrobrain-mission-start-hook.lua`, `petrobrain-mission-telemetry-hook.lua` |
+| Player's group populated at start? | Yes, by the first `onSimulationFrame` after `onSimulationStart` (0.3 s later, model time 0, player still in the briefing). The census retries each second anyway, so a later slot pick is covered. | `win-mac-sync/from-windows/dcs2.log:1102` (`world.getPlayer()` gives `Rotary-2-1` on poll 1) |
+| `onSimulationStop` on exit and restart? | Fires before every restart: 10 of 10 restarts in one session show `Stop`, then `Start` 10-100 s later. | `win-mac-sync/from-windows/dcs.crew-behaviour-sortie.log` (`PetrobrainMissionTelemetry`) |
+| World-object names = `Unit:getName()`? | Yes. 50/50 units and 94/94 statics join by name, no nil or duplicate names. | `aircraft-layer/research/2026-10-06-unit-id-join-results.md` |
+
+## Design detail
+
+```mermaid
+flowchart LR
+  H[mission-start hook] -- "start (unchanged)<br>roster / stop, same sequence" --> R[MissionStartReceiver :7799]
+  R --> C1[MissionStartCache] --> E1["GET /mission_start/latest"]
+  R --> C2[FlightRosterCache] --> E2["GET /flight_roster/latest"]
+  E2 --> M[WingbrainManager in body-layer poll loop]
+  WO["GET /world_objects/latest<br>GET /unit_velocity/latest"] --> M
+  M --> W1[Wingbrain 1] & W2[Wingbrain n]
+```
+
+- **Wire:** datagrams with no `kind` stay mission-start events. New: `{"kind":"roster","sequence":n,
+  "player_unit":"...","members":[{"unit_name","type","human"}]}` and `{"kind":"stop","sequence":n}`.
+  The hook sends every other group member; body-layer keeps only AI ones (U4).
+- **Census:** fixed-string bridge code, retried at 1 s from `onSimulationFrame` until it answers or the
+  mission stops. A flight of one sends a roster with no members.
+- **Collector:** `FlightRosterCache` holds the latest roster or stop state; the collector applies no rules.
+- **Body-layer:** `WingbrainManager.poll()` once per crew poll, after the mission-start check. The roster
+  it wants is the cached one only when its `sequence` equals body-layer's current mission sequence and
+  its phase is not `stop`; anything else, or a lost link, means no wingbrains. The manager fetches world
+  objects and unit velocity only while a wingbrain exists, and hands each wingbrain read-only snapshots.
+- **Wingbrain:** the unit's identity plus a frozen `WingmanState` (lat/lon, altitude, true heading, velocity,
+  speed, life, model time), joined by `unit_name`. Missing from the velocity feed while that feed is fresh,
+  or life at 0, for `WINGMAN_GONE_AFTER_S` means gone: stopped. Its own tick clock: 1 Hz, offset by index.
+
 ## Stages
 
-1. **Investigator:** the bridge request/reply path for a one-shot census; whether the player's
-   group is populated at `onSimulationStart` or only once the slot is taken; whether
-   `onSimulationStop` fires on exit and restart; whether world-object names match
-   `Unit:getName()`. Code and docs first; one probe flight only if needed.
-2. **aircraft-layer:** census and stop events. Schema, receiver and `GET` endpoint, following the
-   mission-start pattern. Lua syntax checks, loopback wire tests.
-3. **body-layer:** `wingbrain` package with `Roster`, `Wingbrain` (state from the joined feeds,
-   stale/lost detection) and a lifecycle manager wired into mission start, reset and stop.
-4. Reviewer; Performance & Security once over the branch; DoD; merge into experiment/codex.
+1. ~~Investigator~~: done, see findings.
+2. **aircraft-layer:** hook census/stop, `FlightRosterState` schema, receiver dispatch, cache,
+   `GET /flight_roster/latest`. Lua syntax check, loopback wire tests.
+3. **body-layer:** client method, `wingbrain` package (`Wingbrain`, `WingmanState`, `WingbrainManager`),
+   wired into the crew poll loop and mission reset.
+4. Self-review; full suites; ask the user before integrating without independent review.
 
 ## Verification
 
@@ -67,5 +99,4 @@ All **Answered** 2026-12-23: approved as recommended.
 
 ## Risks
 
-- The census timing at mission start is unproven (Stage 1 settles it).
-- World-object and scripting unit names may differ; the join depends on them matching.
+- Late-activated or respawned group members after the census are not picked up (out of scope).
