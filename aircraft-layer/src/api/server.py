@@ -30,6 +30,9 @@ body-layer's job.
 - `GET /mission_start/latest` -- body-layer compares `sequence` against the
   last value it saw to detect a genuine mission (re)start; this endpoint
   does no comparison of its own.
+- `GET /flight_roster/latest` -- the latest WB-2 roster or stop message
+  from the mission-start channel (`schema.flight_roster`), `null` before
+  the first; body-layer decides whether it is current.
 - `GET /mission_start/miz?key=<key>` -- the current mission-start event's
   **cached temp-copy bytes**, `application/zip`. `400` if `key` is
   missing/empty; `404` if no mission file is cached (no event yet, or the
@@ -168,6 +171,7 @@ _UNIT_VELOCITY_LATEST_PATH = "/unit_velocity/latest"
 _LINE_OF_SIGHT_LATEST_PATH = "/line_of_sight/latest"
 _MISSION_START_LATEST_PATH = "/mission_start/latest"
 _MISSION_START_MIZ_PATH = "/mission_start/miz"
+_FLIGHT_ROSTER_LATEST_PATH = "/flight_roster/latest"
 _FIRING_LATEST_PATH = "/firing/latest"
 _PTT_STATE_PATH = "/ptt/state"
 _SPU8_STATE_PATH = "/spu8/state"
@@ -464,6 +468,13 @@ def _handle_mission_start_latest(
     return None if event is None else event.to_dict()
 
 
+def _handle_flight_roster_latest(
+    cache: MissionStartCache,
+) -> dict[str, Any] | None:
+    state = cache.latest_roster()
+    return None if state is None else state.to_dict()
+
+
 #: `GET /mission_start/miz` outcomes -- see `_handle_mission_start_miz`.
 #: `status` is the HTTP status; `data`/`error` are mutually exclusive
 #: (exactly one is non-`None`), mirroring `MissionFileResult`'s own
@@ -689,6 +700,11 @@ def _make_handler(
             if path == _MISSION_START_LATEST_PATH:
                 self._respond_json(
                     200, _handle_mission_start_latest(mission_start_cache)
+                )
+                return
+            if path == _FLIGHT_ROSTER_LATEST_PATH:
+                self._respond_json(
+                    200, _handle_flight_roster_latest(mission_start_cache)
                 )
                 return
             if path == _MISSION_START_MIZ_PATH:

@@ -12,8 +12,12 @@ to read the live mission's `theatre` string over the
 `collector.mission_start_receiver.MissionStartReceiver`, port 7799.
 
 **One-shot per mission start, not a per-frame poll.** There is nothing to
-drain -- `onSimulationStart` itself is the signal, so this script needs no
-`onSimulationFrame` handler at all.
+drain -- `onSimulationStart` itself is the signal. `onSimulationFrame` only
+retries the WB-2 flight census (`CENSUS_CODE`) once a second until the
+player's unit exists, then sends it once as a `roster` message.
+`onSimulationStop` sends a `stop` message. Both carry the mission start's
+`sequence`, so body-layer can tell which mission they belong to
+(`plans/wb-2-lifecycle/plan.md`).
 
 **`theatre` resolution is read-only and best-effort.** `net.dostring_in
 ("scripting", "return env.mission.theatre")` is the hard-coded expression
@@ -30,6 +34,9 @@ datagram** (matches `aircraft-layer/src/schema/mission_start.py`):
     {"sequence": <int>, "theatre": "<string>"|null,
      "qnh": <number>|null, "atmosphere_type": <int>|null,
      "mission_path": "<string>"|null, "temp_mission_path": "<string>"|null}
+    {"kind": "roster", "sequence": <int>, "payload": "<census string>"}
+    {"kind": "stop", "sequence": <int>}
+(`roster`/`stop` match `aircraft-layer/src/schema/flight_roster.py`.)
 
 Reuses DCS's own shipped JSON encoder (`Scripts\JSON.lua`) and LuaSocket's
 `package.path`/`cpath` extension, same approach as every other Hook script
@@ -72,6 +79,32 @@ local DCS = require("DCS")
 
 local JSON = loadfile("Scripts\\JSON.lua")()
 
+--: WB-2 flight census: the player's unit name on the first line, then one
+--: line per other unit of the player's group, `<unit_name>\t<type>\t<human>`
+--: (`human` is `1` when `getPlayerName()` names a player). `WAIT` while
+--: there is no player unit yet. A fixed string literal, never built from
+--: runtime values. The collector parses it (`schema.flight_roster`).
+local CENSUS_CODE = [[
+local player = world.getPlayer()
+if player == nil then return "WAIT" end
+local grp = player:getGroup()
+if grp == nil then return "WAIT" end
+local playerName = player:getName()
+local lines = { playerName }
+for _, u in ipairs(grp:getUnits() or {}) do
+    if u and u:isExist() and u:getName() ~= playerName then
+        local nameOk, pname = pcall(function() return u:getPlayerName() end)
+        local human = (nameOk and pname ~= nil) and "1" or "0"
+        lines[#lines + 1] = u:getName() .. "\t" .. tostring(u:getTypeName()) .. "\t" .. human
+    end
+end
+return table.concat(lines, "\n")
+]]
+
+--: Census retry interval, wall clock: model time stands still in the
+--: briefing, where the census already answers.
+local CENSUS_RETRY_S = 1.0
+
 --: Loopback UDP port `collector.mission_start_receiver.DEFAULT_PORT`
 --: listens on -- must match exactly.
 local MISSION_START_PORT = 7799
@@ -81,6 +114,9 @@ local petrobrainMissionStart = {}
 
 local sequence = 0
 local sendSocket = nil
+local censusPending = false
+local nextCensusAt = 0
+local censusWaitLogged = false
 
 local function logi(message)
     log.write("PetrobrainMissionStart", log.INFO, message)
@@ -168,11 +204,18 @@ local function resolveTempMissionPath()
     return tempDir .. "tempMission.miz"
 end
 
-local function sendMissionStart(seq, theatre, qnh, atmosphereType, missionPath, tempMissionPath)
+local function send(seq, message)
     if sendSocket == nil then
         sendSocket = socket.udp()
     end
-    local payload = JSON:encode({
+    local ok, err = sendSocket:sendto(JSON:encode(message), MISSION_START_HOST, MISSION_START_PORT)
+    if not ok then
+        logi("send failed for sequence=" .. tostring(seq) .. ": " .. tostring(err))
+    end
+end
+
+local function sendMissionStart(seq, theatre, qnh, atmosphereType, missionPath, tempMissionPath)
+    send(seq, {
         sequence = seq,
         theatre = theatre,
         qnh = qnh,
@@ -180,9 +223,47 @@ local function sendMissionStart(seq, theatre, qnh, atmosphereType, missionPath, 
         mission_path = missionPath,
         temp_mission_path = tempMissionPath,
     })
-    local ok, err = sendSocket:sendto(payload, MISSION_START_HOST, MISSION_START_PORT)
+end
+
+--: One census attempt. Sends the roster and returns true once the player
+--: unit exists; returns false to retry.
+local function tryCensus()
+    local ok, result = dostring("scripting", CENSUS_CODE)
+    if not ok or type(result) ~= "string" or result == "WAIT" or result == "" then
+        if not censusWaitLogged then
+            censusWaitLogged = true
+            logi("census waiting: ok=" .. tostring(ok) .. " result=" .. tostring(result))
+        end
+        return false
+    end
+    send(sequence, { kind = "roster", sequence = sequence, payload = result })
+    logi("census sent sequence=" .. tostring(sequence) .. " lines=" .. tostring(select(2, result:gsub("\n", "")) + 1))
+    return true
+end
+
+function petrobrainMissionStart.onSimulationFrame()
+    if not censusPending then
+        return
+    end
+    local now = DCS.getRealTime()
+    if now < nextCensusAt then
+        return
+    end
+    nextCensusAt = now + CENSUS_RETRY_S
+    local ok, done = pcall(tryCensus)
     if not ok then
-        logi("send failed for sequence=" .. tostring(seq) .. ": " .. tostring(err))
+        logi("census failed: " .. tostring(done))
+    elseif done then
+        censusPending = false
+    end
+end
+
+function petrobrainMissionStart.onSimulationStop()
+    censusPending = false
+    logi("onSimulationStop sequence=" .. tostring(sequence))
+    local ok, err = pcall(send, sequence, { kind = "stop", sequence = sequence })
+    if not ok then
+        logi("stop send failed: " .. tostring(err))
     end
 end
 
@@ -218,6 +299,9 @@ function petrobrainMissionStart.onSimulationStart()
     if not ok then
         logi("sendMissionStart failed: " .. tostring(err))
     end
+    censusPending = true
+    censusWaitLogged = false
+    nextCensusAt = 0
 end
 
 DCS.setUserCallbacks(petrobrainMissionStart)
