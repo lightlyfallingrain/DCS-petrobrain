@@ -2,7 +2,7 @@
 
 ## Open / in progress
 
-- [[WB-4]] — Player commands, stage 1: speed, heading, altitude over the radio PTT
+- [[WB-4]] — Player commands, stage 1: speed, heading, altitude over the radio PTT; wingman triggers
 - [[WB-5]] — Shared belief: wingbrains use Petrovich's belief
 - [[WB-7]] — Player commands, stage 2: set target and engage
 - [[WB-8]] — Radio layer: simulated frequencies, transmissions with speech and data

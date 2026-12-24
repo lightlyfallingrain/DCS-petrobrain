@@ -21,9 +21,10 @@ communication proper (radio layer, procedure, addressing) stays in WB-8/WB-9: co
   `wingman-start`, and `wingman-lost` with Petrovich speaking.
 - **U4 altitude reference.** **Answered:** as Petrovich: optional "radar"/"barometric"; without one,
   radar below 700 m, barometric at or above.
-- **Wingman voice.** Default `en_US-ryan-medium`, set by an audio-adapter flag; needs downloading into
-  the Piper voices folder. Reversible — say if you want another.
-- **Design diagram and layer split.** Pending user review.
+- **Wingman voice.** **Answered:** `en_US-ryan-medium`, set by `--wingman-voice`; needs downloading
+  into the Piper voices folder.
+- **Design diagram and layer split.** **Answered (2026-12-24):** approved, with the five wingman
+  triggers and `en_US-ryan-medium`.
 
 ## Design
 
@@ -124,9 +125,9 @@ the one wingman it happened to:
 
 | Stage | Content | Checks |
 |---|---|---|
-| 1 audio-adapter | Capture channel tagging; `KNOWN_CHANNELS`; per-channel registries, prompt, transcript `channel`; `/speak` voice; `--wingman-voice`; `/debug/say` channel; RUN.md voice download | `subproject-checks audio-adapter --verify`; tests for radio press, slow press, channel match isolation, voice field, collision per channel |
-| 2 body-layer | Category `wingman`; push `channel`; radio dispatch; readback; `push_speech` voice; `wingman.lua`; altitude resolution; wingman triggers and role `wingman`, `param.wingman()`, `SEPARATED_M`/`REJOINED_M` tuning and generated defaults; README; `check_rules.py` | `--verify`; tests for routing, readback forms, no wingman, ICS never runs wingman rules, each trigger's edge and re-arm, role/trigger pairing load errors, lost spoken by Petrovich |
-| 3 DoD | Full suites of audio-adapter, body-layer, aircraft-layer; self-review in `plans/wb-4-radio-commands/review.md`; roadmap | |
+| 1 audio-adapter (done, 00759b4c) | Capture channel tagging; `KNOWN_CHANNELS`; per-channel registries, prompt, transcript `channel`; `/speak` voice; `--wingman-voice`; `/debug/say` channel; RUN.md voice download | `subproject-checks audio-adapter --verify`; tests for radio press, slow press, channel match isolation, voice field, collision per channel |
+| 2 body-layer (done, f4749621) | Category `wingman`; push `channel`; radio dispatch; readback; `push_speech` voice; `wingman.lua`; altitude resolution; wingman triggers and role `wingman`, `param.wingman()`, `SEPARATED_M`/`REJOINED_M` tuning and generated defaults; README; `check_rules.py` | `--verify`; tests for routing, readback forms, no wingman, ICS never runs wingman rules, each trigger's edge and re-arm, role/trigger pairing load errors, lost spoken by Petrovich |
+| 3 self-review (PASS, `review.md`) | Full suites of audio-adapter, body-layer, aircraft-layer; self-review in `plans/wb-4-radio-commands/review.md`; roadmap | |
 
 ## Verification
 
