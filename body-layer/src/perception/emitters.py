@@ -130,6 +130,19 @@ FIRE_LIFE_FRACTION_MAX: Final[float] = tuning.real(
 )
 
 
+def is_burning(life: object, life0: object) -> bool:
+    """Whether a unit with `getLife()` `life` and `getLife0()` `life0` is
+    burning (`FIRE_LIFE_FRACTION_MAX`). False when either is not a number
+    or `life0` is not positive: unknown is not burning."""
+    if isinstance(life, bool) or isinstance(life0, bool):
+        return False
+    if not isinstance(life, int | float) or not isinstance(life0, int | float):
+        return False
+    if life0 <= 0:
+        return False
+    return 0.0 <= life / life0 <= FIRE_LIFE_FRACTION_MAX
+
+
 def burning_emitters(
     raw_objects: list[dict[str, Any]],
     samples: dict[str, Any] | None,
@@ -172,14 +185,7 @@ def burning_emitters(
         sample = samples.get(name)
         if not isinstance(sample, dict):
             continue
-        life = sample.get("life")
-        life0 = sample.get("life0")
-        if not isinstance(life, int | float) or not isinstance(life0, int | float):
-            continue
-        if life0 <= 0:
-            continue
-        fraction = life / life0
-        if 0.0 <= fraction <= FIRE_LIFE_FRACTION_MAX:
+        if is_burning(sample.get("life"), sample.get("life0")):
             result[object_id] = Emitter(kind=EmitterKind.BURNING)
     return result
 

@@ -1,4 +1,5 @@
-"""Wingman command wire format (WB-3, `plans/wb-3-flight-control/plan.md`).
+"""Wingman command wire format (WB-3, `plans/wb-3-flight-control/plan.md`;
+`attack` WB-6, `plans/wb-6-attack/plan.md`).
 
 Body-layer posts one wingbrain goal to `POST /command/wingman`; the
 collector checks it here and forwards it to `petrobrain-mission-start-hook.
@@ -7,7 +8,7 @@ again by unit category, so the bounds here are input limits, not flight
 limits.
 
     {"sequence": <int>, "number": <int>, "goal_id": <int>,
-     "kind": "fly"|"fly_to"|"hold"|"rejoin", ...}
+     "kind": "fly"|"fly_to"|"hold"|"rejoin"|"attack", ...}
 
 | kind | fields |
 |---|---|
@@ -15,8 +16,12 @@ limits.
 | fly_to | x, z, speed_kmh, altitude_m, ref |
 | hold | x and z, or neither (where it is) |
 | rejoin | none |
+| attack | target (DCS unit name), weapons (1-3 distinct of `atgm`, `cannon`, `rockets`, in preference order) |
 
-All numbers are integers; `ref` is `agl` or `msl`. Unknown or missing
+All numbers are integers; `ref` is `agl` or `msl`. `target` is spliced
+into bridged Lua by the hook (with `%q`), so it is held to
+`MAX_TARGET_BYTES` UTF-8 bytes and no control characters here and again
+in the hook. Unknown or missing
 fields are rejected. A field that is `null` counts as left out."""
 
 from __future__ import annotations
@@ -29,6 +34,8 @@ MAX_GOAL_ID: Final = 2_147_483_647
 MAX_SPEED_KMH: Final = 2000
 MAX_ALTITUDE_M: Final = 20_000
 MAX_COORD_ABS_M: Final = 2_000_000
+MAX_TARGET_BYTES: Final = 128
+WEAPONS: Final = ("atgm", "cannon", "rockets")
 
 _FLIGHT_FIELDS: Final = ("speed_kmh", "altitude_m", "ref")
 _FIELDS_BY_KIND: Final[dict[str, tuple[str, ...]]] = {
@@ -36,6 +43,7 @@ _FIELDS_BY_KIND: Final[dict[str, tuple[str, ...]]] = {
     "fly_to": ("x", "z", *_FLIGHT_FIELDS),
     "hold": ("x", "z"),
     "rejoin": (),
+    "attack": ("target", "weapons"),
 }
 _BOUNDS: Final[dict[str, tuple[int, int]]] = {
     "sequence": (0, MAX_GOAL_ID),
@@ -87,9 +95,41 @@ def _checked(key: str, value: Any) -> Any:
         if value not in ("agl", "msl"):
             raise WingmanCommandError(f"'ref' must be 'agl' or 'msl', got {value!r}")
         return value
+    if key == "target":
+        return check_target(value)
+    if key == "weapons":
+        return _checked_weapons(value)
     lo, hi = _BOUNDS[key]
     if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
         raise WingmanCommandError(
             f"{key!r} must be an integer in [{lo}, {hi}], got {value!r}"
         )
     return value
+
+
+def check_target(value: Any) -> str:
+    """A DCS unit name fit to splice: a string of 1 to `MAX_TARGET_BYTES`
+    UTF-8 bytes without control characters. Raises `WingmanCommandError`."""
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value.encode("utf-8")) <= MAX_TARGET_BYTES
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+    ):
+        raise WingmanCommandError(
+            f"'target' must be a unit name of 1-{MAX_TARGET_BYTES} bytes"
+            f" without control characters, got {value!r}"
+        )
+    return value
+
+
+def _checked_weapons(value: Any) -> list[str]:
+    if (
+        not isinstance(value, list)
+        or not 1 <= len(value) <= len(WEAPONS)
+        or any(not isinstance(w, str) or w not in WEAPONS for w in value)
+        or len(set(value)) != len(value)
+    ):
+        raise WingmanCommandError(
+            f"'weapons' must list 1-{len(WEAPONS)} distinct of {WEAPONS}, got {value!r}"
+        )
+    return list(value)

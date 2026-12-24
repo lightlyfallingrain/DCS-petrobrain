@@ -22,16 +22,18 @@ player's unit exists, then sends it once as a `roster` message.
 **WB-3 wingman commands** (`plans/wb-3-flight-control/plan.md`). While a
 mission runs, this script also listens on loopback port 7807 for wingman
 goals from the collector, applies each new goal once through a fixed
-bridged chunk (only range-checked integers spliced), moves fly steering
+bridged chunk (only range-checked integers spliced, and for `attack` the
+checked target name through `%q`), moves fly steering
 points once a second of model time, and resets a wingman whose goal has not
 been resent for `GOAL_RELEASE_S` of real time. Inbound, one JSON object per datagram
 (`collector.command_sender.WingmanSender`):
     {"op": "wingman", "sequence": <int>, "number": <int>, "goal_id": <int>,
-     "kind": "fly"|"fly_to"|"hold"|"rejoin",
+     "kind": "fly"|"fly_to"|"hold"|"rejoin"|"attack",
      "heading_deg", "speed_kmh", "altitude_m": <int>, "ref": "agl"|"msl",
-     "x", "z": <int>}
+     "x", "z": <int>, "target": "<unit name>", "weapons": ["atgm", ...]}
 `heading_deg` (grid) is `fly` only; `x`/`z` are `fly_to`, and `hold` when
-not holding where it is; speed, altitude and ref are `fly` and `fly_to`.
+not holding where it is; speed, altitude and ref are `fly` and `fly_to`;
+`target` and `weapons` are `attack` (WB-6, `plans/wb-6-attack/plan.md`).
 A command for another `sequence` is dropped.
 
 **`theatre` resolution is read-only and best-effort.** `net.dostring_in
@@ -226,6 +228,44 @@ ctrl:pushTask({ id = "Orbit", params = params })
 return "hold"
 ]]
 
+--: WB-6 attack (`plans/wb-6-attack/plan.md`). Splices: the target's unit
+--: name (`%q`, checked by `buildGoal`), then up to three weapon indices into
+--: `FLAGS` in preference order, 0 for none. One weapon is used alone; of
+--: several, the first the wingman carries, else the first. `weaponType`
+--: values and "no `weaponType` is dropped" were flown 2026-12-22; the
+--: `getAmmo` classification is documented, not flown. Reset first so
+--: attacks do not stack.
+local ATTACK_BODY = [[
+local FLAGS = { 131072, 805306368, 30720 }
+local t = Unit.getByName(%q)
+if t == nil or not t:isExist() then error("no target", 0) end
+if t:getCoalition() == u:getCoalition() then error("friendly target", 0) end
+local order = { %d, %d, %d }
+local pick = order[1]
+if order[2] ~= 0 then
+    local carried = {}
+    local aam = Weapon.MissileCategory and Weapon.MissileCategory.AAM
+    for _, a in ipairs(u:getAmmo() or {}) do
+        local d = a.desc or {}
+        if (a.count or 0) > 0 then
+            if d.category == Weapon.Category.MISSILE and (aam == nil or d.missileCategory ~= aam) then
+                carried[1] = true
+            elseif d.category == Weapon.Category.SHELL then
+                carried[2] = true
+            elseif d.category == Weapon.Category.ROCKET then
+                carried[3] = true
+            end
+        end
+    end
+    for _, w in ipairs(order) do
+        if w ~= 0 and carried[w] then pick = w break end
+    end
+end
+ctrl:resetTask()
+ctrl:pushTask({ id = "AttackUnit", params = { unitId = t:getID(), weaponType = FLAGS[pick] } })
+return "attack " .. tostring(FLAGS[pick])
+]]
+
 --: No splice. `resetTask` sends the wingman back to formation (WB-1).
 local REJOIN_BODY = [[
 ctrl:resetTask()
@@ -294,6 +334,9 @@ local MAX_GOAL_ID = 2147483647
 local MAX_SPEED_KMH = 2000
 local MAX_ALTITUDE_M = 20000
 local MAX_COORD_ABS_M = 2000000
+local MAX_TARGET_BYTES = 128
+--: Index into `ATTACK_BODY`'s `FLAGS`.
+local WEAPON_INDEX = { atgm = 1, cannon = 2, rockets = 3 }
 
 local petrobrainMissionStart = {}
 
@@ -458,9 +501,36 @@ local function refFlag(ref)
     return nil
 end
 
+--: `ATTACK_BODY`'s weapon splices: three indices, 0 padded, or `nil` for
+--: anything but a list of 1-3 distinct known weapon names.
+local function weaponOrder(weapons)
+    if type(weapons) ~= "table" then return nil end
+    local count = 0
+    for _ in pairs(weapons) do count = count + 1 end
+    if count < 1 or count > 3 or count ~= #weapons then return nil end
+    local order, seen = { 0, 0, 0 }, {}
+    for i = 1, count do
+        local index = WEAPON_INDEX[weapons[i]]
+        if index == nil or seen[index] then return nil end
+        seen[index] = true
+        order[i] = index
+    end
+    return order
+end
+
 --: The bridged chunk for one decoded command, or `nil` and a reason.
 local function buildGoal(number, decoded)
     local kind = decoded.kind
+    if kind == "attack" then
+        local target = decoded.target
+        if type(target) ~= "string" or #target < 1 or #target > MAX_TARGET_BYTES
+            or target:find("%c") then
+            return nil, "bad target"
+        end
+        local order = weaponOrder(decoded.weapons)
+        if order == nil then return nil, "bad weapons" end
+        return goalChunk(number, string.format(ATTACK_BODY, target, order[1], order[2], order[3]))
+    end
     if kind == "rejoin" then
         return goalChunk(number, REJOIN_BODY)
     end

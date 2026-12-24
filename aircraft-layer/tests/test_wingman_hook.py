@@ -64,6 +64,11 @@ local function controller(name)
         end,
         pushTask = function(_, t)
             local pr = t.params
+            if t.id == "AttackUnit" then
+                call("pushTask", string.format(" AttackUnit unitId=%s weaponType=%s",
+                    tostring(pr.unitId), tostring(pr.weaponType)))
+                return
+            end
             call("pushTask", string.format(" %s %s x=%s z=%s alt=%s speed=%s",
                 t.id, pr.pattern, fmt(pr.point.x), fmt(pr.point.y), fmt(pr.altitude), fmt(pr.speed)))
         end,
@@ -72,8 +77,11 @@ local function controller(name)
 end
 
 UNITS = {}
-function unit(name, category, playerName)
-    local u = { point = { x = 1000, y = 500, z = 2000 }, exists = true }
+local nextId = 100
+function unit(name, category, playerName, coalitionId)
+    nextId = nextId + 1
+    local id = nextId
+    local u = { point = { x = 1000, y = 500, z = 2000 }, exists = true, ammo = {} }
     local ctrl = controller(name)
     u.getName = function() return name end
     u.getTypeName = function() return "Mi-24P" end
@@ -82,6 +90,9 @@ function unit(name, category, playerName)
     u.getController = function() return ctrl end
     u.getPoint = function() return u.point end
     u.getDesc = function() return { category = category } end
+    u.getCoalition = function() return coalitionId or 2 end
+    u.getID = function() return id end
+    u.getAmmo = function() return u.ammo end
     UNITS[name] = u
     return u
 end
@@ -91,6 +102,17 @@ local two = unit("Two", 1, nil)
 local three = unit("Three", 1, "friend")
 local four = unit("Four", 0, nil)
 local group = { getUnits = function() return { lead, two, three, four } end }
+unit("Tank", 2, nil, 1)    -- enemy vehicle, unitId 105
+unit("Friend", 2, nil, 2)  -- same coalition as the flight
+-- getAmmo entries: Weapon.Category 0 shell, 1 missile, 2 rocket; AAM is 1.
+function ammo(...)
+    local list = {}
+    for _, spec in ipairs({ ... }) do
+        list[#list + 1] = { count = spec[3] or 4,
+            desc = { category = spec[1], missileCategory = spec[2] } }
+    end
+    UNITS.Two.ammo = list
+end
 lead.getGroup = function() return group end
 
 SCRIPT = {
@@ -100,6 +122,10 @@ SCRIPT = {
         Category = { AIRPLANE = 0, HELICOPTER = 1 },
     },
     AI = { Task = { OrbitPattern = { CIRCLE = "Circle" } } },
+    Weapon = {
+        Category = { SHELL = 0, MISSILE = 1, ROCKET = 2, BOMB = 3 },
+        MissileCategory = { AAM = 1, OTHER = 6 },
+    },
     env = { mission = { theatre = "Syria", weather = { qnh = 760, atmosphere_type = 0 } } },
     pairs = pairs, ipairs = ipairs, math = math, tostring = tostring, pcall = pcall,
     error = error, table = table, string = string, type = type,
@@ -259,6 +285,76 @@ class TestGoals:
         assert calls[1:] == ["Two resetTask"]
 
 
+def _attack(weapons: str, target: str = '"Tank"') -> str:
+    return (
+        f'send({{ goal_id = 20, kind = "attack", target = {target},'
+        f" weapons = {{ {weapons} }} }})\nframe(0)\n"
+    )
+
+
+_ATGM, _CANNON, _ROCKETS = 131072, 805306368, 30720
+
+
+class TestAttack:
+    def test_named_weapon_is_used_alone_even_if_not_carried(self) -> None:
+        # Carries only rockets; ATGM named: ATGM ordered, never swapped (U5).
+        lines = _run("ammo({2})\n" + _attack('"atgm"'))
+        assert _calls(lines) == [
+            "Two resetTask",
+            f"Two pushTask AttackUnit unitId=105 weaponType={_ATGM}",
+        ]
+
+    @pytest.mark.parametrize(
+        ("ammo", "expected"),
+        [
+            ("{1, 6}, {0}, {2}", _ATGM),
+            ("{0}, {2}", _CANNON),
+            ("{2}", _ROCKETS),
+            # Air-to-air missiles are not an ATGM; empty racks do not count.
+            ("{1, 1}, {0, nil, 0}, {2}", _ROCKETS),
+            # Nothing classified as carried: the first listed.
+            ("", _ATGM),
+        ],
+    )
+    def test_preference_order_takes_first_carried(
+        self, ammo: str, expected: int
+    ) -> None:
+        lines = _run(f"ammo({ammo})\n" + _attack('"atgm", "cannon", "rockets"'))
+        assert _calls(lines)[-1] == (
+            f"Two pushTask AttackUnit unitId=105 weaponType={expected}"
+        )
+
+    def test_missing_missile_category_enum_still_picks(self) -> None:
+        lines = _run(
+            "SCRIPT.Weapon.MissileCategory = nil\nammo({0}, {1, 6})\n"
+            + _attack('"atgm", "cannon"')
+        )
+        assert _calls(lines)[-1].endswith(f"weaponType={_ATGM}")
+
+    def test_friendly_target_is_refused(self) -> None:
+        lines = _run(_attack('"cannon"', '"Friend"'))
+        assert _calls(lines) == []
+        assert any("ERR|friendly target" in log for log in _logs(lines))
+
+    def test_missing_target_is_refused(self) -> None:
+        lines = _run(_attack('"cannon"', '"Nobody"'))
+        assert _calls(lines) == []
+        assert any("ERR|no target" in log for log in _logs(lines))
+
+    def test_quoted_name_is_data_not_code(self) -> None:
+        # A name that would close the string and run code stays a name.
+        lines = _run(
+            'UNITS[\'x") print("PWNED") --\'] = UNITS.Tank\n'
+            + _attack('"cannon"', '\'x") print("PWNED") --\'')
+        )
+        assert "PWNED" not in lines
+        assert _calls(lines)[-1].endswith(f"weaponType={_CANNON}")
+
+    def test_attack_not_resent_is_released(self) -> None:
+        scenario = _attack('"cannon"') + "frame(9.5)\nframe(1.0)\nframe(1.0)\n"
+        assert _calls(_run(scenario))[2:] == ["Two resetTask"]
+
+
 class TestClamps:
     @pytest.mark.parametrize(
         ("number", "speed", "alt", "ref", "expected"),
@@ -331,6 +427,36 @@ class TestRejected:
             ),
             '{ number = 2, goal_id = 1, kind = "hold", x = 1 }',
             '{ op = "look_direction", number = 2, goal_id = 1, kind = "rejoin" }',
+            '{ number = 2, goal_id = 1, kind = "attack", target = "Tank" }',
+            '{ number = 2, goal_id = 1, kind = "attack", target = "Tank", weapons = {} }',
+            (
+                '{ number = 2, goal_id = 1, kind = "attack", target = "Tank",'
+                ' weapons = { "bombs" } }'
+            ),
+            (
+                '{ number = 2, goal_id = 1, kind = "attack", target = "Tank",'
+                ' weapons = { "atgm", "atgm" } }'
+            ),
+            (
+                '{ number = 2, goal_id = 1, kind = "attack", target = "Tank",'
+                ' weapons = { "atgm", "cannon", "rockets", "atgm" } }'
+            ),
+            (
+                '{ number = 2, goal_id = 1, kind = "attack", target = 105,'
+                ' weapons = { "atgm" } }'
+            ),
+            (
+                '{ number = 2, goal_id = 1, kind = "attack", target = "",'
+                ' weapons = { "atgm" } }'
+            ),
+            (
+                '{ number = 2, goal_id = 1, kind = "attack", target = "Ta\\nnk",'
+                ' weapons = { "atgm" } }'
+            ),
+            (
+                '{ number = 2, goal_id = 1, kind = "attack",'
+                ' target = string.rep("a", 129), weapons = { "atgm" } }'
+            ),
         ],
     )
     def test_malformed_command_reaches_no_controller(self, command: str) -> None:

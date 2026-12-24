@@ -29,6 +29,8 @@ _FLY = {
     "ref": "agl",
 }
 
+_ATTACK = {**_BASE, "kind": "attack", "target": "Tank", "weapons": ["atgm"]}
+
 
 class TestParse:
     @pytest.mark.parametrize(
@@ -46,6 +48,13 @@ class TestParse:
             },
             {**_BASE, "kind": "hold", "x": 1, "z": -1},
             {**_BASE, "kind": "rejoin"},
+            {**_BASE, "kind": "attack", "target": "Tank", "weapons": ["atgm"]},
+            {
+                **_BASE,
+                "kind": "attack",
+                "target": "БТР-70 #1",
+                "weapons": ["rockets", "cannon", "atgm"],
+            },
         ],
     )
     def test_valid_command_passes_unchanged(self, command: dict[str, Any]) -> None:
@@ -81,6 +90,20 @@ class TestParse:
                 "altitude_m": 1,
                 "ref": "msl",
             },
+            {**_ATTACK, "weapons": None},
+            {**_ATTACK, "weapons": []},
+            {**_ATTACK, "weapons": "atgm"},
+            {**_ATTACK, "weapons": ["bombs"]},
+            {**_ATTACK, "weapons": ["atgm", "atgm"]},
+            {**_ATTACK, "weapons": ["atgm", "cannon", "rockets", "atgm"]},
+            {**_ATTACK, "target": None},
+            {**_ATTACK, "target": 105},
+            {**_ATTACK, "target": ""},
+            {**_ATTACK, "target": "Ta\nnk"},
+            {**_ATTACK, "target": "Tank\x7f"},
+            {**_ATTACK, "target": "a" * 129},
+            {**_ATTACK, "target": "Ж" * 65},
+            {**_ATTACK, "x": 1},
         ],
     )
     def test_malformed_command_is_rejected(self, command: Any) -> None:
@@ -117,6 +140,8 @@ class TestRoute:
         try:
             status, body = _post(server.port, _FLY)
             datagram = json.loads(hook.recv(4096))
+            attack_status, _ = _post(server.port, _ATTACK)
+            attack = json.loads(hook.recv(4096))
             bad_status, bad_body = _post(server.port, {**_FLY, "ref": "qfe"})
         finally:
             server.close()
@@ -124,6 +149,7 @@ class TestRoute:
             hook.close()
         assert (status, body) == (200, {"ok": True})
         assert datagram == {"op": "wingman", **_FLY}
+        assert attack_status == 200 and attack == {"op": "wingman", **_ATTACK}
         assert bad_status == 400 and "'ref'" in bad_body["error"]
 
     def test_unconfigured_channel_answers_503(self) -> None:
