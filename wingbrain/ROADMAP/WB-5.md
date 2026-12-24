@@ -11,3 +11,7 @@
 
   It is what lets the player name a target to a wingman in `[[WB-7]]`: the target is a contact
   Petrovich holds. Replaced by each wingbrain's own belief in `[[WB-10]]`.
+
+  **Decided 2026-12-24** (`plans/wb-5-shared-belief/plan.md`): each wingbrain holds Petrovich's
+  `ContactStore` itself as its `belief`, read only, the same type WB-10's own store will be, so
+  WB-7's target resolution does not change when WB-10 replaces it.
