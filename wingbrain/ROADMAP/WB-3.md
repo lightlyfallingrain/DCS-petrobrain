@@ -1,8 +1,8 @@
 # WB-3 — Flight control: fly heading/altitude/speed, fly to a point then hold or rejoin
 
-- [ ] **WB-3 — A wingbrain can make its wingman fly a heading, altitude and speed, or fly to a
+- [x] **WB-3 — A wingbrain can make its wingman fly a heading, altitude and speed, or fly to a
   point and then hold there or rejoin. DCS AI keeps flying formation until told otherwise.**
-  #status/open Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Flight
+  #status/done Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Flight
   control". Needs `[[WB-2]]`. Mechanism: `[[WB-1]]`.
 
   > *"Default behaviour for DCS AI wingmen is they fly formation with flight lead (player). Keep
@@ -29,3 +29,5 @@
 
   Route damage is accepted for now: `[[WB-B1]]`. Taking control right after takeoff:
   `[[WB-B2]]`.
+
+  **Done 2026-12-24** (merged into `experiment/codex`, DoD self-review). No live flight yet.

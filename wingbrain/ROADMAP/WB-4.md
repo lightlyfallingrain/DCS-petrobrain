@@ -1,9 +1,9 @@
 # WB-4 — Player commands, stage 1: speed, heading, altitude over the radio PTT
 
-- [ ] **WB-4 — The player commands wingmen by voice on the radio PTT: "speed <value>", "heading
+- [x] **WB-4 — The player commands wingmen by voice on the radio PTT: "speed <value>", "heading
   <value>", "altitude <value>". The audio adapter records the whole radio press, tags it RADIO or
   ICS, and sends RADIO to the wingbrains and ICS to Petrovich. Wingman rules get their own
-  triggers.** #status/open Filed 2026-11-19 from
+  triggers.** #status/done Filed 2026-11-19 from
   `docs/concept/wingbrain.md`, "Commands from player", stage 1. Needs `[[WB-3]]` and `[[BL-17]]`'s
   rule engine. Cross-subproject: audio-adapter (capture, routing) and wingbrain (rules).
 
@@ -36,3 +36,6 @@
     `wingman-arrived`, `wingman-damaged`, `wingman-separated`, `wingman-lost` (Petrovich speaks).
   - Altitude without "radar"/"barometric": radar below 700 m, barometric at or above.
   - The trigger's radio stop now records a radio clip instead of discarding it.
+
+  **Done 2026-12-24** (merged into `experiment/codex`, DoD self-review). No live flight yet;
+  `en_US-ryan-medium` must be downloaded where Piper runs.

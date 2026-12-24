@@ -1,8 +1,8 @@
 # WB-2 — Wingbrain lifecycle: one per wingman, started and stopped with the mission
 
-- [ ] **WB-2 — At mission start, find how many members the player's flight has and start a
+- [x] **WB-2 — At mission start, find how many members the player's flight has and start a
   wingbrain for each AI wingman; stop them at mission end. A flight of one starts nothing.**
-  #status/open Filed 2026-11-19 from `docs/concept/wingbrain.md`, "General concepts".
+  #status/done Filed 2026-11-19 from `docs/concept/wingbrain.md`, "General concepts".
 
   > *"Wingbrain should be it's own service/thread. One parallel thread/instance per wingman. You can
   > challenge this if it's not a good idea. When mission start, detect how many members there are
@@ -25,3 +25,9 @@
     source for an aircraft that is not the player's, which `[[X-B21]]` named as the architectural
     difference from everything built so far.
   - The flight's mission understanding comes from Mission Interpreter, shared by every wingbrain.
+
+  **Done 2026-12-24** (merged into `experiment/codex`, DoD self-review;
+  `plans/wb-2-lifecycle/plan.md`). D1: one plain object per AI wingman inside body-layer's process
+  (`body-layer/src/wingbrain/`), own 1 Hz staggered tick, no shared mutable state. Census and stop events come from the mission-start hook; the collector serves
+  `GET /flight_roster/latest`. Human members are skipped; another aircraft type still gets one.
+  Late-activated or respawned members are not picked up.
