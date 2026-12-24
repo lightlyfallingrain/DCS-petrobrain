@@ -401,6 +401,7 @@ from store.reader import load_only_region
 from tuning import render_print_tuning, render_startup_block, validate_against_defaults
 from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
+from wingbrain.manager import WingbrainManager
 
 logger = logging.getLogger(__name__)
 
@@ -7233,6 +7234,7 @@ def _run_crew_text_poll_loop(
     #: random id, since nothing here needs unguessability, only
     #: uniqueness within this process's lifetime.
     _next_atgm_request_id = itertools.count()
+    wingbrain_manager = WingbrainManager(aircraft_client)
     try:
         if theatre is not None and world_model_db is not None:
             world_model_conn = open_world_model(world_model_db)
@@ -7316,6 +7318,14 @@ def _run_crew_text_poll_loop(
                             expected_area_log_base=expected_area_log_base,
                         )
                     )
+                # WB-2: start/stop wingbrains for the current mission. Own
+                # guard: a wingbrain fault must never cost Petrovich's poll.
+                try:
+                    wingbrain_manager.poll(
+                        runner.last_mission_start_sequence, time.monotonic()
+                    )
+                except Exception:
+                    logger.warning("wingbrain poll failed (continuing)", exc_info=True)
                 # One call per poll, unconditional on whether a mission
                 # (re)start fired this poll (the common case is "no," every
                 # poll of an already-running mission). A true no-op while
@@ -8822,6 +8832,7 @@ def _run_crew_text_poll_loop(
                 ),
             )
     finally:
+        wingbrain_manager.stop_all("body-layer stopping")
         _log_live_los_coverage_summary(runner.sources)
         if trace_writer is not None:
             trace_writer.close()

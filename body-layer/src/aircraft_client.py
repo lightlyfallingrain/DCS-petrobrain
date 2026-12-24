@@ -236,6 +236,19 @@ class AircraftLayerClient:
             )
         return result
 
+    def get_flight_roster_latest(self) -> dict[str, Any] | None:
+        """`GET /flight_roster/latest` -> the latest WB-2 roster or stop
+        message (`aircraft-layer/src/schema/flight_roster.py`'s
+        `FlightRosterState.to_dict`), or `None` before the first."""
+        result = self._get_json("/flight_roster/latest")
+        if result is None:
+            return None
+        if not isinstance(result, dict):
+            raise AircraftLayerError(
+                f"expected a JSON object or null from /flight_roster/latest, got {type(result).__name__}"
+            )
+        return result
+
     def get_firing_latest(self) -> dict[str, Any]:
         """`GET /firing/latest` -> the most recent `EmitterTracker.
         snapshot()` as a dict (`{"dcs_model_time_s", "received_wall_

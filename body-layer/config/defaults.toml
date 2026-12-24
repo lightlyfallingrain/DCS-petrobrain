@@ -799,3 +799,20 @@ LOWRES_ANGULAR_RADIUS_RAD = 0.003
 # status: measured | range: 0.00128 .. 0.05
 # source: perception/visibility.py:MEDRES_ANGULAR_RADIUS_RAD
 MEDRES_ANGULAR_RADIUS_RAD = 0.014
+
+[wingbrain.manager]
+# How long the aircraft layer may be unreachable before every wingbrain stops.
+# status: judgement | range: 1.0 .. 60.0
+# source: wingbrain/manager.py:LINK_LOSS_STOP_S
+LINK_LOSS_STOP_S = 5.0
+
+# Each wingbrain's own tick period.
+# status: judgement | range: 0.2 .. 10.0
+# source: wingbrain/manager.py:WINGBRAIN_TICK_S
+WINGBRAIN_TICK_S = 1.0
+
+[wingbrain.wingbrain]
+# How long a wingman may be missing from a fresh unit-velocity feed (the feed lists only units that exist), or report no life, before its wingbrain counts it gone and stops.
+# status: judgement | range: 2.0 .. 60.0
+# source: wingbrain/wingbrain.py:WINGMAN_GONE_AFTER_S
+WINGMAN_GONE_AFTER_S = 5.0
