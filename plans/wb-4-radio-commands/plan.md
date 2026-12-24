@@ -14,8 +14,11 @@ communication proper (radio layer, procedure, addressing) stays in WB-8/WB-9: co
 
 - **U1 addressing.** **Answered (2026-12-24):** every radio command goes to every AI wingman.
 - **U2 answer.** **Answered:** short readback in a second Piper voice.
-- **U3 trigger role.** **Answered:** build the `wingman` role for trigger rules in WB-4. Wingman rules
-  will need custom triggers later (user, 2026-12-24); WB-4 binds only the existing trigger names.
+- **U3 trigger role.** **Answered:** build the `wingman` role for trigger rules in WB-4, with
+  wingman-specific triggers; player-cockpit triggers are of little use to a wingbrain (user,
+  2026-12-24).
+- **U5 wingman triggers.** **Answered:** `wingman-arrived`, `wingman-damaged`, `wingman-separated`,
+  `wingman-start`, and `wingman-lost` with Petrovich speaking.
 - **U4 altitude reference.** **Answered:** as Petrovich: optional "radar"/"barometric"; without one,
   radar below 700 m, barometric at or above.
 - **Wingman voice.** Default `en_US-ryan-medium`, set by an audio-adapter flag; needs downloading into
@@ -33,7 +36,8 @@ flowchart LR
   BL -- radio --> WR["wingman rule (category wingman)"]
   WR --> WB["WB-3 wingman.* actions → wingbrains"]
   WR -- "readback lines" --> RB["'Two, heading three two zero.'<br>'Three.'"]
-  TR["trigger rule, role wingman<br>(once per wingman)"] --> WB
+  WT["wingbrain tick: start, arrived,<br>damaged, separated, lost"] --> TR["trigger rule, role wingman<br>(for that wingman)"]
+  TR --> WB
   TR -- lines --> RB
   RB -- "POST /speak voice=wingman" --> AA2["audio-adapter: wingman Piper voice"]
 ```
@@ -42,7 +46,7 @@ flowchart LR
 |---|---|
 | Capture (audio-adapter) | Records while the trigger is at either stop; tags the clip `radio` if the radio stop was reached during the press, else `ics`. Replaces today's discard. |
 | Audio-adapter server | Keeps one rule set per channel: each is collision-checked, matched and prompted on its own, so Petrovich's "speed <x>" and the wingman's do not clash. Transcripts carry `channel`. `/speak` takes `voice: "wingman"`. |
-| Rules (Lua) | Radio commands are `when.speech` rules with category `wingman`; handlers call WB-3's `wingman.*` actions and `say` the readback. Trigger rules may bind role `wingman`. |
+| Rules (Lua) | Radio commands are `when.speech` rules with category `wingman`; handlers call WB-3's `wingman.*` actions and `say` the readback. Trigger rules bind wingman triggers with role `wingman`. |
 | Body-layer | Routes radio transcripts to wingman rules only; never to Petrovich, his brain or "say again". Speaks wingman lines through the wingman voice with the flight number in front. |
 
 ### Channels
@@ -86,14 +90,27 @@ flowchart LR
   `requested=None, current="radar"` — the cap then decides. Returns `barometric` for the readback.
 - Speeds and altitudes the wingman cannot fly are clamped by WB-3; the readback repeats what was said.
 
-### Trigger role `wingman`
+### Wingman triggers and role `wingman`
 
-- `when.trigger(name, "wingman", handler)`: after Petrovich's handlers for that trigger, the handler
-  runs once per active wingman (by flight number). `any` stays Petrovich's seat only.
-- Inside it, `param.wingman()` is that wingman's number (nil elsewhere); `wingman.*` without a
-  `wingman` argument addresses that wingman, not all; `say` lines are spoken by that wingman.
-- Trigger names stay `TRIGGER_NAMES`; wingman-specific triggers (e.g. arrival at a point) are future
-  work and add names there.
+`when.trigger(name, "wingman", handler)`. Wingman triggers bind only role `wingman`, and role `wingman`
+binds only wingman triggers; any other pairing is a load error for that binding. A trigger fires for
+the one wingman it happened to:
+
+| Trigger | Fires when (wingbrain tick) |
+|---|---|
+| `wingman-start` | its wingbrain starts: at mission start, or when the wingman appears later |
+| `wingman-arrived` | it reaches a fly-to point (`ARRIVAL_RADIUS_M`), after the goal switches to hold or rejoin; a command from the rule replaces that |
+| `wingman-damaged` | its DCS `life` is lower than at the last known reading; once per drop |
+| `wingman-separated` | it has no goal (flying formation) and is farther than `SEPARATED_M` (tuning, 3000 m, 500–20000) from the player; fires once, re-arms within `REJOINED_M` (tuning, 2000 m, must be below `SEPARATED_M`) |
+| `wingman-lost` | its wingbrain stops because the unit is gone (WB-2's absent check); not on mission stop or shutdown |
+
+- Inside a handler `param.wingman()` is that wingman's number (nil elsewhere). `wingman.*` without a
+  `wingman` argument addresses that wingman; in `wingman-lost`, every remaining wingman.
+- `say` lines are spoken by that wingman (`"Two, …"`, wingman voice); in `wingman-lost` by Petrovich,
+  through his normal speech path.
+- The wingbrain records trigger edges in its tick; the manager runs the handlers after the tick, on
+  the poll thread, so rule code never runs inside a wingbrain. The player's position comes from the
+  same world-objects poll the wingbrains read.
 
 ## Departures from existing patterns
 
@@ -108,7 +125,7 @@ flowchart LR
 | Stage | Content | Checks |
 |---|---|---|
 | 1 audio-adapter | Capture channel tagging; `KNOWN_CHANNELS`; per-channel registries, prompt, transcript `channel`; `/speak` voice; `--wingman-voice`; `/debug/say` channel; RUN.md voice download | `subproject-checks audio-adapter --verify`; tests for radio press, slow press, channel match isolation, voice field, collision per channel |
-| 2 body-layer | Category `wingman`; push `channel`; radio dispatch; readback; `push_speech` voice; `wingman.lua`; altitude resolution; trigger role `wingman`, `param.wingman()`; README; `check_rules.py` | `--verify`; tests for routing, readback forms, no wingman, ICS never runs wingman rules, trigger role per wingman |
+| 2 body-layer | Category `wingman`; push `channel`; radio dispatch; readback; `push_speech` voice; `wingman.lua`; altitude resolution; wingman triggers and role `wingman`, `param.wingman()`, `SEPARATED_M`/`REJOINED_M` tuning and generated defaults; README; `check_rules.py` | `--verify`; tests for routing, readback forms, no wingman, ICS never runs wingman rules, each trigger's edge and re-arm, role/trigger pairing load errors, lost spoken by Petrovich |
 | 3 DoD | Full suites of audio-adapter, body-layer, aircraft-layer; self-review in `plans/wb-4-radio-commands/review.md`; roadmap | |
 
 ## Verification
