@@ -324,6 +324,13 @@ class TestAttack:
             f"Two pushTask AttackUnit unitId=105 weaponType={expected}"
         )
 
+    def test_missing_missile_category_enum_still_picks(self) -> None:
+        lines = _run(
+            "SCRIPT.Weapon.MissileCategory = nil\nammo({0}, {1, 6})\n"
+            + _attack('"atgm", "cannon"')
+        )
+        assert _calls(lines)[-1].endswith(f"weaponType={_ATGM}")
+
     def test_friendly_target_is_refused(self) -> None:
         lines = _run(_attack('"cannon"', '"Friend"'))
         assert _calls(lines) == []

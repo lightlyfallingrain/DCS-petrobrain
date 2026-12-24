@@ -244,10 +244,11 @@ local order = { %d, %d, %d }
 local pick = order[1]
 if order[2] ~= 0 then
     local carried = {}
+    local aam = Weapon.MissileCategory and Weapon.MissileCategory.AAM
     for _, a in ipairs(u:getAmmo() or {}) do
         local d = a.desc or {}
         if (a.count or 0) > 0 then
-            if d.category == Weapon.Category.MISSILE and d.missileCategory ~= Weapon.MissileCategory.AAM then
+            if d.category == Weapon.Category.MISSILE and (aam == nil or d.missileCategory ~= aam) then
                 carried[1] = true
             elseif d.category == Weapon.Category.SHELL then
                 carried[2] = true
