@@ -14,7 +14,11 @@ WB-3 (`plans/wb-3-flight-control/plan.md`): a wingbrain holds one `Goal`
 lost message costs a tick; the aircraft layer applies each `goal_id` once.
 `rejoin` is sent `REJOIN_SENDS` times, then the wingbrain goes quiet. A
 fly-to switches to hold-at-point or rejoin once the wingman is within
-`ARRIVAL_RADIUS_M` of the point."""
+`ARRIVAL_RADIUS_M` of the point.
+
+WB-4 (`plans/wb-4-radio-commands/plan.md`): the tick records the wingman
+triggers of its own state -- arrived, damaged, separated -- for the manager
+to collect (`take_triggers`); the rules run after the manager's poll."""
 
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ from dcs_coords import wgs84_to_dcs
 from perception.motion import Vec3
 from perception.naked_eye_source import _resolve_velocity_by_object_id
 from wingbrain.commands import CannotFill, Goal, WingmanCommand, resolve
+from wingbrain.triggers import WINGMAN_ARRIVED, WINGMAN_DAMAGED, WINGMAN_SEPARATED
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +60,32 @@ ARRIVAL_RADIUS_M: Final[float] = tuning.real(
     hi=2000.0,
     status="judgement",
 )
+
+#: How far from the player a wingman flying formation must be for
+#: `wingman-separated` to fire. Several formation spacings, so a loose or
+#: lagging formation does not fire it.
+SEPARATED_M: Final[float] = tuning.real(
+    "wingbrain.wingbrain.SEPARATED_M",
+    3000.0,
+    lo=500.0,
+    hi=20000.0,
+    status="judgement",
+)
+
+#: How close it must come back before `wingman-separated` can fire again;
+#: below `SEPARATED_M` (a larger value acts as `SEPARATED_M`). The gap keeps
+#: a wingman hovering at the limit from firing it every tick.
+REJOINED_M: Final[float] = tuning.real(
+    "wingbrain.wingbrain.REJOINED_M",
+    2000.0,
+    lo=200.0,
+    hi=20000.0,
+    status="judgement",
+)
+
+#: Mean Earth radius for the short ground distances the separation check
+#: measures.
+_EARTH_RADIUS_M: Final = 6_371_000.0
 
 #: How many ticks `rejoin` is sent: enough to survive a lost message. Other
 #: goals are sent every tick while held.
@@ -104,6 +135,15 @@ class Wingbrain:
         self._sends_left: int | None = None
         self._seen = False
         self._missing_since: float | None = None
+        self._separated = False
+        #: Wingman triggers recorded since the manager last collected them.
+        self._triggers: list[str] = []
+
+    def take_triggers(self) -> list[str]:
+        """The wingman triggers this wingbrain recorded since the last call,
+        in order (`wingbrain.triggers`)."""
+        triggers, self._triggers = self._triggers, []
+        return triggers
 
     def command(self, command: WingmanCommand) -> bool:
         """Adopt the goal `command` asks for. False (and the current goal
@@ -162,6 +202,7 @@ class Wingbrain:
         `time.monotonic()`."""
         self._update_state(world_objects, unit_velocity, theatre)
         self._check_arrival()
+        self._check_separation(world_objects)
         if self._absent(unit_velocity):
             if self._missing_since is None:
                 self._missing_since = now
@@ -195,6 +236,25 @@ class Wingbrain:
             self._adopt(Goal(kind="hold", x=goal.x, z=goal.z))
         else:
             self._adopt(Goal(kind="rejoin"))
+        self._triggers.append(WINGMAN_ARRIVED)
+
+    def _check_separation(self, world_objects: dict[str, Any] | None) -> None:
+        """`wingman-separated` once when a wingman flying formation (no goal,
+        or rejoining) is farther than `SEPARATED_M` from the player; again
+        only after it came back within `REJOINED_M`. A commanded wingman is
+        away on purpose, so the check waits until it is back in formation."""
+        state = self.state
+        if state is None or (self.goal is not None and self.goal.kind != "rejoin"):
+            return
+        player = _player_position(world_objects)
+        if player is None:
+            return
+        distance = _ground_distance_m(state.lat_deg, state.lon_deg, *player)
+        if not self._separated and distance > SEPARATED_M:
+            self._separated = True
+            self._triggers.append(WINGMAN_SEPARATED)
+        elif self._separated and distance < min(REJOINED_M, SEPARATED_M):
+            self._separated = False
 
     def _update_state(
         self,
@@ -223,6 +283,7 @@ class Wingbrain:
         sample = velocity_by_id.get(obj.get("object_id"))
         velocity = _vec3(sample)
         x_m, z_m, grid_north = _grid_frame(theatre, lat, lon)
+        previous_life = self.state.life if self.state is not None else None
         self.state = WingmanState(
             dcs_model_time_s=t_sim,
             lat_deg=lat,
@@ -240,6 +301,9 @@ class Wingbrain:
             z_m=z_m,
             grid_north_rad=grid_north,
         )
+        life = self.state.life
+        if previous_life is not None and life is not None and life < previous_life:
+            self._triggers.append(WINGMAN_DAMAGED)
 
     def _absent(self, unit_velocity: dict[str, Any] | None) -> bool:
         """Absent from the velocity feed, or reporting no life. An
@@ -257,6 +321,33 @@ class Wingbrain:
         self._seen = True
         life = _number(sample.get("life"))
         return life is not None and life <= 0.0
+
+
+def _player_position(
+    world_objects: dict[str, Any] | None,
+) -> tuple[float, float] | None:
+    """The player's aircraft (`is_ownship`) in this poll's world objects, as
+    latitude and longitude; `None` when it is not there."""
+    if world_objects is None:
+        return None
+    objects = world_objects.get("objects")
+    if not isinstance(objects, list):
+        return None
+    for obj in objects:
+        if isinstance(obj, dict) and obj.get("is_ownship") is True:
+            lat, lon = _number(obj.get("lat_deg")), _number(obj.get("lon_deg"))
+            if lat is not None and lon is not None:
+                return lat, lon
+    return None
+
+
+def _ground_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Ground distance between two nearby points, equirectangular: within a
+    metre of great-circle distance at the few kilometres it is used for."""
+    mean_lat = math.radians((lat1 + lat2) / 2.0)
+    dx = math.radians(lon2 - lon1) * math.cos(mean_lat)
+    dy = math.radians(lat2 - lat1)
+    return _EARTH_RADIUS_M * math.hypot(dx, dy)
 
 
 def _grid_frame(

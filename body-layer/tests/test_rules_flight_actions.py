@@ -224,6 +224,10 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "radio_check",
         "greeting",
         "fly_to_waypoint",
+        # `wingman.lua` (WB-4): the radio commands.
+        "wingman_speed",
+        "wingman_heading",
+        "wingman_altitude",
     }
 
 

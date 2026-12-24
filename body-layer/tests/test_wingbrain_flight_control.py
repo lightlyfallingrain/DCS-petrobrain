@@ -293,7 +293,7 @@ class TestRuleActions:
                 "wingman": 2,
             },
         )
-        assert result == {"ok": True}
+        assert result == {"ok": True, "barometric": False}
         assert received == [
             {
                 "kind": "fly",
@@ -312,6 +312,8 @@ class TestRuleActions:
         }
 
     def test_bad_combination_is_a_rule_error(self, feeds: FakeFeeds) -> None:
+        """A reference without an altitude. (An altitude without a reference
+        takes Petrovich's default, WB-4.)"""
         manager = _manager(feeds, "Two")
         ctx = ActionContext(
             console=CrewConsole(store=ContactStore()), wingman_command=manager.submit
@@ -322,8 +324,8 @@ class TestRuleActions:
                 {
                     "heading_deg": None,
                     "speed_kmh": None,
-                    "altitude_m": 100,
-                    "ref": None,
+                    "altitude_m": None,
+                    "ref": "agl",
                     "wingman": None,
                 },
             )
@@ -363,7 +365,7 @@ class TestDebugApi:
             missing = _post(base, {"kind": "rejoin", "number": 4})
         finally:
             server.close()
-        assert ok == (200, {"ok": True})
+        assert ok == (200, {"ok": True, "numbers": [2]})
         assert bad[0] == 400 and "altitude_m" in bad[1]["error"]
         assert missing == (200, {"ok": False, "reason": "NO_SUCH_WINGMAN"})
 

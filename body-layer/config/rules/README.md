@@ -144,6 +144,7 @@ gate already works for scan/watch commands.
 | `flight_control_speed` | same shape, for a held speed |
 | `flight_control_altitude` | same shape, for a held altitude |
 | `flight_control_any` | same shape, but passes once **any one** of held heading/altitude/speed is known (`level_flight`'s own "partial knowledge still freezes what is known" rule) |
+| `wingman` | always runs — radio commands to the wingmen (WB-4). Spoken on the **radio** (the stick trigger's full press), matched only against radio calls, never run by Petrovich or his brain; may share a wording with an intercom rule. The wingmen answer: see "Wingman actions" |
 
 Every `flight_control*` category answers "unable, not flying" immediately if Petrovich has no
 controls at all; the four finer ones additionally hold briefly (never refuse) during the
@@ -293,10 +294,18 @@ Rules cannot catch the failure themselves.
 Each call is queued and returns at once; the wingman acts within about a second. `wingman` is the
 flight number (2 for "two"); left out (`nil`), every AI wingman. Every other parameter may be `nil`
 too: a left-out value keeps the wingman's current fly goal, else its present heading, speed or
-altitude. `altitude_m` and `ref` (`"agl"` or `"msl"`) come together or not at all — one without the
-other is a rule error. A command lasts until the next one or `wingman.rejoin`. Values outside what
-the wingman's aircraft can fly are clamped by the aircraft layer. `unable("NO_WINGMAN")` with no AI
-wingman flying, `unable("NO_SUCH_WINGMAN")` for a number that is not one.
+altitude. `ref` is `"agl"` or `"msl"`; an `altitude_m` without it takes Petrovich's default (radar,
+`agl`, below the 700 m cap `AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M`, barometric at or above) and the
+result's `barometric` says which; a `ref` without `altitude_m` is a rule error. A command lasts until
+the next one or `wingman.rejoin`. Values outside what the wingman's aircraft can fly are clamped by
+the aircraft layer. `unable("NO_WINGMAN")` with no AI wingman flying, `unable("NO_SUCH_WINGMAN")` for
+a number that is not one.
+
+**Who answers (WB-4).** In a `wingman`-category rule, the wingmen the handler's `wingman.*` calls
+reached answer in the wingman voice: the first says the handler's lines with its number first
+("Two, Heading 3 2 0."), each other its number ("Three."). A command that reached no wingman — none
+in the flight, or the handler returned first — gets no answer. In a `wingman`-role trigger,
+`wingman.*` without a number goes to that trigger's wingman, and that wingman speaks the lines.
 
 | call | params | effect |
 |---|---|---|
@@ -363,6 +372,17 @@ end)
   For a `seat-*` trigger that is the seat **after** the change. Several handlers may bind one
   trigger; they run in file-name order, then the order the file declares them, once per firing.
   The handler gets no arguments; it reads state through `param.*`.
+- **Wingman triggers** (WB-4) bind role `wingman`, and role `wingman` binds only them. Each fires
+  for the one wingman it happened to, after the wingbrains' tick; `param.wingman()` is its flight
+  number:
+
+  | trigger | fires when |
+  |---|---|
+  | `wingman-start` | its wingbrain starts: at mission start, or when the wingman appears later |
+  | `wingman-arrived` | it reaches a `wingman.fly_to` point, after switching to hold or rejoin; a command from the handler replaces that |
+  | `wingman-damaged` | its damage level drops; once per drop |
+  | `wingman-separated` | flying formation, it is farther than `SEPARATED_M` (tuning, 3 km) from you; again only after it came back within `REJOINED_M` (2 km) |
+  | `wingman-lost` | its unit is destroyed or removed, not at mission end. Petrovich speaks the lines, and `wingman.*` without a number goes to every remaining wingman |
 - `effector.sequence([{ step_delay_s = n }])` — a new, empty table. `step_delay_s` (0–10 s) is
   the gap after each write, as the `.md` header; left out, it is the tunable
   `EFFECTOR_SEQUENCE_STEP_DELAY_S`.
@@ -390,10 +410,11 @@ end)
 | `param.hover()` | `"moving"` while a mode-1 slide or move up/down runs, `"holding"` while he keeps a spot after "hold", else `nil` |
 | `param.hover_end()` | why the last mode-1 hover goal ended without a command: `"floor"` (a move down reached its stop), `"pedal"` (the speed-up for control), `"mode"` (park, unpark or a handover), or `nil` |
 | `param.mission_phase()` | `"departure"` (reached the takeoff waypoint) or `"return"` (reached the landing waypoint after leaving the start), from the mission file's route. `nil` before the first phase, and always on an air start or adopted mission: those load the route only, without phases. Fires `mission-phase-change` on each new value. |
+| `param.wingman()` | in a `wingman`-role trigger, that wingman's flight number; else `nil` |
 | `param.waypoint_reached()` | last index reached on the waypoint list he holds (`waypoint.get`'s numbering), or `nil`. Reached = within `WAYPOINT_CAPTURE_RADIUS_M` (tuning); later points count only after leaving WP0's radius. Resets to `nil` when a Send replaces the list. Fires `waypoint-reached` on each new value. |
 
 `check_rules.py` dry-runs every trigger handler with you in each seat, for each of you flying,
-Petrovich in mode 1 and Petrovich in mode 2.
+Petrovich in mode 1 and Petrovich in mode 2; a `wingman`-role handler once, for wingman 2.
 
 ## Failures
 
@@ -406,8 +427,8 @@ per-cause spoken description; the log is where the detail lives.
 
 - A Lua syntax error, or an error in a file's own top-level code, discards **that file's**
   rules only — other files are unaffected.
-- A bad `when.trigger` call (unknown trigger or role, wrong argument count) disables that one
-  binding. A trigger handler that errors says "Action file error."; the other handlers bound to
+- A bad `when.trigger` call (unknown trigger or role, a wingman trigger without role `wingman` or
+  the reverse, wrong argument count) disables that one binding. A trigger handler that errors says "Action file error."; the other handlers bound to
   the same trigger still run, and any table it already executed still runs.
 - A duplicate rule id — within one file or across two — disables **every** rule carrying it.
 - Two rules that could both match the same wording, or a rule that collides with an existing

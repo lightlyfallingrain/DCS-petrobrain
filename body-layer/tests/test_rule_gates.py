@@ -184,6 +184,8 @@ def test_registry_has_exactly_the_categories_this_batch_declares() -> None:
         "flight_control_altitude",
         "flight_control_any",
         "flight_handover",
+        # WB-4: radio commands to the wingmen.
+        "wingman",
     }
 
 

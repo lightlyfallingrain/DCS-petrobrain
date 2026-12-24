@@ -817,6 +817,16 @@ WINGBRAIN_TICK_S = 1.0
 # source: wingbrain/wingbrain.py:ARRIVAL_RADIUS_M
 ARRIVAL_RADIUS_M = 300.0
 
+# How close it must come back before `wingman-separated` can fire again; below `SEPARATED_M` (a larger value acts as `SEPARATED_M`).
+# status: judgement | range: 200.0 .. 20000.0
+# source: wingbrain/wingbrain.py:REJOINED_M
+REJOINED_M = 2000.0
+
+# How far from the player a wingman flying formation must be for `wingman-separated` to fire.
+# status: judgement | range: 500.0 .. 20000.0
+# source: wingbrain/wingbrain.py:SEPARATED_M
+SEPARATED_M = 3000.0
+
 # How long a wingman may be missing from a fresh unit-velocity feed (the feed lists only units that exist), or report no life, before its wingbrain counts it gone and stops.
 # status: judgement | range: 2.0 .. 60.0
 # source: wingbrain/wingbrain.py:WINGMAN_GONE_AFTER_S

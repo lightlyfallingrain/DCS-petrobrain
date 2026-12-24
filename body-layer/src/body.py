@@ -402,6 +402,7 @@ from tuning import render_print_tuning, render_startup_block, validate_against_d
 from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
 from wingbrain.manager import WingbrainManager
+from wingbrain.radio import WingmanRadio, WingmanSpeech
 
 logger = logging.getLogger(__name__)
 
@@ -6697,6 +6698,14 @@ def _dispatch_transcripts(
             ):
                 continue
             slots = slots_raw
+        if item.get("channel", "ics") == "radio":
+            # `[[WB-4]]`: a radio call is for the wingmen, never Petrovich.
+            logger.info('radio -> "%s", confidence %.2f', transcript, float(confidence))
+            if crew_console.radio_rule_runner is None:
+                logger.info("radio: no wingmen wired, dropped")
+            elif crew_console.radio_rule_runner(transcript, token, ambiguous, slots):
+                crew_console.action_file_error_pending = True
+            continue
         # Every incoming player utterance, in the normal log, always on --
         # `--speech-log` stays the full per-utterance record; this is the
         # line you read live. Here rather than in `CrewConsole.
@@ -7328,6 +7337,25 @@ def _run_crew_text_poll_loop(
                     )
                 except Exception:
                     logger.warning("wingbrain poll failed (continuing)", exc_info=True)
+                # WB-4: the wingman triggers of that poll run their rules
+                # here, after every wingbrain has ticked.
+                for (
+                    wingman_trigger,
+                    wingman_number,
+                ) in wingbrain_manager.take_triggers():
+                    if crew_console.wingman_trigger_runner is None:
+                        continue
+                    petrovich_lines, wingman_error = (
+                        crew_console.wingman_trigger_runner(
+                            wingman_trigger, wingman_number
+                        )
+                    )
+                    if petrovich_lines and runner.last_t_sim is not None:
+                        crew_console.drain_effector_speech(
+                            runner.last_t_sim, tuple(petrovich_lines)
+                        )
+                    if wingman_error:
+                        crew_console.action_file_error_pending = True
                 # One call per poll, unconditional on whether a mission
                 # (re)start fired this poll (the common case is "no," every
                 # poll of an already-running mission). A true no-op while
@@ -10066,6 +10094,19 @@ def main() -> None:
         return outcome.lines, outcome.error
 
     crew_console.trigger_rule_runner = _run_trigger_rules
+    # WB-4: the wingmen on the radio -- radio commands, wingman triggers and
+    # their readbacks in the wingman voice.
+    wingman_speech = WingmanSpeech(audio_adapter_client, ptt_gate=ptt_gate)
+    wingman_speech.open()
+    wingman_radio = WingmanRadio(
+        lambda: rule_runtime.rule_set,
+        rule_runtime.sandbox,
+        rules_ctx.wingman_scope,
+        wingman_speech.say,
+        flown_type,
+    )
+    crew_console.radio_rule_runner = wingman_radio.command
+    crew_console.wingman_trigger_runner = wingman_radio.trigger
     _push_rules(rule_runtime, audio_adapter_client, crew_console)
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -10144,6 +10185,7 @@ def main() -> None:
             audio_events.wake.set()  # `_wait_for_next_tick` waits on it
         poll_thread.join()
         speech_worker.close()
+        wingman_speech.close()
 
 
 if __name__ == "__main__":

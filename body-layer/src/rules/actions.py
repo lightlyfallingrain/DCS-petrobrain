@@ -26,9 +26,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Literal, cast
 
+from belief.ai_pilot_wheel import AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M
 from belief.flight_control import HOVER_DIRECTIONS, HoverDirection
 from belief.tools import BETWEEN_CORRIDOR_HALF_WIDTH_M
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
@@ -127,6 +128,32 @@ class WaypointActionOps:
 
 
 @dataclass
+class WingmanScope:
+    """Who a running rule speaks for and addresses (`[[WB-4]]`). Set by the
+    caller around one rule or trigger dispatch on the poll thread, read by
+    `wingman.*` and `param.wingman()`."""
+
+    #: The wingman a `wingman`-role trigger runs for; `None` elsewhere.
+    number: int | None = None
+    #: `wingman-lost`: `wingman.*` without a number addresses every
+    #: remaining wingman, not the lost one.
+    lost: bool = False
+    #: Flight numbers the dispatch's `wingman.*` calls reached, in order --
+    #: who answers a radio command.
+    addressed: list[int] = field(default_factory=list)
+
+    def begin(self, number: int | None = None, *, lost: bool = False) -> None:
+        self.number = number
+        self.lost = lost
+        self.addressed = []
+
+    def end(self) -> list[int]:
+        addressed = self.addressed
+        self.begin()
+        return addressed
+
+
+@dataclass
 class ActionContext:
     """Binds the action registry to one live `CrewConsole` -- the main
     collaborator every action needs. Built once in `body.py` and
@@ -196,6 +223,8 @@ class ActionContext:
     #: checks the command and queues it for the poll thread. `None` (a bare
     #: context) answers `"NOT_READY"`.
     wingman_command: Callable[[dict[str, object]], dict[str, object]] | None = None
+    #: `[[WB-4]]`: the wingman a dispatch runs for and the wingmen it reached.
+    wingman_scope: WingmanScope = field(default_factory=WingmanScope)
 
 
 @dataclass(frozen=True)
@@ -1617,6 +1646,12 @@ def _param_mission_phase(ctx: ActionContext) -> str | None:
     return None if ctx.mission_phase is None else ctx.mission_phase()
 
 
+def _param_wingman(ctx: ActionContext) -> int | None:
+    """`param.wingman()`: the flight number a `wingman`-role trigger runs
+    for (`[[WB-4]]`), or `nil`."""
+    return ctx.wingman_scope.number
+
+
 def _param_waypoint_reached(ctx: ActionContext) -> int | None:
     """`param.waypoint_reached()`: the last index reached on the waypoint
     list he holds (`waypoint.get`'s numbering), or `nil`."""
@@ -1637,26 +1672,51 @@ PARAMS: dict[str, Callable[[ActionContext], str | int | bool | None]] = {
     "pedal_margin_blocked": _param_pedal_margin_blocked,
     "mission_phase": _param_mission_phase,
     "waypoint_reached": _param_waypoint_reached,
+    "wingman": _param_wingman,
 }
 
 
 #: namespace name -> the actions it exposes. `engine.py` builds one Lua
 #: table per entry and makes it a global visible to every rule file.
+def _wingman_ref(altitude_m: object) -> str:
+    """The reference for an altitude given without one (`[[WB-4]]` U4, as
+    Petrovich's `resolve_altitude_reference`): radar (`agl`) below the
+    700 m cap, barometric (`msl`) at or above it."""
+    assert isinstance(altitude_m, int)
+    return "msl" if altitude_m >= AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M else "agl"
+
+
 def _wingman_action(kind: str, *params: ActionParam) -> Action:
     """One `wingman.*` action (WB-3, `plans/wb-3-flight-control/plan.md`):
     the named arguments Lua gave (left-out ones dropped) become one
     command, checked and queued by `WingbrainManager.submit`. A field
-    combination that does not fit (an altitude without its reference) is
-    a bug in the rule ("Action file error."), like a wrong type."""
+    combination that does not fit is a bug in the rule ("Action file
+    error."), like a wrong type.
+
+    `[[WB-4]]`: without a `wingman` argument, a `wingman`-role trigger
+    addresses its own wingman (`WingmanScope`); an altitude without `ref`
+    takes Petrovich's default (`_wingman_ref`) and the result's
+    `barometric` says which. The wingmen reached are added to the scope."""
 
     def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
         if ctx.wingman_command is None:
             return {"ok": False, "reason": "NOT_READY"}
+        scope = ctx.wingman_scope
         data: dict[str, object] = {"kind": kind}
         for name, value in args.items():
             if value is not None:
                 data["number" if name == "wingman" else name] = value
-        return ctx.wingman_command(data)
+        if "number" not in data and scope.number is not None and not scope.lost:
+            data["number"] = scope.number
+        if "altitude_m" in data and "ref" not in data:
+            data["ref"] = _wingman_ref(data["altitude_m"])
+        result = dict(ctx.wingman_command(data))
+        numbers = result.pop("numbers", ())
+        if result.get("ok") and isinstance(numbers, (list, tuple)):
+            scope.addressed.extend(n for n in numbers if n not in scope.addressed)
+        if "altitude_m" in data:
+            result["barometric"] = data["ref"] == "msl"
+        return result
 
     return Action(name=kind, params=params, invoke=invoke)
 

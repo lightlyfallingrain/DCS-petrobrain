@@ -13,6 +13,7 @@ import urllib.request
 from collections.abc import Iterator
 
 import pytest
+from shipped_rules import RADIO, SHIPPED
 
 from command_matcher import match_radio_transcript
 from rule_patterns import RoutingProbeResult, RuleRegistry, compile_rules
@@ -268,3 +269,32 @@ def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -
     assert match_radio_transcript("speed 250", registry.rules).token == "wingman_speed"
     assert match_radio_transcript("speed", registry.rules).token is None
     assert match_radio_transcript("", registry.rules).token is None
+
+
+@pytest.mark.parametrize(
+    ("heard", "token", "slots"),
+    [
+        ("speed 200", "wingman_speed", {"speed_kmh": 200}),
+        ("heading 320", "wingman_heading", {"heading_deg": 320}),
+        ("altitude 300", "wingman_altitude", {"altitude_m": 300}),
+        (
+            "altitude 800 barometric",
+            "wingman_altitude",
+            {"altitude_m": 800, "reference": "barometric"},
+        ),
+    ],
+)
+def test_the_shipped_radio_rules_match_their_wording(
+    heard: str, token: str, slots: dict[str, object]
+) -> None:
+    match = match_radio_transcript(heard, RADIO)
+    assert (match.token, dict(match.slots or {})) == (token, slots)
+
+
+def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
+    assert {rule.id for rule in RADIO} == {
+        "wingman_speed",
+        "wingman_heading",
+        "wingman_altitude",
+    }
+    assert not {rule.id for rule in SHIPPED} & {rule.id for rule in RADIO}

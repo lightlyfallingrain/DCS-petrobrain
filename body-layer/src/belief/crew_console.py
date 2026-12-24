@@ -319,7 +319,7 @@ from perception.geometry import (
 )
 from perception.optics import UNAIDED_OPTIC, Optic
 from perception.source import OwnshipState
-from rules.gates import check_gate
+from rules.gates import RADIO_CATEGORIES, check_gate
 
 #: Below this altitude AGL in metres, Petrovich is treated as on the
 #: ground: perception stops and a look command is refused rather than
@@ -2330,6 +2330,17 @@ class CrewConsole:
     trigger_rule_runner: Callable[[str, str], tuple[list[str], bool]] | None = field(
         default=None, repr=False
     )
+    #: `[[WB-4]]` radio commands: `(transcript, token, ambiguous, slots) ->
+    #: rule failed`, run by the wingmen (`wingbrain.radio.WingmanRadio.
+    #: command`), never by Petrovich. `None` drops radio transcripts.
+    radio_rule_runner: (
+        Callable[[str, str | None, bool, dict[str, int | str] | None], bool] | None
+    ) = field(default=None, repr=False)
+    #: `[[WB-4]]` wingman triggers: `(trigger, flight number) -> (lines
+    #: Petrovich speaks, rule failed)` (`WingmanRadio.trigger`).
+    wingman_trigger_runner: Callable[[str, int], tuple[list[str], bool]] | None = field(
+        default=None, repr=False
+    )
     # Present only during synchronous speech dispatch. Trigger actions use
     # their own simulation clock and have no speech correlation ID.
     rule_speech_context: tuple[float, str | None, str] | None = field(
@@ -3810,11 +3821,19 @@ class CrewConsole:
         `body.py` call site passes the same `rule_id -> category` map,
         derived from the live `RuleSet`, on *every* call this reload
         makes (including `_push_rules`'s own later, narrower call), so
-        the map is never half-updated between a reload's two calls."""
-        self.enabled_rule_ids = ids
-        self._ever_enabled_rule_ids |= ids
+        the map is never half-updated between a reload's two calls.
+
+        Radio rules (`rules.gates.RADIO_CATEGORIES`, `[[WB-4]]`) are the
+        wingmen's and are left out: Petrovich and his brain never run them."""
         if categories is not None:
             self.rule_categories = dict(categories)
+        ids = frozenset(
+            rule_id
+            for rule_id in ids
+            if self.rule_categories.get(rule_id) not in RADIO_CATEGORIES
+        )
+        self.enabled_rule_ids = ids
+        self._ever_enabled_rule_ids |= ids
         if patterns is not None:
             self.brain_catalogue = build_catalogue(
                 (

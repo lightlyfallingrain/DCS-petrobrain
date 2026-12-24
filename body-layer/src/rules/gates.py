@@ -66,6 +66,13 @@ def _flight_handover(state: CrewState) -> GateOutcome:
     return GateOutcome("pass")
 
 
+def _wingman(state: CrewState) -> GateOutcome:
+    """Radio commands to the wingmen (`[[WB-4]]`). Always `PASS`: Petrovich's
+    state does not gate them, and the `wingman.*` actions answer for
+    themselves when there is no wingman to take the command."""
+    return GateOutcome("pass")
+
+
 def _require_controls(state: CrewState) -> GateOutcome | None:
     """The one check every `flight_control*` gate below shares --
     `None` to let the caller continue to its own finer precondition (if
@@ -158,6 +165,7 @@ GATE_REGISTRY: dict[str, GateFn] = {
     "flight_control_altitude": _flight_control_altitude,
     "flight_control_any": _flight_control_any,
     "flight_handover": _flight_handover,
+    "wingman": _wingman,
 }
 
 
@@ -176,7 +184,19 @@ CATEGORY_MODE: dict[str, str | None] = {
     "flight_control_altitude": "flying",
     "flight_control_any": "flying",
     "flight_handover": None,
+    "wingman": None,
 }
+
+#: Categories whose rules are spoken on the radio, not the intercom
+#: (`[[WB-4]]`): audio-adapter matches them only against radio clips, and
+#: Petrovich never runs them.
+RADIO_CATEGORIES: frozenset[str] = frozenset({"wingman"})
+
+
+def rule_channel(category: str) -> str:
+    """The talk channel a rule's category is spoken on: `"radio"` or
+    `"ics"` -- the `channel` field of the rule's `PUT /rules` entry."""
+    return "radio" if category in RADIO_CATEGORIES else "ics"
 
 
 def active_modes(state: CrewState) -> frozenset[str]:

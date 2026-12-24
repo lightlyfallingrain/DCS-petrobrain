@@ -264,6 +264,7 @@ def test_put_rules_posts_version_and_rules() -> None:
                     "patterns": ["turn <d:left|right>"],
                     "category": "flight_control",
                     "mode": "flying",
+                    "channel": "ics",
                 }
             ],
         }
@@ -289,6 +290,7 @@ def test_put_rules_posts_every_pattern_in_a_multi_pattern_rule() -> None:
                     "patterns": ["mark here", "mark this position"],
                     "category": "always",
                     "mode": None,
+                    "channel": "ics",
                 }
             ],
         }

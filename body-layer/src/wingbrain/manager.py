@@ -21,7 +21,11 @@ enqueues it. `poll` drains the queue on the poll thread, hands each command
 to its wingbrain (by flight number, or every one), and posts each
 wingbrain's goal to the aircraft layer. Other threads read `view`, a tuple
 the poll replaces whole. `shutdown` sends every commanded wingman back to
-formation before body-layer stops."""
+formation before body-layer stops.
+
+WB-4 (`plans/wb-4-radio-commands/plan.md`): each poll collects the wingman
+triggers (`wingbrain.triggers`) -- start and lost here, the rest from the
+wingbrains' ticks -- for body-layer to run after the poll (`take_triggers`)."""
 
 from __future__ import annotations
 
@@ -33,6 +37,7 @@ from typing import Any, Final, Protocol
 import tuning
 from aircraft_client import AircraftLayerError
 from wingbrain.commands import WingmanCommand, parse_command
+from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
 from wingbrain.wingbrain import Wingbrain
 
 logger = logging.getLogger(__name__)
@@ -91,6 +96,7 @@ class WingbrainManager:
         self._commands: queue.SimpleQueue[WingmanCommand] = queue.SimpleQueue()
         self._view: tuple[dict[str, object], ...] = ()
         self._warned_goal: dict[str, int] = {}
+        self._triggers: list[tuple[str, int]] = []
 
     @property
     def wingbrains(self) -> tuple[Wingbrain, ...]:
@@ -103,17 +109,27 @@ class WingbrainManager:
         return self._view
 
     def submit(self, data: Mapping[str, object]) -> dict[str, object]:
-        """Queue one command. `{"ok": True}`, or `{"ok": False, "reason":
+        """Queue one command. `{"ok": True, "numbers": [...]}` with the
+        flight numbers it addresses, or `{"ok": False, "reason":
         "NO_WINGMAN" | "NO_SUCH_WINGMAN"}`; raises `WingmanCommandError` for
         a malformed one."""
         command = parse_command(data)
-        numbers = {entry["number"] for entry in self._view}
+        numbers = sorted(int(str(entry["number"])) for entry in self._view)
         if not numbers:
             return {"ok": False, "reason": "NO_WINGMAN"}
         if command.number is not None and command.number not in numbers:
             return {"ok": False, "reason": "NO_SUCH_WINGMAN"}
         self._commands.put(command)
-        return {"ok": True}
+        return {
+            "ok": True,
+            "numbers": numbers if command.number is None else [command.number],
+        }
+
+    def take_triggers(self) -> list[tuple[str, int]]:
+        """The wingman triggers recorded since the last call, as `(trigger,
+        flight number)` in the order they happened. Poll thread only."""
+        triggers, self._triggers = self._triggers, []
+        return triggers
 
     def poll(self, mission_sequence: int | None, now: float) -> None:
         """One crew poll. `mission_sequence` is body-layer's current
@@ -148,6 +164,7 @@ class WingbrainManager:
                     name, unit_type, number=number, next_tick_at=now + offset
                 )
                 logger.info("wingbrain started: %s (%s, #%d)", name, unit_type, number)
+                self._triggers.append((WINGMAN_START, number))
 
         self._drain_commands()
         if self._wingbrains:
@@ -189,9 +206,13 @@ class WingbrainManager:
             if brain.next_tick_at <= now:
                 brain.next_tick_at = now + WINGBRAIN_TICK_S
             brain.tick(world_objects, unit_velocity, now, theatre)
+            self._triggers.extend(
+                (trigger, brain.number) for trigger in brain.take_triggers()
+            )
             if brain.gone:
                 self._finished.add(name)
                 self._stop(name, "wingman gone")
+                self._triggers.append((WINGMAN_LOST, brain.number))
                 continue
             self._send(brain)
 

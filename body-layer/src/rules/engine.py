@@ -41,6 +41,7 @@ from rules.actions import (
 from rules.gates import GATE_REGISTRY
 from rules.loader import RawRegistration, RawTriggerBinding, RuleLoadError, load_rules
 from rules.sandbox import RuleBudgetExceeded, RuleRuntimeError, RuleSandbox
+from wingbrain.triggers import WINGMAN_TRIGGER_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -140,11 +141,21 @@ class TriggerOutcome:
 
 
 #: `when.trigger`'s role argument -- Petrovich's seat when the trigger
-#: fires, as a `.md` file's `petrovich-role`, plus `any`.
-TRIGGER_ROLES: Final[frozenset[str]] = frozenset({"pilot", "copilot", "any"})
-#: Every trigger name a rule may bind -- the code's own trigger set;
-#: custom triggers would add names here.
-TRIGGER_NAMES: Final[frozenset[str]] = frozenset(t.value for t in EffectorTrigger)
+#: fires, as a `.md` file's `petrovich-role`, plus `any`; and `wingman`
+#: (`[[WB-4]]`), which binds only the wingman triggers.
+TRIGGER_ROLES: Final[frozenset[str]] = frozenset({"pilot", "copilot", "any", "wingman"})
+#: Every trigger name a rule may bind -- the code's own trigger set:
+#: Petrovich's (`EffectorTrigger`) and the wingmen's (`[[WB-4]]`).
+TRIGGER_NAMES: Final[frozenset[str]] = (
+    frozenset(t.value for t in EffectorTrigger) | WINGMAN_TRIGGER_NAMES
+)
+
+
+def binds(binding_role: str, role: str) -> bool:
+    """Whether a binding with `binding_role` runs for a firing with `role`:
+    the same role, or `any` for one of Petrovich's seats. `wingman` runs
+    only for `wingman`."""
+    return binding_role == role or (binding_role == "any" and role != "wingman")
 
 
 class _SinkHolder:
@@ -549,7 +560,18 @@ def _build_when_table(
                     file_label,
                     None,
                     f"when.trigger({trigger_name!r}): role must be pilot, "
-                    f"copilot or any, got {role!r}",
+                    f"copilot, any or wingman, got {role!r}",
+                )
+            )
+            return
+        if (role == "wingman") != (trigger_name in WINGMAN_TRIGGER_NAMES):
+            failures.append(
+                RuleLoadError(
+                    file_label,
+                    None,
+                    f"when.trigger({trigger_name!r}): wingman triggers bind role "
+                    f"wingman, and role wingman binds only wingman triggers "
+                    f"({', '.join(sorted(WINGMAN_TRIGGER_NAMES))})",
                 )
             )
             return
@@ -935,7 +957,8 @@ def run_trigger_handlers(
     aircraft_type: str | None = None,
 ) -> TriggerOutcome:
     """Runs every handler bound to `trigger` whose role is `role`
-    (Petrovich's seat now, `pilot`/`copilot`) or `any`, and that serves
+    (Petrovich's seat now, `pilot`/`copilot`, or `wingman`) or, for a seat,
+    `any` (`binds`), and that serves
     `aircraft_type` (`serves`), in load order.
     Each handler gets its own instruction budget. One handler failing does
     not stop the next (the `[[BL-17]]` failure model); an action answering
@@ -945,7 +968,7 @@ def run_trigger_handlers(
     lines: list[str] = []
     error = False
     for binding in rule_set.trigger_handlers:
-        if binding.trigger != trigger or binding.role not in ("any", role):
+        if binding.trigger != trigger or not binds(binding.role, role):
             continue
         if not serves(binding.aircraft, aircraft_type):
             continue
