@@ -12,20 +12,20 @@ carries from a preference order, and knows when the attack is over.
 
 ## Decisions Requiring User Input
 
-- **U1 end-of-attack triggers.** Add `wingman-target-destroyed` / `wingman-attack-ended` rule
-  triggers now, or leave speech about attacks to WB-7? *Recommended: WB-7.*
-- **U2 dropped order.** DCS drops an order it will not fly (`hasTask` false within 2 s); the hook can
-  see that, body-layer cannot. Add a hook → collector → body-layer status channel now, or log it in the
-  hook and leave "unable" to WB-7? *Recommended: log now, WB-7 decides.*
-- **U3 live check.** One debug flight (air start, one AI wingman, two enemy vehicles): attack with ATGM,
-  with default weapons, cancel by rejoin. Only if you want one.
+- **U1 end-of-attack triggers.** **Answered (2026-12-25):** none in WB-6; WB-7 decides speech.
+- **U2 dropped order.** **Answered:** the hook logs it; a status channel and "unable" are WB-7's call.
+- **U3 live check.** **Answered:** synthetic only.
+- **U4 time limit.** **Answered:** none. An attack lasts until the target is dead or gone, or a new goal.
+- **U5 named weapon.** **Answered:** a weapon the player names is the only one used, never swapped
+  (so a wingman does not attack AAA with a short-range weapon). Not carried → DCS drops the order.
+- **Design.** **Answered:** approved with U4 and U5.
 
 ## Design
 
 ```mermaid
 flowchart LR
   D["POST /debug/wingman {kind: attack, target, weapon?}"] --> Q[(queue)]
-  Q --> W["Wingbrain: attack goal; ends it on target dead / gone / time limit"]
+  Q --> W["Wingbrain: attack goal; ends it on target dead / gone"]
   W -- "goal, resent each tick" --> C["collector POST /command/wingman: validate"]
   C -- "UDP 127.0.0.1:7807" --> H["mission-start hook: check target, pick weapon from ammo"]
   H -- "resetTask + pushTask AttackUnit" --> DCS[(wingman)]
@@ -34,12 +34,12 @@ flowchart LR
 | Layer | Owns |
 |---|---|
 | Debug API | Test trigger, as WB-3. A `wingman.attack` rule action waits for WB-7, which resolves the target from belief. |
-| Wingbrain | Goal `attack`: target unit name, weapon preference list. Ends it (adopts `rejoin`) when the target's life ≤ 0, the target is missing from the unit-velocity feed for `WINGMAN_GONE_AFTER_S`, or `ATTACK_TIME_LIMIT_S` of model time passed. |
+| Wingbrain | Goal `attack`: target unit name, weapon preference list. Ends it (adopts `rejoin`) when the target's life ≤ 0 or the target is missing from the unit-velocity feed for `WINGMAN_GONE_AFTER_S` (U4: no time limit). |
 | Collector | Validates shape and bounds; forwards. |
-| Hook (Lua) | Action and one state query: target must exist and not share the wingman's coalition; takes the first listed weapon the wingman carries (`getAmmo`), else the first listed; `resetTask` then `pushTask` `AttackUnit` with `unitId = target:getID()` and that weapon's flag. |
+| Hook (Lua) | Action and one state query: target must exist and not share the wingman's coalition; one weapon listed → that one (U5); several → the first the wingman carries (`getAmmo`), else the first listed; `resetTask` then `pushTask` `AttackUnit` with `unitId = target:getID()` and that weapon's flag. |
 
 **Goal `attack`** fields: `target` (DCS unit name, the export/scripting join key), `weapons` (ordered,
-1–3 distinct of `atgm`, `cannon`, `rockets`). A command's `weapon` gives a list of one; left out, the
+1–3 distinct of `atgm`, `cannon`, `rockets`). A command's `weapon` gives a list of one, used alone (U5); left out, the
 body-layer default order `atgm`, `cannon`, `rockets` (research: ATGM and cannon killed a single vehicle,
 33 rockets did not).
 
@@ -51,8 +51,9 @@ body-layer default order `atgm`, `cannon`, `rockets` (research: ATGM and cannon 
 
 - **Always an explicit `weaponType`**: without one DCS dropped the order (probe). No ROE or `knowTarget`:
   not needed (probe).
-- **Fallback to the first listed** when nothing classifies as carried: the ammo classification is
-  documented, not flown; a wrong classification then costs the preference, not the order.
+- **Default order only:** fallback to the first listed when nothing classifies as carried: the ammo
+  classification is documented, not flown; a wrong classification then costs the preference, not the
+  order. A named weapon skips the ammo check.
 - **Cancel / replace**: any new goal replaces it (`fly`/`fly_to` `setTask` wipes the task; `hold` and
   `rejoin` reset). Release watchdog unchanged: an attack not resent for 10 s is reset.
 - **After a kill** DCS ends the task and the wingman rejoins by itself (probe); body-layer's `rejoin`
@@ -75,13 +76,14 @@ no control characters. WB-3 spliced only integers. Body-layer and collector chec
    map, `%q` splice. Lua tests on stubbed controllers (target missing, friendly, ammo pick, fallback,
    hostile name rejected); schema and loopback tests.
 2. **body-layer**: command/goal `attack`, `parse_command` checks, default order, outgoing message,
-   end-of-attack checks, tuning `ATTACK_TIME_LIMIT_S` (180 s, 30–900 s), debug view. Tests.
+   end-of-attack checks, debug view. Tests.
 3. Self-review (`review.md`), full suites of both, ask before integrating.
 
 ## Verification
 
 - Synthetic: attack end to end to bridged code (stubbed DCS); weapon pick and fallback; friendly/missing
-  target refused; bad names rejected at all three layers; end on life ≤ 0, on gone, on time limit; a new
+  target refused; named weapon never swapped; bad names rejected at all three layers; end on life ≤ 0 and
+  on gone, not on time; a new
   goal replaces an attack; separation trigger silent during an attack.
 - Live: U3.
 
@@ -90,4 +92,5 @@ no control characters. WB-3 spliced only integers. Body-layer and collector chec
 - Ammo classification unflown for the Mi-24P (fallback limits the damage).
 - Rockets missed in the one rocket run; the default order puts them last.
 - `attackQty`, direction and altitude not controlled (not flown; out of scope).
-- A dropped order shows only in the hook log until U2's channel exists; the time limit ends the goal.
+- A dropped order (e.g. named weapon not carried) shows only in the hook log; the wingbrain keeps the
+  attack goal until the target is dead or gone or a new goal comes (U2, U4).
