@@ -2,7 +2,6 @@
 
 ## Open / in progress
 
-- [[WB-7]] — Player commands, stage 2: set target and engage
 - [[WB-8]] — Radio layer: simulated frequencies, transmissions with speech and data
 - [[WB-9]] — Radio procedure: addressing by number, readbacks, flight check-in, channel changes
 - [[WB-10]] — Own detection: statistical, cheap, each wingbrain holds its own belief
@@ -22,3 +21,4 @@
 - [[WB-4]] — Player commands, stage 1: speed, heading, altitude over the radio PTT; wingman triggers
 - [[WB-5]] — Shared belief: wingbrains use Petrovich's belief
 - [[WB-6]] — Attack control: engage a given unit, with a given weapon if possible
+- [[WB-7]] — Player commands, stage 2: set target and engage
