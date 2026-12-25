@@ -58,7 +58,7 @@ footer{color:var(--muted);font-size:.8rem}
   <p class="note">Nothing happens until you release PTT. Starting with “Petrovich” makes it free speech for the brain instead of a command. Ending with “nevermind” throws the whole transmission away. Ending any command with “Petrovich” is fine (“scan left, Petrovich”).</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
-  PTT(["press PTT"]) --> Q{"first word<br/>Petrovich?"}
+  PTT(["press PTT"]) --> Q{"first word&lt;br/&gt;Petrovich?"}
   Q -- "petrovich / hey petrovich" --> BR["free speech → brain layer"]
   Q -- no --> CMD["command — cards 3 to 10"]
   CMD --> REL(["release PTT → acted on"])
@@ -74,11 +74,11 @@ flowchart LR
   <div class="g"><pre class="mermaid">
 flowchart LR
   WHAT{{"what"}} --> W1["armor · truck · infantry · sam · aaa · ship · group"]
-  WHERE{{"where"}} --> C1["eight … twelve … four  o'clock<br/>(forward half only: 8 9 10 11 12 1 2 3 4)"]
-  WHERE --> C2["north · northeast · east · southeast<br/>south · southwest · west · northwest"]
+  WHERE{{"where"}} --> C1["eight … twelve … four  o'clock&lt;br/&gt;(forward half only: 8 9 10 11 12 1 2 3 4)"]
+  WHERE --> C2["north · northeast · east · southeast&lt;br/&gt;south · southwest · west · northwest"]
   WHERE --> C3["left · right · ahead"]
   FAR{{"how far"}} --> F1["near / close · medium / mid · far / distant / long"]
-  REF{{"it / that / them"}} --> R1["last contact he talked about<br/>“that group” = the whole group"]
+  REF{{"it / that / them"}} --> R1["last contact he talked about&lt;br/&gt;“that group” = the whole group"]
   </pre></div>
 </section>
 
@@ -94,19 +94,19 @@ flowchart LR
   FS(["full scan"])
   S --> CK["8 … 4  o'clock"]
   S --> CP["north … northwest"]
-  S --> B(["bearing"]) --> D["three digits, 5° steps<br/>“three two zero”"]
+  S --> B(["bearing"]) --> D["three digits, 5° steps&lt;br/&gt;“three two zero”"]
   CS(["cancel scan / stop scan / stop scanning"])
   PS(["scan mark · scan waypoint"]) --> PSn["N (waypoint 0 = mission start)"] -.-> PSr(["radius"]) --> PSd["distance, default 1 km"]
-  PSn --> PSa["“Scanning waypoint 2.”<br/>eyes on the ground there, binoculars sweep around it<br/>“Unable, waypoint 2 height not known yet.”"]
-  PSn --> PSm["OBSERV off: “Scanning mark 3. Recommend observ on.”<br/>OBSERV on: the 9K113 sweeps it too, once the gyros align, where it can reach"]
+  PSn --> PSa["“Scanning waypoint 2.”&lt;br/&gt;eyes on the ground there, binoculars sweep around it&lt;br/&gt;“Unable, waypoint 2 height not known yet.”"]
+  PSn --> PSm["OBSERV off: “Scanning mark 3. Recommend observ on.”&lt;br/&gt;OBSERV on: the 9K113 sweeps it too, once the gyros align, where it can reach"]
   PSd --> PSa
   LB(["scan between"]) --> LBa["waypoint · mark  N"] --> LBand(["and"]) --> LBb["waypoint · mark  M"]
-  LH(["scan from here to"]) --> LHb["waypoint · mark  N<br/>our end moves with us"]
-  LR(["scan along the route to · scan route to"]) --> LRn["waypoint N<br/>the leg from waypoint N−1"]
-  LBb -.-> LW(["width"]) --> LWd["distance, full width<br/>default 4 km"]
+  LH(["scan from here to"]) --> LHb["waypoint · mark  N&lt;br/&gt;our end moves with us"]
+  LR(["scan along the route to · scan route to"]) --> LRn["waypoint N&lt;br/&gt;the leg from waypoint N−1"]
+  LBb -.-> LW(["width"]) --> LWd["distance, full width&lt;br/&gt;default 4 km"]
   LHb -.-> LW
   LRn -.-> LW
-  LBb --> LA["“Scanning between waypoint 2 and mark 3.”<br/>eyes on the middle, binoculars and 9K113 sweep the corridor<br/>“Unable, no mark 3.” · “Unable, width out of range.”"]
+  LBb --> LA["“Scanning between waypoint 2 and mark 3.”&lt;br/&gt;eyes on the middle, binoculars and 9K113 sweep the corridor&lt;br/&gt;“Unable, no mark 3.” · “Unable, width out of range.”"]
   LHb --> LA
   LRn --> LA
   LWd --> LA
@@ -123,8 +123,8 @@ flowchart LR
   FO -.-> RF{{"it / that / them"}}
   WT(["watch"]) --> RF
   FO -.-> CK["8 … 4  o'clock"]
-  FO -.-> KM["n km<br/>(km · klicks · kilometres)"]
-  CW(["cancel watch / stop watching<br/>stop following"])
+  FO -.-> KM["n km&lt;br/&gt;(km · klicks · kilometres)"]
+  CW(["cancel watch / stop watching&lt;br/&gt;stop following"])
   </pre></div>
 </section>
 </div>
@@ -140,7 +140,7 @@ flowchart LR
   R --> ALL["nothing more = everything"]
   WYS(["what do you see"]) --> ALL
   R --> B(["bearing"]) --> D["three digits"]
-  SI(["set identification"]) --> SIW{{"what + where<br/>or that"}} --> SIis["is"] --> SIv["friendly · enemy · neutral"] --> SIa["“Copy, truck 2 o'clock enemy.”"]
+  SI(["set identification"]) --> SIW{{"what + where&lt;br/&gt;or that"}} --> SIis["is"] --> SIv["friendly · enemy · neutral"] --> SIa["“Copy, truck 2 o'clock enemy.”"]
   </pre></div>
 </section>
 
@@ -160,7 +160,7 @@ flowchart LR
   ST -.-> MK["north east of mark three"]
   WC["“Which one? Group 1, …”"] --> GN(["group  one · two · three"])
   STP(["step"]) -.-> N["one … nine"]
-  STP --> DIR["left · right<br/>near / closer · far / further / away"]
+  STP --> DIR["left · right&lt;br/&gt;near / closer · far / further / away"]
   N --> DIR
   EN(["engage / engage target"]) -.-> SL["what · where · how far"]
   EN -.-> REF
@@ -169,7 +169,7 @@ flowchart LR
   DT(["drop target"])
   DG(["disengage / stop attack / abort"])
   WI(["where is it / where is that"]) -.-> WHAT
-  WI --> WIb["o'clock · km · landmark<br/>(guidance phrase if it is the target)"]
+  WI --> WIb["o'clock · km · landmark&lt;br/&gt;(guidance phrase if it is the target)"]
   WT(["where is target"]) --> WIa["guidance phrase, or “No target.”"]
   </pre></div>
 </section>
@@ -191,7 +191,7 @@ flowchart LR
   LP -.-> LD
   WP(["weapons"]) --> AR["armed"]
   WP --> SF["safe"]
-  LN(["launch"]) --> LNa["he presses the launch button<br/>(only the copilot can launch)"]
+  LN(["launch"]) --> LNa["he presses the launch button&lt;br/&gt;(only the copilot can launch)"]
   </pre></div>
 </section>
 
@@ -216,11 +216,11 @@ flowchart LR
   HERE(["set mark ⟵ new"]) --> SMb
   SMd -.-> SMk(["distance"]) --> SMv["1 5 = 15 · 1 point 5 = 1.5"]
   SMd --> SMv
-  SMv --> SMu["kilometers · meters"] --> SMa["“Mark 4.”<br/>“Unable, no mark 9.” · “Unable, no waypoint 9.”"]
-  SS(["set mark snail"]) --> SSl["charlie uniform<br/>(two phonetic letters)"] --> SSd["5 dash 1 dash 6<br/>(1 to 4 digits, 1–9)"] --> SSa["“Mark 5.” · cell centre<br/>“Unable, not on this map.”"]
-  BR(["briefing · ready for briefing · do briefing"]) --> BRa["“Unable, no briefing yet.”<br/>(walk-through not built)"]
-  FI(["fence in"]) --> FIa["“Fence in.”<br/>(checks not built yet)"]
-  FO(["fence out"]) --> FOa["“Fence out.”<br/>(checks not built yet)"]
+  SMv --> SMu["kilometers · meters"] --> SMa["“Mark 4.”&lt;br/&gt;“Unable, no mark 9.” · “Unable, no waypoint 9.”"]
+  SS(["set mark snail"]) --> SSl["charlie uniform&lt;br/&gt;(two phonetic letters)"] --> SSd["5 dash 1 dash 6&lt;br/&gt;(1 to 4 digits, 1–9)"] --> SSa["“Mark 5.” · cell centre&lt;br/&gt;“Unable, not on this map.”"]
+  BR(["briefing · ready for briefing · do briefing"]) --> BRa["“Unable, no briefing yet.”&lt;br/&gt;(walk-through not built)"]
+  FI(["fence in"]) --> FIa["“Fence in.”&lt;br/&gt;(checks not built yet)"]
+  FO(["fence out"]) --> FOa["“Fence out.”&lt;br/&gt;(checks not built yet)"]
   </pre></div>
 </section>
 </div>
@@ -233,7 +233,7 @@ flowchart LR
 flowchart LR
   YH(["you have controls"]) --> YHa["he flies: “I have controls.”"]
   IH(["i have controls"]) --> IHa["you fly: “You have controls.”"]
-  RAC["Request Aircraft Control<br/>(DCS binding, operator seat)"] --> RACa["he flies through ED's AI pilot"]
+  RAC["Request Aircraft Control&lt;br/&gt;(DCS binding, operator seat)"] --> RACa["he flies through ED's AI pilot"]
   HD(["turn heading · fly heading"]) --> HDa["three digits “three one five”"]
   TN(["turn"]) --> TD["left · right"] -.-> TDd["degrees “two zero”"]
   TD --> TDn["no degrees: keeps turning"]
@@ -247,8 +247,8 @@ flowchart LR
   BT(["break turn"]) --> BTd["left · right"]
   BA(["break away"])
   AG(["align · align for launch"]) --> AGa["AI-pilot mode only"]
-  FM(["fly to mark"]) --> FMn["N"] --> FMa["“Turning to mark 6, heading 2 3 0.”<br/>steers to it, keeps height and speed<br/>“Over mark 6.” then straight on<br/>any heading, turn, break or hover command ends it"]
-  FW(["fly to waypoint"]) --> FWn["N (0 = mission start)"] --> FWa["“Turning to waypoint 2, heading 0 4 5.”<br/>“Over waypoint 2.” then straight on<br/>never goes on to the next waypoint"]
+  FM(["fly to mark"]) --> FMn["N"] --> FMa["“Turning to mark 6, heading 2 3 0.”&lt;br/&gt;steers to it, keeps height and speed&lt;br/&gt;“Over mark 6.” then straight on&lt;br/&gt;any heading, turn, break or hover command ends it"]
+  FW(["fly to waypoint"]) --> FWn["N (0 = mission start)"] --> FWa["“Turning to waypoint 2, heading 0 4 5.”&lt;br/&gt;“Over waypoint 2.” then straight on&lt;br/&gt;never goes on to the next waypoint"]
   </pre></div>
 </section>
 
@@ -257,9 +257,9 @@ flowchart LR
   <p class="note">From a hover, under 25 km/h ground speed. One bare word. “Hold” stops any move and keeps the spot. <b>He flies</b> (“you have controls”): a direction slides at 10 km/h relative to the nose, keeping heading and height; up · down move at 2 m/s over the spot; each goes on until “hold”, except a move down said above 15 m, which stops itself there: “Holding, 15 meters.”, or just “15 meters.” while a slide goes on. Say “down” again near the stop to go on below it, to the ground if you wish. An altitude goal, or a speed above 25 km/h, ends up · down; any speed ends a slide. With no pedal left to climb: “Unable, no right pedal.” Not in a hover: “Unable, not in hover.” <b>ED's AI pilot</b> (Request Aircraft Control): he switches the wheel into translate mode himself; sliding pauses card 9 goals, “hold” resumes them, a new goal ends the slide. Not in a hover: “Unable, not ready”.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
-  HV["in a hover<br/>under 25 km/h"] -.->|"needed first"| D
-  D(["left · right · forward · back"]) --> Da["slides until hold<br/>he flies: 10 km/h, nose and height kept"]
-  UD(["up · down"]) --> UDa["AI pilot: one 2 m step<br/>he flies: 2 m/s until hold;<br/>down from above 15 m stops at 15 m;<br/>“down” again goes below"]
+  HV["in a hover&lt;br/&gt;under 25 km/h"] -.->|"needed first"| D
+  D(["left · right · forward · back"]) --> Da["slides until hold&lt;br/&gt;he flies: 10 km/h, nose and height kept"]
+  UD(["up · down"]) --> UDa["AI pilot: one 2 m step&lt;br/&gt;he flies: 2 m/s until hold;&lt;br/&gt;down from above 15 m stops at 15 m;&lt;br/&gt;“down” again goes below"]
   H(["hold"]) --> Ha["stops any move, keeps the spot"]
   D ==> P["AI pilot: pauses card 9 goals"]
   H ==> R["AI pilot: paused goals resume"]
@@ -374,3 +374,14 @@ flowchart LR
 }
 </script>
 </div>
+
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.esm.min.mjs";
+
+  const root = document.documentElement;
+  const dark = root.dataset.theme === "dark" ||
+    (root.dataset.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+
+  mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "default" });
+  await mermaid.run({ querySelector: ".g pre.mermaid:not([data-processed])" });
+</script>
