@@ -403,6 +403,7 @@ from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
 from wingbrain.manager import WingbrainManager
 from wingbrain.radio import WingmanRadio, WingmanSpeech
+from wingbrain.target import contact_object_ids
 
 logger = logging.getLogger(__name__)
 
@@ -7245,7 +7246,13 @@ def _run_crew_text_poll_loop(
     #: uniqueness within this process's lifetime.
     _next_atgm_request_id = itertools.count()
     if wingbrain_manager is None:
-        wingbrain_manager = WingbrainManager(aircraft_client, belief=runner.store)
+        wingbrain_manager = WingbrainManager(
+            aircraft_client,
+            belief=runner.store,
+            target_objects=lambda cid: contact_object_ids(
+                runner.store, runner.sources, cid
+            ),
+        )
     try:
         if theatre is not None and world_model_db is not None:
             world_model_conn = open_world_model(world_model_db)
@@ -10041,8 +10048,12 @@ def main() -> None:
 
     # WB-2/WB-3: polled on the poll thread; rule actions and the debug API
     # only queue commands into it.
+    def target_objects(contact_id: str) -> frozenset[int]:
+        return contact_object_ids(crew_console.store, crew_runner.sources, contact_id)
+
     wingbrain_manager = WingbrainManager(
         aircraft_client,
+        target_objects=target_objects,
         theatre=lambda: crew_runner.theatre,
         belief=crew_console.store,  # WB-5: Petrovich's belief is theirs
     )
@@ -10057,6 +10068,8 @@ def main() -> None:
         mission_phase=lambda: _mission_phase_name(crew_runner),
         waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
         wingman_command=wingbrain_manager.submit,
+        wingman_view=lambda: wingbrain_manager.view,
+        wingman_objects=target_objects,
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,

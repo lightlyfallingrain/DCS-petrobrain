@@ -25,7 +25,14 @@ until a new goal.
 
 WB-4 (`plans/wb-4-radio-commands/plan.md`): the tick records the wingman
 triggers of its own state -- arrived, damaged, separated -- for the manager
-to collect (`take_triggers`); the rules run after the manager's poll."""
+to collect (`take_triggers`); the rules run after the manager's poll.
+
+WB-7 (`plans/wb-7-target-engage/plan.md`): `set_target` makes a belief
+contact the wingbrain's target. `engage` attacks the live unit of that
+contact nearest the wingman (`wingbrain.target`); when that attack ends the
+next live unit follows, and when none is left the wingbrain records
+`wingman-target-destroyed`, forgets the target and rejoins. Any other goal
+ends the engagement and keeps the target."""
 
 from __future__ import annotations
 
@@ -41,8 +48,20 @@ from dcs_coords import wgs84_to_dcs
 from perception.emitters import is_burning
 from perception.motion import Vec3
 from perception.naked_eye_source import _resolve_velocity_by_object_id
-from wingbrain.commands import CannotFill, Goal, WingmanCommand, resolve
-from wingbrain.triggers import WINGMAN_ARRIVED, WINGMAN_DAMAGED, WINGMAN_SEPARATED
+from wingbrain.commands import (
+    CannotFill,
+    Goal,
+    Weapon,
+    WingmanCommand,
+    resolve,
+)
+from wingbrain.target import TargetObjects, live_members, nearest
+from wingbrain.triggers import (
+    WINGMAN_ARRIVED,
+    WINGMAN_DAMAGED,
+    WINGMAN_SEPARATED,
+    WINGMAN_TARGET_DESTROYED,
+)
 
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
@@ -142,7 +161,8 @@ class WingmanState:
 
 class Wingbrain:
     """One AI wingman's brain: identity, state, tick clock (WB-2), the goal
-    it flies or attacks (WB-3, WB-6) and its belief (WB-5)."""
+    it flies or attacks (WB-3, WB-6), its belief (WB-5) and its target
+    (WB-7)."""
 
     def __init__(
         self,
@@ -152,6 +172,7 @@ class Wingbrain:
         number: int,
         next_tick_at: float,
         belief: ContactStore | None = None,
+        target_objects: TargetObjects | None = None,
     ) -> None:
         self.unit_name = unit_name
         self.unit_type = unit_type
@@ -162,6 +183,15 @@ class Wingbrain:
         #: Read only -- a wingbrain never writes it. Updated on the same
         #: poll thread before the wingbrains tick, so it needs no lock.
         self.belief = belief
+        #: The belief contact the player set as this wingman's target (WB-7).
+        self.target_contact: str | None = None
+        #: Whether an engage on `target_contact` is running.
+        self.engaging = False
+        self._target_objects = target_objects
+        self._engage_weapon: Weapon | None = None
+        #: Units of the target already attacked in this engagement.
+        self._attacked: set[str] = set()
+        self._pick_pending = False
         self.state: WingmanState | None = None
         self.gone = False
         self.goal: Goal | None = None
@@ -183,7 +213,24 @@ class Wingbrain:
 
     def command(self, command: WingmanCommand) -> bool:
         """Adopt the goal `command` asks for. False (and the current goal
-        kept) when a left-out value has nothing to fill it from."""
+        kept) when a left-out value has nothing to fill it from, or when
+        there is no new goal to send (`set_target`, an engage with nothing
+        to attack)."""
+        if command.kind == "set_target":
+            # Selecting another contact alone never authorises attacking it.
+            if command.contact != self.target_contact:
+                self.engaging = False
+                self._pick_pending = False
+            self.target_contact = command.contact
+            logger.info(
+                "wingman %d (%s) target: %s",
+                self.number,
+                self.unit_name,
+                command.contact,
+            )
+            return False
+        if command.kind == "engage":
+            return self._engage(command.weapon)
         try:
             goal = resolve(command, self.goal, self.state)
         except CannotFill as exc:
@@ -195,8 +242,63 @@ class Wingbrain:
                 exc,
             )
             return False
+        self.engaging = False
+        self._pick_pending = False
         self._adopt(goal)
         return True
+
+    def _engage(self, weapon: Weapon | None) -> bool:
+        if self.target_contact is None:
+            logger.info("wingman %d: engage without a target", self.number)
+            return False
+        self.engaging = True
+        self._engage_weapon = weapon
+        self._attacked = set()
+        # Commands drain before the tick. Wait for fresh feeds, including
+        # on a newly started wingman whose first tick is staggered.
+        self._pick_pending = True
+        return False
+
+    def _attack_next(
+        self, world_objects: dict[str, Any], unit_velocity: dict[str, Any] | None
+    ) -> None:
+        self._pick_pending = False
+        assert self.target_contact is not None
+        object_ids = (
+            self._target_objects(self.target_contact)
+            if self._target_objects is not None
+            else frozenset()
+        )
+        state = self.state
+        member = nearest(
+            live_members(object_ids, world_objects, unit_velocity, self._attacked),
+            state.lat_deg if state is not None else None,
+            state.lon_deg if state is not None else None,
+        )
+        if member is not None:
+            self._attacked.add(member.unit_name)
+            self._adopt(
+                resolve(
+                    WingmanCommand(
+                        kind="attack",
+                        target=member.unit_name,
+                        weapon=self._engage_weapon,
+                    ),
+                    None,
+                    None,
+                )
+            )
+            return
+        logger.info(
+            "wingman %d (%s): no live unit of target %s left",
+            self.number,
+            self.unit_name,
+            self.target_contact,
+        )
+        self.engaging = False
+        self.target_contact = None
+        self._triggers.append(WINGMAN_TARGET_DESTROYED)
+        self._adopt(Goal(kind="rejoin"))
 
     def outgoing(self, sequence: int) -> dict[str, object] | None:
         """The goal message to send now (`POST /command/wingman`), or
@@ -240,7 +342,14 @@ class Wingbrain:
         `time.monotonic()`."""
         self._update_state(world_objects, unit_velocity, theatre, now)
         self._check_arrival()
-        self._check_attack(unit_velocity, now)
+        if not self._pick_pending:
+            self._check_attack(unit_velocity, now)
+        if (
+            self._pick_pending
+            and world_objects is not None
+            and isinstance(world_objects.get("objects"), list)
+        ):
+            self._attack_next(world_objects, unit_velocity)
         self._check_separation(world_objects)
         if self._absent(unit_velocity):
             if self._missing_since is None:
@@ -310,6 +419,9 @@ class Wingbrain:
             goal.target,
             reason,
         )
+        if self.engaging and self.target_contact is not None:
+            self._pick_pending = True
+            return
         self._adopt(Goal(kind="rejoin"))
 
     def _check_separation(self, world_objects: dict[str, Any] | None) -> None:

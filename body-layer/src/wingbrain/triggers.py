@@ -17,6 +17,8 @@ WINGMAN_DAMAGED: Final = "wingman-damaged"
 WINGMAN_SEPARATED: Final = "wingman-separated"
 #: Its unit is gone (WB-2's absent check); Petrovich speaks the rule's lines.
 WINGMAN_LOST: Final = "wingman-lost"
+#: An engage is over: no live unit of the target contact is left (WB-7).
+WINGMAN_TARGET_DESTROYED: Final = "wingman-target-destroyed"
 
 WINGMAN_TRIGGER_NAMES: Final[frozenset[str]] = frozenset(
     {
@@ -25,5 +27,6 @@ WINGMAN_TRIGGER_NAMES: Final[frozenset[str]] = frozenset(
         WINGMAN_DAMAGED,
         WINGMAN_SEPARATED,
         WINGMAN_LOST,
+        WINGMAN_TARGET_DESTROYED,
     }
 )

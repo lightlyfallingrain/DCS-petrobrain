@@ -212,6 +212,7 @@ import math
 import sqlite3
 import time
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
@@ -622,6 +623,18 @@ class NakedEyePerceptionSource:
         self._object_id_to_last_observation_id.clear()
         self._observation_count = 0
         self.live_los_coverage = LiveLosCoverage()
+
+    def object_ids_for(self, observation_ids: Collection[str]) -> frozenset[int]:
+        """The DCS object ids whose latest emitted observation is one of
+        `observation_ids`. Read only, poll thread only. The one sanctioned
+        reader is the wingbrain's target join (`wingbrain.target`, WB-7),
+        which names a unit to DCS; nothing here reaches belief."""
+        wanted = set(observation_ids)
+        return frozenset(
+            object_id
+            for object_id, observation_id in self._object_id_to_last_observation_id.items()
+            if observation_id in wanted
+        )
 
     def poll(self, now_sim: float, ownship_state: OwnshipState) -> list[Observation]:
         if (

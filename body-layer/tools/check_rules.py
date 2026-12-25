@@ -373,6 +373,8 @@ def _dry_run_aircraft(
             console=console,
             request_effector_write=request_effector_write,
             wingman_command=_dry_wingman_command,
+            wingman_view=lambda: ({"number": 2, "target": "dry"},),
+            wingman_objects=lambda _: frozenset({1}),
         )
         namespaces = _failing_namespaces() if all_fail else ACTION_NAMESPACES
         rule_set = RuleSet.load(
@@ -479,6 +481,8 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
         validate_effector_row=validate_row,
         request_effector_table=request_table,
         wingman_command=_dry_wingman_command,
+        wingman_view=lambda: ({"number": 2, "target": "dry"},),
+        wingman_objects=lambda _: frozenset({1}),
     )
     rule_set = RuleSet.load(
         rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
