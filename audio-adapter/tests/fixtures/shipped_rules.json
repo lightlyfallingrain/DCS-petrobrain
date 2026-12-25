@@ -742,9 +742,38 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_disengage",
+  "patterns": [
+   "disengage",
+   "stop attack",
+   "abort"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
+  "id": "wingman_engage",
+  "patterns": [
+   "engage",
+   "engage target",
+   "engage <filters:engage_filters>"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_heading",
   "patterns": [
    "heading <heading_deg:heading>"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
+  "id": "wingman_set_target",
+  "patterns": [
+   "set target <filters:target_filters>",
+   "target <filters:target_filters>"
   ],
   "category": "wingman",
   "channel": "radio"

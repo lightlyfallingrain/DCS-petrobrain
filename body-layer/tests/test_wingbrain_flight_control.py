@@ -266,6 +266,7 @@ class TestShutdownAndView:
                 "unit_name": "Two",
                 "unit_type": "Mi-24P",
                 "goal": None,
+                "target": None,
                 "belief_contacts": 0,
             },
         )

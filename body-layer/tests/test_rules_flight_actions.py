@@ -228,6 +228,9 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "wingman_speed",
         "wingman_heading",
         "wingman_altitude",
+        "wingman_set_target",
+        "wingman_engage",
+        "wingman_disengage",
     }
 
 

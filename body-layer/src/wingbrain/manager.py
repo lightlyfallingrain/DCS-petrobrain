@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol
 import tuning
 from aircraft_client import AircraftLayerError
 from wingbrain.commands import WingmanCommand, parse_command
+from wingbrain.target import TargetObjects
 from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
 from wingbrain.wingbrain import Wingbrain
 
@@ -89,10 +90,12 @@ class WingbrainManager:
         feeds: FlightFeeds,
         theatre: Callable[[], str | None] = lambda: None,
         belief: ContactStore | None = None,
+        target_objects: TargetObjects | None = None,
     ) -> None:
         self._feeds = feeds
         self._theatre = theatre
         self._belief = belief
+        self._target_objects = target_objects
         self._wingbrains: dict[str, Wingbrain] = {}
         self._finished: set[str] = set()
         self._finished_sequence: int | None = None
@@ -171,6 +174,7 @@ class WingbrainManager:
                     number=number,
                     next_tick_at=now + offset,
                     belief=self._belief,
+                    target_objects=self._target_objects,
                 )
                 logger.info("wingbrain started: %s (%s, #%d)", name, unit_type, number)
                 self._triggers.append((WINGMAN_START, number))
@@ -247,6 +251,7 @@ class WingbrainManager:
                 "number": brain.number,
                 "unit_name": brain.unit_name,
                 "unit_type": brain.unit_type,
+                "target": brain.target_contact,
                 "goal": brain.goal.describe() if brain.goal is not None else None,
                 "belief_contacts": (
                     len(brain.belief.contacts) if brain.belief is not None else 0

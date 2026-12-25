@@ -276,6 +276,22 @@ def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -
     [
         ("speed 200", "wingman_speed", {"speed_kmh": 200}),
         ("heading 320", "wingman_heading", {"heading_deg": 320}),
+        ("set target armor", "wingman_set_target", {"descriptor": "armor"}),
+        ("engage with rockets", "wingman_engage", {"weapon": "rockets"}),
+        ("engage armor", "wingman_engage", {"descriptor": "armor"}),
+        ("engage target", "wingman_engage", {}),
+        ("abort", "wingman_disengage", {}),
+        (
+            "target armor two o clock",
+            "wingman_set_target",
+            {"descriptor": "armor", "clock": 2},
+        ),
+        (
+            "set target armor north east of mark 3",
+            "wingman_set_target",
+            {"descriptor": "armor", "mark": 3, "mark_sector": "northeast"},
+        ),
+        ("engage it", "wingman_engage", {"referent": True}),
         ("altitude 300", "wingman_altitude", {"altitude_m": 300}),
         (
             "altitude 800 barometric",
@@ -296,5 +312,8 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
         "wingman_speed",
         "wingman_heading",
         "wingman_altitude",
+        "wingman_set_target",
+        "wingman_engage",
+        "wingman_disengage",
     }
     assert not {rule.id for rule in SHIPPED} & {rule.id for rule in RADIO}

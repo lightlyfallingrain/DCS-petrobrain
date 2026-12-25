@@ -66,3 +66,38 @@ end)
 when.trigger("wingman-lost", "wingman", function()
   say("Number " .. param.wingman() .. " is down.")
 end)
+
+local function select_contact(s)
+  local r = wingman.set_target(s.descriptor, s.clock, s.sector, s.relative, s.band,
+    s.referent and s.referent ~= 0 and 1 or 0, s.range_km, s.mark, s.mark_sector, s.unheard)
+  if r.reason == "SAY_AGAIN" then say("Say again target.")
+  elseif r.reason == "NO_CONTACT" then say(r.text) end
+  return r
+end
+
+when.speech("wingman_set_target", {
+  "set target <filters:target_filters>", "target <filters:target_filters>"
+}, "wingman", function(s)
+  local r = select_contact(s)
+  if r.queued then say(r.text) end
+end)
+
+when.speech("wingman_engage", {
+  "engage", "engage target", "engage <filters:engage_filters>"
+}, "wingman", function(s)
+  if s.descriptor or s.clock or s.sector or s.relative or s.band or s.referent or
+     s.range_km or s.mark or s.unheard then
+    if not select_contact(s).queued then return end
+  end
+  local r = wingman.engage(s.weapon)
+  if r.queued then say("Engaging.")
+  elseif r.reason == "NO_TARGET" then say("Unable, no target.")
+  elseif r.reason == "TARGET_LOST" then say("Unable, target lost.") end
+end)
+
+when.speech("wingman_disengage", {"disengage", "stop attack", "abort"}, "wingman",
+  function() wingman.rejoin() end)
+
+when.trigger("wingman-target-destroyed", "wingman", function()
+  say("Target destroyed.")
+end)

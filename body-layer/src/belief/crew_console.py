@@ -5311,6 +5311,45 @@ class CrewConsole:
             now_sim, outcome.contact_id, descriptor, correlation_id
         )
 
+    def resolve_wingman_target(
+        self, now_sim: float, slots: dict[str, int | str]
+    ) -> tuple[str | Choice | None, list[str]]:
+        """Use the player's frame without changing Petrovich's task or dialogue."""
+        descriptor, clock, sector, relative, band = self._parse_target_slots(slots)
+        distance, mark, mark_sector = self._parse_target_extras(slots)
+        if slots.get("referent"):
+            contact_id, lines = self._resolve_referent_target(
+                now_sim,
+                descriptor=descriptor,
+                clock=clock,
+                sector=sector,
+                relative=relative,
+                band=band,
+            )
+        else:
+            outcome, lines = self._choose_attack_target(
+                now_sim,
+                descriptor,
+                clock,
+                sector,
+                relative,
+                band,
+                range_km=distance,
+                mark=mark,
+                mark_sector=mark_sector,
+            )
+            if outcome is None or isinstance(outcome, Choice):
+                return outcome, lines
+            contact_id = outcome.contact_id
+        if contact_id is None:
+            return None, lines
+        result = describe_contact(
+            self.store, contact_id, now_sim, enrichment=self.enrichment
+        )
+        if result is None:
+            return None, [render_lost_contact().text]
+        return contact_id, [render_target_readback(result["facts"]).text]
+
     def _select_contact(
         self,
         now_sim: float,

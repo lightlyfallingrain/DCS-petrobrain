@@ -290,6 +290,8 @@ Rules cannot catch the failure themselves.
 
 ### Wingman actions
 
+On radio, `wingman.set_target(descriptor, clock, sector, relative, band, referent, range_km, mark, mark_sector, unheard, wingman)` resolves the player's contact and returns its readback in `text`. Both targeting actions return `queued` and give a `reason` on refusal. Ambiguity requires a repeat. `wingman.engage(weapon, wingman)` attacks successive members with the optional guns, rockets or missiles. Rejoin cancels the attack and keeps the selection. Completion clears it and fires `wingman-target-destroyed`.
+
 `wingman.*` flies the AI wingmen of the player's flight (WB-3, `plans/wb-3-flight-control/plan.md`).
 Each call is queued and returns at once; the wingman acts within about a second. `wingman` is the
 flight number (2 for "two"); left out (`nil`), every AI wingman. Every other parameter may be `nil`

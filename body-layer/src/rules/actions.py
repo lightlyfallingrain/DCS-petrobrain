@@ -37,6 +37,7 @@ from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
 from dcs_coords.snail import MAX_DEPTH as SNAIL_MAX_DEPTH
 from dcs_coords.snail import dcs_to_snail, snail_to_dcs
 from perception.geometry import GeoPosition
+from wingbrain.commands import SPOKEN_WEAPONS
 
 if TYPE_CHECKING:
     from belief.crew_console import CrewConsole
@@ -140,12 +141,14 @@ class WingmanScope:
     lost: bool = False
     #: Flight numbers the dispatch's `wingman.*` calls reached, in order --
     #: who answers a radio command.
+    selected: dict[int, str] = field(default_factory=dict)
     addressed: list[int] = field(default_factory=list)
 
     def begin(self, number: int | None = None, *, lost: bool = False) -> None:
         self.number = number
         self.lost = lost
         self.addressed = []
+        self.selected = {}
 
     def end(self) -> list[int]:
         addressed = self.addressed
@@ -224,6 +227,8 @@ class ActionContext:
     #: context) answers `"NOT_READY"`.
     wingman_command: Callable[[dict[str, object]], dict[str, object]] | None = None
     #: `[[WB-4]]`: the wingman a dispatch runs for and the wingmen it reached.
+    wingman_view: Callable[[], tuple[dict[str, object], ...]] = tuple
+    wingman_objects: Callable[[str], frozenset[int]] = lambda _: frozenset()
     wingman_scope: WingmanScope = field(default_factory=WingmanScope)
 
 
@@ -1710,9 +1715,56 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
             data["number"] = scope.number
         if "altitude_m" in data and "ref" not in data:
             data["ref"] = _wingman_ref(data["altitude_m"])
+        text = None
+        if kind in ("set_target", "engage"):
+            targets = {
+                int(str(row["number"])): row.get("target")
+                for row in ctx.wingman_view()
+                if data.get("number") in (None, row["number"])
+            }
+
+            def refuse(reason: str, line: str = "") -> dict[str, object]:
+                scope.addressed.extend(n for n in targets if n not in scope.addressed)
+                # A completed lookup can yield a spoken refusal. An action
+                # error would stop Lua before it can read the reply.
+                return {"ok": True, "queued": False, "reason": reason, "text": line}
+
+            if not targets:
+                return refuse("NO_WINGMAN")
+            if kind == "set_target":
+                slots = {
+                    k: v
+                    for k, v in args.items()
+                    if isinstance(v, (str, int)) and k != "wingman"
+                }
+                if slots.get("unheard") or not any(slots.values()):
+                    return refuse("SAY_AGAIN")
+                now = ctx.now_sim() if ctx.now_sim else None
+                contact, lines = ctx.console.resolve_wingman_target(now or 0.0, slots)
+                if contact is None:
+                    return refuse("NO_CONTACT", " ".join(lines))
+                if not isinstance(contact, str):
+                    return refuse("SAY_AGAIN")
+                data = {k: v for k, v in data.items() if k in ("kind", "number")}
+                data["contact"] = contact
+                text = " ".join(lines)
+            else:
+                for number, current in targets.items():
+                    target = scope.selected.get(number, current)
+                    if not isinstance(target, str):
+                        return refuse("NO_TARGET")
+                    if not ctx.wingman_objects(target):
+                        return refuse("TARGET_LOST")
+                if "weapon" in data:
+                    data["weapon"] = SPOKEN_WEAPONS[str(data["weapon"])]
         result = dict(ctx.wingman_command(data))
         numbers = result.pop("numbers", ())
         if result.get("ok") and isinstance(numbers, (list, tuple)):
+            if kind in ("set_target", "engage"):
+                result["queued"] = True
+            if text is not None:
+                result["text"] = text
+                scope.selected.update({n: str(data["contact"]) for n in numbers})
             scope.addressed.extend(n for n in numbers if n not in scope.addressed)
         if "altitude_m" in data:
             result["barometric"] = data["ref"] == "msl"
@@ -1734,6 +1786,16 @@ _REF = ActionParam(name="ref", kind="str", optional=True)
 #: passes only what it wants changed (`nil` for a gap); `wingman` is the
 #: flight number, left out for every wingman.
 WINGMAN_ACTIONS: tuple[Action, ...] = (
+    _wingman_action(
+        "set_target",
+        *_TARGET_FILTER_PARAMS[:-1],
+        _optional_integer("range_km"),
+        _optional_integer("mark"),
+        _optional_text("mark_sector"),
+        _optional_text("unheard"),
+        _WINGMAN,
+    ),
+    _wingman_action("engage", _optional_text("weapon"), _WINGMAN),
     _wingman_action(
         "fly", _optional_int("heading_deg", 0, 359), _SPEED, _ALTITUDE, _REF, _WINGMAN
     ),

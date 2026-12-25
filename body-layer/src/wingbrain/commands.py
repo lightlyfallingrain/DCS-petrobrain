@@ -1,5 +1,6 @@
 """Wingman commands and goals (WB-3, `plans/wb-3-flight-control/plan.md`;
-`attack` WB-6, `plans/wb-6-attack/plan.md`).
+`attack` WB-6, `plans/wb-6-attack/plan.md`; `set_target` and `engage`
+WB-7, `plans/wb-7-target-engage/plan.md`).
 
 A `WingmanCommand` is what a rule action or the debug API asks for: any
 field may be left out. A `Goal` is what a wingbrain holds once it has filled
@@ -12,6 +13,8 @@ the gaps (`resolve`): from its current goal, else from the wingman's state.
 | hold | x and z, or neither (where it is) | as given |
 | rejoin | – | – |
 | attack | target (DCS unit name), weapon | target, weapons |
+| set_target | contact (belief contact id) | – (wingbrain state) |
+| engage | weapon | attack on a member of the target contact |
 
 `altitude_m` and `ref` (`agl`/`msl`) come together or not at all (U4); an
 altitude filled from the wingman's state is `msl`. `then` is what a fly-to
@@ -35,6 +38,9 @@ if TYPE_CHECKING:
     from wingbrain.wingbrain import WingmanState
 
 Kind = Literal["fly", "fly_to", "hold", "rejoin", "attack"]
+#: `set_target` and `engage` change what a wingbrain is after, not a goal
+#: directly: the wingbrain turns an engage into `attack` goals (WB-7).
+CommandKind = Literal[Kind, "set_target", "engage"]
 Ref = Literal["agl", "msl"]
 Then = Literal["hold", "rejoin"]
 Weapon = Literal["atgm", "cannon", "rockets"]
@@ -53,14 +59,33 @@ WEAPONS: Final[tuple[Weapon, ...]] = ("atgm", "cannon", "rockets")
 #: the 2026-12-22 probe, 33 rockets hit nothing
 #: (`wingbrain/research/2026-12-19-wingman-attack-control.md`).
 DEFAULT_WEAPON_ORDER: Final[tuple[Weapon, ...]] = ("atgm", "cannon", "rockets")
+#: The weapon words Petrovich's `engage` hears (audio-adapter
+#: `vocabulary.WEAPON_WORDS`) as wingman weapons.
+SPOKEN_WEAPONS: Final[dict[str, Weapon]] = {
+    "missiles": "atgm",
+    "guns": "cannon",
+    "rockets": "rockets",
+}
+#: A belief contact id is short; anything longer is a caller bug.
+MAX_CONTACT_ID_CHARS: Final = 64
 
-_KINDS: Final[tuple[Kind, ...]] = ("fly", "fly_to", "hold", "rejoin", "attack")
+_KINDS: Final[tuple[CommandKind, ...]] = (
+    "fly",
+    "fly_to",
+    "hold",
+    "rejoin",
+    "attack",
+    "set_target",
+    "engage",
+)
 _FIELDS: Final[dict[str, tuple[str, ...]]] = {
     "fly": ("heading_deg", "speed_kmh", "altitude_m", "ref"),
     "fly_to": ("x", "z", "then", "speed_kmh", "altitude_m", "ref"),
     "hold": ("x", "z"),
     "rejoin": (),
     "attack": ("target", "weapon"),
+    "set_target": ("contact",),
+    "engage": ("weapon",),
 }
 _BOUNDS: Final[dict[str, tuple[int, int]]] = {
     "number": (1, MAX_FLIGHT_NUMBER),
@@ -78,7 +103,7 @@ class WingmanCommandError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class WingmanCommand:
-    kind: Kind
+    kind: CommandKind
     number: int | None = None
     heading_deg: int | None = None
     speed_kmh: int | None = None
@@ -89,6 +114,7 @@ class WingmanCommand:
     then: Then = "rejoin"
     target: str | None = None
     weapon: Weapon | None = None
+    contact: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +172,8 @@ def parse_command(data: Mapping[str, object]) -> WingmanCommand:
         raise WingmanCommandError("'x' and 'z' come together or not at all")
     if kind == "attack" and "target" not in values:
         raise WingmanCommandError("'target' is required for 'attack'")
+    if kind == "set_target" and "contact" not in values:
+        raise WingmanCommandError("'contact' is required for 'set_target'")
     return WingmanCommand(kind=kind, **values)  # type: ignore[arg-type]
 
 
@@ -171,6 +199,17 @@ def _checked(key: str, value: object) -> object:
                 f" without control characters, got {value!r}"
             )
         return value
+    if key == "contact":
+        if (
+            not isinstance(value, str)
+            or not 1 <= len(value) <= MAX_CONTACT_ID_CHARS
+            or not value.isprintable()
+        ):
+            raise WingmanCommandError(
+                f"'contact' must be a contact id of 1-{MAX_CONTACT_ID_CHARS}"
+                f" printable characters, got {value!r}"
+            )
+        return value
     if key == "weapon":
         if value not in WEAPONS:
             raise WingmanCommandError(
@@ -194,7 +233,10 @@ def resolve(
     command: WingmanCommand, current: Goal | None, state: WingmanState | None
 ) -> Goal:
     """The goal `command` asks for, its gaps filled from `current` (a fly or
-    fly-to goal), else from `state`. Raises `CannotFill`."""
+    fly-to goal), else from `state`. Raises `CannotFill`; `set_target` and
+    `engage` are the wingbrain's own (`Wingbrain.command`), never here."""
+    if command.kind in ("set_target", "engage"):
+        raise WingmanCommandError(f"{command.kind!r} is not a goal")
     if command.kind == "rejoin":
         return Goal(kind="rejoin")
     if command.kind == "hold":

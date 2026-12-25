@@ -21,7 +21,7 @@ attack with "engage". The wingman attacks the units of that contact one by one, 
   target." (ambiguous). Lines in `wingman.lua`.
 - **U4 extras.** **Answered:** `engage <filters>` (set and engage at once), `engage with <weapon>`,
   `disengage`/`abort`. Not `set target boresight`.
-- **U5 design.** Open: approve this design.
+- **U5 design.** **Answered (2026-12-25):** approved.
 
 ## Design
 
