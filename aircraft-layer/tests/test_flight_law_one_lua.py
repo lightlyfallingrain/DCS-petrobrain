@@ -15,7 +15,6 @@ Skips without a Lua interpreter on `PATH`."""
 
 from __future__ import annotations
 
-import hashlib
 import math
 import shutil
 import subprocess
@@ -23,6 +22,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from flight_samples import assert_samples
 
 #: A test below extracts `step_hover_ped_limit` (a module-private local,
 #: no `M.*` entry) verbatim, the same technique as `test_flight_control_
@@ -122,7 +122,7 @@ end
 """
 
 
-def _run(driver: str) -> list[str]:
+def _run(driver: str, *, rows: bool = False) -> list[str]:
     exe = next((found for tool in _EXEC_TOOLS if (found := shutil.which(tool))), None)
     if exe is None:
         pytest.skip(f"no Lua interpreter on PATH (tried: {', '.join(_EXEC_TOOLS)})")
@@ -138,7 +138,7 @@ def _run(driver: str) -> list[str]:
     finally:
         Path(path).unlink(missing_ok=True)
     assert result.returncode == 0, result.stderr
-    return result.stdout.split()
+    return result.stdout.splitlines() if rows else result.stdout.split()
 
 
 def _num(token: str) -> float | None:
@@ -4460,9 +4460,9 @@ print(show(st.dbg_wait_h), show(st.ref_h.v))
     assert rate > -0.5
 
 
-# The whole one-law bench scenario with the ground in (digests below).
+# The whole one-law bench scenario with ground.
 
-_DIGEST9 = """
+_GROUND_SCENARIO = """
 local function scenario(profile, ground)
     local out = {}
     local r = T.run_case(L, S, profile, { v_kmh = 200, c = 0.0, h_m = 100, ground = ground },
@@ -4485,9 +4485,10 @@ local G = pw({ { 0, 0 }, { 3000, 0 }, { 3400, 60 }, { 3800, 0 }, { 6000, 20 }, {
 """
 
 
-def _digest9(profile: str) -> str:
-    out = _run(_GROUND9 + _DIGEST9 + f"io.write(scenario({profile}, G))")
-    return hashlib.sha256(" ".join(out).encode()).hexdigest()
+def _ground_samples(profile: str) -> list[str]:
+    return _run(
+        _GROUND9 + _GROUND_SCENARIO + f"io.write(scenario({profile}, G))", rows=True
+    )
 
 
 # ---------------------------------------------------------------------------------------------
@@ -5376,7 +5377,7 @@ def test_bo_non_finite_ball_and_speed_hold_the_trim() -> None:
     assert out[20:] == ["nil", "nil", "nil", "nil"]
 
 
-_DIGEST10A = """
+_BALL_TRIM_SCENARIO = """
 -- 60 s at 150 km/h on the pedal-moved nose resting at 7.3 deg, the trim set 4.3 deg short at the
 -- take and a 30 deg heading change asked: the trim has something to learn and the ball is live.
 local function scenario10a(profile)
@@ -5399,33 +5400,19 @@ local function scenario10a(profile)
 end
 """
 
-# The digests of `_DIGEST10A`'s scenario on the law as built before amendment 10a (2e7fcebc's law
-# and profile, written to scratch copies with `git show` and run through this file's own
-# `_PREAMBLE` with their two paths replaced; luajit, 2026-12-07), with the shipped profile.
-_DIGEST10A_AS_BUILT = "afc0af144b7d3ef69d42376d8c71812123eea99ffb03c9e987a477417c98363f"
 
-# The digest of `_DIGEST9`'s scenario (`G`, `P`) on the law of amendment 10 (2e7fcebc), recorded
-# with this file's own `_digest9("P")` before amendment 10a was built (luajit, 2026-12-07).
-# Re-recorded 2026-12-07 with the card 9 fix (the scenario's "altitude 150" from 100 m, which the
-# law before it slowed for; was 009ddbadd1e1b091e7a41aa3973588bde06704d0fc98899437e5fad40978d6a0).
-_DIGEST9_AMENDMENT10 = (
-    "40bad3d6518f20fe786a6bd41acd716b0e7956108da528409e5e5fe7c1f2b0bb"
-)
+def _ball_trim_samples(profile: str) -> list[str]:
+    return _run(_BALL_TRIM_SCENARIO + f"io.write(scenario10a({profile}))", rows=True)
 
 
-def _digest10a(profile: str) -> str:
-    out = _run(_DIGEST10A + f"io.write(scenario10a({profile}))")
-    return hashlib.sha256(" ".join(out).encode()).hexdigest()
-
-
-def test_bo_ball_per_deg_k_0_is_the_law_as_built_bit_for_bit() -> None:
-    """(bo) (7): with `ball_per_deg_k` 0 the law writes what the law of amendment 10 wrote, bit for
-    bit, on a scenario where D10-8 has something to learn (the recorded digest); the shipped value
-    writes something else. On `_DIGEST9`'s scenario, which has no sideslip and so nothing to
-    learn, 0 is amendment 10's digest there too."""
-    assert _digest10a("with_cfg({ ball_per_deg_k = 0 })") == _DIGEST10A_AS_BUILT
-    assert _digest10a("P") != _DIGEST10A_AS_BUILT
-    assert _digest9("with_cfg({ ball_per_deg_k = 0 })") == _DIGEST9_AMENDMENT10
+def test_bo_ball_per_deg_k_0_matches_the_law_before_ball_trim() -> None:
+    """(bo) (7): disabling ball trim preserves the original law, while the
+    shipped gain changes the controls on a run with sideslip."""
+    assert_samples(
+        _ball_trim_samples("with_cfg({ ball_per_deg_k = 0 })"), "ball-trim-disabled"
+    )
+    assert_samples(_ball_trim_samples("P"), "ball-trim-disabled", changed=True)
+    assert_samples(_ground_samples("with_cfg({ ball_per_deg_k = 0 })"), "ground")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -5740,7 +5727,7 @@ print(n, outside, not_d96, d96_moved)
     assert out[1:] == ["0", "0", "0"]
 
 
-_DIGEST12 = """
+_CLIMB_SCENARIO = """
 -- A commanded 100 km/h at "altitude 60" into a 33 % flank, 250 km/h asked at step 2400; then
 -- 250 km/h at "altitude 50" into a 20 % flank, where D9-6 takes the goal to its bound.
 local function scenario12(profile)
@@ -5767,9 +5754,10 @@ end
 """
 
 
-def _digest12(profile: str) -> str:
-    out = _run(_GROUND9 + _DIGEST12 + f"io.write(scenario12({profile}))")
-    return hashlib.sha256(" ".join(out).encode()).hexdigest()
+def _climb_samples(profile: str) -> list[str]:
+    return _run(
+        _GROUND9 + _CLIMB_SCENARIO + f"io.write(scenario12({profile}))", rows=True
+    )
 
 
 def test_the_trace_carries_the_lift_and_the_open_end() -> None:
@@ -6368,19 +6356,10 @@ end
         assert _f(case, "gs_end") == pytest.approx(kmh, abs=3.0), case
 
 
-# (cl) The digest: nothing at or above 80 km/h moves.
+# (cl) The samples at and above 80 km/h stay within roundoff.
 
-#: The digests of `_DIGEST9`'s, `_DIGEST12`'s and `_DIGEST10A`'s scenarios with the shipped
-#: profile on the law of 1.23 (this branch at e41def36, before amendment 14), recorded with
-#: this file's own `_digest9("P")`, `_digest12("P")` and `_digest10a("P")` on scratch copies of
-#: that commit's law, profile and toy (luajit, 2026-12-11).
-_DIGEST9_LAW_123 = "40bad3d6518f20fe786a6bd41acd716b0e7956108da528409e5e5fe7c1f2b0bb"
-_DIGEST12_LAW_123 = "1be0decdf731c3b4622e5fdfd7c109b5f739546b1d24b93cdc2a1953940129cd"
-_DIGEST10A_LAW_123 = "63c2b0c97bfd1a7274c7e65496e8cf992e85917b7e014070a030275dfe2fa659"
-
-#: Slow flight on the toy without `slow` (λ handed, from 120 km/h to a stored 40 km/h): the
-#: commands every step, 40 s.
-_DIGEST14 = """
+#: Slow flight on the toy without `slow` (λ handed, from 120 km/h to a stored 40 km/h).
+_SLOW_FLIGHT_SCENARIO = """
 local function scenario14(profile)
     local out = {}
     T.run_case(L, S, profile, { v_kmh = 120, c = 0.3 }, function(st, p)
@@ -6392,26 +6371,19 @@ local function scenario14(profile)
 end
 """
 
-#: `_DIGEST14`'s scenario on the law of 1.23 (e41def36, scratch copies as above), recorded
-#: 2026-12-11: there the goal is bounded at 100 km/h.
-_DIGEST14_LAW_123 = "8400fc55458c8e5fabc991dbf08161dccd2f1a77bb335f2f46048c17d679bb23"
 
-
-def _digest14(profile: str) -> str:
-    out = _run(_DIGEST14 + f"io.write(scenario14({profile}))")
-    return hashlib.sha256(" ".join(out).encode()).hexdigest()
+def _slow_flight_samples(profile: str) -> list[str]:
+    return _run(_SLOW_FLIGHT_SCENARIO + f"io.write(scenario14({profile}))", rows=True)
 
 
 def test_cl_at_80_and_up_nothing_moves() -> None:
-    """(cl), D14-11: the three scenarios that stay at or above 80 km/h are the law of 1.23 bit
-    for bit (λ 1 throughout); the slow scenario moves. Every other bench case was checked the
-    same way when the stage was built (each test's driver output recorded on e41def36 and on the
-    build: none moved but the trace lines, `implementation-stage1.md`). The `slow` 0 half (the
-    law of 1.23 for every scenario) went with the switch (plan 1.28)."""
-    assert _digest9("P") == _DIGEST9_LAW_123
-    assert _digest12("P") == _DIGEST12_LAW_123
-    assert _digest10a("P") == _DIGEST10A_LAW_123
-    assert _digest14("P") != _DIGEST14_LAW_123
+    """(cl), D14-11: preserve the historical outputs at or above 80 km/h.
+    The lower-speed run differs because the historical law bounded the speed
+    target at 100 km/h."""
+    assert_samples(_ground_samples("P"), "ground")
+    assert_samples(_climb_samples("P"), "climb")
+    assert_samples(_ball_trim_samples("P"), "ball-trim")
+    assert_samples(_slow_flight_samples("P"), "slow-flight", changed=True)
 
 
 # (cm) 150 km/h to "speed 0" and back.

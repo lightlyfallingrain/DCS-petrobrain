@@ -38,6 +38,7 @@ import logging
 import socket
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from types import TracebackType
 from typing import Self
 
@@ -192,9 +193,6 @@ class CollectorServer:
         self._host = host
         self._port = port
         self._socket: socket.socket | None = None
-        # Set as the *first* statement of close(), before the socket is
-        # actually closed -- see close()'s own comment for why the ordering
-        # matters.
         self._shutting_down = False
 
     def __enter__(self) -> Self:
@@ -215,19 +213,20 @@ class CollectorServer:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((self._host, self._port))
         sock.listen(1)
+        self._shutting_down = False
         self._socket = sock
         logger.info("collector listening on %s:%d", self._host, self._port)
 
     def close(self) -> None:
-        # Set *before* the socket is actually closed -- a blocked accept()
-        # on another thread can only observe this closure after the
-        # syscall below runs, so the flag write happens-before the OSError
-        # it is meant to explain. See serve_forever()'s docstring for why
-        # inferring shutdown from self._socket's value instead is not safe.
         self._shutting_down = True
-        if self._socket is not None:
-            self._socket.close()
-            self._socket = None
+        sock = self._socket
+        self._socket = None
+        if sock is not None:
+            # Linux can leave another thread blocked in accept() after close().
+            # Some platforms reject shutdown() on listeners, so still close it.
+            with suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            sock.close()
 
     def serve_forever(self) -> None:
         """Accept connections and feed the cache until interrupted.
@@ -247,30 +246,12 @@ class CollectorServer:
         failure shows up in the collector's own log as a repeating `ERROR`
         line instead of either silence or a busy loop.
 
-        `close()` from another thread also unblocks a pending `accept()`
-        with an `OSError` -- that is the intended shutdown path, not a
-        failure, and is distinguished from a real failure by the explicit
-        `self._shutting_down` flag, **not** by inferring intent from
-        `self._socket`'s value. `close()` does `self._socket.close()` then
-        `self._socket = None` as two separate statements; a blocked
-        `accept()` can raise from the `close()` call while `self._socket`
-        still holds the (now-closed) old socket object, so checking
-        `self._socket is None` in the `except` block below races that
-        second statement (confirmed live to misclassify a clean shutdown
-        as a failure on most runs). `close()`
-        sets `self._shutting_down = True` as its *first* statement, before
-        the socket is actually closed, so that flag's write always
-        happens-before the `OSError` it is checked against. The socket
-        used for each `accept()` call is still captured into a local
-        (`sock`) at the top of the loop -- `close()` can flip `self._socket`
-        to `None` on another thread at any point, so re-reading that
-        attribute (as opposed to the separate `_shutting_down` flag) after
-        the exception fires would risk calling `.accept()` on `None` on the
-        very next iteration.
+        `close()` sets the shutdown flag before waking a pending `accept()`
+        so its exception handler can distinguish that wakeup from failure.
         """
         if self._socket is None:
             raise RuntimeError("call open() before serve_forever()")
-        while True:
+        while not self._shutting_down:
             sock = self._socket
             if sock is None:
                 # close() ran on another thread since the previous
@@ -291,6 +272,9 @@ class CollectorServer:
                 )
                 time.sleep(_ACCEPT_ERROR_BACKOFF_S)
                 continue
+            if self._shutting_down:
+                conn.close()
+                return
             logger.info("Export.lua connected from %s", addr)
             try:
                 self._handle_connection(conn)

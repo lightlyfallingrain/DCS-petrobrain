@@ -127,23 +127,8 @@ def test_unexpected_accept_error_is_logged_loudly_and_the_loop_recovers(
 def test_close_during_a_blocked_accept_ends_the_loop_cleanly(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The existing, already-relied-upon shutdown path: a plain `OSError`
-    from `accept()` (this codebase's own shape for "the listening socket
-    was just closed") ends the loop without logging it as a failure --
-    `close()` sets `self._shutting_down` before it closes the socket, so
-    `serve_forever`'s `except` clause classifies this as intended shutdown
-    rather than an unexpected failure, exactly like every other receiver
-    in this codebase's own close()-during-recvfrom shutdown path (e.g.
-    `UnitVelocityReceiver.serve_forever`).
-
-    Run several times in a row with fresh server instances rather than
-    once: an earlier version of this guard classified shutdown correctly
-    only when `self._socket` happened to already be `None` by the time the
-    `except` block ran, which is a race, not a guarantee -- it logged the
-    false failure on 161/~230 real runs outside pytest. A single pass here
-    would have had a good chance of landing in the lucky ~30% and shipping
-    anyway; repeating it makes a reintroduced race show up reliably instead
-    of intermittently.
+    """Closing from another thread wakes a real blocked accept without logging
+    a failure. Repeat to exercise different scheduling of the listener thread.
     """
     for _ in range(20):
         server = CollectorServer(
@@ -151,6 +136,7 @@ def test_close_during_a_blocked_accept_ends_the_loop_cleanly(
             WorldObjectsCache(),
             PetrovichIndicationCache(),
             PetrovichWheelCache(),
+            port=0,
         )
         server.open()
         thread = threading.Thread(target=server.serve_forever, daemon=True)

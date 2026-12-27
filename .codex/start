@@ -1,5 +1,5 @@
 #!/bin/bash
-# Keep experiment hooks out of the user's normal Codex home.
+# Keep project hooks out of the user's normal Codex home.
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd -P)
