@@ -23,6 +23,18 @@ For launcher setup, set `OPT_BODY_LAYER_RADIO_URL` and
 `OPT_BODY_LAYER_WINGMAN_FREQUENCY_HZ` in `petrobrain.env`, then enable
 both body-layer options in the launcher.
 
+On the current frequency, say “Flight, set radio channel three R eight six
+three” or address one wingman by number. Wingmen acknowledge on their old
+frequency before switching. Tune the cockpit to the destination and say
+“Flight” for a check-in. Channel changes use the current mission's authored
+Mi-24P presets. An unavailable preset leaves the wingmen on their frequency.
+
+For direct runs, enable body-layer's `--audio-events-host` on an address
+reachable by audio-adapter, and set audio-adapter's `--body-layer-url` to
+that listener (port 7806 by default). These playback events let replies
+use a gap measured from the end of the previous line. Without events,
+the gap begins after the bounded playback timeout.
+
 Use `GET /state` to see registered wingmen. Set `--transmission-log` to append
 frequencies, speech, data and recipients to a JSONL file. The service logs
 transmissions to its normal output when no log file is supplied.

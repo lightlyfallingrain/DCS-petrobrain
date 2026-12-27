@@ -87,6 +87,7 @@ MI_UNREACHABLE_GIVE_UP_S: float = tuning.real(
 )
 
 BriefingPhase = Literal["idle", "lookup", "route_only", "running", "ready", "failed"]
+RadioPresetsHz = tuple[tuple[str, int, int], ...]
 
 #: Phases in which the mission interpreter may still need its own model
 #: (`lookup` can still become a full `running` run). The brain's Qwen
@@ -166,6 +167,17 @@ class BriefingState:
     #: reset, regardless of `previous.adopted` -- each reset builds a fresh
     #: value for this field rather than inheriting it via `replace`.
     adopted: bool = False
+    #: Mission-authored presets from the validated model-free route result.
+    radio_presets_hz: RadioPresetsHz = ()
+
+    def radio_preset_hz(self, radio: str, channel: int) -> int | None:
+        """Resolve a cockpit radio and channel for the current mission."""
+        if type(channel) is not int:
+            return None
+        for name, number, hz in self.radio_presets_hz:
+            if name == radio and number == channel:
+                return hz
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +233,7 @@ class RouteResultInput:
     route: tuple[tuple[int, float, float], ...] | None
     start_kind: Literal["cold", "hot", "air"] | None
     error: str | None
+    radio_presets_hz: RadioPresetsHz = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,6 +459,7 @@ def _advance_on_reset(
                 areas_polled_wall=None,
                 resolving_since_wall=None,
                 adopted=False,
+                radio_presets_hz=(),
             ),
             None,
             BriefingEvents(say_unable=on_ground, cancel_key=cancel_key),
@@ -463,6 +477,7 @@ def _advance_on_reset(
             areas_polled_wall=None,
             resolving_since_wall=now_wall,
             adopted=adopted,
+            radio_presets_hz=(),
         ),
         None,
         BriefingEvents(start_route_key=event_key, cancel_key=cancel_key),
@@ -526,6 +541,7 @@ def _apply_route_result(
         phase="running" if run_full else "route_only",
         ground_start=ground_start,
         resolving_since_wall=now_wall if run_full else None,
+        radio_presets_hz=route_result.radio_presets_hz,
     )
     events = (
         BriefingEvents(request_full_key=state.key) if run_full else BriefingEvents()

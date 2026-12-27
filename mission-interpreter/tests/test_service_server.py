@@ -28,6 +28,7 @@ import pytest
 from fixtures.synthetic_mission import BRIEFING_IMAGE_FILENAME, write_synthetic_miz
 
 from miz.mission_key import mission_key
+from runtime.route_read import RouteRead
 from service.runs import RunManager
 from service.server import (
     _MAX_NAV_EDIT_WAYPOINTS,
@@ -216,14 +217,105 @@ def test_put_route_read_then_get_route_ready(
     assert status == 200
     assert body["start_kind"] == "cold"
     assert len(body["route"]) == 3
+    assert body["radio_presets_hz"] == {}
 
     assert store.has_route(synthetic_key)
     status, reading_body = _get(base_url, f"/readings/{synthetic_key}")
     assert status == 200
     assert reading_body["state"] == "route_ready"
     assert reading_body["start_kind"] == "cold"
+    assert reading_body["radio_presets_hz"] == {}
     assert reading_body["reading"] is None
     assert reading_body["reason"] is None
+
+
+@pytest.mark.parametrize("legacy_cache", [False, True])
+def test_mission_start_exposes_authored_presets_without_a_full_reading(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    legacy_cache: bool,
+) -> None:
+    base_url, store, _ = running_server
+    presets_lua = b"""
+        ["Radio"] = {
+            [1] = { ["channels"] = {
+                [1] = 119.7, [10] = 119.7, [0] = 130, [2] = -1,
+                [3] = true, [4] = "124.1", [5] = 0, ["01"] = 121.5,
+            } },
+            [2] = { ["channels"] = { [1] = 31.5 } },
+            [3] = { ["channels"] = { [1] = 114 } },
+        }
+    """
+    archive = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(synthetic_miz_bytes)) as source,
+        zipfile.ZipFile(archive, "w") as target,
+    ):
+        for name in source.namelist():
+            contents = source.read(name)
+            if name == "mission":
+                contents = contents.replace(
+                    b'["skill"] = "Player" }',
+                    b'["skill"] = "Player", ' + presets_lua + b"}",
+                    1,
+                )
+            target.writestr(name, contents)
+    key = mission_key(archive)
+    expected = {
+        "R-863": {"0": 119_700_000, "9": 119_700_000},
+        "R-828": {"0": 31_500_000},
+    }
+
+    if legacy_cache:
+        store.save_miz(key, archive.getvalue())
+        store.miz_path(key).with_name("route.json").write_text(
+            '{"route": [], "start_kind": "hot"}'
+        )
+        status, result = _post(base_url, f"/missions/{key}/start")
+        assert result["route"] == []
+        assert result["start_kind"] == "hot"
+    else:
+        status, result = _put(base_url, f"/missions/{key}", archive.getvalue())
+
+    assert status == 200
+    assert result["radio_presets_hz"] == expected
+    status, reading = _get(base_url, f"/readings/{key}")
+    assert status == 200
+    assert reading["radio_presets_hz"] == expected
+    assert reading["reading"] is None
+
+
+@pytest.mark.parametrize("failing_operation", ["read", "save"])
+def test_legacy_mission_starts_when_preset_backfill_fails(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+    failing_operation: str,
+) -> None:
+    base_url, store, manager = running_server
+    store.save_miz(synthetic_key, synthetic_miz_bytes)
+    route_path = store.miz_path(synthetic_key).with_name("route.json")
+    legacy_route = {"route": [], "start_kind": "hot"}
+    route_path.write_text(json.dumps(legacy_route))
+
+    def deny_read(*_args: object) -> None:
+        raise PermissionError("test mission cannot be read")
+
+    def fail_save(*_args: object) -> None:
+        raise OSError("test preset cache cannot be stored")
+
+    if failing_operation == "read":
+        monkeypatch.setattr("service.server.read_route", deny_read)
+    else:
+        monkeypatch.setattr(store, "save_route_presets", fail_save)
+
+    status, result = _post(base_url, f"/missions/{synthetic_key}/start")
+
+    assert status == 200
+    assert result == legacy_route
+    assert manager.current_key() == synthetic_key
+    assert json.loads(route_path.read_text()) == legacy_route
 
 
 def test_put_is_idempotent_does_not_reparse(
@@ -626,7 +718,7 @@ def test_brief_current_before_a_reading_exists_is_404(
     synthetic_key: str,
 ) -> None:
     """A route-only `PUT` (no `POST .../full` yet) already sets `current_
-    key()` (`announce_mission_start`), but there is no reading yet --
+    key()` (`activate_mission`), but there is no reading yet --
     `404`, not a crash on a missing `understanding.json`."""
     base_url, _, _ = running_server
     _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
@@ -748,12 +840,61 @@ def test_start_bumps_run_id_like_a_put(
     running_server: tuple[str, ReadingStore, RunManager],
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     base_url, _, manager = running_server
-    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
-    seq = manager.current_run_seq()
-    _post(base_url, f"/missions/{synthetic_key}/start")
-    assert manager.current_run_seq() == seq + 1
+    upload_path = f"/missions/{synthetic_key}"
+    start_path = f"{upload_path}/start"
+    send_response = BaseHTTPRequestHandler.send_response
+    announced: list[tuple[str, str | None, int]] = []
+
+    def observe_response(
+        handler: BaseHTTPRequestHandler, code: int, message: str | None = None
+    ) -> None:
+        if code == 200 and handler.path in (upload_path, start_path):
+            announced.append(
+                (handler.command, manager.current_key(), manager.current_run_seq())
+            )
+        send_response(handler, code, message)
+
+    monkeypatch.setattr(BaseHTTPRequestHandler, "send_response", observe_response)
+    assert _post(base_url, start_path)[0] == 404
+    assert _put(base_url, upload_path, synthetic_miz_bytes)[0] == 200
+    assert _put(base_url, upload_path, synthetic_miz_bytes)[0] == 200
+    assert _post(base_url, start_path)[0] == 200
+    assert announced == [
+        ("PUT", synthetic_key, 1),
+        ("PUT", synthetic_key, 2),
+        ("POST", synthetic_key, 3),
+    ]
+
+
+def test_stored_mission_start_succeeds_when_console_flush_fails(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_url, store, manager = running_server
+    store.save_route(synthetic_key, RouteRead(route=(), start_kind="hot"))
+    flush_attempted = threading.Event()
+
+    class BrokenConsole(io.StringIO):
+        def flush(self) -> None:
+            flush_attempted.set()
+            raise BrokenPipeError("test console pipe is closed")
+
+    console = BrokenConsole()
+    monkeypatch.setattr(manager, "_out", console)
+    status, route = _post(base_url, f"/missions/{synthetic_key}/start")
+
+    assert status == 200
+    assert route == {"route": [], "start_kind": "hot", "radio_presets_hz": {}}
+    assert manager.current_key() == synthetic_key
+    assert manager.current_run_seq() == 1
+    assert flush_attempted.wait(timeout=2)
+    assert console.getvalue() == (
+        f"--- mission start: key {synthetic_key[:12]}..., hot start, no saved reading ---\n"
+    )
 
 
 def test_start_clears_the_airborne_lock(

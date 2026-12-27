@@ -667,6 +667,7 @@ def _make_handler(
                         else None
                     ),
                     channel=channel,
+                    radio_addressee=match.radio_addressee,
                 )
             )
             _log_latency(
@@ -785,6 +786,7 @@ def _make_handler(
                     alternatives=match.alternatives,
                     pick_candidates=match.pick_candidates,
                     channel=channel,
+                    radio_addressee=match.radio_addressee,
                 )
             )
             logger.info("debug say (%s): %r -> %s", channel, text, match.token)

@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from wingbrain.radio_client import RadioClient, RadioCommand
+from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient, RadioCommand
 from wingbrain.radio_worker import RadioWorker
 
 
@@ -66,7 +66,8 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
                     "from": body["from"],
                     "speech": body["speech"],
                     "data": body["data"],
-                    "recipients": ["wingman-2"],
+                    "recipients": ["wingman-2", "wingman-3"],
+                    "frequency_hz": 125_000_000,
                 }
             )
             self._reply({"ok": True})
@@ -104,11 +105,13 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
             assert state.removed.is_set()
 
 
-def _receive(worker: RadioWorker, mission: int, count: int) -> list[RadioCommand]:
+def _receive(
+    worker: RadioWorker, mission: int, count: int, numbers: tuple[int, ...] = (2,)
+) -> list[RadioCommand]:
     received: list[RadioCommand] = []
     deadline = monotonic() + 2
     while len(received) < count and monotonic() < deadline:
-        received.extend(worker.poll(mission, (2,)))
+        received.extend(worker.poll(mission, numbers))
         sleep(0.01)
     return received
 
@@ -136,6 +139,72 @@ def test_slow_registration_and_player_send_do_not_block_crew(
     assert [cmd.slots for cmd in _receive(worker, 1, 2)] == [
         {"speed_kmh": 200},
         {"speed_kmh": 210},
+    ]
+
+
+def test_radio_addresses_intersect_frequency_audience_and_current_roster(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    active = (2, 4)
+    state.release_register.set()
+    state.release_send.set()
+    worker.poll(1, active)
+    worker.transmit("Three, speed 100", "speed", {"speed_kmh": 100}, 3)
+    worker.transmit("Four, speed 100", "speed", {"speed_kmh": 100}, 4)
+    worker.transmit("Two, speed 100", "speed", {"speed_kmh": 100}, 2)
+    worker.transmit("Flight", RADIO_CHECK_IN, None, "flight")
+    assert _receive(worker, 1, 2, active) == [
+        RadioCommand(
+            "Two, speed 100",
+            "speed",
+            {"speed_kmh": 100},
+            frozenset({2}),
+            2,
+            ("test-run", 3),
+            125_000_000,
+        ),
+        RadioCommand(
+            "Flight",
+            RADIO_CHECK_IN,
+            None,
+            frozenset({2}),
+            "flight",
+            ("test-run", 4),
+            125_000_000,
+        ),
+    ]
+
+
+def test_invalid_wire_origins_never_reach_crew_dispatch(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    state.release_send.set()
+    worker.poll(1, (2,))
+    worker.transmit("Speed 200", "speed", None)
+    assert _receive(worker, 1, 1)[0].speech == "Speed 200"
+
+    bad_row = {
+        "from": "player",
+        "speech": "Speed 999",
+        "data": {"command": "speed", "slots": None},
+        "recipients": ["wingman-2"],
+    }
+    origins = [
+        {},
+        *(
+            {"frequency_hz": hz}
+            for hz in (None, False, 0, -1, "125000000", 125000000.0)
+        ),
+    ]
+    for fields in origins:
+        state.rows.append({**bad_row, **fields, "seq": len(state.rows) + 1})
+    worker.transmit("Speed 210", "speed", None)
+    received = _receive(worker, 1, 1)
+    assert [(call.speech, call.frequency_hz) for call in received] == [
+        ("Speed 210", 125_000_000),
     ]
 
 

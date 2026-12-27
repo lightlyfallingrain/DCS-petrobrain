@@ -403,7 +403,13 @@ from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
 from wingbrain.manager import WingbrainManager
 from wingbrain.radio import WingmanRadio, WingmanSpeech
-from wingbrain.radio_client import RadioClient
+from wingbrain.radio_client import (
+    RADIO_CHECK_IN,
+    RadioAddressee,
+    RadioClient,
+    valid_radio_addressee,
+)
+from wingbrain.radio_replies import WingmanReplies
 from wingbrain.radio_worker import RadioWorker
 from wingbrain.target import contact_object_ids
 
@@ -6703,10 +6709,15 @@ def _dispatch_transcripts(
             slots = slots_raw
         if item.get("channel", "ics") == "radio":
             # `[[WB-4]]`: a radio call is for the wingmen, never Petrovich.
+            addressee = item.get("radio_addressee")
+            if not valid_radio_addressee(addressee):
+                continue
             logger.info('radio -> "%s", confidence %.2f', transcript, float(confidence))
             if crew_console.radio_rule_runner is None:
                 logger.info("radio: no wingmen wired, dropped")
-            elif crew_console.radio_rule_runner(transcript, token, ambiguous, slots):
+            elif crew_console.radio_rule_runner(
+                transcript, token, ambiguous, slots, addressee
+            ):
                 crew_console.action_file_error_pending = True
             continue
         # Every incoming player utterance, in the normal log, always on --
@@ -7090,6 +7101,7 @@ def _run_crew_text_poll_loop(
     wingbrain_manager: WingbrainManager | None = None,
     radio_worker: RadioWorker | None = None,
     wingman_radio: WingmanRadio | None = None,
+    wingman_replies: WingmanReplies | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -7395,17 +7407,17 @@ def _run_crew_text_poll_loop(
                 except Exception:
                     logger.warning("wingbrain poll failed (continuing)", exc_info=True)
                 if radio_worker is not None and wingman_radio is not None:
-                    numbers = tuple(
-                        sorted(
-                            int(str(row["number"])) for row in wingbrain_manager.view
-                        )
-                    )
+                    members = {
+                        wingman.number: wingman
+                        for wingman in wingbrain_manager.wingbrains
+                    }
+                    mission = runner.last_mission_start_sequence
+                    if wingman_replies is not None:
+                        wingman_replies.refresh(mission, members)
                     for call in radio_worker.poll(
-                        runner.last_mission_start_sequence, numbers
+                        mission, tuple(sorted(members)), identities=members
                     ):
-                        if wingman_radio.command(
-                            call.speech, call.token, False, call.slots, call.recipients
-                        ):
+                        if wingman_radio.receive(call):
                             crew_console.action_file_error_pending = True
                 # WB-4: the wingman triggers of that poll run their rules
                 # here, after every wingbrain has ticked.
@@ -7426,6 +7438,8 @@ def _run_crew_text_poll_loop(
                         )
                     if wingman_error:
                         crew_console.action_file_error_pending = True
+                if wingman_replies is not None:
+                    wingman_replies.poll()
                 if runner.optic_state.point_clear_label is not None:
                     # A bounded `look <o'clock>`/`look <compass>` just
                     # completed `POINT_SWEEP_COUNT` traversals with nothing
@@ -10150,12 +10164,24 @@ def main() -> None:
         logger.info("wingman radio disabled (no --radio-url)")
     else:
         wingman_speech.open()
+    wingman_replies = (
+        WingmanReplies(wingman_speech, tuned=radio_worker.tuned)
+        if wingman_speech is not None and radio_worker is not None
+        else None
+    )
+    if wingman_replies is not None:
+        crew_console.wingman_playback_ended = wingman_replies.playback_ended
     wingman_radio = WingmanRadio(
         lambda: rule_runtime.rule_set,
         rule_runtime.sandbox,
         rules_ctx.wingman_scope,
         wingman_speech.say if wingman_speech is not None else None,
         flown_type,
+        wingman_replies,
+        lambda radio, channel: crew_runner.briefing_state.radio_preset_hz(
+            radio, channel
+        ),
+        radio_worker.retune if radio_worker is not None else None,
     )
 
     def _transmit_radio_command(
@@ -10163,10 +10189,13 @@ def main() -> None:
         token: str | None,
         ambiguous: bool,
         slots: dict[str, int | str] | None,
+        addressee: RadioAddressee,
     ) -> bool:
         token = wingman_radio.token_for(transcript, token, ambiguous)
+        if token == RADIO_CHECK_IN and (addressee != "flight" or slots is not None):
+            return False
         if token is not None and radio_worker is not None:
-            radio_worker.transmit(transcript, token, slots)
+            radio_worker.transmit(transcript, token, slots, addressee)
         return False
 
     if radio_worker is not None:
@@ -10210,6 +10239,7 @@ def main() -> None:
             wingbrain_manager,
             radio_worker,
             wingman_radio,
+            wingman_replies,
         ),
         daemon=True,
     )

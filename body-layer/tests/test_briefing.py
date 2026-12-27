@@ -232,6 +232,39 @@ def test_row5_route_result_for_stale_key_is_dropped() -> None:
     assert events == BriefingEvents()
 
 
+def test_radio_presets_follow_the_current_mission_through_full_reading_and_reset() -> (
+    None
+):
+    state, _, _ = _advance(reset=True, event_key=_KEY, event_theatre="Syria")
+    route_result = RouteResultInput(
+        key=_KEY,
+        route=(),
+        start_kind="cold",
+        error=None,
+        radio_presets_hz=(("R-863", 0, 119_700_000), ("R-828", 0, 31_500_000)),
+    )
+    state, reading, _ = _advance(state, route_result=route_result)
+    assert state.radio_preset_hz("R-863", 0) == 119_700_000
+    assert state.radio_preset_hz("R-828", 0) == 31_500_000
+    assert state.radio_preset_hz("R-828", 1) is None
+    assert state.radio_preset_hz("R-828", False) is None
+
+    state, _, _ = _advance(
+        state,
+        mission_reading=reading,
+        status_result=StatusResultInput(_KEY, "done", _FULL_READING, None),
+    )
+    assert state.phase == "ready"
+    assert state.radio_preset_hz("R-863", 0) == 119_700_000
+
+    state, _, _ = _advance(
+        state, reset=True, event_key=_OTHER_KEY, event_theatre="Syria"
+    )
+    assert state.radio_preset_hz("R-863", 0) is None
+    state, _, _ = _advance(state, route_result=route_result)
+    assert state.radio_preset_hz("R-863", 0) is None
+
+
 # --- route result, error ------------------------------------------------
 
 

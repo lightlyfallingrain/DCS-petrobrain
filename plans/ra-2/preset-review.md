@@ -1,0 +1,7 @@
+# RA-2 — Mission preset review
+
+- Reviewer checked `85ccaf8bb384a61ba0cb76c2c4d665d7f249a89d`. Verdict **APPROVED** for the mission preset batch and mission-start response fix.
+- Legacy backfill failures preserve cached mission-start behavior. Loopback cases injected a source read `PermissionError` and a cache write `OSError`. Both returned HTTP 200 with the cached route, announced the requested mission, and preserved the cache.
+- Fresh and cached PUT and cached POST/start publish the key, increment the run and invalidate that key's waypoint cache under the existing lock before sending HTTP 200. The existing console sink receives the unchanged start line after the response. A blocked console flush did not block the HTTP response, and the broken-pipe fixture verified both HTTP 200 and the exact message. Reproduced the ordering assertion failure on `ddf98d43` and the broken-pipe disconnection on `432012d3`. Existing 400 and 404 paths, route bodies, and cache backfill semantics are preserved.
+- Twenty-five focused service and run-manager tests and the diff whitespace check passed at this revision. The prior preset review also passed 29 service, route and radio preset cases. The keyed result uses the existing ownship resolver, preserves repeated frequencies across channels and applies established Mi-24P cockpit numbering.
+- Next action is to repeat definition-of-done verification at the corrected revision.

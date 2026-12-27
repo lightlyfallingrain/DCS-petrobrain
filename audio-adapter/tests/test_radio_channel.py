@@ -19,7 +19,8 @@ from command_matcher import match_radio_transcript
 from rule_patterns import RoutingProbeResult, RuleRegistry, compile_rules
 from server import TTSAdapterServer
 from stt_engine import Transcript
-from whisper_prompt import radio_prompt
+from vocabulary import RADIO_CALLSIGNS
+from whisper_prompt import WhisperTokenCounter, radio_prompt, radio_prompt_overflow
 
 
 class _FakeSTT:
@@ -67,7 +68,7 @@ _RULES = {
         },
         {
             "id": "wingman_heading",
-            "patterns": ["heading <heading_deg:heading>"],
+            "patterns": ["[fly] heading <heading_deg:heading>"],
             "category": "wingman",
             "channel": "radio",
         },
@@ -164,13 +165,21 @@ def test_a_radio_clip_matches_the_radio_rule_with_the_radio_prompt(
     server: TTSAdapterServer, stt: _FakeSTT
 ) -> None:
     _call(server, "PUT", "/rules", _RULES)
+    stt.text = "Two, speed 200"
     row = _clip(server, "radio")
     assert row["token"] == "wingman_speed"
     assert row["slots"] == {"speed_kmh": 200}
     assert row["channel"] == "radio"
+    assert row["radio_addressee"] == 2
     (prompt,) = stt.prompts
     assert prompt is not None
-    assert set(prompt.split()) == {"speed", "heading"}
+    assert set(prompt.split()) == {
+        "speed",
+        "fly",
+        "heading",
+        "flight",
+        *RADIO_CALLSIGNS,
+    }
 
 
 def test_an_intercom_clip_matches_petrovichs_rule(
@@ -251,7 +260,7 @@ def _compiled(*pairs: tuple[str, str]) -> RuleRegistry:
     return registry
 
 
-def test_the_radio_prompt_is_the_rules_words_only() -> None:
+def test_the_radio_prompt_biases_rules_and_addresses() -> None:
     registry = _compiled(
         ("a", "speed <s:quantity>"),
         ("b", "altitude <m:quantity> [<reference:radar|barometric>]"),
@@ -261,7 +270,43 @@ def test_the_radio_prompt_is_the_rules_words_only() -> None:
         "altitude",
         "radar",
         "barometric",
+        "flight",
+        *RADIO_CALLSIGNS,
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "token", "addressee"),
+    [
+        ("2, heading 320", "wingman_heading", 2),
+        ("2. Heading 320.", "wingman_heading", 2),
+        ("uh, 2 heading 320", "wingman_heading", 2),
+        ("Two, fly heading 320", "wingman_heading", 2),
+        ("Sixteen, heading 320", "wingman_heading", 16),
+        ("Flight, speed 100", "wingman_speed", "flight"),
+        ("Flight", "radio_check_in", "flight"),
+        ("17, heading 320", None, None),
+        ("-2, heading 320", None, None),
+        ("uh, -2, heading 320", None, None),
+        ("1/2, heading 320", None, None),
+        ("Seventeen, heading 320", None, None),
+        ("Two, flight speed 100", None, None),
+        ("Two, heading", None, None),
+    ],
+)
+def test_radio_addresses_survive_transcript_delivery(
+    server: TTSAdapterServer,
+    text: str,
+    token: str | None,
+    addressee: int | str | None,
+) -> None:
+    _call(server, "PUT", "/rules", _RULES)
+    status, _ = _call(server, "POST", "/debug/say", {"text": text, "channel": "radio"})
+    assert status == 200
+    (row,) = _poll(server)
+    assert row["transcript"] == text
+    assert row["token"] == token
+    assert row.get("radio_addressee") == addressee
 
 
 def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -> None:
@@ -276,11 +321,32 @@ def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -
     [
         ("speed 200", "wingman_speed", {"speed_kmh": 200}),
         ("heading 320", "wingman_heading", {"heading_deg": 320}),
+        ("Two, fly heading 320", "wingman_heading", {"heading_deg": 320}),
         ("set target armor", "wingman_set_target", {"descriptor": "armor"}),
         ("engage with rockets", "wingman_engage", {"weapon": "rockets"}),
         ("engage armor", "wingman_engage", {"descriptor": "armor"}),
         ("engage target", "wingman_engage", {}),
         ("abort", "wingman_disengage", {}),
+        (
+            "Flight, set radio channel three R eight six three",
+            "wingman_radio_channel",
+            {"channel": 3, "radio": "R-863"},
+        ),
+        (
+            "Two, set radio channel 0 R-828",
+            "wingman_radio_channel",
+            {"channel": 0, "radio": "R-828"},
+        ),
+        (
+            "set radio channel 5 R828",
+            "wingman_radio_channel",
+            {"channel": 5, "radio": "R-828"},
+        ),
+        (
+            "set radio channel: 3, R863",
+            "wingman_radio_channel",
+            {"channel": 3, "radio": "R-863"},
+        ),
         (
             "target armor two o clock",
             "wingman_set_target",
@@ -315,5 +381,37 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
         "wingman_set_target",
         "wingman_engage",
         "wingman_disengage",
+        "wingman_radio_channel",
     }
     assert not {rule.id for rule in SHIPPED} & {rule.id for rule in RADIO}
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "3 R829",
+        "3",
+        "3.5 R863",
+        "-3 R863",
+        "3 R863 thanks now",
+        ": -3 R863",
+        "—3 R863",
+        "– 3 R863",
+        "−3 R863",
+        "－3 R863",
+        ": (+3) R863",
+        ".3 R863",
+        "3/4 R863",
+        "3,4 R863",
+        "3² R863",
+    ],
+)
+def test_radio_channel_rejects_unresolved_or_malformed_slots(suffix: str) -> None:
+    assert match_radio_transcript(f"set radio channel {suffix}", RADIO).token is None
+
+
+def test_channel_prompt_includes_the_two_canonical_radio_names_once() -> None:
+    prompt = radio_prompt(RADIO, frozenset()).split()
+    assert prompt.count("R-863") == prompt.count("R-828") == 1
+    # One token per byte is an upper bound for any Whisper vocabulary.
+    assert radio_prompt_overflow(RADIO, WhisperTokenCounter(frozenset({b"x"}))) == ()

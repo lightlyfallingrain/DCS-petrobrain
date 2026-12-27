@@ -34,6 +34,42 @@ COCKPIT_RADIOS: dict[tuple[str, str], str] = {
     ("Mi-8MT", "2"): "R-828",
 }
 
+PresetFrequenciesHz = dict[str, dict[int, int]]
+
+
+def mi24_preset_frequencies_hz(raw: object) -> PresetFrequenciesHz:
+    """Convert authored Mi-24P radio presets to cockpit channels and integer Hz."""
+    if not isinstance(raw, Mapping):
+        return {}
+    frequencies: PresetFrequenciesHz = {}
+    for radio_id, radio in raw.items():
+        if type(radio_id) is not int:
+            continue
+        name = COCKPIT_RADIOS.get(("Mi-24P", str(radio_id)))
+        if name is None:
+            continue
+        channels = radio.get("channels") if isinstance(radio, Mapping) else None
+        if not isinstance(channels, Mapping):
+            continue
+        presets: dict[int, int] = {}
+        for channel_id, frequency in channels.items():
+            # Raw Lua presets use positive numeric indices. Keep channel
+            # numbers and Hz representable as exact JSON integers.
+            if type(channel_id) is not int or not 1 <= channel_id <= 2**53:
+                continue
+            if (
+                not isinstance(frequency, (int, float))
+                or isinstance(frequency, bool)
+                or not 0 < frequency < 2**53 / 1_000_000
+            ):
+                continue
+            hz = round(frequency * 1_000_000)
+            if 0 < hz < 2**53:
+                presets[int(shifted_channel(channel_id, name))] = hz
+        if presets:
+            frequencies[name] = presets
+    return frequencies
+
 
 def cockpit_radio_name(unit_type: str | None, radio_id: str) -> str:
     """The cockpit's own name for `radio_id`, or `"Radio <id>"` with the

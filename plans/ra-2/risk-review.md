@@ -1,0 +1,8 @@
+# RA-2 — Performance and security review
+
+- Reviewed `29e1dc17eeec77f16d98abdf0a0f422b86bf51ee`. Overall verdict **APPROVED**. The prior review of `5e243f54` applies to the unchanged radio, audio and crew paths.
+- **Performance and reliability approved.** Mission start publishes the key and run and invalidates the keyed waypoint cache under the existing lock before responding. Route lookup and console I/O for the announcement run after the response. The original console failure now leaves HTTP 200 intact. An independent loopback fixture also received and read the complete response while console flush was blocked.
+- On the unchanged paths, the crew poll schedules one pending reply without network I/O. Speech and registration use existing bounded workers, HTTP timeouts, reply expiry, and callback cleanup. Retune registration is coalesced with roster polling. Preset parsing uses the model-free mission worker and a keyed legacy backfill.
+- **Security approved.** Command dispatch validates addressee, origin frequency, current member identity, and current tuning. A retune uses only the current mission’s authored mapping and follows a matched old-frequency transmission. Preset route data is additive. Radio remains loopback by default and the deployment continues to trust configured local services.
+- Fifteen focused mission-start, cache and backfill tests and diff whitespace passed on the corrected delta. Prior independent checks passed: 21 body-layer scheduler, worker and retune tests, 62 audio radio-command tests, five radio service tests and 30 mission route and preset tests. No live simulator or load benchmark was run.
+- Next action is definition-of-done verification.

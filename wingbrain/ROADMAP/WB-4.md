@@ -28,7 +28,7 @@
 
   **Decided 2026-12-24** (`plans/wb-4-radio-commands/plan.md`):
 
-  - Every radio command goes to every AI wingman; addressing by number stays `[[WB-9]]`.
+  - Every radio command goes to every AI wingman; addressing by number stays `[[RA-2]]`.
   - The wingmen answer with a short readback in a second Piper voice (`en_US-ryan-medium`).
     Wingman communication proper is its own roadmap item; WB-4 keeps commands simple.
   - Radio commands are `when.speech` rules with category `wingman`, matched against radio clips

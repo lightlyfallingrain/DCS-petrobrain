@@ -540,6 +540,11 @@ _RANGE_NUMBER_WORDS: dict[str, int] = {
     "twenty": 20,
 }
 
+# Radio command addresses use the flight roster's supported positions.
+RADIO_CALLSIGNS = {
+    word: number for word, number in _RANGE_NUMBER_WORDS.items() if number <= 16
+}
+
 #: Distance-unit words the range slot recognises -- "km"/"kilometre(s)"/
 #: "klick(s)" (`plans/watch-reporting/plan.md` Decision 2b-i's own list),
 #: both spellings of "kilometre" included since a recognizer trained on

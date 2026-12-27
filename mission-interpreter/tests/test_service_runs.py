@@ -165,7 +165,7 @@ def test_wp0_mgrs_resolves_once_then_reuses_the_cached_value(tmp_path: Path) -> 
 
 
 def test_wp0_mgrs_re_resolves_after_a_new_run_of_the_same_key(tmp_path: Path) -> None:
-    """A new `PUT` of the same mission key (`announce_mission_start`) is
+    """A new `PUT` of the same mission key (`activate_mission`) is
     a new run -- the cached WP0 value from the previous run must not leak
     into it."""
     store = ReadingStore(tmp_path)
@@ -177,7 +177,7 @@ def test_wp0_mgrs_re_resolves_after_a_new_run_of_the_same_key(tmp_path: Path) ->
         return calls[-1]
 
     first = manager.wp0_mgrs(_VALID_KEY, _resolver)
-    manager.announce_mission_start(_VALID_KEY)
+    manager.activate_mission(_VALID_KEY)
     second = manager.wp0_mgrs(_VALID_KEY, _resolver)
 
     assert first == "call-0"

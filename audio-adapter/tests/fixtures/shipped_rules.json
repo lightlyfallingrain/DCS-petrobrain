@@ -764,7 +764,15 @@
  {
   "id": "wingman_heading",
   "patterns": [
-   "heading <heading_deg:heading>"
+   "[fly] heading <heading_deg:heading>"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
+  "id": "wingman_radio_channel",
+  "patterns": [
+   "set radio channel <channel:quantity> <radio:radio_name>"
   ],
   "category": "wingman",
   "channel": "radio"

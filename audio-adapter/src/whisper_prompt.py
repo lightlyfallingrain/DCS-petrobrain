@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import BinaryIO, Final
 
 from rule_patterns import CompiledRule, rule_words
-from vocabulary import recognised_words, to_prompt
+from vocabulary import RADIO_CALLSIGNS, recognised_words, to_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -277,11 +277,13 @@ def radio_prompt(rules: Sequence[CompiledRule], modes: frozenset[str]) -> str:
     command, and Petrovich's words would only bias whisper toward commands
     that cannot match there. `modes` is accepted for the
     `CachedRulePromptProvider` shape; radio rules have no crew mode."""
-    return " ".join(
-        dict.fromkeys(
-            word.lower() for rule in rules for word in rule_words(rule, letters=False)
-        )
+    words = (word.lower() for rule in rules for word in rule_words(rule, letters=False))
+    radio_names = (
+        ("R-863", "R-828")
+        if any(rule.id == "wingman_radio_channel" for rule in rules)
+        else ()
     )
+    return " ".join(dict.fromkeys((*words, "flight", *RADIO_CALLSIGNS, *radio_names)))
 
 
 def radio_prompt_overflow(

@@ -3,8 +3,8 @@
 --
 -- Category "wingman" rules are spoken on the radio (the stick trigger's full
 -- press), matched only against radio calls, and never run by Petrovich. A
--- `wingman.*` call without a wingman number goes to every wingman; the first
--- one reads back what the handler says, flight number first ("Two, heading
+-- `wingman.*` call without a wingman number goes to each radio recipient;
+-- the first reads back what the handler says, flight number first ("Two, heading
 -- three two zero."), and each other answers with its number. A command that
 -- reaches no wingman gets no answer.
 --
@@ -26,9 +26,9 @@ when.speech("wingman_speed",
     say("Speed " .. digits(s.speed_kmh) .. ".")
   end)
 
--- "heading <ddd>" -- true heading, as the Mi-24P compass reads it.
+-- "[fly] heading <ddd>" -- true heading, as the Mi-24P compass reads it.
 when.speech("wingman_heading",
-    "heading <heading_deg:heading>",
+    "[fly] heading <heading_deg:heading>",
     "wingman",
   function(s)
     wingman.fly(s.heading_deg)
@@ -54,6 +54,12 @@ when.speech("wingman_altitude",
       say(s.altitude_m .. " meters.")
     end
   end)
+
+-- Acknowledgement and retuning use the live radio exchange, outside the sandbox.
+when.speech("wingman_radio_channel",
+    "set radio channel <channel:quantity> <radio:radio_name>",
+    "wingman",
+    function() end)
 
 when.trigger("wingman-arrived", "wingman", function()
   say("At the point.")

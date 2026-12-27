@@ -1,0 +1,7 @@
+# RA-2 — Reply runtime review
+
+- Reviewer checked `b254be40c1ca665f52afae8acc90c16e56a2d59c`. Verdict **APPROVED** for stage 2.
+- Traced rule dispatch, the live crew roster snapshot, the PTT-gated worker claim, and the radio and collector completion path. Scheduling consumes the original rule outcome once. Each worker claim requires current member identity and a current exchange. An in-progress HTTP send blocks another reply until it returns, then queued playback waits for completion or times out. Failure to transmit leaves the next reply eligible for full readback. A successful send without player playback consumes the full-readback slot.
+- Independently ran 60 focused body-layer tests, four radio tests, and the batch diff whitespace check. Fixtures cover late order, early and unrelated completion, stale claims, supersession, and send outcomes. Code review also checked the legacy wire shape and ordinary PTT delivery path. No live simulator checks.
+- Stage 3 should verify that the poll-thread `on_sent` callback cannot retune a stale member or apply an obsolete tune. For the direct-run radio instructions, document the existing audio-event listener and adapter callback configuration. Without events, accepted playback uses the bounded 18 s default completion timeout, so the 2 s gap begins after that timeout. The standard run scripts already support the event connection.
+- Next action is to harvest stage 2 and review the integrated channel changes.

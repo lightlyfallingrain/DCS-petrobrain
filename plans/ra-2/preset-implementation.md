@@ -1,0 +1,8 @@
+# RA-2 — Mission preset implementation
+
+- Implementer verdict **READY FOR RECHECK** at `a40bc267bec17a41e93f1aeac1dc0f4ef48fff68`. This batch supplies the mission-interpreter portion of E4. U1 scheduling and U2 acknowledgment and retuning belong to the body-layer and radio batches.
+- Model-free mission upload, mission start, and keyed reading expose `radio_presets_hz` as canonical radio names mapped to cockpit channel numbers and integer Hz. JSON channel keys are strings. An empty map means no valid authored presets. Legacy routes backfill on mission start from the stored mission while preserving cached route fields. When the optional mission read or cache write fails, the cached route still returns, the mission start is announced, and its map remains absent or null.
+- A loopback service fixture verified both radio mappings, channel zero, duplicate frequencies across presets, malformed entries, the route-ready response without a full reading, and a cached pre-upgrade route.
+- Fresh and cached mission uploads and stored mission starts advance the current mission, run sequence and waypoint cache under the existing lock before HTTP 200. The response probe reproduced the stale sequence before the fix. The existing start log is written after the response. A loopback test reproduced a disconnected request before the split and now receives HTTP 200 and the active run despite a broken console pipe. Error responses and log format are preserved.
+- Mission-interpreter format, lint, mypy and eleven focused tests passed. Fast checks reported 465 passed and 4 skipped. The earlier baseline passed all 22 JavaScript tests. No live simulator checks were required.
+- Next action is independent recheck of mission-start ordering and the RA-2 DoD checks.

@@ -172,7 +172,7 @@ class RunManager:
         # immutable for the life of a run, so resolving it fresh on every
         # `/nav-recompute` call would waste a ~140-500 ms
         # `describe_position` round trip per request. Popped on the key's
-        # own next `announce_mission_start` (a new run, even of the same
+        # own next `activate_mission` (a new run, even of the same
         # mission key), same invalidation event as `_run_seq`/`_current_key`.
         self._wp0_mgrs_cache: dict[str, str | None] = {}
         self._queue: queue.Queue[str] = queue.Queue()
@@ -259,12 +259,13 @@ class RunManager:
     def current_key(self) -> str | None:
         """The most-recently-started mission key (`GET /brief/current`), or
         `None` if no mission has started this process."""
-        return self._current_key
+        with self._records_lock:
+            return self._current_key
 
     def current_run_seq(self) -> int:
         """The current key's own run counter -- `0` before any `PUT /missions/{key}`
         has ever been seen, incremented on every call to
-        `announce_mission_start` thereafter (same lock as
+        `activate_mission` thereafter (same lock as
         `_records_lock`, since both are touched from the HTTP handler
         thread)."""
         with self._records_lock:
@@ -286,16 +287,15 @@ class RunManager:
             self._wp0_mgrs_cache[key] = value
         return value
 
-    def announce_mission_start(self, key: str) -> None:
-        """One line per mission start (`POST /missions/{key}/start` for a
-        stored mission, else `PUT /missions/{key}`) -- every DCS mission
-        start body-layer hands over, reused or new, hot or cold. Also the one
-        place `current_key()`/`current_run_seq()` are updated, so the page
-        always shows the current active mission."""
-        self._current_key = key
+    def activate_mission(self, key: str) -> None:
+        """Publish the new mission run and invalidate cached data for its key."""
         with self._records_lock:
+            self._current_key = key
             self._run_seq += 1
             self._wp0_mgrs_cache.pop(key, None)
+
+    def announce_mission_start(self, key: str) -> None:
+        """Write the mission start line to the service console."""
         route = self._store.load_route(key) or {}
         start_kind = route.get("start_kind", "unknown")
         saved = (

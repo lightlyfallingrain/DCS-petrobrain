@@ -123,6 +123,16 @@ def make_handler(radio: Radio) -> type[BaseHTTPRequestHandler]:
                 sender = _name(payload.get("from"))
                 host = _name(payload["host"]) if "host" in payload else None
                 speech, data = payload.get("speech"), payload.get("data")
+                correlation_id = (
+                    _name(payload["correlation_id"])
+                    if "correlation_id" in payload
+                    else None
+                )
+                expected_frequency_hz = (
+                    _frequency(payload["expected_frequency_hz"])
+                    if "expected_frequency_hz" in payload
+                    else None
+                )
                 if (
                     not isinstance(speech, str)
                     or not speech.strip()
@@ -132,7 +142,12 @@ def make_handler(radio: Radio) -> type[BaseHTTPRequestHandler]:
             except (ValueError, TypeError, RecursionError) as exc:
                 self._respond(400, {"error": str(exc)})
                 return
-            self._respond(200, radio.transmit(sender, speech, data, host))
+            self._respond(
+                200,
+                radio.transmit(
+                    sender, speech, data, host, correlation_id, expected_frequency_hz
+                ),
+            )
 
     return Handler
 
@@ -162,18 +177,23 @@ def main() -> None:
             logger.warning("could not read player radio state", exc_info=True)
             return None
 
-    def speak(text: str, frequency_hz: int) -> None:
+    def speak(text: str, frequency_hz: int, correlation_id: str | None) -> bool:
         try:
+            payload: dict[str, object] = {
+                "text": text,
+                "voice": "wingman",
+                "frequency_hz": frequency_hz,
+            }
+            if correlation_id is not None:
+                payload["correlation_id"] = correlation_id
             _request(
                 args.audio_adapter_url.rstrip("/") + "/speak",
-                {
-                    "text": text,
-                    "voice": "wingman",
-                    "frequency_hz": frequency_hz,
-                },
+                payload,
             )
+            return correlation_id is not None
         except (OSError, HTTPException, ValueError):
             logger.warning("could not deliver radio speech", exc_info=True)
+            return False
 
     with ExitStack() as stack:
         log = (

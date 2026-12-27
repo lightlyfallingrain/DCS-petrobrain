@@ -40,7 +40,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>experiment/codex</code>, updated 2026-12-25. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-27. Read left to right and say the words on each node in order. Dashed arrows show optional words.</p>
   <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
   <p>A half-heard command still needs its first word to sound right: “candle task” cancels the task, “be careful” does nothing. Every command's wording now comes from the rule files: reword a command in <code>body-layer/config/rules/</code>, restart, and he hears and matches the new wording; the old one stops working.</p>
 </header>
@@ -213,7 +213,7 @@ flowchart LR
   RM --> RT["target"]
   MH & MT & MI & RL & RT --> MKa["“Mark 3.”"]
   SM(["set mark from"]) --> SMo["mark · waypoint"] --> SMn["N"] --> SMb["bearing · heading"] --> SMd["3 digits, grid north"]
-  HERE(["set mark ⟵ new"]) --> SMb
+  HERE(["set mark"]) --> SMb
   SMd -.-> SMk(["distance"]) --> SMv["1 5 = 15 · 1 point 5 = 1.5"]
   SMd --> SMv
   SMv --> SMu["kilometers · meters"] --> SMa["“Mark 4.”&lt;br/&gt;“Unable, no mark 9.” · “Unable, no waypoint 9.”"]
@@ -267,11 +267,11 @@ flowchart LR
 </section>
 <section>
   <h2><span class="n">11</span> Wingmen on the radio <span class="badge">new</span></h2>
-  <p class="note">Press the trigger fully. All wingmen receive the order. The first reads it back and the others answer by number. Give directions from your aircraft. Each wingman picks its nearest live member and continues until the contact is clear. “Say again target” means repeat the whole selection.</p>
+  <p class="note">Press the trigger fully. Start with a wingman’s number to address them, or say “Flight” to call all wingmen on your frequency. A command without an address also goes to the tuned flight. The first reply gives the full readback. The others confirm with their numbers, and late confirmations come last. Give directions from your aircraft. Each wingman picks its nearest live member and continues until the contact is clear. “Say again target” means repeat the whole selection.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   S(["speed"]) --> K["km/h"]
-  H(["heading"]) --> D["three digits"]
+  H(["heading · fly heading"]) --> D["three digits"]
   A(["altitude"]) --> M["meters"] -.-> R["radar · barometric"]
   T(["set target · target"]) --> F{{"what or where · card 2"}} --> B["target readback"]
   E(["engage"]) -.-> G{{"what or where · card 2"}}
@@ -280,7 +280,10 @@ flowchart LR
   W --> V["guns · rockets · missiles"]
   E --> C["attack selected contact"]
   X(["abort · disengage · stop attack"]) --> J["rejoin and keep target"]
+  FC(["flight ⟵ new"]) --> CI["check in by number"]
+  RT(["set radio channel ⟵ new"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
   </pre></div>
+  <p class="note">For a preset change, try “Flight, set radio channel three R eight six three.” Listen for acknowledgments on the old frequency. Tune your radio to the destination and say “Flight” for a check-in.</p>
   <p class="note">Try “set target armor two o'clock”, then “engage with rockets”. Or say “engage armor” in one call. After “Target destroyed” the wingman rejoins and clears the selection.</p>
 </section>
 </div>
@@ -288,7 +291,7 @@ flowchart LR
 <footer>Source: every command is a rule in <code>body-layer/config/rules/</code> — flying in <code>flight.lua</code>, briefing and fence calls in <code>briefing.lua</code> and <code>fence.lua</code>, marks in <code>marks.lua</code>, crew talk, OBSERV, weapons and launch in <code>crew.lua</code>, scans and look in <code>scans.lua</code>, waypoint and line scans in <code>waypoints.lua</code>, reports in <code>reports.lua</code>, watch, follow and the attack run in <code>targeting.lua</code>, cancel in <code>tasks.lua</code>, radio in <code>wingman.lua</code>. <code>audio-adapter/src/vocabulary.py</code> keeps only the wake word, say again, never mind and the slot word lists. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
- "vocabulary_sha256": "76826d67dfbfbf63b77fc080484d18865e9f5f253d260dba568aa683296fd59b",
+ "vocabulary_sha256": "6f3f27e86d78144adab36ee9282d384ff26c8e99386cfdeaafab1a4f93cfca49",
  "cards": {
   "wake_petrovich": 1,
   "cancel_nevermind": 1,
@@ -303,6 +306,7 @@ flowchart LR
   "rule:wingman_speed": 11,
   "rule:wingman_heading": 11,
   "rule:wingman_altitude": 11,
+  "rule:wingman_radio_channel": 11,
   "rule:wingman_set_target": 11,
   "rule:wingman_engage": 11,
   "rule:wingman_disengage": 11,
@@ -370,7 +374,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "acb342df1e698e29c29dfdb425307a5d1f11857da0b6d9d0807cd186ba2d0937"
+ "rules_sha256": "65ce335b944089ae76cf7cdc65c3050233ffb97238b3a2cb61e6d9a3f2634851"
 }
 </script>
 </div>

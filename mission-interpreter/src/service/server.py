@@ -19,7 +19,8 @@ Routes:
   upload. `miz.mission_key.mission_key` stays in this subproject only for
   the collector-parity hash test (`tests/test_miz_mission_key.py`) --
   nothing in this service calls it). Idempotent: a key with an
-  already-stored route is returned without re-parsing. Otherwise runs the
+  already-stored route is returned without re-parsing, except to populate
+  presets in a legacy route. Otherwise runs the
   model-free `runtime.route_read.read_route` synchronously (seconds, no model, no world
   model), stores the result, and returns it.
 - `POST /missions/{key}/start` -- no body; body-layer sends it on every
@@ -38,7 +39,10 @@ Routes:
   (`RunManager`'s own no-op-on-unknown-key posture) -- a caller racing a
   run's own natural completion against its own cancel request should
   never see an error for that race.
-- `GET /readings/{key}` -- `{state, start_kind, route, reading, reason}`.
+- `GET /readings/{key}` -- `{state, start_kind, route, radio_presets_hz, reading, reason}`.
+  The model-free route result exposes `radio_presets_hz` as cockpit radio
+  names to channel-to-Hz tables. An empty table means no authored presets
+  were found. A legacy cache can lack the field until the next start.
   `404` only when nothing at all is known for `key` (never `PUT`); every
   other state (including `failed`/`cancelled`) is a `200` with `state`
   naming it.
@@ -188,9 +192,8 @@ _EDITS_RE = re.compile(
 _AIRBORNE_SUFFIX = "/airborne"
 #: Body-layer's per-mission-start signal, sent before any `.miz`.
 _START_SUFFIX = "/start"
-#: Reading the stored `.miz` for the questions box can fail like any
-#: mission read (plus a missing file).
-_AREAS_MISSION_ERRORS: tuple[type[Exception], ...] = (
+#: Accessing a stored mission can fail because of either file I/O or parsing.
+_STORED_MISSION_ERRORS: tuple[type[Exception], ...] = (
     OSError,
     *BAD_MISSION_FILE_EXCEPTIONS,
 )
@@ -540,6 +543,9 @@ def _make_handler(
                     "state": state,
                     "start_kind": route_data.get("start_kind") if route_data else None,
                     "route": route_data.get("route") if route_data else None,
+                    "radio_presets_hz": route_data.get("radio_presets_hz")
+                    if route_data
+                    else None,
                     "reading": store.load_reading(key),
                     "reason": manager.reason_of(key),
                 },
@@ -557,9 +563,8 @@ def _make_handler(
 
             if store.has_route(key):
                 # Idempotent: PUT on a key with a stored route returns it
-                # without re-parsing.
-                self._respond_json(200, store.load_route(key))
-                manager.announce_mission_start(key)
+                # without overwriting the stored mission.
+                self._respond_mission_start(key, self._load_route_for_start(key))
                 return
 
             # No key/bytes hash check here -- see the module docstring's
@@ -582,8 +587,7 @@ def _make_handler(
             # read once here (a second, cheap `read_miz` pass) and stored
             # in `images.json` -- never re-parsed by `GET /brief/...`.
             store.save_images(key, read_briefing_images(store.miz_path(key)))
-            self._respond_json(200, store.load_route(key))
-            manager.announce_mission_start(key)
+            self._respond_mission_start(key, store.load_route(key))
 
         def _handle_post_start(self, key: str) -> None:
             """`POST /missions/{key}/start`: the mission-start
@@ -598,8 +602,36 @@ def _make_handler(
             if not store.has_route(key):
                 self._respond_json(404, {"error": f"no mission stored for key {key!r}"})
                 return
-            self._respond_json(200, store.load_route(key))
-            manager.announce_mission_start(key)
+            self._respond_mission_start(key, self._load_route_for_start(key))
+
+        def _respond_mission_start(
+            self, key: str, route: dict[str, Any] | None
+        ) -> None:
+            # Clients can observe the current key/run as soon as the reply arrives.
+            manager.activate_mission(key)
+            self._respond_json(200, route)
+            try:
+                manager.announce_mission_start(key)
+            except (OSError, ValueError) as exc:
+                logger.warning("Cannot announce mission start for %s: %s", key, exc)
+
+        def _load_route_for_start(self, key: str) -> dict[str, Any] | None:
+            route = store.load_route(key)
+            if route is None or "radio_presets_hz" in route:
+                return route
+            try:
+                path = store.miz_path(key)
+                if not path.is_file():
+                    return route
+                presets = read_route(path).radio_presets_hz
+                store.save_route_presets(key, presets)
+            except _STORED_MISSION_ERRORS as exc:
+                logger.warning(
+                    "Cannot backfill cached radio presets for %s: %s", key, exc
+                )
+                return route
+            route["radio_presets_hz"] = presets
+            return route
 
         def _handle_get_brief_current(self) -> None:
             key = manager.current_key()
@@ -629,7 +661,7 @@ def _make_handler(
             # Send is still open (ground only).
             try:
                 page["area_questions"] = drawn_rows(store.miz_path(key))
-            except _AREAS_MISSION_ERRORS as exc:
+            except _STORED_MISSION_ERRORS as exc:
                 logger.warning(
                     "area questions for %s: mission unreadable: %s", key, exc
                 )
@@ -1239,7 +1271,7 @@ def _make_handler(
                 except AreasInputError as exc:
                     self._respond_json(400, {"error": str(exc)})
                     return
-                except _AREAS_MISSION_ERRORS as exc:
+                except _STORED_MISSION_ERRORS as exc:
                     logger.warning("areas for %s: mission unreadable: %s", key, exc)
                     self._respond_json(500, {"error": f"mission unreadable: {exc}"})
                     return

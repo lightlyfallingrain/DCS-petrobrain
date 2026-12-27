@@ -74,10 +74,11 @@ transcript and never as a coincidental fuzzy hit on an unrelated phrase.
 from __future__ import annotations
 
 import difflib
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
-from typing import Final
+from typing import Final, Literal
 
 from rule_patterns import (
     TARGETING_RULE_IDS,
@@ -102,6 +103,7 @@ from vocabulary import (
     FILLER_WORDS,
     IDENTIFICATION_NOUNS,
     PHRASES,
+    RADIO_CALLSIGNS,
     RELATIVE_WORDS,
     SECTOR_WORDS,
     SEPARATION_MIN,
@@ -464,6 +466,7 @@ class MatchResult:
     #: `{"id", "line", "token", "slots"[, "partial"]}` (`template_pick`).
     #: Empty otherwise. For body-layer to post, so no part of equality.
     pick_candidates: tuple[Mapping[str, object], ...] = field(default=(), compare=False)
+    radio_addressee: int | Literal["flight"] | None = None
 
 
 def opens_with_wake_word(words: list[str]) -> bool:
@@ -1180,8 +1183,52 @@ def match_transcript(
     return replace(result, pick_candidates=to_wire(build_candidates(text, rules or ())))
 
 
+def _radio_address_word(word: str) -> bool:
+    return (
+        word in ("flight", "zero")
+        or word in RADIO_CALLSIGNS
+        or word in _NUMBER_WORDS_NOT_DIGITS
+        or word.isdecimal()
+    )
+
+
+def _literal_radio_number(text: str) -> bool:
+    """Keep punctuation from turning a signed or fractional address into a callsign."""
+    for word in text.split():
+        normalized = normalize_for_match(word)
+        if normalized in FILLER_WORDS and normalized not in _RULE_FILLER_PRESERVE:
+            continue
+        prefix = word[:-1] if word[-1] in ",.:!?" else word
+        if any(char.isnumeric() for char in prefix):
+            return prefix.isdecimal()
+        return bool(normalized)  # A spoken number, or stray punctuation before one.
+    return False
+
+
+def _literal_channel_value(text: str) -> bool:
+    """Keep punctuation from joining, signing or changing a preset number."""
+    raw = text.casefold()
+    channel = re.search(r"\bchannel\b", raw)
+    if channel is None:
+        return False
+    after_channel = raw[channel.end() :]
+    radio = re.search(r"\br(?=\W|\d)", after_channel)
+    if radio is None:
+        return False
+    # Clauses can be separated by speech punctuation. Require unsigned
+    # words or decimal numerals within the channel value itself.
+    match = re.fullmatch(
+        r"\s*(?:[,:.!?]+\s+)?([^\W_]+(?:\s+[^\W_]+)*)[\s,:.!?]*",
+        after_channel[: radio.start()],
+    )
+    return match is not None and all(
+        word.isdecimal() or not any(char.isnumeric() for char in word)
+        for word in match[1].split()
+    )
+
+
 def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchResult:
-    """A radio clip (`[[WB-4]]`): the radio rules alone, matched as heard or
+    """Read the flight address, then match the radio rules as heard or
     as their likely template (`_match_rules`). None of the intercom's
     routing, legacy commands, sound phrases or template picks apply -- those
     are Petrovich's, and a radio call is for the wingmen. Nothing matched is
@@ -1189,10 +1236,34 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
     words = strip_filler(
         normalize_for_match(text), preserve=_RULE_FILLER_PRESERVE
     ).split()
-    match = _match_rules(rules, words) if rules and words else None
+    miss = MatchResult(token=None, match_ratio=0.0, verb_anchored=False)
+    if not words:
+        return miss
+    first, *tail = words
+    addressee: int | Literal["flight"] | None = None
+    if first == "flight":
+        addressee = "flight"
+        if not tail:
+            return MatchResult("radio_check_in", 1.0, True, radio_addressee=addressee)
+    elif first in RADIO_CALLSIGNS:
+        addressee = RADIO_CALLSIGNS[first]
+    elif first.isdecimal():
+        if len(first) > 2 or not 1 <= int(first) <= 16:
+            return miss
+        addressee = int(first)
+    elif _radio_address_word(first):
+        return miss
+    if isinstance(addressee, int) and not _literal_radio_number(text):
+        return miss
+    if addressee is not None and tail and _radio_address_word(tail[0]):
+        return miss
+    command = tail if addressee is not None else words
+    match = _match_rules(rules, command) if rules and command else None
     if match is not None:
-        return match
-    return MatchResult(token=None, match_ratio=0.0, verb_anchored=False)
+        if match.token == "wingman_radio_channel" and not _literal_channel_value(text):
+            return miss
+        return replace(match, radio_addressee=addressee)
+    return miss
 
 
 def _with_repair_fields(
