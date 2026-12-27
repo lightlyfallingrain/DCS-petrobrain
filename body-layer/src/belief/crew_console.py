@@ -2804,9 +2804,11 @@ class CrewConsole:
         self._print([line], now_sim)
         return True
 
-    def drain_briefing_ready(self, now_sim: float, *, intercom_open: bool) -> None:
+    def drain_briefing_ready(self, now_sim: float, *, intercom_open: bool) -> bool:
         """Speaks `BRIEFING_READY_LINE` the first poll `self.briefing_
-        ready_pending` and every gate in `_drain_briefing_line` passes."""
+        ready_pending` and every gate in `_drain_briefing_line` passes.
+        Returns whether it was spoken this call (BL-B182: the caller shows
+        the briefing link as DCS text at that moment)."""
         if self._drain_briefing_line(
             now_sim,
             intercom_open=intercom_open,
@@ -2814,6 +2816,8 @@ class CrewConsole:
             line=BRIEFING_READY_LINE,
         ):
             self.briefing_ready_pending = False
+            return True
+        return False
 
     def drain_briefing_unable(self, now_sim: float, *, intercom_open: bool) -> None:
         """Speaks `UNABLE_BRIEFING_LINE` the first poll `self.briefing_

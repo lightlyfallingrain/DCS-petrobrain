@@ -9464,10 +9464,12 @@ class TestDrainBriefingLines:
         console, output = self._console()
         console.briefing_ready_pending = True
 
-        console.drain_briefing_ready(1.0, intercom_open=True)
+        assert console.drain_briefing_ready(1.0, intercom_open=True) is True
 
         assert output.getvalue() == BRIEFING_READY_LINE + "\n"
         assert console.briefing_ready_pending is False
+        # BL-B182: `True` only the call that spoke, so the link shows once.
+        assert console.drain_briefing_ready(2.0, intercom_open=True) is False
 
     def test_unable_speaks_once_gate_open_and_channel_clear(self) -> None:
         console, output = self._console()
@@ -9488,7 +9490,7 @@ class TestDrainBriefingLines:
         console, output = self._console()
         console.briefing_ready_pending = True
 
-        console.drain_briefing_ready(1.0, intercom_open=False)
+        assert console.drain_briefing_ready(1.0, intercom_open=False) is False
         assert output.getvalue() == ""
         assert console.briefing_ready_pending is True
 

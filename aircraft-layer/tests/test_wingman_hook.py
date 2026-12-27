@@ -127,6 +127,9 @@ SCRIPT = {
         MissileCategory = { AAM = 1, OTHER = 6 },
     },
     env = { mission = { theatre = "Syria", weather = { qnh = 760, atmosphere_type = 0 } } },
+    trigger = { action = { outText = function(text, seconds)
+        print("TEXT " .. tostring(seconds) .. " " .. text)
+    end } },
     pairs = pairs, ipairs = ipairs, math = math, tostring = tostring, pcall = pcall,
     error = error, table = table, string = string, type = type,
 }
@@ -489,3 +492,44 @@ class TestLifecycle:
         assert "CLOSED" in lines
         # Same goal id, new mission: applied again.
         assert len(_calls(lines)) == 2
+
+
+def _texts(lines: list[str]) -> list[str]:
+    return [line.removeprefix("TEXT ") for line in lines if line.startswith("TEXT ")]
+
+
+class TestMessage:
+    """BL-B182: `{"op": "message"}` shows one checked on-screen text."""
+
+    def test_message_is_shown_for_30_s(self) -> None:
+        lines = _run(
+            'INBOX[#INBOX + 1] = { op = "message",'
+            ' text = "Open briefing at http://host:7802/" }\nframe(0.1)\n'
+        )
+        assert _texts(lines) == ["30 Open briefing at http://host:7802/"]
+        assert _calls(lines) == []
+
+    def test_only_last_message_of_a_frame_is_shown(self) -> None:
+        lines = _run(
+            'INBOX[#INBOX + 1] = { op = "message", text = "one" }\n'
+            'INBOX[#INBOX + 1] = { op = "message", text = "two" }\nframe(0.1)\n'
+        )
+        assert _texts(lines) == ["30 two"]
+
+    def test_quoted_text_is_data_not_code(self) -> None:
+        lines = _run(
+            'INBOX[#INBOX + 1] = { op = "message",'
+            ' text = \'x", 1) print("PWNED") --\' }\nframe(0.1)\n'
+        )
+        assert "PWNED" not in lines
+        assert _texts(lines) == ['30 x", 1) print("PWNED") --']
+
+    @pytest.mark.parametrize(
+        "text", ['""', '"a\\nb"', 'string.rep("a", 257)', "42", "nil"]
+    )
+    def test_bad_text_is_dropped(self, text: str) -> None:
+        lines = _run(
+            f'INBOX[#INBOX + 1] = {{ op = "message", text = {text} }}\nframe(0.1)\n'
+        )
+        assert _texts(lines) == []
+        assert any("message dropped" in log for log in _logs(lines))

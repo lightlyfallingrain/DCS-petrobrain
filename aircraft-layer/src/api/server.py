@@ -75,6 +75,8 @@ swallow) -- except the audio paths, below.
   ops on the LOS Hook listener.
 - `POST /command/wingman` -- one WB-3 wingman goal (`schema.wingman_command`)
   to the mission-start Hook's listener.
+- `POST /command/message` `{"text"}` -- one DCS on-screen text message
+  (BL-B182, `schema.screen_message`) to the same listener.
 - `POST /command/cockpit_switch` `{"device", "cmd", "value"}` -- writes *any*
   clickable cockpit control; **no allow-list**, by user direction (see
   `aircraft-layer/CLAUDE.md`'s "What this is" section).
@@ -162,6 +164,7 @@ from collector.mission_file import MissionFileCache
 from collector.radio_cache import RadioCache
 from schema import MAX_WATCHED_ARG_NUMBER, MAX_WATCHED_ARGS
 from schema.line_of_sight import MAX_PROBE_POINTS, MAX_TERRAIN_POINTS
+from schema.screen_message import ScreenMessageError, parse_screen_message
 from schema.wingman_command import WingmanCommandError, parse_wingman_command
 
 logger = logging.getLogger(__name__)
@@ -201,6 +204,7 @@ _COMMAND_SIGHT_TARGET_PATH = "/command/sight_target"
 _COMMAND_AI_PILOT_GOAL_PATH = "/command/ai_pilot_goal"
 _COMMAND_RESET_PATH = "/command/reset"
 _COMMAND_WINGMAN_PATH = "/command/wingman"
+_COMMAND_MESSAGE_PATH = "/command/message"
 _AUDIO_PLAY_PATH = "/audio/play"
 _AUDIO_STOP_PATH = "/audio/stop"
 
@@ -838,6 +842,9 @@ def _make_handler(
             if path == _COMMAND_WINGMAN_PATH:
                 self._handle_command_wingman()
                 return
+            if path == _COMMAND_MESSAGE_PATH:
+                self._handle_command_message()
+                return
             self._respond_json(404, {"error": f"not found: {path}"})
 
         def _handle_command_wingman(self) -> None:
@@ -858,6 +865,29 @@ def _make_handler(
                 return
             try:
                 wingman_sender.send_wingman(command)
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
+
+        def _handle_command_message(self) -> None:
+            if wingman_sender is None:
+                self._respond_json(503, {"error": "wingman channel not configured"})
+                return
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                data = json.loads(raw_body.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            try:
+                text = parse_screen_message(data)
+            except ScreenMessageError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+            try:
+                wingman_sender.send_message(text)
             except CommandSendError as exc:
                 self._respond_json(500, {"error": str(exc)})
                 return

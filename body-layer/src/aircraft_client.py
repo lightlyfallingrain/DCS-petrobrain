@@ -663,6 +663,13 @@ class AircraftLayerClient:
         resends next tick."""
         self._post_json("/command/wingman", message)
 
+    def post_screen_message(self, text: str) -> None:
+        """`POST /command/message` -> one DCS on-screen text message
+        (BL-B182, `aircraft-layer/src/schema/screen_message.py`) through
+        the mission-start Hook. Raises `AircraftLayerError` on any
+        failure."""
+        self._post_json("/command/message", {"text": text})
+
     def get_petrovich_wheel_latest(self) -> dict[str, Any] | None:
         """`GET /petrovich_wheel/latest` -> the most recent
         `list_indication(10)` (Petrovich's AI-Wheel state) sample as a dict

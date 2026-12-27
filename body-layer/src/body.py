@@ -4191,6 +4191,35 @@ def _dispatch_briefing_events(
             crew_console.briefing_unable_pending = True
 
 
+def briefing_link_text(base_url: str) -> str:
+    """BL-B182: the DCS on-screen text shown with "Briefing ready." --
+    the mission-interpreter service serves the brief page at its root."""
+    return f"Open briefing at {base_url}/"
+
+
+def _drain_briefing_ready(
+    crew_console: CrewConsole,
+    aircraft_client: AircraftLayerClient,
+    mission_reading_client: MissionInterpreterClient | None,
+    now_sim: float,
+    *,
+    intercom_open: bool,
+) -> None:
+    """Speaks "Briefing ready." when its gates pass and, that same poll,
+    shows `briefing_link_text` as DCS on-screen text. The text is
+    display-equivalent output: a failed post is logged and dropped, never
+    retried and never stops the poll loop."""
+    spoken = crew_console.drain_briefing_ready(now_sim, intercom_open=intercom_open)
+    if not spoken or mission_reading_client is None:
+        return
+    try:
+        aircraft_client.post_screen_message(
+            briefing_link_text(mission_reading_client.base_url)
+        )
+    except AircraftLayerError as exc:
+        logger.warning("briefing link text not shown: %s", exc)
+
+
 def _maybe_start_mission_briefing(
     runner: ConsolePerceptionRunner,
     crew_console: CrewConsole | None,
@@ -8447,8 +8476,12 @@ def _run_crew_text_poll_loop(
                         crew_console.drain_command_reset_slow(
                             runner.last_t_sim, intercom_open=intercom_open
                         )
-                        crew_console.drain_briefing_ready(
-                            runner.last_t_sim, intercom_open=intercom_open
+                        _drain_briefing_ready(
+                            crew_console,
+                            aircraft_client,
+                            mission_reading_client,
+                            runner.last_t_sim,
+                            intercom_open=intercom_open,
                         )
                         crew_console.drain_briefing_unable(
                             runner.last_t_sim, intercom_open=intercom_open

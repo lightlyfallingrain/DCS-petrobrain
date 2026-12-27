@@ -36,6 +36,13 @@ not holding where it is; speed, altitude and ref are `fly` and `fly_to`;
 `target` and `weapons` are `attack` (WB-6, `plans/wb-6-attack/plan.md`).
 A command for another `sequence` is dropped.
 
+**BL-B182 on-screen text** (`plans/briefing-url-text/plan.md`). The same
+listener takes `{"op": "message", "text": "<string>"}`
+(`collector.command_sender.WingmanSender.send_message`) and shows it once
+with `trigger.action.outText` for `MESSAGE_SECONDS`. `text` is checked
+(1..`MAX_MESSAGE_BYTES` bytes, no control characters) and spliced only
+through `%q`; at most one message is shown per frame.
+
 **`theatre` resolution is read-only and best-effort.** `net.dostring_in
 ("scripting", "return env.mission.theatre")` is the hard-coded expression
 run -- never built from network input, mission data, or any other runtime
@@ -335,6 +342,10 @@ local MAX_SPEED_KMH = 2000
 local MAX_ALTITUDE_M = 20000
 local MAX_COORD_ABS_M = 2000000
 local MAX_TARGET_BYTES = 128
+--: BL-B182: `schema.screen_message.MAX_TEXT_BYTES` -- must match.
+local MAX_MESSAGE_BYTES = 256
+--: How long `trigger.action.outText` shows a message, seconds.
+local MESSAGE_SECONDS = 30
 --: Index into `ATTACK_BODY`'s `FLAGS`.
 local WEAPON_INDEX = { atgm = 1, cannon = 2, rockets = 3 }
 
@@ -590,13 +601,26 @@ local function applyWingman(decoded, now)
     logi("wingman " .. tostring(number) .. " goal " .. tostring(goalId) .. ": " .. tostring(ok) .. " " .. tostring(result))
 end
 
+--: BL-B182: shows one checked text message; a bad one is dropped.
+local function showMessage(text)
+    if type(text) ~= "string" or #text < 1 or #text > MAX_MESSAGE_BYTES
+        or text:find("%c") then
+        logi("message dropped: bad text")
+        return
+    end
+    local ok, result = dostring("scripting",
+        string.format("trigger.action.outText(%q, %d)", text, MESSAGE_SECONDS))
+    logi("message shown: " .. tostring(ok) .. " " .. tostring(result))
+end
+
 --: Drains pending commands; per flight number only the last one this frame
---: is applied. `now` is real time.
+--: is applied, and only the last message. `now` is real time.
 local function pollWingmanCommands(now)
     if listenSocket == nil then
         return
     end
     local latest = {}
+    local message = nil
     for _ = 1, MAX_WINGMAN_DATAGRAMS_PER_FRAME do
         local data = listenSocket:receivefrom()
         if data == nil then
@@ -608,10 +632,15 @@ local function pollWingmanCommands(now)
             if number ~= nil then
                 latest[number] = decoded
             end
+        elseif decodeOk and type(decoded) == "table" and decoded.op == "message" then
+            message = decoded
         end
     end
     for _, decoded in pairs(latest) do
         applyWingman(decoded, now)
+    end
+    if message ~= nil then
+        showMessage(message.text)
     end
 end
 

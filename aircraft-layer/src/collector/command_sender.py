@@ -749,3 +749,18 @@ class WingmanSender:
         except OSError as exc:
             logger.warning("wingman command send failed: %r", command, exc_info=True)
             raise CommandSendError(f"failed to send wingman command: {exc}") from exc
+
+    def send_message(self, text: str) -> None:
+        """Send `{"op": "message", "text": text}` (BL-B182,
+        `schema.screen_message`) to the same Hook listener. Raises
+        `CommandSendError` if the socket send fails."""
+        if self._socket is None:
+            self.open()
+        sock = self._socket
+        assert sock is not None  # `open()` above always sets it
+        payload = json.dumps({"op": "message", "text": text}).encode("utf-8")
+        try:
+            sock.sendto(payload, (self._host, self._port))
+        except OSError as exc:
+            logger.warning("screen message send failed: %r", text, exc_info=True)
+            raise CommandSendError(f"failed to send screen message: {exc}") from exc
