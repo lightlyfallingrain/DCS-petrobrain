@@ -403,7 +403,12 @@ from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
 from wingbrain.manager import WingbrainManager
 from wingbrain.radio import WingmanRadio, WingmanSpeech
-from wingbrain.radio_client import RadioClient
+from wingbrain.radio_client import (
+    RADIO_CHECK_IN,
+    RadioAddressee,
+    RadioClient,
+    valid_radio_addressee,
+)
 from wingbrain.radio_worker import RadioWorker
 from wingbrain.target import contact_object_ids
 
@@ -6703,10 +6708,15 @@ def _dispatch_transcripts(
             slots = slots_raw
         if item.get("channel", "ics") == "radio":
             # `[[WB-4]]`: a radio call is for the wingmen, never Petrovich.
+            addressee = item.get("radio_addressee")
+            if not valid_radio_addressee(addressee):
+                continue
             logger.info('radio -> "%s", confidence %.2f', transcript, float(confidence))
             if crew_console.radio_rule_runner is None:
                 logger.info("radio: no wingmen wired, dropped")
-            elif crew_console.radio_rule_runner(transcript, token, ambiguous, slots):
+            elif crew_console.radio_rule_runner(
+                transcript, token, ambiguous, slots, addressee
+            ):
                 crew_console.action_file_error_pending = True
             continue
         # Every incoming player utterance, in the normal log, always on --
@@ -10163,10 +10173,13 @@ def main() -> None:
         token: str | None,
         ambiguous: bool,
         slots: dict[str, int | str] | None,
+        addressee: RadioAddressee,
     ) -> bool:
         token = wingman_radio.token_for(transcript, token, ambiguous)
+        if token == RADIO_CHECK_IN and (addressee != "flight" or slots is not None):
+            return False
         if token is not None and radio_worker is not None:
-            radio_worker.transmit(transcript, token, slots)
+            radio_worker.transmit(transcript, token, slots, addressee)
         return False
 
     if radio_worker is not None:

@@ -7,7 +7,7 @@ from collections import deque
 from dataclasses import dataclass, replace
 from threading import Condition, Thread
 
-from wingbrain.radio_client import RadioClient, RadioCommand
+from wingbrain.radio_client import RadioAddressee, RadioClient, RadioCommand
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ class _PlayerTransmission:
     speech: str
     token: str
     slots: dict[str, int | str] | None
+    addressee: RadioAddressee
 
 
 class RadioWorker:
@@ -64,14 +65,20 @@ class RadioWorker:
         ]
 
     def transmit(
-        self, speech: str, token: str, slots: dict[str, int | str] | None
+        self,
+        speech: str,
+        token: str,
+        slots: dict[str, int | str] | None,
+        addressee: RadioAddressee = None,
     ) -> None:
         with self._condition:
             if self._closed:
                 return
             full = len(self._outbound) == self._outbound.maxlen
             self._outbound.append(
-                _PlayerTransmission(speech, token, slots.copy() if slots else slots)
+                _PlayerTransmission(
+                    speech, token, slots.copy() if slots else slots, addressee
+                )
             )
             self._condition.notify()
         if full:
@@ -114,11 +121,13 @@ class RadioWorker:
                     self._poll(roster)
                     last_polled_roster = roster
                 if call is not None and self._still_current(roster):
-                    self._client.transmit(
-                        "player",
-                        call.speech,
-                        {"command": call.token, "slots": call.slots},
-                    )
+                    data: dict[str, object] = {
+                        "command": call.token,
+                        "slots": call.slots,
+                    }
+                    if call.addressee is not None:
+                        data["addressee"] = call.addressee
+                    self._client.transmit("player", call.speech, data)
                 if self._still_current(roster):
                     self._poll(roster)
                     last_polled_roster = roster

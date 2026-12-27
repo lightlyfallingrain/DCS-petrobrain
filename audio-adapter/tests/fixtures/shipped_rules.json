@@ -764,7 +764,7 @@
  {
   "id": "wingman_heading",
   "patterns": [
-   "heading <heading_deg:heading>"
+   "[fly] heading <heading_deg:heading>"
   ],
   "category": "wingman",
   "channel": "radio"

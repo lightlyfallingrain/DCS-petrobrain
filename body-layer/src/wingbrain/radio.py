@@ -19,7 +19,7 @@ from rules.actions import WingmanScope
 from rules.engine import RuleSet, run_rule, run_trigger_handlers
 from rules.gates import RADIO_CATEGORIES
 from rules.sandbox import RuleSandbox
-from wingbrain.radio_client import RadioClient, member_id
+from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient, member_id
 from wingbrain.triggers import WINGMAN_LOST
 
 logger = logging.getLogger(__name__)
@@ -114,6 +114,8 @@ class WingmanRadio:
     def token_for(
         self, transcript: str, token: str | None, ambiguous: bool
     ) -> str | None:
+        if token == RADIO_CHECK_IN and not ambiguous:
+            return token
         rule = self._rule_set().rules.get(token) if token is not None else None
         if ambiguous or rule is None or rule.category not in RADIO_CATEGORIES:
             logger.info('radio: "%s" not understood, dropped', transcript)
@@ -133,6 +135,10 @@ class WingmanRadio:
         if token is None:
             return False
         logger.info('radio: "%s" -> %s', transcript, token)
+        if token == RADIO_CHECK_IN:
+            for number in sorted(recipients or ()):
+                self._say(number, f"{callsign(number)}.", "readback")
+            return False
         self._scope.begin(recipients=recipients)
         try:
             outcome = run_rule(
@@ -145,6 +151,7 @@ class WingmanRadio:
         if not numbers:
             logger.info("radio: %s reached no wingman, nobody answers", token)
             return False
+        numbers.sort()
         for number, text in zip(numbers, readback(numbers, outcome.lines), strict=True):
             self._say(number, text, "readback")
         return False

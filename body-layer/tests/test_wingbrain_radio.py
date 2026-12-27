@@ -26,7 +26,7 @@ from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
 from wingbrain.manager import WINGBRAIN_TICK_S, WingbrainManager
 from wingbrain.radio import WingmanRadio, WingmanSpeech, readback
-from wingbrain.radio_client import RadioClient
+from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient
 from wingbrain.triggers import (
     WINGMAN_ARRIVED,
     WINGMAN_DAMAGED,
@@ -148,6 +148,13 @@ class TestReadback:
 
 
 class TestRadioCommands:
+    def test_check_in_replies_in_order_without_flight_actions(
+        self, shipped: Radio
+    ) -> None:
+        shipped.radio.command("Flight", RADIO_CHECK_IN, False, None, frozenset({3, 2}))
+        assert shipped.said == ["Two.", "Three."]
+        assert shipped.queued() == []
+
     def test_speed_goes_to_every_wingman_and_both_answer(self, shipped: Radio) -> None:
         error = shipped.radio.command(
             "speed 200", "wingman_speed", False, {"speed_kmh": 200}
@@ -442,8 +449,16 @@ class TestSeams:
             "handle_transcript",
             lambda *a, **k: pytest.fail("Petrovich ran it"),
         )
-        _dispatch_transcripts([self._item("radio")], console, 0.0)
-        assert calls == [("speed 200", "wingman_speed", False, {"speed_kmh": 200})]
+        item = self._item("radio")
+        for addressee in (True, 17, "two", {}):
+            _dispatch_transcripts(
+                [{**item, "radio_addressee": addressee}], console, 0.0
+            )
+        _dispatch_transcripts([item, {**item, "radio_addressee": 2}], console, 0.0)
+        assert calls == [
+            ("speed 200", "wingman_speed", False, {"speed_kmh": 200}, None),
+            ("speed 200", "wingman_speed", False, {"speed_kmh": 200}, 2),
+        ]
         assert console.action_file_error_pending is True
 
     def test_an_intercom_transcript_is_petrovichs(

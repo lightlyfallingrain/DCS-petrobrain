@@ -2330,11 +2330,21 @@ class CrewConsole:
     trigger_rule_runner: Callable[[str, str], tuple[list[str], bool]] | None = field(
         default=None, repr=False
     )
-    #: `[[WB-4]]` radio commands: `(transcript, token, ambiguous, slots) ->
+    #: Radio commands: `(transcript, token, ambiguous, slots, addressee) ->
     #: rule failed`, run by the wingmen (`wingbrain.radio.WingmanRadio.
     #: command`), never by Petrovich. `None` drops radio transcripts.
     radio_rule_runner: (
-        Callable[[str, str | None, bool, dict[str, int | str] | None], bool] | None
+        Callable[
+            [
+                str,
+                str | None,
+                bool,
+                dict[str, int | str] | None,
+                int | Literal["flight"] | None,
+            ],
+            bool,
+        ]
+        | None
     ) = field(default=None, repr=False)
     #: `[[WB-4]]` wingman triggers: `(trigger, flight number) -> (lines
     #: Petrovich speaks, rule failed)` (`WingmanRadio.trigger`).

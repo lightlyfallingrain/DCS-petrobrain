@@ -23,7 +23,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from command_matcher import SlotValue
 
@@ -97,6 +97,7 @@ class TranscriptEvent:
     #: The talk channel the clip came on (`[[WB-4]]`): `"ics"` (Petrovich)
     #: or `"radio"` (the wingmen). Matched against that channel's rules only.
     channel: str = "ics"
+    radio_addressee: int | Literal["flight"] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         row = self._base_dict()
@@ -112,6 +113,8 @@ class TranscriptEvent:
             row["alternatives"] = list(self.alternatives)
         if self.pick_candidates:
             row["pick_candidates"] = list(self.pick_candidates)
+        if self.radio_addressee is not None:
+            row["radio_addressee"] = self.radio_addressee
         return row
 
     def _base_dict(self) -> dict[str, Any]:

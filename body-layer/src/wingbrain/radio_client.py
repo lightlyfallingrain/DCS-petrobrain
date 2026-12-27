@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass
 from http.client import HTTPException
 from time import monotonic
+from typing import Literal, TypeGuard
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -14,6 +15,16 @@ from uuid import uuid4
 logger = logging.getLogger(__name__)
 
 _REGISTER_INTERVAL_S = 5
+RADIO_CHECK_IN = "radio_check_in"
+RadioAddressee = int | Literal["flight"] | None
+
+
+def valid_radio_addressee(value: object) -> TypeGuard[RadioAddressee]:
+    return (
+        value is None
+        or (type(value) is str and value == "flight")
+        or (type(value) is int and 1 <= value <= 16)
+    )
 
 
 def member_id(number: int) -> str:
@@ -135,7 +146,10 @@ class RadioClient:
             ):
                 continue
             token, slots = data.get("command"), data.get("slots")
-            if not isinstance(token, str):
+            addressee = data.get("addressee")
+            if not isinstance(token, str) or not valid_radio_addressee(addressee):
+                continue
+            if token == RADIO_CHECK_IN and (addressee != "flight" or slots is not None):
                 continue
             if slots is not None and (
                 not isinstance(slots, dict)
@@ -146,7 +160,10 @@ class RadioClient:
             ):
                 continue
             addressed = frozenset(
-                number for number in numbers if member_id(number) in recipients
+                number
+                for number in numbers
+                if member_id(number) in recipients
+                and (type(addressee) is not int or number == addressee)
             )
             if addressed:
                 commands.append(RadioCommand(speech, token, slots, addressed))
