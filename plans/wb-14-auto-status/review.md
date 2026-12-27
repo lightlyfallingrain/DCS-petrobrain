@@ -1,15 +1,11 @@
 # WB-14 implementation review
 
 - **Role** Reviewer
-- **Revision** `b9ea212b` against `ec16b6fe`
-- **Verdict** NEEDS REVISION
+- **Revision** `64f49a5c` against `ec16b6fe`
+- **Verdict** APPROVED
 
-## Required finding
+Radio receipts retain bounded history per active bingo episode. Acknowledgements received while an eligible warning is in flight resolve when its receipt arrives, using the latest earlier transmission on the same frequency and radio epoch. A delayed acknowledgement for a prior warning remains valid after a retry is sent. Recovery and replacement invalidate the recorded episode. Verified both race regressions, first-warning sequence rejection, replacement, and existing address and frequency checks.
 
-- **Valid bingo acknowledgement can be lost when speech completion and radio receive arrive out of order.** In `body-layer/src/wingbrain/auto_status.py`, `acknowledge` matches only `member.sent`, which is updated by the asynchronous HTTP completion callback. Using the production state class and the existing fake clock, I reproduced two cases. Claim the first report, deliver addressed ack sequence 3 before completing the report with radio sequence 2, then advance 20 s. It repeats. Complete report 2 and repeat 4, then deliver addressed ack 3 and advance another 20 s. It also repeats. The radio service allocates the report sequence before it posts speech and returns the receipt, and player commands are collected independently. The matching rule needs to preserve an eligible prior transmission and reconcile acknowledgement received during an in-flight send against its eventual receipt. Keep frequency, epoch, identity, and pre-warning rejection intact. Add regressions for both orderings.
+Reviewed fresh mission-bound WB-13 samples, complete ammo observations, descriptor-to-category fallback, grouped sidecar compatibility, radio-only literal phrase matching, and membership and PTT guards. Synthetic aircraft bridge/API tests passed (20) and audio radio and lexicon tests passed (119) on the unchanged aircraft and audio paths. Body automatic-status, manual-status, radio worker, and reply tests passed (24) on this revision. Diff whitespace check passed. Live DCS behaviour and audible timing were not checked.
 
-## Evidence and scope
-
-Reviewed fresh mission-bound WB-13 samples, complete ammo observations, descriptor-to-category fallback, grouped sidecar compatibility, radio-only literal phrase matching, and membership and PTT guards. Synthetic telemetry checks passed for the aircraft bridge and API (20). The audio radio and lexicon checks passed (119). All selected body radio checks passed. Live DCS behaviour and audible timing were not checked.
-
-**Next action** Route the acknowledgement ordering fix through implementation and independent review.
+**Next action** Performance and security review, then full DoD checks.
