@@ -19,5 +19,22 @@ Wingmen use that shared threshold for their existing bingo calls.
 E1 reference mass and E2/E4 edge handling are inferred from the request and
 available briefing data. No user decision is needed before design.
 
-**Next action** Architect specifies the briefing-to-Body Layer handoff and
-mission lifecycle.
+## Plan check
+
+- **Role** Goal Aligner
+- **Revision** fd520b88
+- **Verdict** ALIGNED
+
+- **E1 and E2.** The range and companion output use loaded fuel as their
+  reference. The untouched or unavailable state still displays and applies
+  200 kg, including low fuel where the thumb is at its upper limit. Page
+  initialization performs no setting write.
+- **E3.** Immediate display and validated rounding use the same integer.
+  Ordered writes and the asynchronous reader extend the chosen threshold
+  to every wingman during the same flight, including after takeoff.
+- **E4.** A separate run identity protects repeated uses of the same
+  mission file. The run token, local activation check and mission reset
+  prevent delayed pages, requests or responses from changing another
+  flight. Transient errors retain the current flight threshold.
+
+No pending user decisions. **Next action** Implement and verify the plan.
