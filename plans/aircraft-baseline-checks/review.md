@@ -1,7 +1,7 @@
 # Aircraft baseline fixes review
 
-Role: Reviewer  
-Assessed revision: `89617aadc22616cd048c4c3d4e054bc07f0dc3f9`  
+Role: Reviewer
+Assessed revision: `89617aadc22616cd048c4c3d4e054bc07f0dc3f9`
 Verdict: **APPROVED.**
 
 - Collector shutdown marks intent before waking a pending accept and always closes the listener after an OS shutdown error. Genuine accept errors still log and retry. The loopback check covers repeated closure on an ephemeral port.
