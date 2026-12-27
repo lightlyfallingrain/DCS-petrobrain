@@ -2,7 +2,7 @@
 
 Roadmap: `wingbrain/ROADMAP/WB-8.md` (moves to `radio/ROADMAP/`, see U8). Context: Petrobrain is a
 single-player DCS World video-game add-on; no real hardware is controlled.
-Workflow: non-agentic (self-review only; merge needs the user's word). Base `30feb127`.
+Base `30feb127`.
 
 ## Goal
 
@@ -64,6 +64,7 @@ flowchart LR
 - `PUT /members` `{host, members: [{id, radio, channel}]}` replaces that host's set. body-layer
   sends it on change and every 5 s (radio restart heals itself). Channel → frequency from the presets;
   no presets → member has no frequency, logged, hears nothing.
+  - *user comment*:  Do not depend on channel presets. Many helicopters can freely enter frequency (Mi-8, Ka-50, NATO helos).
 - `POST /transmit` `{from, speech, data}`. `from: "player"`: frequency from `/radio/state`, only if
   the selected radio is R-863/R-828 and powered (volume does not matter for sending). From a member:
   its registered frequency. Recipients = members within 1 kHz, sender excluded. Member speech →
@@ -78,6 +79,7 @@ A line with `frequency_hz` plays only if the player's selected radio (by seat) i
 and its live frequency is within 1 kHz; gain = radio volume × SPU-8 radio volume, the existing
 `scale_wav_volume`. Checked right before playback like the SPU-8 gate; no state → closed. Lines
 without a frequency (Petrovich, `wingman-lost`) keep today's SPU-8 gate.
+- *user comment*: Mi-24 copilot seat has no radio or channel selector, only pilot seat has. Copilot listens and transmits on whatever radio and frequency pilot has set. Copilot seat does have radio/ICS selector, if I remember correctly.
 
 ### body-layer
 
@@ -102,7 +104,7 @@ without a frequency (Petrovich, `wingman-lost`) keep today's SPU-8 gate.
 | 2 audio-adapter | `/speak` `frequency_hz` pass-through | `--verify` |
 | 3 radio | New subproject: pyproject, CLAUDE.md, README, ROADMAP `RA-`, run script, launcher entry; service | `--verify`; recipients, player tx rules, presets missing, restart re-register |
 | 4 body-layer | Client, transmit, receive, scope limit, speech via radio | `--verify`; routing, recipients-only, off-frequency silence |
-| 5 self-review | Full suites of all four; `review.md`; roadmap | |
+| 5 review | Full suites of all four; `review.md`; roadmap | |
 
 ## Verification
 
