@@ -1,9 +1,9 @@
 # WB-11 implementation
 
-- Role: Implementer. Revision: 1aa9501eb0875058f9fe0ab6b2fb7d5e8d8d33e0.
-- Verdict: implemented and verified for independent review.
+- Role: Implementer. Revision: cd58971982ef4d92aca5ffca87afd47b4b78893d.
+- Verdict: implemented and verified for independent re-review.
 - E1–E2: A successful draw uses a fresh player verdict within the inclusive 500 m default radius. Otherwise, a bounded DCS batch checks wingman geometry and retains clear and blocked results for three simulation seconds by default. A correlated clear result can release the deferred draw once using the original sample. Both defaults use bounded tuning. Unknown geometry or a missing Hook reply leaves that draw unobserved, with expiry allowing a later draw.
 - E3: Estimation and object association continue through the existing visual source. Belief aging and received radio reports remain independent of LOS. The Hook preserves prior failure handling for player verdicts.
-- Decisions: no pending user decisions. The batch protocol carries up to 12 rays per poll and reserves capacity across due observers.
-- Evidence: body-layer format, lint, types and targeted suite passed (4,009 passed, four expected failures). Aircraft-layer format, lint, types and targeted suite passed (919 passed). Generated defaults matched. Lua 5.1 parsed the Hook and extracted bridge chunk. Lua mocks ran valid, duplicate and malformed commands. A loopback check exercised HTTP through the production UDP sender, receiver and snapshot API. Manager tests covered the range boundary, stale and ambiguous player data, deferred clear and blocked results, per-observer isolation, bounded counts, expiry, and mission and target replacement.
-- Next: independent review and full DoD checks. Live DCS validation is outside the agreed acceptance checks.
+- Review fixes: The collector retains the latest valid independent reply with its original simulation and receipt stamps across ordinary and malformed optional snapshots. Body applies the independent stamps to the pending request and mission epoch. Each observer resumes scanning after its last admitted ray, so repeated unknown answers do not starve later candidates. The total batch cap remains 12 rays.
+- Evidence: Current scoped format, lint, types and targeted suites passed for body-layer (38) and aircraft-layer (800). Generated defaults matched. Manager regressions verify a delayed reply, original receipt epoch and rotation under repeated unknown answers. Receiver, cache and actual loopback UDP/HTTP GET checks verify retained replies and their original stamps across later datagrams. Lua 5.1 syntax and Hook mocks passed for the unchanged Hook.
+- Next: independent re-review and full DoD checks. Live DCS validation is outside the agreed acceptance checks.
