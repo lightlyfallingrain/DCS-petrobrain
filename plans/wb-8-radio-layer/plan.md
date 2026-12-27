@@ -14,39 +14,42 @@ player) and a data payload (for the wingbrains).
 ## Decisions Requiring User Input
 
 - **U1 D2 location.** **Answered (2026-12-26):** own subproject `radio/`.
-- **U2 player net.** **Answered:** SPU-8 selector + live frequency of the selected radio (the
-  channel defines it) + radio power + volume.
+- **U2 player net.** **Answered:** pilot-selected radio and its live tuned frequency, power and
+  volume. Both Mi-24 seats share the pilot's radio selection and tuning. The copilot's local
+  radio/ICS control is subject to cockpit verification.
 - **U3 gated speech.** **Answered:** every wingman line goes over the radio; `wingman-lost` stays
   Petrovich on the intercom.
-- **U4 scope.** **Answered:** wingmen fixed on R-863 channel 0; channel command stays WB-9.
-- **U5 presets source.** **Answered:** the mission-start hook reads the player unit's presets.
+- **U4 scope.** **Answered:** wingmen stay on one fixed net; channel changes stay WB-9. The original
+  R-863 channel 0 designation is superseded by an explicit frequency (U5).
+- **U5 frequency source.** **Answered:** no dependency on mission presets. Player frequency comes
+  from the live radio, including manually entered tuning where supported. Proposed: configure a
+  fixed wingman net frequency in Hz at startup, shared by all wingmen; choose a frequency the
+  player's supported cockpit radio can tune.
 - **U6 volume.** **Answered:** scales loudness, the way Petrovich's ICS volume already does.
 - **U7 speech→data.** **Answered:** body-layer rules (the matched rule and its slots are the data).
 - **U8 filing.** **Answered:** `radio/` with its own `ROADMAP/`. Proposed: prefix `RA-`; WB-8's
   entry becomes `RA-1` (WB-8 retired, never reused); WB-9/WB-12 "Needs" point at `RA-1`.
-- **U9 design.** Open: approve diagram, layer split and U8 proposal.
+- **U9 design.** Open: approve diagram, layer split, fixed net configuration (U5) and U8 proposal.
 
 ## Facts
 
 | Fact | Source |
 |---|---|
-| Selector pilot arg 455, operator 659; position 0 = R-863, 2 = R-828, others no wingman net | switch reference; SRS `Mi24P.lua` |
+| Pilot radio selector arg 455; position 0 = R-863, 2 = R-828, others outside WB-8 | cockpit research and SRS `Mi24P.lua` |
 | R-863 = device 49, R-828 = device 51, frequency via device `get_frequency()` | SRS `Mi24P.lua` (precedent, not yet read live here) |
 | Power R-863 arg 375, R-828 arg 373; volume R-863 511, R-828 339; SPU-8 radio volume pilot 453, operator 657 | switch reference |
-| Mission presets: radio 1 = R-863, 2 = R-828; cockpit channel = file preset − 1 | `mission-interpreter/src/miz/radio_presets.py` |
+| Copilot SPU-8 mode arg 659 is listed; its radio/ICS positions and routing need verification | `aircraft-layer/research/mi24p-command-surface.md`; user cockpit notes |
 | Cockpit audio plays on Windows; the SPU-8 gate and volume scaling are applied per line right before playback | `aircraft-layer/src/collector/audio_sender.py` |
 
 ## Design
 
 ```mermaid
 flowchart LR
-  EX["Export.lua: seat, selectors, power,<br>volumes, frequency dev 49/51"] -- on change --> COL["collector<br>GET /radio/state"]
-  HK["mission-start hook:<br>player unit presets"] --> COLP["collector<br>GET /radio/presets"]
+  EX["Export.lua: seat, pilot selector, SPU-8 mode, power,<br>volumes, frequency dev 49/51"] -- on change --> COL["collector<br>GET /radio/state"]
   COL --> R{"radio service"}
-  COLP --> R
   PT["radio PTT transcript"] --> BL["body-layer: match → data<br>{command, slots}"]
   BL -- "POST /transmit from player" --> R
-  BL -- "PUT /members (R-863 ch 0)" --> R
+  BL -- "PUT /members with frequency_hz" --> R
   R -- "GET /receive: transmission + recipients on that frequency" --> BL
   BL -- "rule runs for recipients only;<br>readback = POST /transmit from wingman" --> R
   R -- "/speak voice wingman + frequency" --> AA["audio-adapter"] --> PL["collector playback:<br>radio gate + radio volume"]
@@ -54,19 +57,19 @@ flowchart LR
 
 | Layer | Owns |
 |---|---|
-| aircraft-layer | Export sends the radio args and both frequencies on change (`push_radio_state`, beside `push_spu8_state`); hook sends a `radio_presets` message with the roster; collector caches and serves `GET /radio/state`, `GET /radio/presets`; playback gates a line that carries a frequency by the radio, not the SPU-8. Raw values only, decisions in schema properties as `Spu8Sample` does. |
+| aircraft-layer | Export sends the radio args and both frequencies on change (`push_radio_state`, beside `push_spu8_state`); collector caches and serves `GET /radio/state`; frequency-tagged playback uses the shared radio state and the receiving seat’s audio controls. Raw values only, decisions in schema properties as `Spu8Sample` does. |
 | audio-adapter | `/speak` takes optional `frequency_hz`, passed through to the collector with the audio. |
 | radio (new) | Members and their frequencies; the player's transmit frequency; who receives a transmission; forwards wingman speech to audio-adapter tagged with its frequency; transmission log. Knows nothing of rules or wingman behaviour. |
 | body-layer | Registers its wingbrains; turns a radio transcript into `{command, slots}` and transmits it; polls `/receive` and runs the rule for the recipients only; wingman lines (readbacks, triggers) become transmissions. |
 
 ### Radio service (`radio/`, stdlib HTTP, no runtime dependency on other subprojects' code)
 
-- `PUT /members` `{host, members: [{id, radio, channel}]}` replaces that host's set. body-layer
-  sends it on change and every 5 s (radio restart heals itself). Channel → frequency from the presets;
-  no presets → member has no frequency, logged, hears nothing.
-  - *user comment*:  Do not depend on channel presets. Many helicopters can freely enter frequency (Mi-8, Ka-50, NATO helos).
+- `PUT /members` `{host, members: [{id, frequency_hz}]}` replaces that host's set. Frequencies are
+  positive integer Hz values. Body-layer registers the configured net on change and every 5 s so the
+  radio service can recover its membership after a restart.
 - `POST /transmit` `{from, speech, data}`. `from: "player"`: frequency from `/radio/state`, only if
-  the selected radio is R-863/R-828 and powered (volume does not matter for sending). From a member:
+  the pilot-selected radio is R-863/R-828 and powered (volume does not matter for sending). For the
+  copilot, use the same radio and tuning, with local radio/ICS routing once verified. From a member:
   its registered frequency. Recipients = members within 1 kHz, sender excluded. Member speech →
   `/speak {text, voice: "wingman", frequency_hz}`. Returns `{seq, frequency_hz, recipients}`.
 - `GET /receive?host=&after=` → transmissions with recipients for that host, bounded ring.
@@ -75,11 +78,12 @@ flowchart LR
 
 ### Player hearing (collector playback)
 
-A line with `frequency_hz` plays only if the player's selected radio (by seat) is R-863/R-828, powered
-and its live frequency is within 1 kHz; gain = radio volume × SPU-8 radio volume, the existing
-`scale_wav_volume`. Checked right before playback like the SPU-8 gate; no state → closed. Lines
-without a frequency (Petrovich, `wingman-lost`) keep today's SPU-8 gate.
-- *user comment*: Mi-24 copilot seat has no radio or channel selector, only pilot seat has. Copilot listens and transmits on whatever radio and frequency pilot has set. Copilot seat does have radio/ICS selector, if I remember correctly.
+A line with `frequency_hz` plays only if the pilot-selected radio is R-863/R-828, powered and
+tuned within 1 kHz. Both seats use that same source and tuning; gain is radio volume × the
+listening seat's SPU-8 radio volume, using `scale_wav_volume`. Verify whether the copilot's local
+radio/ICS mode gates playback or PTT before wiring it into either path. Apply the gate just before
+playback and fail closed without radio state. Untagged lines (Petrovich, `wingman-lost`) keep the
+existing SPU-8 gate.
 
 ### body-layer
 
@@ -89,7 +93,8 @@ without a frequency (Petrovich, `wingman-lost`) keep today's SPU-8 gate.
   `WingmanScope` limited to the recipients; readback order as WB-4 (first full, others number).
 - `WingmanSpeech` keeps its worker and PTT wait; it transmits `{from: "wingman-<n>", speech, data:
   {kind: "readback"|"trigger", ...}}` instead of `/speak`.
-- `--radio-url`; omitted → no wingman radio at all (logged at start). No direct `/speak` fallback.
+- `--radio-url` enables wingman radio and requires a fixed net frequency in Hz. Omit the URL to
+  disable wingman radio, logged at startup. Wingman speech always uses the radio service.
 
 ## Departures from existing patterns
 
@@ -100,17 +105,18 @@ without a frequency (Petrovich, `wingman-lost`) keep today's SPU-8 gate.
 
 | Stage | Content | Checks |
 |---|---|---|
-| 1 aircraft-layer | Export radio state + debug flag log; hook presets; schemas, caches, endpoints; playback radio gate | `subproject-checks aircraft-layer --verify`; parse, gate, volume, seat, no-state tests |
+| 1 aircraft-layer | Export radio state + debug flag log; verify copilot mode and routing; schema, cache, endpoint; playback radio gate | `subproject-checks aircraft-layer --verify`; parse, gate, volume, pilot tuning shared across seats, no-state tests |
 | 2 audio-adapter | `/speak` `frequency_hz` pass-through | `--verify` |
-| 3 radio | New subproject: pyproject, CLAUDE.md, README, ROADMAP `RA-`, run script, launcher entry; service | `--verify`; recipients, player tx rules, presets missing, restart re-register |
+| 3 radio | New subproject: pyproject, CLAUDE.md, README, ROADMAP `RA-`, run script, launcher entry; service | `--verify`; recipients, player tx rules, explicit Hz registration, non-preset live tuning, restart re-register |
 | 4 body-layer | Client, transmit, receive, scope limit, speech via radio | `--verify`; routing, recipients-only, off-frequency silence |
 | 5 review | Full suites of all four; `review.md`; roadmap | |
 
 ## Verification
 
 - Fast tests per stage; full suites at DoD.
-- Live: none agreed. Unverified live facts: `get_frequency` on devices 49/51 and selector mapping —
-  the Export debug log (flag-gated) shows them on the first flight.
+- Check cockpit evidence for `get_frequency` on devices 49/51, pilot selector mapping and copilot
+  radio/ICS routing before implementation. The flag-gated Export log can capture unresolved
+  telemetry on the first flight. Live verification is optional under the current agreement.
 
 ## Risks
 
