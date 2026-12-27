@@ -32,7 +32,9 @@ Deliver E1–E4 in `alignment.md`. Preserve the existing meaning of unaddressed 
 
 ## Decisions Requiring User Input
 
+**Answered** in `explore.md`.
+
 - **U1 Answered.** A ready late 2 gives the number only after the scheduled replies when 3 already read back.
 - **U2 Answered.** Acknowledge on the old channel, then switch. No automatic destination check-in.
 
-No new user decision is required for the authored-preset scope. If default or live-edited presets are required, escalate the source and user-visible fallback before expanding scope. Next action is the addressing and check-in batch.
+No new user decision is required for the authored-preset scope. If default or live-edited presets are required, establish the source and fallback before expanding scope.
