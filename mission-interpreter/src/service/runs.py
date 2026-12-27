@@ -169,6 +169,8 @@ class RunManager:
         # lock). The page uses it only to clear its old `localStorage`
         # edit entries, keyed by `(mission_key, run_id)`.
         self._run_seq = 0
+        self._start_ticket = 0
+        self._active_start_ticket = 0
         self._run_token: str | None = None
         self._bingo_kg: int | None = None
         self._bingo_revision = 0
@@ -320,9 +322,18 @@ class RunManager:
                 "bingo_revision": self._bingo_revision,
             }
 
-    def activate_mission(self, key: str) -> str:
-        """Publish the new mission run and invalidate cached data for its key."""
+    def reserve_mission_start(self) -> int:
+        """Order valid start requests before they enter the storage path."""
         with self._records_lock:
+            self._start_ticket += 1
+            return self._start_ticket
+
+    def activate_mission(self, key: str, ticket: int) -> str | None:
+        """Publish the run if no newer request has successfully started one."""
+        with self._records_lock:
+            if ticket <= self._active_start_ticket:
+                return None
+            self._active_start_ticket = ticket
             self._current_key = key
             self._run_seq += 1
             self._run_token = uuid4().hex

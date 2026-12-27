@@ -177,7 +177,7 @@ def test_wp0_mgrs_re_resolves_after_a_new_run_of_the_same_key(tmp_path: Path) ->
         return calls[-1]
 
     first = manager.wp0_mgrs(_VALID_KEY, _resolver)
-    manager.activate_mission(_VALID_KEY)
+    manager.activate_mission(_VALID_KEY, manager.reserve_mission_start())
     second = manager.wp0_mgrs(_VALID_KEY, _resolver)
 
     assert first == "call-0"

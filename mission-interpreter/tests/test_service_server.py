@@ -441,22 +441,35 @@ def test_mission_start_and_reused_reading_are_printed_to_the_console(
     running_server: tuple[str, ReadingStore, RunManager],
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The MI terminal shows the reading, so every mission start says so and a reused reading prints
     the same briefing a fresh run does."""
     base_url, _, manager = running_server
     output = manager._output()
     assert isinstance(output, io.StringIO)
+    announced = threading.Event()
+    real_announce = manager.announce_mission_start
+
+    def announce(key: str) -> None:
+        real_announce(key)
+        announced.set()
+
+    # Start announces after sending its HTTP response.
+    monkeypatch.setattr(manager, "announce_mission_start", announce)
     _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    assert announced.wait(timeout=2)
     _post(base_url, f"/readings/{synthetic_key}/full")
     _wait_for_terminal_state(base_url, synthetic_key)
     assert f"mission start: key {synthetic_key[:12]}..." in output.getvalue()
     assert "no saved reading" in output.getvalue()
     assert "=== done: reading saved ===" in output.getvalue()
 
+    announced.clear()
     output.seek(0)
     output.truncate()
     _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
+    assert announced.wait(timeout=2)
     status, body = _post(base_url, f"/readings/{synthetic_key}/full")
 
     assert (status, body["state"]) == (200, "done")
@@ -999,6 +1012,82 @@ def test_delayed_bingo_write_cannot_overwrite_a_newer_commit(
         worker.join(timeout=5)
     assert old_result == [(409, {"bingo_fuel_kg": 200, "bingo_revision": 1})]
     assert _get(base_url, setting) == (200, {"bingo_fuel_kg": 200, "bingo_revision": 1})
+
+
+@pytest.mark.parametrize("old_method", ["PUT", "POST"])
+@pytest.mark.parametrize("new_succeeds", [True, False])
+def test_overlapping_starts_keep_the_newest_successful_run(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+    old_method: str,
+    new_succeeds: bool,
+) -> None:
+    base_url, store, manager = running_server
+    mission = f"/missions/{synthetic_key}"
+    status, initial = _put(base_url, mission, synthetic_miz_bytes)
+    assert status == 200
+    initial_token = initial["briefing_run_token"]
+    path = store._key_dir(synthetic_key) / "understanding.json"
+    path.write_text(
+        json.dumps({"briefing_facts": {"value": {"loadout": {"fuel_kg": 1000}}}})
+    )
+    old_read_started, release_old_read = threading.Event(), threading.Event()
+    real_load = store.load_route
+
+    def load(key: str) -> dict[str, Any] | None:
+        if not old_read_started.is_set():
+            old_read_started.set()
+            assert release_old_read.wait(timeout=5)
+        return real_load(key)
+
+    monkeypatch.setattr(store, "load_route", load)
+    old_result: list[tuple[int, Any]] = []
+
+    def start_old() -> None:
+        if old_method == "POST":
+            old_result.append(_post(base_url, f"{mission}/start"))
+        else:
+            old_result.append(_put(base_url, mission, synthetic_miz_bytes))
+
+    worker = threading.Thread(target=start_old)
+    worker.start()
+    try:
+        assert old_read_started.wait(timeout=5)
+        if new_succeeds:
+            status, new = _post(base_url, f"{mission}/start")
+            assert status == 200
+            token = new["briefing_run_token"]
+            setting = f"{mission}/bingo/{token}"
+            assert _put(base_url, setting, b'{"percent":30,"revision":0}') == (
+                200,
+                {"bingo_fuel_kg": 300, "bingo_revision": 1},
+            )
+        else:
+            missing_key = "0" * 64
+            assert _post(base_url, f"/missions/{missing_key}/start")[0] == 404
+            assert manager.current_briefing_run()[2] == initial_token
+    finally:
+        release_old_read.set()
+        worker.join(timeout=5)
+
+    assert len(old_result) == 1
+    assert manager.current_run_seq() == 2
+    if new_succeeds:
+        assert old_result[0][0] == 409
+        assert _get(base_url, setting) == (
+            200,
+            {"bingo_fuel_kg": 300, "bingo_revision": 1},
+        )
+    else:
+        status, old = old_result[0]
+        assert status == 200
+        assert (
+            manager.current_briefing_run()[2]
+            == old["briefing_run_token"]
+            != initial_token
+        )
 
 
 def test_start_clears_the_airborne_lock(

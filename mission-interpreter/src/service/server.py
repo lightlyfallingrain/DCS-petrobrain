@@ -566,6 +566,7 @@ def _make_handler(
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
+            ticket = manager.reserve_mission_start()
             manager.clear_for_rebuild(key)
             airborne.discard(key)
             data = self._read_body()
@@ -575,7 +576,9 @@ def _make_handler(
             if store.has_route(key):
                 # Idempotent: PUT on a key with a stored route returns it
                 # without overwriting the stored mission.
-                self._respond_mission_start(key, self._load_route_for_start(key))
+                self._respond_mission_start(
+                    key, ticket, self._load_route_for_start(key)
+                )
                 return
 
             # No key/bytes hash check here -- see the module docstring's
@@ -598,7 +601,7 @@ def _make_handler(
             # read once here (a second, cheap `read_miz` pass) and stored
             # in `images.json` -- never re-parsed by `GET /brief/...`.
             store.save_images(key, read_briefing_images(store.miz_path(key)))
-            self._respond_mission_start(key, store.load_route(key))
+            self._respond_mission_start(key, ticket, store.load_route(key))
 
         def _handle_post_start(self, key: str) -> None:
             """`POST /missions/{key}/start`: the mission-start
@@ -608,22 +611,28 @@ def _make_handler(
             if not is_valid_key(key):
                 self._respond_json(400, {"error": f"not a valid mission key: {key!r}"})
                 return
+            ticket = manager.reserve_mission_start()
             manager.clear_for_rebuild(key)
             airborne.discard(key)
             if not store.has_route(key):
                 self._respond_json(404, {"error": f"no mission stored for key {key!r}"})
                 return
-            self._respond_mission_start(key, self._load_route_for_start(key))
+            self._respond_mission_start(key, ticket, self._load_route_for_start(key))
 
         def _respond_mission_start(
-            self, key: str, route: dict[str, Any] | None
+            self, key: str, ticket: int, route: dict[str, Any] | None
         ) -> None:
+            if route is None:
+                self._respond_json(404, {"error": f"no mission stored for key {key!r}"})
+                return
             # Clients can observe the current key/run as soon as the reply arrives.
-            token = manager.activate_mission(key)
-            self._respond_json(
-                200,
-                {**route, "briefing_run_token": token} if route is not None else None,
-            )
+            token = manager.activate_mission(key, ticket)
+            if token is None:
+                self._respond_json(
+                    409, {"error": "a newer mission has already started"}
+                )
+                return
+            self._respond_json(200, {**route, "briefing_run_token": token})
             try:
                 manager.announce_mission_start(key)
             except (OSError, ValueError) as exc:
