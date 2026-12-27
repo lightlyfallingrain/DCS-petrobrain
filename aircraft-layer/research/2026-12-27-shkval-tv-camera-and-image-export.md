@@ -109,5 +109,29 @@ Owner's idea: copy the look of the CPG view so that Petrovich can keep flying in
 - How the baked texture reaches the TV glass (`SHKVAL-CENTER/DOWN/RIGHT` connectors place it; the rest is compiled).
 - **Probe 1:** call the shared-texture functions from `Export.lua` in the Ka-50 and check whether Python receives an
   image. Changes no installed game files.
-- **Probe 2:** load `ccGunCamera` in the Mi-24P; check that it renders continuously and whether anything can aim it in
-  flight. Needs the owner's approval for an exception to the read-only rule. Decides both use cases.
+- **Probe 2, done, negative:** `ccGunCamera` loads in the Mi-24P but draws no picture, and the owner saw none in the
+  Mi-8 either (`probes/mi24p-extra-camera/`). An added plain indicator does display in the Mi-24P cockpit, which use
+  case B could use.
+- **Probe 3, done, route dropped:** a monitor profile in Saved Games draws extra zoomed 3D views, clear of the fuselage,
+  smoothly and at normal frame rate (`probes/extra-view-monitor-profile/`). They follow the pilot's head, and fixing them
+  with `useAbsoluteCockpitPositioning` also locks the main view's head movement; its zoom was locked in rounds 1 and 3
+  too. Switching the flags off for the main view did not help. Aiming in flight was not tested. A second
+  or virtual monitor was considered and not pursued: the owner expects no difference and wants an independent view.
+
+### What an independent, Shkval-like view needs
+
+Static read, 2.9.32.30490; nothing run. An independent view has two parts:
+
+| Part | Ka-50 Shkval | Mi-24P |
+|---|---|---|
+| Aimed sensor that supplies a camera | `Ka50::avSHKVAL_V`, on the shared `avTVSensor` | **Present:** `Mi24::av9K113` appears to build on the same class; `CockpitMi24.dll` imports its constructor and `fill_camera` |
+| Indicator that draws the camera to a texture | `Ka50::ccSHKVAL_V`, compiled in the Ka-50 module | **None found.** `Mi24::cc9K113` has no render target |
+
+- The Mi-8 cargo camera has the same structure (`Mi8::avCargo_Camera`, `Mi8::ccCargo_Camera`), also module-specific.
+- Among the shared loadable classes in `CockpitBase.dll`, `ccGunCamera` is the only camera-type indicator found.
+- **Probe 4, done, negative** (`probes/mi24p-sight-display/`): a plain `ccIndicator` linked to the 9K113 device loads,
+  but no render target shows the sight picture while the sight is in use. The shared classes do not draw it.
+- **Conclusion:** no practical way to an independent view in the Mi-24P was found. What remains is a compiled module of
+  our own, which is not recommended (no ED developer kit, breaks with updates, integrity checks).
+- The Mi-24P mirrors are an extra view configured in `MI24/mainpanel_init.lua` (`mirrors_data`), but no field for zoom
+  or in-flight aiming was found.
