@@ -153,3 +153,25 @@ Static read, 2.9.32.30490; nothing run. An independent view has two parts:
   developer kit, breaks with updates, integrity checks).
 - The Mi-24P mirrors are an extra view configured in `MI24/mainpanel_init.lua` (`mirrors_data`), but no field for zoom
   or in-flight aiming was found.
+
+### Prior art: DCS Control (native engine module), 2026-12-28
+
+Source read: `github.com/NIGos/dcs-control` at `c219055` (2026-12-27). Static read of its code and docs; nothing run.
+**GPL-3.0:** incompatible with this project's licence. Ideas and facts only, no code. Its bundled Quad-Views-Foveated
+(mbucchia) is MIT.
+
+| Finding | Evidence | Meaning for us |
+|---|---|---|
+| A native DLL runs inside DCS with no install change: `Saved Games/Scripts/Hooks/*.lua` calls `package.loadlib` on a DLL in Saved Games | `native/dcsqvcull/lua/DcsQvCull.lua` | "Compiled module of our own" has a working, delivered precedent. Integrity check: users report it passes; not guaranteed |
+| Update robustness is a large subsystem: functions found by byte pattern and verified, not by address; hot-reloadable payload behind a stable loader | `docs/ROBUSTNESS.md`, `src/vis_xr.h`, `src/loader_api.h` | The maintenance cost of that route is real and ongoing (about 28 MB of C++ in that repo) |
+| Render-graph facts: sensor views (TV/FLIR/NVD) are their own SceneRenderer views, drawn on alternate frames before the main viewports; each view's camera is a per-view constant buffer (`b7`, 0x970 bytes) | `src/gb_rec.h`, `src/cockpit_ipd.h` | Agrees with section 1. Rewriting `b7` moves a view on the GPU only: culling keeps the old camera. They use it only for small lateral shifts, so it cannot aim a view elsewhere |
+| **Aimed views exist in VR.** DCS takes every view's pose and FOV from OpenXR `xrLocateViews`. A layer that changes the answer makes DCS render that direction, culling included. With Quad Views DCS renders four views; the two narrow focus views can point anywhere | `src/pose_sweep.h` (rotated poses, "same culling, LOD and streaming"); `tools/rig/capture-layer/simgaze.h` (scripted focus direction) | Direct fit for use cases A and B, up to two independent narrow cameras |
+| **Pixels can be read out** by an OpenXR layer: it copies each projection view's image to disk on demand | `tools/rig/capture-layer/rigtap.cpp` | Closes question 2b for this route without `LoSetSharedTexture` |
+
+- **Catch:** VR only. DCS must run through an OpenXR runtime with a headset (an untracked one still renders). In the
+  monitor view with head tracking none of this applies. DCS Control has no monitor-mode aimed view either; it never
+  touches `addAuxViewport`.
+- A VR form of A/B would be an OpenXR layer of our own, built on the MIT Quad-Views-Foveated: request quad views, give
+  the player the periphery at full resolution, aim the focus pair from the simulated sight or eye direction, do not
+  composite it, and read its pixels. No DCS binary patching, so no engine signatures to track. Not designed or tested.
+- Conclusion unchanged for the monitor case. The VR route depends on how the owner flies.
