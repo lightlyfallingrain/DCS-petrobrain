@@ -22,7 +22,7 @@ Merged, DoD-complete scope is closed. Routine flight/use feedback is collected i
 | Mission Interpreter | Shared LAN mission brief | MI-10 (2026-12-15) | MI-B8, MI-B11 | [`mission-interpreter/ROADMAP/`](mission-interpreter/ROADMAP/mission-interpreter-roadmap.md) |
 | Raster Chart Viewer | Standalone LAN chart | RC-5 (2026-12-15) | RC-B13; see backlog | [`raster-chart-viewer/ROADMAP/`](raster-chart-viewer/ROADMAP/raster-chart-viewer-roadmap.md) |
 | Wingbrain | Lifecycle, flight control, radio commands, shared belief, attack control | WB-2..WB-5 (2026-12-24), WB-6..WB-7 (2026-12-25) | WB-12 | [`wingbrain/ROADMAP/`](wingbrain/ROADMAP/wingbrain-roadmap.md) |
-| Radio | Simulated intra-flight radio | RA-1 (2026-12-27) | RA-2 | [`radio/ROADMAP/`](radio/ROADMAP/radio-roadmap.md) |
+| Radio | Simulated intra-flight radio | RA-1 and RA-2 (2026-12-27) | — | [`radio/ROADMAP/`](radio/ROADMAP/radio-roadmap.md) |
 | Launcher | Helper | X-B40 | — | [`todo/backlog/X-B40.md`](todo/backlog/X-B40.md) |
 | dcs-coords | Shared math | Coordinate refactor (2026-12-11) | — | `dcs-coords/` |
 

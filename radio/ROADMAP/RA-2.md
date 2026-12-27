@@ -1,9 +1,9 @@
 # RA-2 — Radio procedure: addressing by number, readbacks, flight check-in, channel changes
 
-- [~] **RA-2 — Wingmen answer to their number in the flight, or to "flight" for all; each reads
+- [x] **RA-2 — Wingmen answer to their number in the flight, or to "flight" for all; each reads
   back and acts; a call to the flight is answered in number order with only the first giving the
   full readback; a member who stays silent is skipped. Wingmen change channel only on the player's
-  command.** #status/in-progress Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Radio interface".
+  command.** #status/done Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Radio interface".
   Needs `[[RA-1]]`. Previously WB-9.
 
   > *"Wingmen have their number in flight: 1, 2, 3, 4. They respond to radio transmissions by their
