@@ -192,9 +192,8 @@ _EDITS_RE = re.compile(
 _AIRBORNE_SUFFIX = "/airborne"
 #: Body-layer's per-mission-start signal, sent before any `.miz`.
 _START_SUFFIX = "/start"
-#: Reading the stored `.miz` for the questions box can fail like any
-#: mission read (plus a missing file).
-_AREAS_MISSION_ERRORS: tuple[type[Exception], ...] = (
+#: Accessing a stored mission can fail because of either file I/O or parsing.
+_STORED_MISSION_ERRORS: tuple[type[Exception], ...] = (
     OSError,
     *BAD_MISSION_FILE_EXCEPTIONS,
 )
@@ -610,15 +609,19 @@ def _make_handler(
 
         def _load_route_for_start(self, key: str) -> dict[str, Any] | None:
             route = store.load_route(key)
-            path = store.miz_path(key)
-            if route is None or "radio_presets_hz" in route or not path.is_file():
+            if route is None or "radio_presets_hz" in route:
                 return route
             try:
+                path = store.miz_path(key)
+                if not path.is_file():
+                    return route
                 presets = read_route(path).radio_presets_hz
-            except BAD_MISSION_FILE_EXCEPTIONS as exc:
-                logger.warning("Cannot read cached radio presets for %s: %s", key, exc)
+                store.save_route_presets(key, presets)
+            except _STORED_MISSION_ERRORS as exc:
+                logger.warning(
+                    "Cannot backfill cached radio presets for %s: %s", key, exc
+                )
                 return route
-            store.save_route_presets(key, presets)
             route["radio_presets_hz"] = presets
             return route
 
@@ -650,7 +653,7 @@ def _make_handler(
             # Send is still open (ground only).
             try:
                 page["area_questions"] = drawn_rows(store.miz_path(key))
-            except _AREAS_MISSION_ERRORS as exc:
+            except _STORED_MISSION_ERRORS as exc:
                 logger.warning(
                     "area questions for %s: mission unreadable: %s", key, exc
                 )
@@ -1260,7 +1263,7 @@ def _make_handler(
                 except AreasInputError as exc:
                     self._respond_json(400, {"error": str(exc)})
                     return
-                except _AREAS_MISSION_ERRORS as exc:
+                except _STORED_MISSION_ERRORS as exc:
                     logger.warning("areas for %s: mission unreadable: %s", key, exc)
                     self._respond_json(500, {"error": f"mission unreadable: {exc}"})
                     return

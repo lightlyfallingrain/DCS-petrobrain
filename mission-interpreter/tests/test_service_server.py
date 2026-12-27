@@ -284,6 +284,39 @@ def test_mission_start_exposes_authored_presets_without_a_full_reading(
     assert reading["reading"] is None
 
 
+@pytest.mark.parametrize("failing_operation", ["read", "save"])
+def test_legacy_mission_starts_when_preset_backfill_fails(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+    failing_operation: str,
+) -> None:
+    base_url, store, manager = running_server
+    store.save_miz(synthetic_key, synthetic_miz_bytes)
+    route_path = store.miz_path(synthetic_key).with_name("route.json")
+    legacy_route = {"route": [], "start_kind": "hot"}
+    route_path.write_text(json.dumps(legacy_route))
+
+    def deny_read(*_args: object) -> None:
+        raise PermissionError("test mission cannot be read")
+
+    def fail_save(*_args: object) -> None:
+        raise OSError("test preset cache cannot be stored")
+
+    if failing_operation == "read":
+        monkeypatch.setattr("service.server.read_route", deny_read)
+    else:
+        monkeypatch.setattr(store, "save_route_presets", fail_save)
+
+    status, result = _post(base_url, f"/missions/{synthetic_key}/start")
+
+    assert status == 200
+    assert result == legacy_route
+    assert manager.current_key() == synthetic_key
+    assert json.loads(route_path.read_text()) == legacy_route
+
+
 def test_put_is_idempotent_does_not_reparse(
     running_server: tuple[str, ReadingStore, RunManager],
     synthetic_miz_bytes: bytes,
