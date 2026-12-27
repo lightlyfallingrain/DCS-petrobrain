@@ -55,6 +55,7 @@ import base64
 import binascii
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -818,7 +819,8 @@ def _make_handler(
 
         def _handle_put_rules(self) -> None:
             """`PUT /rules` (`{"version": str, "rules": [{"id", "patterns",
-            "category", "mode"?, "channel"?}, ...]}`, D1/D2/D16/D21/D25; no backward
+            "category", "mode"?, "channel"?}, ...], "callsign_flights"?: [str]}`,
+            D1/D2/D16/D21/D25; no backward
             compatibility -- both ends of this wire are reloaded together
             on every push) -- parses and runs the collision check
             (`rule_patterns.compile_rules`, D9) over the full set body-layer
@@ -866,6 +868,20 @@ def _make_handler(
             if not isinstance(rules_raw, list):
                 self._respond_json(400, {"error": "'rules' must be a list"})
                 return
+
+            flights_raw = data.get("callsign_flights", [])
+            if not isinstance(flights_raw, list) or not all(
+                isinstance(flight, str) and re.fullmatch(r"[A-Za-z]+[0-9]", flight)
+                for flight in flights_raw
+            ):
+                self._respond_json(
+                    400,
+                    {
+                        "error": "'callsign_flights' must be a list of names with a flight digit"
+                    },
+                )
+                return
+            callsign_flights = frozenset(flight.lower() for flight in flights_raw)
 
             raw_pairs: dict[str, list[tuple[str, tuple[str, ...]]]] = {
                 name: [] for name in KNOWN_CHANNELS
@@ -941,6 +957,7 @@ def _make_handler(
                     raw_pairs[name],
                     routing_probe=_routing_probe,
                     free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
+                    callsign_flights=callsign_flights,
                 )
                 channel_accepted = [
                     replace(

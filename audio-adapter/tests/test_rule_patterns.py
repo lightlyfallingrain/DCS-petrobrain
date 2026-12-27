@@ -90,6 +90,23 @@ class TestParsePattern:
             parse_pattern("   ")
 
 
+def test_callsign_slot_after_literal_with_prompt_bias() -> None:
+    pattern = "identify <address:callsign> at <height:quantity>"
+    elements = parse_pattern(pattern, frozenset({"springfield1", "springfield2"}))
+    assert match_pattern(elements, _words("identify Springfield 1 2 at 30")) == {
+        "address": "springfield12",
+        "height": 30,
+    }
+    assert match_pattern(elements, _words("identify Springfield won too at 30")) is None
+    rule = CompiledRule("probe", (CompiledPattern(pattern, elements),))
+    assert rule_words(rule, letters=False) == [
+        "identify",
+        "dragonfly",
+        "springfield",
+        "at",
+    ]
+
+
 class TestAngleSlot:
     def test_digit_by_digit(self) -> None:
         elements = parse_pattern("turn <direction:left|right> <degrees:angle>")

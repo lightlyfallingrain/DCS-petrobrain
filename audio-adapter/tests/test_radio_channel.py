@@ -178,6 +178,7 @@ def test_a_radio_clip_matches_the_radio_rule_with_the_radio_prompt(
         "fly",
         "heading",
         "flight",
+        "dragonfly",
         *RADIO_CALLSIGNS,
     }
 
@@ -271,6 +272,7 @@ def test_the_radio_prompt_biases_rules_and_addresses() -> None:
         "radar",
         "barometric",
         "flight",
+        "dragonfly",
         *RADIO_CALLSIGNS,
     ]
 
@@ -285,6 +287,21 @@ def test_the_radio_prompt_biases_rules_and_addresses() -> None:
         ("Sixteen, heading 320", "wingman_heading", 16),
         ("Flight, speed 100", "wingman_speed", "flight"),
         ("Flight", "radio_check_in", "flight"),
+        ("Dragonfly one, speed 100", "wingman_speed", "flight"),
+        ("Dragonfly one two heading 320", "wingman_heading", 2),
+        ("Dragonfly 12, heading 320", "wingman_heading", 2),
+        ("Dragonfly12, heading 320", "wingman_heading", 2),
+        ("Dragonfly12,heading 320", "wingman_heading", 2),
+        ("Dragonfly1, heading 320", "wingman_heading", "flight"),
+        ("Dragonfly -1 heading 320", None, None),
+        ("Dragonfly one -2 heading 320", None, None),
+        ("Dragonfly 1.2 heading 320", None, None),
+        ("Dragonfly 1/2 heading 320", None, None),
+        ("Dragonfly 20 heading 320", None, None),
+        ("Dragonfly 10 heading 320", None, None),
+        ("Dragonfly 123 heading 320", None, None),
+        ("Dragonfly heading 320", None, None),
+        ("Dragonfly one", None, None),
         ("17, heading 320", None, None),
         ("-2, heading 320", None, None),
         ("uh, -2, heading 320", None, None),
@@ -413,5 +430,7 @@ def test_radio_channel_rejects_unresolved_or_malformed_slots(suffix: str) -> Non
 def test_channel_prompt_includes_the_two_canonical_radio_names_once() -> None:
     prompt = radio_prompt(RADIO, frozenset()).split()
     assert prompt.count("R-863") == prompt.count("R-828") == 1
-    # One token per byte is an upper bound for any Whisper vocabulary.
-    assert radio_prompt_overflow(RADIO, WhisperTokenCounter(frozenset({b"x"}))) == ()
+    # This byte-only counter deliberately exercises overflow reporting.
+    assert radio_prompt_overflow(RADIO, WhisperTokenCounter(frozenset({b"x"}))) == (
+        "altitude",
+    )

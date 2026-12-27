@@ -341,3 +341,15 @@ def test_put_rules_unreachable_host_raises() -> None:
     client = AudioAdapterClient("http://127.0.0.1:1", timeout_s=1.0)
     with pytest.raises(AudioAdapterError):
         client.put_rules("v1", [])
+
+
+def test_put_rules_sends_briefing_callsign_flights() -> None:
+    received: list[dict[str, object]] = []
+    with _start_server(received=received) as httpd:
+        client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
+        client.put_rules("v1", [], callsign_flights=("colt4", "springfield1"))
+        client.put_rules("v2", [])
+    assert received == [
+        {"version": "v1", "rules": [], "callsign_flights": ["colt4", "springfield1"]},
+        {"version": "v2", "rules": []},
+    ]

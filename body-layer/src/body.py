@@ -6927,6 +6927,7 @@ class RuleRuntime:
     rules_dir: Path
     rule_set: RuleSet
     adapter_accepted_version: str | None = None
+    adapter_callsign_flights: tuple[str, ...] = ()
 
 
 def _print_rule_banner(heading: str, lines: list[str]) -> None:
@@ -6988,10 +6989,12 @@ def _push_rules(
     rule_runtime: RuleRuntime,
     audio_client: AudioAdapterClient,
     crew_console: CrewConsole,
+    callsign_flights: tuple[str, ...] = (),
 ) -> None:
     """`PUT /rules` -- pushes `rule_runtime.rule_set`'s full `(id,
     patterns, category)` set (the gate check itself never reads `category`
-    back off the wire), updates `rule_runtime.adapter_accepted_version` and
+    back off the wire) with the current briefing callsign prefixes. It
+    updates `rule_runtime.adapter_accepted_version` and
     `crew_console.enabled_rule_ids`/`rule_categories` (loaded cleanly
     **and** accepted) from the response, and -- if the adapter rejected
     anything (a collision, bad grammar, an unknown slot type) -- prints the
@@ -7003,15 +7006,23 @@ def _push_rules(
     A transport failure (`AudioAdapterError`) is logged and left for the
     next poll's version-mismatch check to retry -- same "warn and keep
     trying" posture every other audio-adapter call in this file has."""
+    version = rule_runtime.rule_set.version
+    rules = rule_runtime.rule_set.ids_and_pattern_lists()
     try:
-        result = audio_client.put_rules(
-            rule_runtime.rule_set.version,
-            rule_runtime.rule_set.ids_and_pattern_lists(),
-        )
+        if callsign_flights:
+            flights_digest = hashlib.sha256(
+                " ".join(callsign_flights).encode()
+            ).hexdigest()
+            result = audio_client.put_rules(
+                f"{version}:{flights_digest}", rules, callsign_flights=callsign_flights
+            )
+        else:
+            result = audio_client.put_rules(version, rules)
     except AudioAdapterError as exc:
         logger.warning("PUT /rules failed (will retry): %s", exc)
         return
     rule_runtime.adapter_accepted_version = result.version
+    rule_runtime.adapter_callsign_flights = callsign_flights
     rejected_ids = {rule_id for rule_id, _ in result.rejected}
     crew_console.set_enabled_rule_ids(
         frozenset(rule_runtime.rule_set.rules) - rejected_ids,
@@ -8825,13 +8836,24 @@ def _run_crew_text_poll_loop(
                         )
                         # A differing (including absent) header means an
                         # adapter restart or a prior failed push; re-push on
-                        # this same poll rather than waiting for the next
-                        # mission (re)start.
-                        if (
-                            rule_runtime is not None
-                            and rules_version != rule_runtime.adapter_accepted_version
-                        ):
-                            _push_rules(rule_runtime, speech_client, crew_console)
+                        # this same poll. A fresh briefing can also change the
+                        # vocabulary without changing any rule patterns.
+                        if rule_runtime is not None:
+                            reading = runner.mission_reading
+                            callsign_flights = (
+                                reading.callsign_flights if reading is not None else ()
+                            )
+                            if (
+                                rules_version != rule_runtime.adapter_accepted_version
+                                or callsign_flights
+                                != rule_runtime.adapter_callsign_flights
+                            ):
+                                _push_rules(
+                                    rule_runtime,
+                                    speech_client,
+                                    crew_console,
+                                    callsign_flights,
+                                )
                     if crew_console.commands_handled != commands_before:
                         # Any command lowers the binoculars -- not per
                         # command kind: the pilot asking for something is

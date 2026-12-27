@@ -81,10 +81,12 @@ from itertools import pairwise
 from typing import Final, Literal
 
 from rule_patterns import (
+    FIXED_CALLSIGN_NAME,
     TARGETING_RULE_IDS,
     CompiledRule,
     Element,
     LiteralElement,
+    _consume_callsign,
     _expansions,
     command_word_heard,
     continuation_matches,
@@ -1227,12 +1229,40 @@ def _literal_channel_value(text: str) -> bool:
     )
 
 
+def _dragonfly_address(
+    text: str, words: list[str]
+) -> tuple[int | Literal["flight"], list[str]] | None:
+    address = _consume_callsign(words, 0, frozenset())
+    if address is None:
+        return None
+    callsign, end = address
+    # Match the raw tokens too, since normalization removes punctuation
+    # that could turn an invalid address into a valid one.
+    raw_prefix = text.split(maxsplit=end)[:end]
+    if len(raw_prefix) != end:
+        return None
+    raw_prefix[-1] = raw_prefix[-1].rstrip(",.:!?")
+    if not all(re.fullmatch(r"[A-Za-z0-9]+", word) for word in raw_prefix):
+        return None
+    if normalize_for_match(" ".join(raw_prefix)).split() != words[:end]:
+        return None
+
+    suffix = callsign.removeprefix(FIXED_CALLSIGN_NAME + "1")
+    if not suffix:
+        return "flight", words[end:]
+    if suffix == "0":
+        return None
+    return int(suffix), words[end:]
+
+
 def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchResult:
     """Read the flight address, then match the radio rules as heard or
     as their likely template (`_match_rules`). None of the intercom's
     routing, legacy commands, sound phrases or template picks apply -- those
     are Petrovich's, and a radio call is for the wingmen. Nothing matched is
     a plain miss: body-layer drops it."""
+    if text.lstrip().casefold().startswith(FIXED_CALLSIGN_NAME):
+        text = re.sub(r"([,.:!?])(?=[A-Za-z])", r"\1 ", text)
     words = strip_filler(
         normalize_for_match(text), preserve=_RULE_FILLER_PRESERVE
     ).split()
@@ -1241,7 +1271,12 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
         return miss
     first, *tail = words
     addressee: int | Literal["flight"] | None = None
-    if first == "flight":
+    if first.startswith(FIXED_CALLSIGN_NAME):
+        resolved = _dragonfly_address(text, words)
+        if resolved is None:
+            return miss
+        addressee, tail = resolved
+    elif first == "flight":
         addressee = "flight"
         if not tail:
             return MatchResult("radio_check_in", 1.0, True, radio_addressee=addressee)
@@ -1253,7 +1288,11 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
         addressee = int(first)
     elif _radio_address_word(first):
         return miss
-    if isinstance(addressee, int) and not _literal_radio_number(text):
+    if (
+        isinstance(addressee, int)
+        and not first.startswith(FIXED_CALLSIGN_NAME)
+        and not _literal_radio_number(text)
+    ):
         return miss
     if addressee is not None and tail and _radio_address_word(tail[0]):
         return miss

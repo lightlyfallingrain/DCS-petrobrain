@@ -59,6 +59,8 @@ reconstruct by hand. Grep-enforced by `test_briefing.py`."""
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -105,9 +107,8 @@ _MI_TERMINAL_FAILURE_STATES = frozenset({"failed", "cancelled"})
 class MissionReading:
     """`runner.mission_reading` -- key, theatre and source path for
     provenance, the parsed route (and, once a full run lands, phases too),
-    and the full compact artifact as last received, kept opaque (nothing
-    in this module interprets `compact_artifact` beyond what `load_mission_
-    understanding_data` already extracted into `route`/`phases`)."""
+    briefing callsign prefixes for speech and the full compact artifact
+    as last received."""
 
     key: str
     theatre: str
@@ -118,6 +119,30 @@ class MissionReading:
     #: The front and areas the pilot sent from the brief page's
     #: questions box (`belief.area_picture`), empty until one arrives.
     area_picture: AreaPicture = field(default_factory=AreaPicture)
+    callsign_flights: tuple[str, ...] = ()
+
+
+def _briefing_callsign_flights(artifact: Mapping[str, Any]) -> tuple[str, ...]:
+    """Collect named flight prefixes from the current compact briefing."""
+    tagged = artifact.get("briefing_facts")
+    facts = tagged.get("value") if isinstance(tagged, Mapping) else None
+    if not isinstance(facts, Mapping):
+        return ()
+    labels = [facts.get("own_callsign")]
+    flights = facts.get("friendly_flights")
+    if isinstance(flights, list):
+        labels.extend(
+            flight.get("callsign") for flight in flights if isinstance(flight, Mapping)
+        )
+    prefixes: set[str] = set()
+    for label in labels:
+        if not isinstance(label, str):
+            continue
+        for component in label.split(","):
+            match = re.fullmatch(r"([A-Za-z]+) *([0-9])(?: *[0-9])?", component.strip())
+            if match is not None:
+                prefixes.add(match[1].lower() + match[2])
+    return tuple(sorted(prefixes))
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,6 +332,7 @@ def mission_reading_from_full_reading(
         route=data.route,
         phases=data.phases,
         compact_artifact=reading,
+        callsign_flights=_briefing_callsign_flights(reading),
     )
 
 

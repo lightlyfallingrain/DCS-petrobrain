@@ -77,14 +77,17 @@ slot that also consumed the word "heading" would make the rule need
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
 from speech_lexicon import LEXICON
 from vocabulary import (
+    _DIGIT_WORDS,
     _WORD_DIGITS,
     _WORD_REPAIR_FLOOR,
+    RADIO_CALLSIGNS,
     SEPARATION_MIN,
     _has_unaccounted_number,
     _parse_choose_group,
@@ -156,6 +159,14 @@ class LiteralElement:
 class SlotElement:
     name: str
     type_name: str
+    callsign_flights: frozenset[str] = frozenset()
+
+    def consume(
+        self, words: list[str], idx: int, stop: frozenset[str]
+    ) -> tuple[object, int] | None:
+        if self.type_name == "callsign":
+            return _consume_callsign(words, idx, stop, self.callsign_flights)
+        return SLOT_TYPES[self.type_name].consume(words, idx, stop)
 
 
 @dataclass(frozen=True)
@@ -192,6 +203,57 @@ Element = LiteralElement | SlotElement | WordSetElement | OptionalElement
 # error. `sample` returns one concrete spoken form, for `generate_samples`
 # below.
 # ---------------------------------------------------------------------------
+
+
+FIXED_CALLSIGN_NAME = "dragonfly"
+_NAMED_CALLSIGN_TOKEN = re.compile(r"([a-z]+)([0-9]*)")
+# The shared normalizer spells these two-digit numeral tokens out.
+_NORMALIZED_CALLSIGN_PAIRS = {
+    word: digits for digits, word in _DIGIT_WORDS.items() if len(digits) == 2
+}
+
+
+def _consume_callsign(
+    words: list[str],
+    idx: int,
+    stop: frozenset[str],
+    flights: frozenset[str] = frozenset(),
+) -> tuple[str, int] | None:
+    if idx >= len(words) or words[idx] in stop:
+        return None
+
+    prefix = ""
+    digits = ""
+    first = words[idx]
+    if first in RADIO_CALLSIGNS and first not in _WORD_DIGITS:
+        return str(RADIO_CALLSIGNS[first]), idx + 1
+    named = _NAMED_CALLSIGN_TOKEN.fullmatch(first)
+    if named is not None and first not in _WORD_DIGITS:
+        prefix, digits = named.groups()
+        idx += 1
+
+    limit = 2 if prefix else 3
+    if len(digits) > limit:
+        return None
+    while idx < len(words) and words[idx] not in stop:
+        word = words[idx]
+        part = word if word.isascii() and word.isdecimal() else _WORD_DIGITS.get(word)
+        if part is None and prefix and not digits:
+            part = _NORMALIZED_CALLSIGN_PAIRS.get(word)
+        if part is None:
+            break
+        digits += part
+        if len(digits) > limit:
+            return None
+        idx += 1
+
+    if not prefix:
+        return (digits, idx) if digits and digits != "0" else None
+    if prefix == FIXED_CALLSIGN_NAME:
+        return (prefix + digits, idx) if digits.startswith("1") else None
+    if len(digits) == 2 and prefix + digits[0] in flights:
+        return prefix + digits, idx
+    return None
 
 
 def _consume_digit_run(
@@ -818,6 +880,7 @@ SLOT_TYPES: dict[str, SlotType] = {
     "report_filters": SlotType(
         "report_filters", _consume_filters, lambda: "armor north"
     ),
+    "callsign": SlotType("callsign", _consume_callsign, lambda: "dragonfly one"),
     "angle": SlotType("angle", _consume_angle, lambda: "two zero"),
     # This sample value, used only by the collision check's own probe
     # (never the accepted grammar, which takes any 0-359 value), must not
@@ -966,12 +1029,14 @@ def _tokenize_pattern(pattern: str) -> list[str]:
     return tokens
 
 
-def _parse_element(token: str) -> Element:
+def _parse_element(token: str, callsign_flights: frozenset[str]) -> Element:
     if token.startswith("[") and token.endswith("]"):
         inner_tokens = _tokenize_pattern(token[1:-1])
         if not inner_tokens:
             raise PatternError(f"empty optional group: {token!r}")
-        return OptionalElement(tuple(_parse_element(t) for t in inner_tokens))
+        return OptionalElement(
+            tuple(_parse_element(t, callsign_flights) for t in inner_tokens)
+        )
     if token.startswith("<") and token.endswith(">"):
         inner = token[1:-1]
         if ":" not in inner:
@@ -993,19 +1058,23 @@ def _parse_element(token: str) -> Element:
             )
         if spec not in SLOT_TYPES:
             raise PatternError(f"unknown slot type {spec!r} in {token!r}")
-        return SlotElement(name, spec)
+        return SlotElement(
+            name, spec, callsign_flights if spec == "callsign" else frozenset()
+        )
     if not token:
         raise PatternError("empty literal in pattern")
     return LiteralElement(token.lower())
 
 
-def parse_pattern(pattern: str) -> tuple[Element, ...]:
+def parse_pattern(
+    pattern: str, callsign_flights: frozenset[str] = frozenset()
+) -> tuple[Element, ...]:
     """Raises `PatternError` on bad grammar or an unknown slot type (D6:
     the adapter rejects the one rule, not the whole push)."""
     tokens = _tokenize_pattern(pattern)
     if not tokens:
         raise PatternError("pattern has no elements")
-    elements = tuple(_parse_element(t) for t in tokens)
+    elements = tuple(_parse_element(t, callsign_flights) for t in tokens)
     # This aggregate consumes the entire tail and expands into flat fields.
     # Do not let it overwrite a preceding slot or hide a later literal.
     if any(f":{name}>" in pattern for name in FLAT_TAIL_SLOT_TYPES) and not (
@@ -1183,10 +1252,7 @@ def _match_elements(
             # just for being a `SlotElement` (E12, module docstring). A
             # slot type's own `consume` either succeeds exactly or returns
             # `None`; no ratio is computed.
-            slot_type = SLOT_TYPES.get(element.type_name)
-            if slot_type is None:
-                return None
-            result = slot_type.consume(words, i, _lead_words(elements, position + 1))
+            result = element.consume(words, i, _lead_words(elements, position + 1))
             if result is None:
                 return None
             value, i = result
@@ -1462,6 +1528,17 @@ def _could_be_value(word: str, elements: tuple[Element, ...]) -> bool:
         resolve_irsa([word], 0) is not None
     ):
         return True
+    callsign = _NAMED_CALLSIGN_TOKEN.fullmatch(word)
+    if callsign is not None and any(
+        isinstance(e, SlotElement)
+        and e.type_name == "callsign"
+        and (
+            callsign[1] == FIXED_CALLSIGN_NAME
+            or any(flight[:-1] == callsign[1] for flight in e.callsign_flights)
+        )
+        for e in elements
+    ):
+        return True
     return any(isinstance(e, WordSetElement) and word in e.words for e in elements)
 
 
@@ -1611,20 +1688,18 @@ def _align_flat(
                 mark_missing(e, i, ws, path)
             return
         if isinstance(element, SlotElement):
-            slot_type = SLOT_TYPES.get(element.type_name)
-            if slot_type is not None:
-                local = list(ws)
-                result = slot_type.consume(local, i, _lead_words(elements, e + 1))
-                if result is not None:
-                    value, j = result
-                    branch = path.fork()
-                    if element.type_name in FLAT_TAIL_SLOT_TYPES and isinstance(
-                        value, dict
-                    ):
-                        branch.slots.update(value)
-                    else:
-                        branch.slots[element.name] = value
-                    walk(e + 1, j, local, branch)
+            local = list(ws)
+            result = element.consume(local, i, _lead_words(elements, e + 1))
+            if result is not None:
+                value, j = result
+                branch = path.fork()
+                if element.type_name in FLAT_TAIL_SLOT_TYPES and isinstance(
+                    value, dict
+                ):
+                    branch.slots.update(value)
+                else:
+                    branch.slots[element.name] = value
+                walk(e + 1, j, local, branch)
             if allow_missing:
                 mark_missing(e, i, ws, path)
             return
@@ -1749,6 +1824,8 @@ def _lead_item(element: Element, slots: Mapping[str, object]) -> dict[str, str] 
                 return {"kind": "metres", "text": str(value)}
             return {"kind": "number", "text": str(value)}
         if isinstance(value, str):
+            if element.type_name == "callsign" and not value.isdecimal():
+                return {"kind": "word", "text": value}
             return {"kind": "digits", "text": value}
     return None
 
@@ -2322,6 +2399,13 @@ def _words_in(elements: tuple[Element, ...], letters: bool = True) -> list[str]:
         elif isinstance(element, WordSetElement):
             if letters or not _is_irsa(element):
                 words.extend(element.words)
+        elif isinstance(element, SlotElement) and element.type_name == "callsign":
+            words.extend(
+                sorted(
+                    {flight[:-1] for flight in element.callsign_flights}
+                    | {FIXED_CALLSIGN_NAME}
+                )
+            )
         elif isinstance(element, OptionalElement):
             words.extend(_words_in(element.elements, letters))
     return words
@@ -2345,7 +2429,9 @@ def has_letter_slot(rule: CompiledRule) -> bool:
 def rule_words(rule: CompiledRule, letters: bool = True) -> list[str]:
     """Every literal/word-set word this rule's pattern can produce --
     what `server.py` adds to the whisper prompt bias (D10) alongside the
-    existing vocabulary. A slot's own *value* words are never included,
+    existing vocabulary. Callsign slots also contribute their briefing
+    names and the fixed flight name, since these are a bounded vocabulary.
+    Other slots' own *value* words are never included,
     by deliberate decision (`plans/speech-rules/review-stage3a.md`
     Required Fix 1, and the user's direction overriding its suggested
     per-slot-type vocabulary list): `angle`/`quantity`/`speed_target`'s
@@ -2415,6 +2501,7 @@ def compile_rules(
     raw: list[tuple[str, tuple[str, ...]]],
     routing_probe: RoutingProbe,
     free_speech_guard: tuple[str, ...],
+    callsign_flights: frozenset[str] = frozenset(),
 ) -> tuple[list[CompiledRule], list[RuleRejection]]:
     """Parses every `(id, patterns)` pair (`patterns` widened from a
     single string D21/D25), then runs the three collision checks in
@@ -2453,7 +2540,7 @@ def compile_rules(
         bad_pattern = False
         for i, pattern in enumerate(patterns):
             try:
-                elements = parse_pattern(pattern)
+                elements = parse_pattern(pattern, callsign_flights)
             except PatternError as exc:
                 rejected.append(
                     RuleRejection(rule_id, f"bad grammar in pattern {i}: {exc}")
