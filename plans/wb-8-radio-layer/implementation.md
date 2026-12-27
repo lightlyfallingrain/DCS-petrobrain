@@ -1,7 +1,7 @@
 # WB-8 implementation
 
 Role: Implementer
-Assessed input revision: `04ba3b8770de085b844cc7a0bc9d63be0c8e7669`
+Assessed input revision: `0ab6b0681e6432efc3552aa1fed236ad3d5fda9b`
 Verdict: **Implemented. Ready for review with baseline check failures.**
 
 - **U1, U8, U9:** Standalone stdlib radio service, launcher entry, and RA-1 roadmap migration.
@@ -18,6 +18,9 @@ Verdict: **Implemented. Ready for review with baseline check failures.**
 
 ## Verification
 
+- Addressed the review's deployment finding. Export and collector now agree on `2026-12-27`.
+  The radio setup documents the complete Lua bundle and launcher options. Export stamp parity,
+  Lua telemetry, radio state and playback tests passed (74). Lua 5.1 syntax and the diff check passed.
 - Format, lint, types and targeted tests passed for radio (4), body-layer (3,623 passed, 6 deselected,
   4 xfailed), audio-adapter (488 passed, 1 skipped) and launcher (5). Body-layer mypy and 40
   wingman-radio tests passed again after final client exception handling.
