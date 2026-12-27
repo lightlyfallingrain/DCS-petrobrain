@@ -27,5 +27,10 @@
   > *"Wingbrains will transmit on radio to talk to flight lead (player). Very much like Petrovich
   > does."*
 
+  - If 2 misses their turn and 3 gives the full readback, 2 can still say “two” after the
+    remaining scheduled replies.
+  - Wingmen acknowledge a channel-change command on the old channel, then switch. The
+    destination channel has no automatic check-in.
+
   The 2 s gap and the skip timeout change what the player hears, so they are tunables
   (root `CLAUDE.md`, "Behaviour-affecting constants are tunable").
