@@ -1,9 +1,5 @@
 # Wingbrain — Roadmap
 
-## Open / in progress
-
-- [[WB-11]] — Line of sight for wingbrain detection, shared or cached
-
 ## Deferred
 
 - [[WB-B1]] — Steering waypoints disturb the flight plan route
@@ -19,6 +15,7 @@
 - [[WB-6]] — Attack control: engage a given unit, with a given weapon if possible
 - [[WB-7]] — Player commands, stage 2: set target and engage
 - [[WB-10]] — Own detection: statistical, cheap, each wingbrain holds its own belief
+- [[WB-11]] — Line of sight for wingbrain detection, shared or cached
 - [[WB-12]] — Belief transfer over the radio, including Petrovich transmitting target data
 - [[WB-13]] — Wingman aircraft status report
 - [[WB-14]] — Automatic wingman state reports
