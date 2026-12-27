@@ -1444,23 +1444,36 @@ function renderBingoSetting(page) {
   var url = "/missions/" + encodeURIComponent(page.key) + "/bingo/"
     + encodeURIComponent(page.briefing_run_token);
   var latest = 0;
+  var revision = page.bingo_revision;
   var sender = EditSync.createCoalescingSender({
     delayMs: EDIT_SAVE_DELAY_MS,
     setTimer: function (fn, ms) { return setTimeout(fn, ms); },
     clearTimer: function (id) { clearTimeout(id); },
     send: function () {
       var pending = latest;
-      return EditSync.fetchWithTimeout(fetch, url, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ percent: Number(input.value) })
-      }, EDIT_FETCH_TIMEOUT_MS).then(function (response) {
-        if (!response.ok) { throw new Error("Bingo fuel could not be saved."); }
-        return response.json();
-      }).then(function (saved) {
-        page.bingo_fuel_kg = saved.bingo_fuel_kg;
-        if (input.isConnected && pending === latest) { show(saved.bingo_fuel_kg); }
-      }).catch(function () {
+      var percent = Number(input.value);
+      function save(retry) {
+        return EditSync.fetchWithTimeout(fetch, url, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ percent: percent, revision: revision })
+        }, EDIT_FETCH_TIMEOUT_MS).then(function (response) {
+          return response.json().then(function (saved) {
+            var hasRevision = Number.isSafeInteger(saved.bingo_revision);
+            if (hasRevision) { revision = saved.bingo_revision; }
+            if (response.ok) {
+              page.bingo_fuel_kg = saved.bingo_fuel_kg;
+              if (input.isConnected && pending === latest) { show(saved.bingo_fuel_kg); }
+              return;
+            }
+            if (response.status === 409 && hasRevision && retry && pending === latest) {
+              return save(false);
+            }
+            throw new Error("Bingo fuel could not be saved.");
+          });
+        });
+      }
+      return save(true).catch(function () {
         if (input.isConnected && pending === latest) {
           feedback.textContent = "Bingo fuel could not be saved.";
         }

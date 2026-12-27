@@ -648,7 +648,7 @@ def _make_handler(
             return route
 
         def _handle_bingo(self, key: str, token: str, *, write: bool = False) -> None:
-            value = None
+            update = None
             if write:
                 ok, body = self._read_json_body(256)
                 if not ok:
@@ -661,8 +661,18 @@ def _make_handler(
                 ):
                     self._respond_json(400, {"error": "percent must be 0 to 100"})
                     return
-                if manager.bingo_setting(key, token) is None:
+                revision = body.get("revision") if isinstance(body, dict) else None
+                if type(revision) is not int or revision < 0:
+                    self._respond_json(
+                        400, {"error": "revision must be a nonnegative integer"}
+                    )
+                    return
+                current = manager.bingo_setting(key, token)
+                if current is None:
                     self._respond_json(409, {"error": "briefing run has changed"})
+                    return
+                if current[1]["bingo_revision"] != revision:
+                    self._respond_json(409, current[1])
                     return
                 understanding = store.load_understanding(key)
                 fuel = (
@@ -673,15 +683,18 @@ def _make_handler(
                 if fuel is None or fuel <= 0:
                     self._respond_json(422, {"error": "loaded fuel is unavailable"})
                     return
-                value = math.floor(percent / 100 * fuel + 0.5)
-            setting = manager.bingo_setting(key, token, value=value)
+                update = (revision, math.floor(percent / 100 * fuel + 0.5))
+            setting = manager.bingo_setting(key, token, write=update)
             if setting is None:
                 self._respond_json(409, {"error": "briefing run has changed"})
                 return
-            self._respond_json(200, setting)
+            accepted, payload = setting
+            self._respond_json(200 if accepted else 409, payload)
 
         def _handle_get_brief_current(self) -> None:
-            key, run_id, run_token, bingo_kg = manager.current_briefing_run()
+            key, run_id, run_token, bingo_kg, bingo_revision = (
+                manager.current_briefing_run()
+            )
             if key is None:
                 self._respond_json(404, {"error": "no mission has started yet"})
                 return
@@ -703,6 +716,7 @@ def _make_handler(
             page["run_id"] = run_id
             page["briefing_run_token"] = run_token
             page["bingo_fuel_kg"] = bingo_kg
+            page["bingo_revision"] = bingo_revision
             page["images"] = [
                 {"index": index, "filename": name} for index, name in enumerate(images)
             ]

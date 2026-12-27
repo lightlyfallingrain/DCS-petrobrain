@@ -26,14 +26,15 @@ function render(fuel, saved = null) {
     clearTimeout(id) { timers.delete(id); },
     fetch(url, options) {
       return new Promise(resolve => requests.push({
-        url, percent: JSON.parse(options.body).percent, resolve
+        url, ...JSON.parse(options.body), resolve
       }));
     }
   })({
     key: "mission",
     briefing_run_token: "run",
     loadout: { fuel_kg: fuel },
-    bingo_fuel_kg: saved
+    bingo_fuel_kg: saved,
+    bingo_revision: 0
   });
   const [input, output] = slider.children[1].children;
   return {
@@ -68,11 +69,42 @@ test("input updates kg immediately and coalesces writes in order", async () => {
   h.flush();
   assert.equal(h.output.textContent, "0 kg");
   assert.equal(h.requests.length, 1);
-  h.requests[0].resolve({ ok: true, json: async () => ({ bingo_fuel_kg: 501 }) });
+  h.requests[0].resolve({ ok: true, json: async () => ({ bingo_fuel_kg: 501, bingo_revision: 1 }) });
   await settle();
   assert.equal(h.output.textContent, "0 kg");
   assert.equal(h.requests[1].percent, 0);
+  assert.equal(h.requests[1].revision, 1);
   h.requests[1].resolve({ ok: false });
   await settle();
   assert.match(h.feedback.textContent, /could not be saved/);
+});
+
+
+
+test("only the latest input retries a revision conflict", async () => {
+  const h = render(1000);
+  h.move(25);
+  h.flush();
+  h.move(20);
+  h.flush();
+  h.requests[0].resolve({
+    status: 409, json: async () => ({ bingo_fuel_kg: 400, bingo_revision: 1 })
+  });
+  await settle();
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests[1].percent, 20);
+  assert.equal(h.requests[1].revision, 1);
+  h.requests[1].resolve({
+    status: 409, json: async () => ({ bingo_fuel_kg: 500, bingo_revision: 2 })
+  });
+  await settle();
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.requests[2].percent, 20);
+  assert.equal(h.requests[2].revision, 2);
+  h.requests[2].resolve({
+    ok: true, json: async () => ({ bingo_fuel_kg: 200, bingo_revision: 3 })
+  });
+  await settle();
+  assert.equal(h.output.textContent, "200 kg");
+  assert.equal(h.feedback.textContent, "");
 });

@@ -911,8 +911,19 @@ def test_bingo_setting_updates_brief_and_resets_on_same_mission_start(
     assert status == 200
     token = route["briefing_run_token"]
     setting = f"{mission}/bingo/{token}"
-    assert _get(base_url, setting) == (200, {"bingo_fuel_kg": None})
-    assert _put(base_url, setting, b'{"percent": 50}')[0] == 422
+    assert _get(base_url, setting) == (
+        200,
+        {"bingo_fuel_kg": None, "bingo_revision": 0},
+    )
+
+    def save(percent: int, revision: int) -> tuple[int, Any]:
+        return _put(
+            base_url,
+            setting,
+            json.dumps({"percent": percent, "revision": revision}).encode(),
+        )
+
+    assert save(50, 0)[0] == 422
     path = store._key_dir(synthetic_key) / "understanding.json"
     path.write_text(
         json.dumps({"briefing_facts": {"value": {"loadout": {"fuel_kg": 1001}}}})
@@ -921,28 +932,73 @@ def test_bingo_setting_updates_brief_and_resets_on_same_mission_start(
     assert status == 200
     assert page["briefing_run_token"] == token
     assert page["bingo_fuel_kg"] is None
+    assert page["bingo_revision"] == 0
     for invalid in (
-        b'{"percent":true}',
-        b'{"percent":101}',
-        b'{"percent":-1}',
-        b'{"percent":NaN}',
+        b'{"percent":true,"revision":0}',
+        b'{"percent":101,"revision":0}',
+        b'{"percent":-1,"revision":0}',
+        b'{"percent":NaN,"revision":0}',
+        b'{"percent":50,"revision":true}',
+        b'{"percent":50}',
     ):
         assert _put(base_url, setting, invalid)[0] == 400
-    assert _put(base_url, setting, b'{"percent": 50}') == (200, {"bingo_fuel_kg": 501})
+    assert save(50, 0) == (200, {"bingo_fuel_kg": 501, "bingo_revision": 1})
     assert _get(base_url, "/brief/current")[1]["bingo_fuel_kg"] == 501
-    assert _put(base_url, setting, b'{"percent": 100}') == (
-        200,
-        {"bingo_fuel_kg": 1001},
-    )
-    assert _put(base_url, setting, b'{"percent": 0}') == (200, {"bingo_fuel_kg": 0})
-    assert _get(base_url, setting) == (200, {"bingo_fuel_kg": 0})
+    assert save(100, 0) == (409, {"bingo_fuel_kg": 501, "bingo_revision": 1})
+    assert save(100, 1) == (200, {"bingo_fuel_kg": 1001, "bingo_revision": 2})
+    assert save(0, 2) == (200, {"bingo_fuel_kg": 0, "bingo_revision": 3})
+    assert _get(base_url, setting) == (200, {"bingo_fuel_kg": 0, "bingo_revision": 3})
 
     status, second_route = _post(base_url, f"{mission}/start")
     assert status == 200
     assert second_route["briefing_run_token"] != token
     assert _get(base_url, setting)[0] == 409
-    assert _put(base_url, setting, b'{"percent":25}')[0] == 409
+    assert save(25, 3)[0] == 409
     assert _get(base_url, "/brief/current")[1]["bingo_fuel_kg"] is None
+
+
+def test_delayed_bingo_write_cannot_overwrite_a_newer_commit(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_url, store, _ = running_server
+    mission = f"/missions/{synthetic_key}"
+    _, route = _put(base_url, mission, synthetic_miz_bytes)
+    setting = f"{mission}/bingo/{route['briefing_run_token']}"
+    path = store._key_dir(synthetic_key) / "understanding.json"
+    path.write_text(
+        json.dumps({"briefing_facts": {"value": {"loadout": {"fuel_kg": 1000}}}})
+    )
+    old_read_started, release_old_read = threading.Event(), threading.Event()
+    real_load = store.load_understanding
+
+    def load(key: str) -> dict[str, Any] | None:
+        if not old_read_started.is_set():
+            old_read_started.set()
+            assert release_old_read.wait(timeout=5)
+        return real_load(key)
+
+    monkeypatch.setattr(store, "load_understanding", load)
+    old_result: list[tuple[int, Any]] = []
+    worker = threading.Thread(
+        target=lambda: old_result.append(
+            _put(base_url, setting, b'{"percent":50,"revision":0}')
+        )
+    )
+    worker.start()
+    try:
+        assert old_read_started.wait(timeout=5)
+        assert _put(base_url, setting, b'{"percent":20,"revision":0}') == (
+            200,
+            {"bingo_fuel_kg": 200, "bingo_revision": 1},
+        )
+    finally:
+        release_old_read.set()
+        worker.join(timeout=5)
+    assert old_result == [(409, {"bingo_fuel_kg": 200, "bingo_revision": 1})]
+    assert _get(base_url, setting) == (200, {"bingo_fuel_kg": 200, "bingo_revision": 1})
 
 
 def test_start_clears_the_airborne_lock(
