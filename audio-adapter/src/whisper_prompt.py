@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Final
 
-from rule_patterns import CompiledRule, rule_words
+from rule_patterns import FIXED_CALLSIGN_NAME, CompiledRule, rule_words
 from vocabulary import RADIO_CALLSIGNS, recognised_words, to_prompt
 
 logger = logging.getLogger(__name__)
@@ -283,7 +283,11 @@ def radio_prompt(rules: Sequence[CompiledRule], modes: frozenset[str]) -> str:
         if any(rule.id == "wingman_radio_channel" for rule in rules)
         else ()
     )
-    return " ".join(dict.fromkeys((*words, "flight", *RADIO_CALLSIGNS, *radio_names)))
+    return " ".join(
+        dict.fromkeys(
+            (*words, "flight", FIXED_CALLSIGN_NAME, *RADIO_CALLSIGNS, *radio_names)
+        )
+    )
 
 
 def radio_prompt_overflow(

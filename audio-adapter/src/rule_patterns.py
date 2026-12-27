@@ -205,7 +205,7 @@ Element = LiteralElement | SlotElement | WordSetElement | OptionalElement
 # ---------------------------------------------------------------------------
 
 
-_FIXED_CALLSIGN_NAME = "dragonfly"
+FIXED_CALLSIGN_NAME = "dragonfly"
 _NAMED_CALLSIGN_TOKEN = re.compile(r"([a-z]+)([0-9]*)")
 # The shared normalizer spells these two-digit numeral tokens out.
 _NORMALIZED_CALLSIGN_PAIRS = {
@@ -249,7 +249,7 @@ def _consume_callsign(
 
     if not prefix:
         return (digits, idx) if digits and digits != "0" else None
-    if prefix == _FIXED_CALLSIGN_NAME:
+    if prefix == FIXED_CALLSIGN_NAME:
         return (prefix + digits, idx) if digits.startswith("1") else None
     if len(digits) == 2 and prefix + digits[0] in flights:
         return prefix + digits, idx
@@ -1533,7 +1533,7 @@ def _could_be_value(word: str, elements: tuple[Element, ...]) -> bool:
         isinstance(e, SlotElement)
         and e.type_name == "callsign"
         and (
-            callsign[1] == _FIXED_CALLSIGN_NAME
+            callsign[1] == FIXED_CALLSIGN_NAME
             or any(flight[:-1] == callsign[1] for flight in e.callsign_flights)
         )
         for e in elements
@@ -2403,7 +2403,7 @@ def _words_in(elements: tuple[Element, ...], letters: bool = True) -> list[str]:
             words.extend(
                 sorted(
                     {flight[:-1] for flight in element.callsign_flights}
-                    | {_FIXED_CALLSIGN_NAME}
+                    | {FIXED_CALLSIGN_NAME}
                 )
             )
         elif isinstance(element, OptionalElement):
