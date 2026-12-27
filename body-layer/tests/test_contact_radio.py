@@ -17,6 +17,7 @@ from test_radio_replies import _Clock, _Speech
 from test_wingbrain_lifecycle import FakeFeeds
 from test_wingbrain_radio import _manager
 
+from belief.cardinality import OP_GROUP, new_cardinality_belief
 from belief.contacts import ContactStore
 from belief.decay import certainty_of
 from perception.radio_report import TargetReport
@@ -40,6 +41,7 @@ _HZ = 125_000_000
     ("report_for", "interruption", "resumes"),
     [
         ("armor", None, True),
+        ("group", None, True),
         ("truck", None, False),
         ("armor", "abort", False),
         ("armor", "readback", False),
@@ -71,8 +73,17 @@ def test_report_round_trip_and_original_order(
     source = WingmanPerception()
     source._last_observation.update({50: "OBS_ARMOR", 51: "OBS_TRUCK"})
     # Three already knows the contact. Four will be on another frequency.
-    members[3].belief.ingest([store.observations["OBS_ARMOR"]], 0.0)
-    members[3].perception._last_observation[50] = "OBS_ARMOR"
+    observation = store.observations["OBS_ARMOR"]
+    group = report_for == "group"
+    object_ids = {50}
+    if group:
+        armor.cardinality = new_cardinality_belief(OP_GROUP, 0.0)
+        observation = replace(observation, count_bucket=OP_GROUP.name)
+        object_ids.add(52)
+    members[3].belief.ingest([observation], 0.0)
+    for object_id in object_ids:
+        source._last_observation[object_id] = observation.id
+        members[3].perception._last_observation[object_id] = observation.id
     spoken: list[tuple[str, int, str | None]] = []
 
     def speak(text: str, frequency: int, correlation: str | None) -> bool:
@@ -168,10 +179,16 @@ def test_report_round_trip_and_original_order(
             worker.retune(4, _HZ, _HZ + 100_000)
             replies.refresh(1, members)
             contacts.refresh(1, members)
+            designation = "group" if group else "armor"
             worker.transmit(
-                "engage armor at two o'clock three kilometres with guns",
+                f"engage {designation} at two o'clock three kilometres with guns",
                 "wingman_engage",
-                {"descriptor": "armor", "clock": 2, "range_km": 3, "weapon": "guns"},
+                {
+                    "descriptor": designation,
+                    "clock": 2,
+                    "range_km": 3,
+                    "weapon": "guns",
+                },
                 "flight",
             )
             [order] = poll_until(bool)
@@ -214,12 +231,16 @@ def test_report_round_trip_and_original_order(
                 "is_group",
                 "uncertainty_m",
             }
-            if report_for == "armor":
+            assert incoming.report.is_group == group
+            if report_for != "truck":
                 assert incoming.report.x == pytest.approx(armor.last_position.x)
                 assert incoming.report.z == pytest.approx(armor.last_position.z)
             assert not crew_radio.receive(incoming)
             [contact] = members[2].belief.contacts
             assert contact.last_percept.source == SOURCE_PETROVICH_RADIO
+            if group:
+                assert contact.cardinality is not None
+                assert contact.cardinality.lo > 1
             assert contact.last_percept.position_uncertainty is not None
             assert contact.live_los_clear is None
             assert certainty_of(contact, 0.0) != "observed"
@@ -231,7 +252,7 @@ def test_report_round_trip_and_original_order(
             assert members[2].belief.contacts == [contact]
             assert contact.position == estimate
             if resumes:
-                assert members[2].target_objects(contact.id, 0.0) == {50}
+                assert members[2].target_objects(contact.id, 0.0) == object_ids
                 assert contacts._orders[2].matches(members[2].belief, contact.id, 0.0)
             assert incoming.correlation_id is not None
             contacts.poll()

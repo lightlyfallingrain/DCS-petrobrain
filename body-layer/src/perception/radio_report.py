@@ -77,5 +77,5 @@ class TargetReport:
         ):
             return None
         return cls(
-            key, x, z, alt, uncertainty, observed, classification, level, surface
+            key, x, z, alt, uncertainty, observed, classification, level, surface, group
         )
