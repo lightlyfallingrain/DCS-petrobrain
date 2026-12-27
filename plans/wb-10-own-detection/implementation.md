@@ -1,8 +1,23 @@
 # WB-10 implementation
 
-- Role: Implementer. Input revision: `1a4cae26515409c57628db483bb87c3ccd67faae`.
-- Verdict: mechanism ready for independent review and comparative measurement.
-- **U1 / E1–E2**: Mission-local observation source and belief per wingman. Shared world candidates decode once per compatible simulator sample. Local target lookup uses the player's frame with a separate enrichment cache and no inherited IFF. Each recipient answers independently. A failed selection leaves the prior one and queues no engagement from that request. Queued work cannot cross into a replacement wingbrain, and stale engagement binding reports target lost.
-- **U2 / E3**: The user accepted controlled offline comparisons and the available sortie data. Detection constants remain provisional in this mechanism commit. Comparative measurement and any calibration are separate from implementation; no live check was agreed.
-- Checks: 313 targeted perception, body-layer rules, wingbrain and radio tests passed. Ruff formatting and lint passed, mypy passed for 132 source files, generated defaults match, and Lua validation with adapter wording passed for 12 files. A separate DoD full run is still required.
-- Next: independently review mechanism, measure range/time/misses and CPU, and validate the calibration cleanly.
+- Role: Implementer. Calibration input revision: `6f347433e95163b5653758c817a7721cbfd879ee`.
+- Verdict: mechanism and calibration ready for independent review. Offline acceptance criteria met.
+- **U1 / E1–E2**: Mission-local source and belief per wingman. Shared world candidates decode once per compatible simulator sample. Local target lookup uses the player's frame with a separate enrichment cache and no inherited IFF. Each recipient answers independently. A failed selection leaves the prior one and queues no engagement from that request. Queued work cannot cross into a replacement wingbrain, and stale engagement binding reports target lost.
+- **U2 / E3**: Off-axis detection rate declines with effective distance, preserving the forward rate and allowing closer peripheral sightings. The range is halved at 60° off-axis. The authorized limited sortie context is in investigator.md.
+
+| 32 trials per type and angle | Reference median range / time | Wingman median range / time |
+|---|---:|---:|
+| Forward | 2,000 m / 40 s | 1,950 m / 40.5 s |
+| 30° off-axis | 1,550 m / 44.5 s | 1,500 m / 45 s |
+
+T-72B and BTR-80 had identical summaries. No misses or first-sample detections. The 96-trial extension also had zero misses and differences within tolerance. The wingman retains less phase-dependent spread off-axis (32-trial P10–P90 range 1,210–1,700 m vs 1,000–2,300 m). Results apply to controlled unaided, unobstructed passes with a 100 m/s closing speed and one-second samples.
+
+| Candidates / observers | Process CPU ms per sample, wingman / reference | Reference CPU |
+|---|---:|---:|
+| 12 / 1 | 0.071 / 0.890 | 7.9% |
+| 12 / 3 | 0.150 / 2.685 | 5.6% |
+| 72 / 1 | 0.375 / 9.847 | 3.8% |
+| 72 / 3 | 0.742 / 29.511 | 2.5% |
+
+- Checks: Mechanism passed 313 focused tests and calibration passed 140 wingbrain tests. Ruff, mypy, generated defaults and Lua validation with adapter wording passed. Canonical fast selection on the mechanism had 4,824 passed, four xfailed and one failure. Running the tuning tests before the body's standalone print-tuning test reproduces the failure at unchanged main. The failing test passes in isolation.
+- Next: independent review and DoD checks at the calibrated revision.

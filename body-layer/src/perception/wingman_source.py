@@ -1,7 +1,7 @@
 """Wingman visual estimates from the shared simulator snapshot.
 
 The statistical model weights a glance by distance inside the unaided
-presence envelope. Sighting history and random draws belong to one observer.
+presence envelope, with shorter effective range away from the nose. Sighting history and random draws belong to one observer.
 The source retains the object IDs solely for the wingman's DCS action join.
 """
 
@@ -52,6 +52,14 @@ VIEW_HALF_ANGLE_DEG: Final[float] = tuning.real(
     "perception.wingman_source.VIEW_HALF_ANGLE_DEG",
     110.0,
     lo=30.0,
+    hi=150.0,
+    status="judgement",
+)
+#: Off-axis angle where the effective presence range is half the forward range.
+ANGLE_HALF_RANGE_DEG: Final[float] = tuning.real(
+    "perception.wingman_source.ANGLE_HALF_RANGE_DEG",
+    60.0,
+    lo=15.0,
     hi=150.0,
     status="judgement",
 )
@@ -139,12 +147,14 @@ class WingmanPerception:
             if not distance_m < presence:
                 continue
             bearing = math.degrees(math.atan2(dz, dx)) % 360.0
-            if (
-                angular_delta_deg(ownship.heading_true_deg, bearing)
-                > VIEW_HALF_ANGLE_DEG
-            ):
+            off_axis_deg = angular_delta_deg(ownship.heading_true_deg, bearing)
+            if off_axis_deg > VIEW_HALF_ANGLE_DEG:
                 continue
-            rate = NEAR_DETECTION_RATE_HZ * (1.0 - distance_m / presence)
+            angle_ratio = off_axis_deg / ANGLE_HALF_RANGE_DEG
+            effective_distance_m = distance_m * (1.0 + angle_ratio * angle_ratio)
+            if effective_distance_m >= presence:
+                continue
+            rate = NEAR_DETECTION_RATE_HZ * (1.0 - effective_distance_m / presence)
             if self._rng.random() >= -math.expm1(-rate * exposure):
                 continue
             tier = (

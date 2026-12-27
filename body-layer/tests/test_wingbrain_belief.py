@@ -128,3 +128,21 @@ def test_wingman_scan_preserves_opaque_continuity_and_tier_limits() -> None:
     [initial] = store.ingest([first], first.t_sim)
     [updated] = store.ingest([second], second.t_sim)
     assert initial.id == updated.id
+
+
+def test_off_axis_glance_has_shorter_presence_range() -> None:
+    ownship = OwnshipState(t_sim=10.0, x=0.0, z=0.0, alt_m=0.0, heading_true_deg=0.0)
+    presence, _, _, _ = _type_thresholds("T-72B")
+    far = WorldObjectCandidate(
+        object_id=12,
+        object_type="T-72B",
+        x=presence * 0.9,
+        z=0.0,
+        alt_m=0.0,
+        is_ownship=False,
+    )
+    off_axis = replace(ownship, heading_true_deg=-30.0)
+    near = replace(far, x=presence * 0.5)
+    assert WingmanPerception(CertainDetection()).scan(ownship, 8, (far,), 1000.0)
+    assert not WingmanPerception(CertainDetection()).scan(off_axis, 8, (far,), 1000.0)
+    assert WingmanPerception(CertainDetection()).scan(off_axis, 8, (near,), 1000.0)

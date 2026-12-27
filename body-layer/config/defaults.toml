@@ -801,6 +801,11 @@ LOWRES_ANGULAR_RADIUS_RAD = 0.003
 MEDRES_ANGULAR_RADIUS_RAD = 0.014
 
 [perception.wingman_source]
+# Off-axis angle where the effective presence range is half the forward range.
+# status: judgement | range: 15.0 .. 150.0
+# source: perception/wingman_source.py:ANGLE_HALF_RANGE_DEG
+ANGLE_HALF_RANGE_DEG = 60.0
+
 # Maximum exposure credited to a single scan after a polling gap.
 # status: judgement | range: 1.0 .. 10.0
 # source: perception/wingman_source.py:MAX_SCAN_ELAPSED_S
