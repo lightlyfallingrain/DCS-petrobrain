@@ -89,7 +89,7 @@ edge, colour and contrast filters.
 - **Filter test, 2026-12-27** (`probes/sight-image-filters/`): on three screenshots, *confirm* looks workable and
   *search* does not. With filters and pass marks taken unchanged from the wide 9K113 picture, all 5 units in the narrow
   picture passed, against about 4% of random empty spots. Searching near trees gives too many false alarms.
-- **Blocked by two things, not by the filters:** no separate picture while the pilot flies (probes 2 to 5), and the
+- **Blocked by two things, not by the filters:** no separate picture while the pilot flies (probes 2 to 6), and the
   expected position must be right to about 8 px in a 2000 px wide picture, while the sight direction can be up to 1.5°
   off (see B). Paused until a picture source exists.
 
@@ -142,6 +142,12 @@ Static read, 2.9.32.30490; nothing run. An independent view has two parts:
     does. Its Lua device and its panel run in the cockpit without changing any game file. Tried only in the Mi-8.
   - **Negative:** the Mi-8's compiled cargo camera can be created from the plugin but draws no picture, also with
     powered instruments and after 12 switch-on commands.
+- **Probe 6, done, route dropped** (`probes/camera-blink/`): borrowing the player's own view for a moment.
+  `LoSetCameraPosition` is ignored in the F1 view. It works after switching to the F11 free camera, but the switch there
+  and back takes at least 62 ms and is too visible (pilot's report), and only 3 of 8 screenshots caught the right view.
+- **Monitor profile views at runtime** (static read): no script way found to change them in flight; the option needs a
+  restart. `SceneRenderer.dll` has `addAuxViewport`, `updateAuxViewport` and `removeAuxViewport`, internal compiled
+  functions for which no Lua access was found.
 - **Conclusion:** no practical way to an independent view in the Mi-24P was found. What remains is a compiled module of
   our own. A plugin would be a place for it without touching the Mi-24P, but it is still not recommended (no ED
   developer kit, breaks with updates, integrity checks).
