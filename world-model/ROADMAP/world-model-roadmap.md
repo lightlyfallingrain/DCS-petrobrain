@@ -9,6 +9,7 @@
 - [[WM-B13]] — Two documented premises are stale by an order of magnitude
 - [[WM-B14]] — A region-row-less store slips past body-layer's startup guard
 - [[WM-B18]] — a settlement polygon named "Ozurgeti" sits next to Kobuleti
+- [[WM-B21]] — Decide: reduce external data for setup and new theatres
 
 ## Deferred
 

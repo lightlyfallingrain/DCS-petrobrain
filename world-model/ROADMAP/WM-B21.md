@@ -1,0 +1,20 @@
+# WM-B21 — Decide: reduce external data for setup and new theatres
+
+- [ ] **WM-B21 — choose how far world-model moves off external SRTM/OSM data.** #status/open · raised
+  2026-12-27 (user)
+
+  Why: anyone who clones the public repo must download DEM tiles and Geofabrik extracts, then run a
+  full-theatre build of about 80 min. Every new theatre repeats that work. Evidence and data-kind matrix:
+  `world-model/research/2026-12-27-dcs-only-data-assessment.md`.
+
+  | # | Option | Setup for whoever clones the repo | New theatre | Lost | Unknowns |
+  |---|---|---|---|---|---|
+  | A | Keep the data, script the setup: one command per theatre downloads, then builds | downloads + ~80 min build, no hand steps | registry entry + raster fit + download list | nothing | build time unchanged |
+  | B | Hybrid, DCS first: elevation/ridges sampled live around the aircraft; water from `getSurfaceType`; settlements from `towns.lua` + live building groups; OSM optional, for forest and extra names | no downloads to run; OSM opt-in | ≈ none for the core | forest occlusion and OSM names unless opted in | building-scan cost; live ridge grid; DCS available at mission load |
+  | C | DCS only (B without OSM) | none | none | forest occlusion, OSM names, water names | as B |
+  | D | Finish decoding `.surface5` heights (maybe trees) for an offline DCS-native build | no external downloads, still a build | only if the format holds across theatres | none if trees decode | 1–2 weeks, uncertain; layout checked on Syria only |
+
+  Inference, not a decision: B is the only option that removes both burdens without dropping data. It
+  depends on open questions 1–3 in the research note, each a small live probe.
+
+  Next action: the user picks an option. B or C → probes for those open questions first. D reopens X-B32.
