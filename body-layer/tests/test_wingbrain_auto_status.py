@@ -263,3 +263,20 @@ def test_acknowledgement_before_first_report_sequence_does_not_confirm() -> None
     first.done(RadioTransmission("radio", 4, 120_000_000, True))
     h.now = 20
     assert h.next().number == 2
+
+
+def test_briefing_threshold_is_shared_and_zero_cancels_pending_bingo() -> None:
+    h = Harness()
+    fields = {2: {"fuel_kg": 250}, 3: {"fuel_kg": 250}}
+    h.reports.observe(1, h.members, fields)
+    h.quiet()
+    h.reports.observe(1, h.members, fields, bingo_fuel_kg=300)
+    first = h.next()
+    assert first.number == 2
+    first.send(1)
+    second = h.next()
+    assert second.number == 3
+    h.reports.observe(1, h.members, fields, bingo_fuel_kg=0)
+    assert not second.claim()
+    second.done(None)
+    h.quiet()

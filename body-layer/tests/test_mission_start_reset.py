@@ -29,6 +29,7 @@ from typing import Any, cast
 import pytest
 
 from aircraft_client import AircraftLayerClient, AircraftLayerError
+from belief.briefing import BriefingState
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from belief.ptt_hold import PttHoldGate
@@ -46,6 +47,7 @@ from mission_memory.admission import FiredOnTracker, LostContactTracker
 from mission_memory.entries import FiredOnPayload
 from mission_memory.store import MissionMemory
 from mission_reading_client import (
+    BingoResult,
     ClientResults,
     MissionInterpreterClient,
     RouteResultInput,
@@ -631,6 +633,8 @@ class _FakeMissionReadingClient:
         self.ensure_route_calls: list[str] = []
         self.request_full_calls: list[str] = []
         self._pending_route: RouteResultInput | None = None
+        self.pending_bingo: BingoResult | None = None
+        self.bingo_calls: list[tuple[str, str]] = []
 
     def ensure_route(self, key: str) -> None:
         self.ensure_route_calls.append(key)
@@ -647,9 +651,13 @@ class _FakeMissionReadingClient:
     def deposit_route_result(self, result: RouteResultInput) -> None:
         self._pending_route = result
 
+    def fetch_bingo(self, key: str, run_token: str, now: float) -> None:
+        self.bingo_calls.append((key, run_token))
+
     def drain_results(self) -> ClientResults:
+        bingo, self.pending_bingo = self.pending_bingo, None
         route, self._pending_route = self._pending_route, None
-        return ClientResults(route=route, status=None)
+        return ClientResults(route=route, status=None, bingo=bingo)
 
 
 def test_adopted_first_event_cold_start_never_requests_a_full_run() -> None:
@@ -1271,3 +1279,26 @@ def test_enter_refusal_mode_clears_the_store_pair() -> None:
     _enter_refusal_mode(runner, None)
 
     assert runner.world_model_store is None
+
+
+def test_briefing_accepts_bingo_only_for_the_current_run_in_flight() -> None:
+    key = "a" * 64
+    token = "b" * 32
+    reading = _FakeMissionReadingClient()
+    runner = ConsolePerceptionRunner(
+        aircraft_client=cast(AircraftLayerClient, object())
+    )
+    runner.briefing_state = BriefingState(key=key, phase="lookup")
+    reading.deposit_route_result(
+        RouteResultInput(key, (), "air", None, run_token=token)
+    )
+    client = cast(MissionInterpreterClient, reading)
+    _advance_mission_briefing(runner, None, client, lifted_off=False)
+    assert reading.bingo_calls == [(key, token)]
+    assert runner.briefing_state.bingo_fuel_kg is None
+    reading.pending_bingo = BingoResult(key, "c" * 32, 500)
+    _advance_mission_briefing(runner, None, client, lifted_off=False)
+    assert runner.briefing_state.bingo_fuel_kg is None
+    reading.pending_bingo = BingoResult(key, token, 0)
+    _advance_mission_briefing(runner, None, client, lifted_off=False)
+    assert runner.briefing_state.bingo_fuel_kg == 0

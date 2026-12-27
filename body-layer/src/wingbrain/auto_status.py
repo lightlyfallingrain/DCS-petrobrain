@@ -13,10 +13,8 @@ import tuning
 from wingbrain.radio_client import RADIO_MATCH_HZ, RadioCommand, RadioTransmission
 from wingbrain.status import nonnegative_number
 
-#: Provisional threshold until the flight briefing supplies bingo fuel.
-BINGO_FUEL_KG: Final = tuning.real(
-    "wingbrain.auto_status.BINGO_FUEL_KG", 200.0, lo=1.0, hi=2000.0, status="judgement"
-)
+#: Default for a flight whose bingo setting has yet to be changed.
+DEFAULT_BINGO_FUEL_KG: Final = 200
 #: Time from a transmitted warning to the next unacknowledged warning.
 BINGO_REPEAT_S: Final = tuning.real(
     "wingbrain.auto_status.BINGO_REPEAT_S", 20.0, lo=5.0, hi=120.0, status="judgement"
@@ -92,8 +90,11 @@ class AutomaticStatus:
         mission: int | None,
         members: Mapping[int, object],
         fields: Mapping[int, Mapping[str, object] | None],
+        *,
+        bingo_fuel_kg: int | None = None,
     ) -> None:
         """Refresh roster and observations before accepting player radio calls."""
+        threshold = DEFAULT_BINGO_FUEL_KG if bingo_fuel_kg is None else bingo_fuel_kg
         with self._lock:
             if mission != self._mission:
                 self._mission = mission
@@ -135,7 +136,7 @@ class AutomaticStatus:
                     member.depleted.difference_update(carried)
                     member.carried = carried
                 fuel = nonnegative_number(sample.get("fuel_kg"))
-                member.low = fuel is not None and fuel < BINGO_FUEL_KG
+                member.low = fuel is not None and fuel < threshold
                 if member.low and member.bingo is None:
                     member.bingo = object()
                     member.bingo_due = 0.0

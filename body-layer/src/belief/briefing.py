@@ -194,6 +194,9 @@ class BriefingState:
     adopted: bool = False
     #: Mission-authored presets from the validated model-free route result.
     radio_presets_hz: RadioPresetsHz = ()
+    run_token: str | None = None
+
+    bingo_fuel_kg: int | None = None
 
     def radio_preset_hz(self, radio: str, channel: int) -> int | None:
         """Resolve a cockpit radio and channel for the current mission."""
@@ -259,6 +262,7 @@ class RouteResultInput:
     start_kind: Literal["cold", "hot", "air"] | None
     error: str | None
     radio_presets_hz: RadioPresetsHz = ()
+    run_token: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -486,6 +490,8 @@ def _advance_on_reset(
                 resolving_since_wall=None,
                 adopted=False,
                 radio_presets_hz=(),
+                run_token=None,
+                bingo_fuel_kg=None,
             ),
             None,
             BriefingEvents(say_unable=on_ground, cancel_key=cancel_key),
@@ -504,6 +510,8 @@ def _advance_on_reset(
             resolving_since_wall=now_wall,
             adopted=adopted,
             radio_presets_hz=(),
+            run_token=None,
+            bingo_fuel_kg=None,
         ),
         None,
         BriefingEvents(start_route_key=event_key, cancel_key=cancel_key),
@@ -568,6 +576,7 @@ def _apply_route_result(
         ground_start=ground_start,
         resolving_since_wall=now_wall if run_full else None,
         radio_presets_hz=route_result.radio_presets_hz,
+        run_token=route_result.run_token,
     )
     events = (
         BriefingEvents(request_full_key=state.key) if run_full else BriefingEvents()

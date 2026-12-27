@@ -745,6 +745,22 @@ def _flight(facts: Mapping[str, Any], own_flight_note: str | None) -> dict[str, 
     }
 
 
+def briefing_loaded_fuel_kg(understanding: Mapping[str, Any]) -> int | float | None:
+    facts = _tagged_value(understanding.get("briefing_facts")) or {}
+    return _loadout_fuel_kg(facts.get("loadout"))
+
+
+def _loadout_fuel_kg(loadout: Any) -> int | float | None:
+    fuel = loadout.get("fuel_kg") if isinstance(loadout, Mapping) else None
+    if (
+        isinstance(fuel, (float, int))
+        and not isinstance(fuel, bool)
+        and 0 <= fuel <= 2**53 - 1
+    ):
+        return fuel
+    return None
+
+
 def _loadout(loadout: Any, ownship_unit_type: Any) -> dict[str, Any] | None:
     if not isinstance(loadout, Mapping):
         return None
@@ -753,7 +769,7 @@ def _loadout(loadout: Any, ownship_unit_type: Any) -> dict[str, Any] | None:
     stations: Sequence[Any] = stations_raw if isinstance(stations_raw, Sequence) else ()
     unit_type = ownship_unit_type if isinstance(ownship_unit_type, str) else None
     return {
-        "fuel_kg": loadout.get("fuel_kg"),
+        "fuel_kg": _loadout_fuel_kg(loadout),
         # `miz.weapon_short_names.loadout_display_items` -- the one
         # shared formatter `service.briefing_text` also uses, totals the
         # per-launcher count across every pylon carrying it rather than

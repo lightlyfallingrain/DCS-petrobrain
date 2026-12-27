@@ -39,6 +39,10 @@
     padding: 16px 18px; display: grid; gap: 16px; min-width: 0; box-shadow: var(--shadow);
   }
   .sec { display: grid; gap: 6px; }
+  .bingo-setting { display: grid; gap: 4px; }
+  .bingo-control { display: flex; align-items: center; gap: 10px; }
+  .bingo-control input { min-width: 0; flex: 1; }
+  .bingo-control output { min-width: 6ch; text-align: right; white-space: nowrap; }
   .sec h2 {
     font-size: 12px; letter-spacing: .07em; text-transform: uppercase;
     margin: 0; color: var(--accent); font-weight: 600;
@@ -1416,6 +1420,62 @@ function editableSection(title, renderBody, edits) {
   return sec;
 }
 
+function renderBingoSetting(page) {
+  var fuel = page.loadout && page.loadout.fuel_kg;
+  var available = Number.isFinite(fuel) && fuel > 0 && Boolean(page.briefing_run_token);
+  var kg = Number.isSafeInteger(page.bingo_fuel_kg) && page.bingo_fuel_kg >= 0
+    ? page.bingo_fuel_kg : 200;
+  var input = el("input", { id: "bingo-fuel", type: "range", min: "0", max: "100", step: "any" });
+  var output = el("output", { for: "bingo-fuel" });
+  var feedback = el("div", { class: "note", role: "status" });
+  var setting = el("div", { class: "bingo-setting" }, [
+    el("label", { for: "bingo-fuel", text: "Bingo fuel" }),
+    el("div", { class: "bingo-control" }, [input, output]),
+    feedback
+  ]);
+  input.disabled = !available;
+  input.value = available ? Math.min(100, kg / fuel * 100) : 0;
+  function show(wholeKg) {
+    output.textContent = wholeKg + " kg";
+    input.setAttribute("aria-valuetext", wholeKg + " kilograms");
+  }
+  show(kg);
+  if (!available) { return setting; }
+  var url = "/missions/" + encodeURIComponent(page.key) + "/bingo/"
+    + encodeURIComponent(page.briefing_run_token);
+  var latest = 0;
+  var sender = EditSync.createCoalescingSender({
+    delayMs: EDIT_SAVE_DELAY_MS,
+    setTimer: function (fn, ms) { return setTimeout(fn, ms); },
+    clearTimer: function (id) { clearTimeout(id); },
+    send: function () {
+      var pending = latest;
+      return EditSync.fetchWithTimeout(fetch, url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ percent: Number(input.value) })
+      }, EDIT_FETCH_TIMEOUT_MS).then(function (response) {
+        if (!response.ok) { throw new Error("Bingo fuel could not be saved."); }
+        return response.json();
+      }).then(function (saved) {
+        page.bingo_fuel_kg = saved.bingo_fuel_kg;
+        if (input.isConnected && pending === latest) { show(saved.bingo_fuel_kg); }
+      }).catch(function () {
+        if (input.isConnected && pending === latest) {
+          feedback.textContent = "Bingo fuel could not be saved.";
+        }
+      });
+    }
+  });
+  input.addEventListener("input", function () {
+    latest += 1;
+    feedback.textContent = "";
+    show(Math.floor(Number(input.value) / 100 * fuel + 0.5));
+    sender.schedule("bingo");
+  });
+  return setting;
+}
+
 function textSection(page, id, title, initialLines, renderOriginal, mono) {
   return editableSection(title, function (editMode) {
     var saved = briefEdits[id];
@@ -1811,8 +1871,10 @@ function render(page) {
     }, false));
   topCard.appendChild(textSection(page, "flight", "Flight", flightLines(page.flight || {}),
     function () { return renderFlight(page.flight || {}); }, true));
-  topCard.appendChild(textSection(page, "loadout", "Loadout", loadoutLines(page.loadout),
-    function () { return renderLoadout(page.loadout); }, true));
+  var loadoutSection = textSection(page, "loadout", "Loadout", loadoutLines(page.loadout),
+    function () { return renderLoadout(page.loadout); }, true);
+  loadoutSection.appendChild(renderBingoSetting(page));
+  topCard.appendChild(loadoutSection);
   left.appendChild(topCard);
 
   var threatCard = el("div", { class: "card" });

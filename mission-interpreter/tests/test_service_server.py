@@ -313,6 +313,7 @@ def test_legacy_mission_starts_when_preset_backfill_fails(
     status, result = _post(base_url, f"/missions/{synthetic_key}/start")
 
     assert status == 200
+    assert len(result.pop("briefing_run_token")) == 32
     assert result == legacy_route
     assert manager.current_key() == synthetic_key
     assert json.loads(route_path.read_text()) == legacy_route
@@ -827,6 +828,7 @@ def test_start_on_a_stored_mission_in_a_fresh_process_sets_the_current_mission(
         assert _get(base_url, "/brief/current")[0] == 404
         status, body = _post(base_url, f"/missions/{synthetic_key}/start")
         assert status == 200
+        assert body.pop("briefing_run_token") != put_body.pop("briefing_run_token")
         assert body == put_body
         assert manager.current_key() == synthetic_key
         status, page = _get(base_url, "/brief/current")
@@ -888,6 +890,7 @@ def test_stored_mission_start_succeeds_when_console_flush_fails(
     status, route = _post(base_url, f"/missions/{synthetic_key}/start")
 
     assert status == 200
+    assert len(route.pop("briefing_run_token")) == 32
     assert route == {"route": [], "start_kind": "hot", "radio_presets_hz": {}}
     assert manager.current_key() == synthetic_key
     assert manager.current_run_seq() == 1
@@ -895,6 +898,51 @@ def test_stored_mission_start_succeeds_when_console_flush_fails(
     assert console.getvalue() == (
         f"--- mission start: key {synthetic_key[:12]}..., hot start, no saved reading ---\n"
     )
+
+
+def test_bingo_setting_updates_brief_and_resets_on_same_mission_start(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    synthetic_key: str,
+) -> None:
+    base_url, store, _ = running_server
+    mission = f"/missions/{synthetic_key}"
+    status, route = _put(base_url, mission, synthetic_miz_bytes)
+    assert status == 200
+    token = route["briefing_run_token"]
+    setting = f"{mission}/bingo/{token}"
+    assert _get(base_url, setting) == (200, {"bingo_fuel_kg": None})
+    assert _put(base_url, setting, b'{"percent": 50}')[0] == 422
+    path = store._key_dir(synthetic_key) / "understanding.json"
+    path.write_text(
+        json.dumps({"briefing_facts": {"value": {"loadout": {"fuel_kg": 1001}}}})
+    )
+    status, page = _get(base_url, "/brief/current")
+    assert status == 200
+    assert page["briefing_run_token"] == token
+    assert page["bingo_fuel_kg"] is None
+    for invalid in (
+        b'{"percent":true}',
+        b'{"percent":101}',
+        b'{"percent":-1}',
+        b'{"percent":NaN}',
+    ):
+        assert _put(base_url, setting, invalid)[0] == 400
+    assert _put(base_url, setting, b'{"percent": 50}') == (200, {"bingo_fuel_kg": 501})
+    assert _get(base_url, "/brief/current")[1]["bingo_fuel_kg"] == 501
+    assert _put(base_url, setting, b'{"percent": 100}') == (
+        200,
+        {"bingo_fuel_kg": 1001},
+    )
+    assert _put(base_url, setting, b'{"percent": 0}') == (200, {"bingo_fuel_kg": 0})
+    assert _get(base_url, setting) == (200, {"bingo_fuel_kg": 0})
+
+    status, second_route = _post(base_url, f"{mission}/start")
+    assert status == 200
+    assert second_route["briefing_run_token"] != token
+    assert _get(base_url, setting)[0] == 409
+    assert _put(base_url, setting, b'{"percent":25}')[0] == 409
+    assert _get(base_url, "/brief/current")[1]["bingo_fuel_kg"] is None
 
 
 def test_start_clears_the_airborne_lock(

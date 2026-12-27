@@ -35,6 +35,7 @@ import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, TextIO
+from uuid import uuid4
 
 from miz.reader import MizParseError
 from player_intent.main import DEFAULT_OLLAMA_URL, interpret
@@ -168,6 +169,8 @@ class RunManager:
         # lock). The page uses it only to clear its old `localStorage`
         # edit entries, keyed by `(mission_key, run_id)`.
         self._run_seq = 0
+        self._run_token: str | None = None
+        self._bingo_kg: int | None = None
         # WP0's resolved MGRS string, cached per mission key: WP0 is
         # immutable for the life of a run, so resolving it fresh on every
         # `/nav-recompute` call would waste a ~140-500 ms
@@ -287,12 +290,31 @@ class RunManager:
             self._wp0_mgrs_cache[key] = value
         return value
 
-    def activate_mission(self, key: str) -> None:
+    def current_briefing_run(self) -> tuple[str | None, int, str | None, int | None]:
+        """Snapshot the page identity and live setting under the same lock."""
+        with self._records_lock:
+            return self._current_key, self._run_seq, self._run_token, self._bingo_kg
+
+    def bingo_setting(
+        self, key: str, token: str, *, value: int | None = None
+    ) -> dict[str, int | None] | None:
+        """Read or set the current run's bingo fuel. None means a stale run."""
+        with self._records_lock:
+            if key != self._current_key or token != self._run_token:
+                return None
+            if value is not None:
+                self._bingo_kg = value
+            return {"bingo_fuel_kg": self._bingo_kg}
+
+    def activate_mission(self, key: str) -> str:
         """Publish the new mission run and invalidate cached data for its key."""
         with self._records_lock:
             self._current_key = key
             self._run_seq += 1
+            self._run_token = uuid4().hex
+            self._bingo_kg = None
             self._wp0_mgrs_cache.pop(key, None)
+            return self._run_token
 
     def announce_mission_start(self, key: str) -> None:
         """Write the mission start line to the service console."""

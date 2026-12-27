@@ -4310,6 +4310,12 @@ def _advance_mission_briefing(
         now_wall=time.monotonic(),
         areas_result=results.areas,
     )
+    bingo = results.bingo
+    key, run_token = new_state.key, new_state.run_token
+    if key is not None and run_token is not None:
+        if bingo is not None and (bingo.key, bingo.run_token) == (key, run_token):
+            new_state = replace(new_state, bingo_fuel_kg=bingo.fuel_kg)
+        mission_reading_client.fetch_bingo(key, run_token, time.monotonic())
     runner.briefing_state = new_state
     runner.mission_reading = new_reading
     _dispatch_briefing_events(mission_reading_client, crew_console, events)
@@ -7433,6 +7439,7 @@ def _run_crew_text_poll_loop(
                                 number: wingbrain_manager.status_fields(member)
                                 for number, member in members.items()
                             },
+                            bingo_fuel_kg=runner.briefing_state.bingo_fuel_kg,
                         )
                     if wingman_replies is not None:
                         wingman_replies.refresh(mission, members)

@@ -40,6 +40,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import threading
 import time
 import urllib.error
@@ -92,6 +93,13 @@ class MissionInterpreterError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
+class BingoResult:
+    key: str
+    run_token: str
+    fuel_kg: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class ClientResults:
     """What `drain_results()` returns -- at most one of each kind, the
     *latest* deposited since the previous drain (an intermediate status
@@ -103,6 +111,7 @@ class ClientResults:
     status: StatusResultInput | None = None
     #: The newest areas result (highest revision) this interval.
     areas: AreasResultInput | None = None
+    bingo: BingoResult | None = None
 
 
 def _parse_plain_route(raw: object) -> tuple[tuple[int, float, float], ...]:
@@ -181,7 +190,7 @@ class MissionInterpreterClient:
     status_poll_interval_s: float = _DEFAULT_STATUS_POLL_INTERVAL_S
 
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-    _route_key: str | None = field(default=None, repr=False)
+    _pending_start: str | None = field(default=None, repr=False)
     _route_worker: threading.Thread | None = field(default=None, repr=False)
     _status_key: str | None = field(default=None, repr=False)
     _status_worker: threading.Thread | None = field(default=None, repr=False)
@@ -192,32 +201,76 @@ class MissionInterpreterClient:
     _status_generation: int = field(default=0, repr=False)
     _cancel_requested: set[int] = field(default_factory=set, repr=False)
     _results_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-    _results: deque[RouteResultInput | StatusResultInput | AreasResultInput] = field(
-        default_factory=deque, repr=False
-    )
+    _results: deque[
+        RouteResultInput | StatusResultInput | AreasResultInput | BingoResult
+    ] = field(default_factory=deque, repr=False)
     _areas_worker: threading.Thread | None = field(default=None, repr=False)
+    _bingo_worker: threading.Thread | None = field(default=None, repr=False)
+    _bingo_requested: tuple[str, str, float] | None = field(default=None, repr=False)
 
     # -- public, fire-and-forget -----------------------------------------
 
     def ensure_route(self, key: str) -> None:
-        """Starts a background worker that resolves `key`'s route (via
-        `POST /missions/{key}/start` for a route MI already stores, or a
-        fresh `.miz` fetch + `PUT`) and deposits one `RouteResultInput` --
-        a no-op if a worker for this exact key is
-        already running. Never blocks."""
+        """Queue this activation, including when it restarts the same key."""
         with self._lock:
+            self._pending_start = key
+            with self._results_lock:
+                self._results = deque(
+                    item
+                    for item in self._results
+                    if not isinstance(item, RouteResultInput)
+                )
+            if self._route_worker is None:
+                self._route_worker = threading.Thread(
+                    target=self._start_routes, daemon=True
+                )
+                self._route_worker.start()
+
+    def _start_routes(self) -> None:
+        # Keep starts serialized so an older upload cannot reactivate a stale run.
+        while True:
+            with self._lock:
+                key = self._pending_start
+                self._pending_start = None
+                if key is None:
+                    self._route_worker = None
+                    return
+            result = self._fetch_route(key)
+            with self._lock:
+                if self._pending_start is None:
+                    self._deposit(result)
+
+    def fetch_bingo(self, key: str, run_token: str, now: float) -> None:
+        """Poll the active flight setting alongside briefing, including in flight."""
+        with self._lock:
+            if self._bingo_worker is not None and self._bingo_worker.is_alive():
+                return
+            requested = self._bingo_requested
             if (
-                self._route_key == key
-                and self._route_worker is not None
-                and self._route_worker.is_alive()
+                requested is not None
+                and requested[:2] == (key, run_token)
+                and now - requested[2] < self.status_poll_interval_s
             ):
                 return
-            self._route_key = key
-            worker = threading.Thread(
-                target=self._fetch_route, args=(key,), daemon=True
+            self._bingo_requested = (key, run_token, now)
+            self._bingo_worker = threading.Thread(
+                target=self._read_bingo, args=(key, run_token), daemon=True
             )
-            self._route_worker = worker
-            worker.start()
+            self._bingo_worker.start()
+
+    def _read_bingo(self, key: str, run_token: str) -> None:
+        url = f"{self.base_url}/missions/{urllib.parse.quote(key, safe='')}/bingo/{run_token}"
+        try:
+            with urllib.request.urlopen(
+                url, timeout=self.request_timeout_s
+            ) as response:
+                body = self._parse_json_object(response.read(256), url)
+        except (urllib.error.URLError, OSError, MissionInterpreterError):
+            return
+        if "bingo_fuel_kg" in body:
+            fuel = body["bingo_fuel_kg"]
+            if fuel is None or (type(fuel) is int and 0 <= fuel <= 2**53 - 1):
+                self._deposit(BingoResult(key, run_token, fuel))
 
     def request_full(self, key: str) -> None:
         """Starts a background worker that requests a full run for `key`
@@ -290,83 +343,59 @@ class MissionInterpreterClient:
         route: RouteResultInput | None = None
         status: StatusResultInput | None = None
         areas: AreasResultInput | None = None
+        bingo: BingoResult | None = None
         for item in items:
             if isinstance(item, RouteResultInput):
                 route = item
             elif isinstance(item, AreasResultInput):
                 if areas is None or item.revision > areas.revision:
                     areas = item
+            elif isinstance(item, BingoResult):
+                bingo = item
             else:
                 status = item
-        return ClientResults(route=route, status=status, areas=areas)
+        return ClientResults(route=route, status=status, areas=areas, bingo=bingo)
 
     # -- background workers ----------------------------------------------
 
     def _deposit(
-        self, item: RouteResultInput | StatusResultInput | AreasResultInput
+        self,
+        item: RouteResultInput | StatusResultInput | AreasResultInput | BingoResult,
     ) -> None:
         with self._results_lock:
             self._results.append(item)
 
-    def _fetch_route(self, key: str) -> None:
-        """Tell MI the mission started (`POST /missions/{key}/
-        start`) on every start, so its current mission is always set; the
-        `.miz` goes over the LAN (`PUT`) only when MI answers that it does
-        not have it."""
+    def _fetch_route(self, key: str) -> RouteResultInput:
+        """Start the MI run, uploading the mission only if it is missing."""
         try:
             result = self._post_start(key)
-        except MissionInterpreterError as exc:
-            self._deposit(
-                RouteResultInput(key=key, route=None, start_kind=None, error=str(exc))
-            )
-            return
-        if result is None:
-            try:
-                data = self.aircraft_client.get_mission_file(key)
-            except AircraftLayerError as exc:
-                self._deposit(
-                    RouteResultInput(
-                        key=key, route=None, start_kind=None, error=str(exc)
-                    )
+            if result is None:
+                result = self._put_mission(
+                    key, self.aircraft_client.get_mission_file(key)
                 )
-                return
-            try:
-                result = self._put_mission(key, data)
-            except MissionInterpreterError as exc:
-                self._deposit(
-                    RouteResultInput(
-                        key=key, route=None, start_kind=None, error=str(exc)
-                    )
-                )
-                return
-        try:
             route = _parse_plain_route(result.get("route"))
-        except ValueError as exc:
-            self._deposit(
-                RouteResultInput(key=key, route=None, start_kind=None, error=str(exc))
+        except (MissionInterpreterError, AircraftLayerError, ValueError) as exc:
+            return RouteResultInput(
+                key=key, route=None, start_kind=None, error=str(exc)
             )
-            return
-        start_kind_raw = result.get("start_kind")
-        if start_kind_raw not in ("cold", "hot", "air"):
-            self._deposit(
-                RouteResultInput(
-                    key=key,
-                    route=None,
-                    start_kind=None,
-                    error=f"bad start_kind: {start_kind_raw!r}",
-                )
-            )
-            return
-        self._deposit(
-            RouteResultInput(
+        start_kind = result.get("start_kind")
+        if start_kind not in ("cold", "hot", "air"):
+            return RouteResultInput(
                 key=key,
-                route=route,
-                start_kind=start_kind_raw,
-                error=None,
-                radio_presets_hz=_parse_radio_presets_hz(
-                    result.get("radio_presets_hz")
-                ),
+                route=None,
+                start_kind=None,
+                error=f"bad start_kind: {start_kind!r}",
             )
+        token = result.get("briefing_run_token")
+        return RouteResultInput(
+            key=key,
+            route=route,
+            start_kind=start_kind,
+            error=None,
+            radio_presets_hz=_parse_radio_presets_hz(result.get("radio_presets_hz")),
+            run_token=token
+            if isinstance(token, str) and re.fullmatch(r"[0-9a-f]{32}", token)
+            else None,
         )
 
     def _run_full(self, generation: int, key: str) -> None:

@@ -115,7 +115,7 @@ from urllib.parse import parse_qs, urlparse
 
 from miz.reader import MAX_IMAGE_MEMBER_BYTES, MizParseError, read_capped_zip_member
 from runtime.route_read import RouteRead, read_briefing_images, read_route
-from schema.pilot_brief_page import build_pilot_brief_json
+from schema.pilot_brief_page import briefing_loaded_fuel_kg, build_pilot_brief_json
 from service.areas import (
     AreasInputError,
     FreeTextRead,
@@ -182,6 +182,9 @@ _DRAW_AREAS_SUFFIX = "/draw-areas"
 _BRIEF_CURRENT_PATH = "/brief/current"
 _PAGE_CONFIG_PATH = "/page-config"
 _BRIEF_IMAGE_RE = re.compile(r"^/brief/(?P<key>[^/]+)/images/(?P<index>\d+)\.png$")
+_BINGO_RE = re.compile(
+    r"^/missions/(?P<key>[0-9a-f]{64})/bingo/(?P<token>[0-9a-f]{32})$"
+)
 #: The shared edit documents: `/missions/{key}/edits/brief`,
 #: `/missions/{key}/edits/brief/{section_id}`, `/missions/{key}/edits/nav`.
 _EDITS_RE = re.compile(
@@ -436,6 +439,10 @@ def _make_handler(
             if path == _HEALTH_PATH:
                 self._respond_json(200, {"ok": True})
                 return
+            bingo = _BINGO_RE.fullmatch(path)
+            if bingo is not None:
+                self._handle_bingo(bingo["key"], bingo["token"])
+                return
             edits_match = _EDITS_RE.match(path)
             if edits_match is not None:
                 self._handle_get_edits(edits_match, parsed.query)
@@ -468,6 +475,10 @@ def _make_handler(
 
         def do_PUT(self) -> None:
             path = urlparse(self.path).path
+            bingo = _BINGO_RE.fullmatch(path)
+            if bingo is not None:
+                self._handle_bingo(bingo["key"], bingo["token"], write=True)
+                return
             # Before the bare `/missions/{key}` match below, which would
             # otherwise read `{key}/edits/...` as a malformed key.
             edits_match = _EDITS_RE.match(path)
@@ -608,8 +619,11 @@ def _make_handler(
             self, key: str, route: dict[str, Any] | None
         ) -> None:
             # Clients can observe the current key/run as soon as the reply arrives.
-            manager.activate_mission(key)
-            self._respond_json(200, route)
+            token = manager.activate_mission(key)
+            self._respond_json(
+                200,
+                {**route, "briefing_run_token": token} if route is not None else None,
+            )
             try:
                 manager.announce_mission_start(key)
             except (OSError, ValueError) as exc:
@@ -633,8 +647,41 @@ def _make_handler(
             route["radio_presets_hz"] = presets
             return route
 
+        def _handle_bingo(self, key: str, token: str, *, write: bool = False) -> None:
+            value = None
+            if write:
+                ok, body = self._read_json_body(256)
+                if not ok:
+                    return
+                percent = body.get("percent") if isinstance(body, dict) else None
+                if (
+                    not isinstance(percent, (int, float))
+                    or isinstance(percent, bool)
+                    or not 0 <= percent <= 100
+                ):
+                    self._respond_json(400, {"error": "percent must be 0 to 100"})
+                    return
+                if manager.bingo_setting(key, token) is None:
+                    self._respond_json(409, {"error": "briefing run has changed"})
+                    return
+                understanding = store.load_understanding(key)
+                fuel = (
+                    briefing_loaded_fuel_kg(understanding)
+                    if understanding is not None
+                    else None
+                )
+                if fuel is None or fuel <= 0:
+                    self._respond_json(422, {"error": "loaded fuel is unavailable"})
+                    return
+                value = math.floor(percent / 100 * fuel + 0.5)
+            setting = manager.bingo_setting(key, token, value=value)
+            if setting is None:
+                self._respond_json(409, {"error": "briefing run has changed"})
+                return
+            self._respond_json(200, setting)
+
         def _handle_get_brief_current(self) -> None:
-            key = manager.current_key()
+            key, run_id, run_token, bingo_kg = manager.current_briefing_run()
             if key is None:
                 self._respond_json(404, {"error": "no mission has started yet"})
                 return
@@ -653,7 +700,9 @@ def _make_handler(
             # `run_id` does not scope the pilot's edits -- they are per
             # mission key, server-side. The page uses it only to remove its
             # old `localStorage` entries.
-            page["run_id"] = manager.current_run_seq()
+            page["run_id"] = run_id
+            page["briefing_run_token"] = run_token
+            page["bingo_fuel_kg"] = bingo_kg
             page["images"] = [
                 {"index": index, "filename": name} for index, name in enumerate(images)
             ]

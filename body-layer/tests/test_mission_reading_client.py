@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, urlparse
 
 from aircraft_client import AircraftLayerClient
 from belief.briefing import RouteResultInput, StatusResultInput
-from mission_reading_client import ClientResults, MissionInterpreterClient
+from mission_reading_client import BingoResult, ClientResults, MissionInterpreterClient
 
 _KEY = "a" * 64
 _MIZ_BYTES = b"PK\x03\x04-fake-miz-bytes-"
@@ -92,6 +92,9 @@ class _FakeMiServer:
         # stored -- also what an MI without the route answers).
         self.start_response: dict[str, Any] | None = None
         self.start_calls: list[str] = []
+        self.bingo: dict[str, int | None] = {}
+        self.start_gate: threading.Event | None = None
+        self.start_seen = threading.Event()
         # The areas document and the airborne POSTs, in order.
         self.areas_doc: dict[str, Any] = {"revision": 0, "edits": None}
         self.events: list[str] = []
@@ -119,6 +122,11 @@ class _FakeMiServer:
                     else:
                         self._respond(200, doc)
                     return
+                if "/bingo/" in parsed.path:
+                    token = parsed.path.rsplit("/", 1)[-1]
+                    if token in server.bingo:
+                        self._respond(200, {"bingo_fuel_kg": server.bingo[token]})
+                        return
                 if not parsed.path.startswith("/readings/"):
                     self.send_response(404)
                     self.end_headers()
@@ -142,11 +150,15 @@ class _FakeMiServer:
                 if parsed.path.endswith("/start"):
                     key = parsed.path[len("/missions/") : -len("/start")]
                     server.start_calls.append(key)
-                    if server.start_response is None:
+                    start_response = server.start_response
+                    server.start_seen.set()
+                    if server.start_gate is not None:
+                        server.start_gate.wait(2)
+                    if start_response is None:
                         self.send_response(404)
                         self.end_headers()
                     else:
-                        self._respond(200, server.start_response)
+                        self._respond(200, start_response)
                 elif parsed.path.endswith("/full"):
                     key = parsed.path[len("/readings/") : -len("/full")]
                     server.full_calls.append(key)
@@ -349,6 +361,38 @@ def test_ensure_route_deposits_error_when_miz_fetch_fails() -> None:
         result = _wait_for(lambda: _drain_route(client))
         assert result.error is not None
         assert result.route is None
+
+
+def test_same_key_restart_waits_for_inflight_start_and_discards_old_result() -> None:
+    with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        old_token, new_token = "a" * 32, "b" * 32
+        mi.start_response = {
+            "route": [],
+            "start_kind": "air",
+            "briefing_run_token": old_token,
+        }
+        mi.start_gate = threading.Event()
+        client = MissionInterpreterClient(
+            base_url=mi.base_url,
+            aircraft_client=AircraftLayerClient(base_url=collector.base_url),
+        )
+        client.ensure_route(_KEY)
+        assert mi.start_seen.wait(2)
+        mi.start_response = {
+            "route": [],
+            "start_kind": "air",
+            "briefing_run_token": new_token,
+        }
+        client.ensure_route(_KEY)
+        mi.start_gate.set()
+        result = _wait_for(lambda: _drain_route(client))
+        assert result.run_token == new_token
+        assert mi.start_calls == [_KEY, _KEY]
+        mi.bingo[new_token] = 0
+        client.fetch_bingo(_KEY, new_token, 0)
+        assert _wait_for(lambda: client.drain_results().bingo) == BingoResult(
+            _KEY, new_token, 0
+        )
 
 
 # --- request_full / drain_results status polling -------------------------

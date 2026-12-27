@@ -801,11 +801,6 @@ LOWRES_ANGULAR_RADIUS_RAD = 0.003
 MEDRES_ANGULAR_RADIUS_RAD = 0.014
 
 [wingbrain.auto_status]
-# Provisional threshold until the flight briefing supplies bingo fuel.
-# status: judgement | range: 1.0 .. 2000.0
-# source: wingbrain/auto_status.py:BINGO_FUEL_KG
-BINGO_FUEL_KG = 200.0
-
 # Time from a transmitted warning to the next unacknowledged warning.
 # status: judgement | range: 5.0 .. 120.0
 # source: wingbrain/auto_status.py:BINGO_REPEAT_S
