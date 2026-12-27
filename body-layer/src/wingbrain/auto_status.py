@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from threading import Lock
@@ -25,6 +26,9 @@ RETRY_S: Final = tuning.real(
     "wingbrain.auto_status.RETRY_S", 2.0, lo=0.5, hi=10.0, status="judgement"
 )
 
+# Retain the same bounded history as the incoming radio command queue.
+_RADIO_HISTORY = 128
+
 Claim = Callable[[], bool]
 Complete = Callable[[RadioTransmission | None], None]
 Send = Callable[[int, str, Claim, Complete], None]
@@ -40,17 +44,31 @@ class _Member:
     bingo: object | None = None
     low: bool = False
     acknowledged: bool = False
-    sent: RadioTransmission | None = None
+    sent: deque[RadioTransmission] = field(
+        default_factory=lambda: deque(maxlen=_RADIO_HISTORY)
+    )
     bingo_due: float = 0.0
     retry_at: float = 0.0
 
 
 @dataclass(frozen=True)
+class _Acknowledgement:
+    epoch: str
+    sequence: int
+    frequency: int
+    episodes: tuple[tuple[int, _Member, object], ...]
+
+
+@dataclass
 class _Report:
     number: int
     member: _Member
     weapon: str | None
     bingo: object | None
+    claimed: bool = False
+    acknowledgements: deque[_Acknowledgement] = field(
+        default_factory=lambda: deque(maxlen=_RADIO_HISTORY)
+    )
 
 
 class AutomaticStatus:
@@ -123,32 +141,65 @@ class AutomaticStatus:
                     member.bingo_due = 0.0
                 elif fuel is not None and not member.low:
                     member.bingo = None
-                    member.sent = None
+                    member.sent.clear()
                     member.acknowledged = False
 
     def acknowledge(self, call: RadioCommand) -> None:
+        if call.transmission is None or call.frequency_hz is None:
+            return
         with self._lock:
-            if call.transmission is None or call.frequency_hz is None:
-                return
             epoch, sequence = call.transmission
-            eligible = []
-            for number in call.recipients:
-                if type(call.addressee) is int and call.addressee != number:
-                    continue
-                member = self._members.get(number)
-                sent = member.sent if member is not None else None
-                if (
-                    member is not None
-                    and not member.acknowledged
-                    and sent is not None
-                    and sent.epoch == epoch
+            episodes = tuple(
+                (number, member, member.bingo)
+                for number in call.recipients
+                if (type(call.addressee) is not int or call.addressee == number)
+                and (member := self._members.get(number)) is not None
+                and member.bingo is not None
+                and not member.acknowledged
+            )
+            ack = _Acknowledgement(epoch, sequence, call.frequency_hz, episodes)
+            queued = self._queued
+            if (
+                queued is not None
+                and queued.claimed
+                and queued.bingo is not None
+                and any(
+                    number == queued.number
+                    and member is queued.member
+                    and episode is queued.bingo
+                    for number, member, episode in episodes
+                )
+            ):
+                # The radio allocates the report sequence before returning its receipt.
+                # A pending receipt may identify a later eligible call than one we know.
+                queued.acknowledgements.append(ack)
+            else:
+                self._apply_acknowledgement(ack)
+
+    def _apply_acknowledgement(self, ack: _Acknowledgement) -> None:
+        eligible = []
+        for number, member, episode in ack.episodes:
+            if (
+                self._members.get(number) is not member
+                or member.bingo is not episode
+                or member.acknowledged
+            ):
+                continue
+            sequence = next(
+                (
+                    sent.sequence
+                    for sent in reversed(member.sent)
+                    if sent.epoch == ack.epoch
                     and sent.sequence is not None
-                    and sent.sequence < sequence
-                    and abs(sent.frequency_hz - call.frequency_hz) <= RADIO_MATCH_HZ
-                ):
-                    eligible.append((sent.sequence, number, member))
-            if eligible:
-                max(eligible, key=lambda match: match[:2])[2].acknowledged = True
+                    and sent.sequence < ack.sequence
+                    and abs(sent.frequency_hz - ack.frequency) <= RADIO_MATCH_HZ
+                ),
+                None,
+            )
+            if sequence is not None:
+                eligible.append((sequence, number, member))
+        if eligible:
+            max(eligible, key=lambda match: match[:2])[2].acknowledged = True
 
     def poll(self) -> None:
         with self._lock:
@@ -195,24 +246,30 @@ class AutomaticStatus:
     def _enqueue(self, report: _Report) -> None:
         def claim() -> bool:
             with self._lock:
-                return self._queued is report and self._active(report)
+                report.claimed = self._queued is report and self._active(report)
+                return report.claimed
 
         def done(sent: RadioTransmission | None) -> None:
             with self._lock:
                 if self._queued is not report:
                     return
                 self._queued = None
-                if not self._active(report):
-                    return
                 member = report.member
+                current = self._members.get(report.number) is member
                 now = self._clock()
-                if sent is None:
-                    member.retry_at = now + RETRY_S
-                elif report.weapon is not None:
-                    member.depleted.discard(report.weapon)
-                else:
-                    member.sent = sent
-                    member.bingo_due = now + BINGO_REPEAT_S
+                if current and report.weapon is not None:
+                    if sent is not None:
+                        member.depleted.discard(report.weapon)
+                    elif self._active(report):
+                        member.retry_at = now + RETRY_S
+                elif current and member.bingo is report.bingo:
+                    if sent is not None:
+                        member.sent.append(sent)
+                        member.bingo_due = now + BINGO_REPEAT_S
+                    elif self._active(report):
+                        member.retry_at = now + RETRY_S
+                for ack in report.acknowledgements:
+                    self._apply_acknowledgement(ack)
 
         line = "bingo fuel" if report.weapon is None else f"out of {report.weapon}"
         self._send(

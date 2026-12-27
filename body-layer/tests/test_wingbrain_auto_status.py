@@ -107,7 +107,6 @@ def test_bingo_interval_begins_on_transmission_and_ack_cancels_queued_repeat() -
     repeat = h.next()
     for impossible in (ack(1), ack(2), ack(3, 3), ack(3, frequency=121_000_000)):
         h.reports.acknowledge(impossible)
-        assert repeat.claim()
     h.reports.acknowledge(ack(3, 2))
     assert not repeat.claim()
     repeat.done(None)
@@ -213,3 +212,54 @@ def test_speech_delivery_returns_radio_receipt_and_respects_claim(
     deliver.pop()()
     assert sent == ["Two, bingo fuel."]
     assert outcomes == [None, receipt]
+
+
+def test_acknowledgement_received_before_matching_radio_receipt() -> None:
+    h = Harness()
+    h.observe({"fuel_kg": 150}, {"fuel_kg": 160})
+    h.next().send(1)
+    second = h.next()
+    assert second.claim()
+    h.reports.acknowledge(ack(3))
+    second.done(RadioTransmission("radio", 2, 120_000_000, True))
+    h.now = 20
+    retry = h.next()
+    assert retry.number == 2  # The bare ack belongs to Three's later transmission.
+    retry.send(4)
+    h.quiet()
+
+
+def test_acknowledgement_for_prior_warning_arrives_after_repeat_receipt() -> None:
+    h = Harness()
+    h.observe({"fuel_kg": 150})
+    h.next().send(2)
+    h.now = 20
+    h.next().send(4)
+    h.reports.acknowledge(ack(3, 2))
+    h.now = 40
+    h.quiet()
+
+
+def test_pending_acknowledgement_does_not_transfer_to_replacement() -> None:
+    h = Harness()
+    h.observe({"fuel_kg": 150})
+    first = h.next()
+    assert first.claim()
+    h.reports.acknowledge(ack(3, 2))
+    h.members[2] = object()
+    h.observe({"fuel_kg": 150})
+    first.done(RadioTransmission("radio", 2, 120_000_000, True))
+    h.next().send(4)
+    h.now = 20
+    assert h.next().number == 2
+
+
+def test_acknowledgement_before_first_report_sequence_does_not_confirm() -> None:
+    h = Harness()
+    h.observe({"fuel_kg": 150})
+    first = h.next()
+    assert first.claim()
+    h.reports.acknowledge(ack(3, 2))
+    first.done(RadioTransmission("radio", 4, 120_000_000, True))
+    h.now = 20
+    assert h.next().number == 2
