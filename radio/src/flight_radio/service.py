@@ -32,7 +32,7 @@ class Radio:
     def __init__(
         self,
         player_frequency: Callable[[], int | None],
-        speak: Callable[[str, int], None],
+        speak: Callable[[str, int, str | None], bool],
         transmission_log: IO[str] | None = None,
     ) -> None:
         self._player_frequency = player_frequency
@@ -61,7 +61,12 @@ class Radio:
                 del self._members[host]
 
     def transmit(
-        self, sender: str, speech: str, data: dict[str, object], host: str | None
+        self,
+        sender: str,
+        speech: str,
+        data: dict[str, object],
+        host: str | None,
+        correlation_id: str | None = None,
     ) -> dict[str, object]:
         player_hz = self._player_frequency() if sender == "player" else None
         with self._lock:
@@ -114,12 +119,16 @@ class Radio:
                 except OSError:
                     logger.exception("radio transmission log write failed")
 
-        if sender != "player" and frequency_hz is not None:
-            self._speak(speech, frequency_hz)
+        playback_queued = (
+            sender != "player"
+            and frequency_hz is not None
+            and self._speak(speech, frequency_hz, correlation_id)
+        )
         return {
             "seq": row["seq"],
             "frequency_hz": frequency_hz,
             "recipients": recipients,
+            "playback_queued": playback_queued,
         }
 
     def receive(self, host: str, after: int, epoch: str | None) -> dict[str, object]:

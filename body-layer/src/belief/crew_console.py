@@ -2351,6 +2351,9 @@ class CrewConsole:
     wingman_trigger_runner: Callable[[str, int], tuple[list[str], bool]] | None = field(
         default=None, repr=False
     )
+    wingman_playback_ended: Callable[[str, float], None] | None = field(
+        default=None, repr=False
+    )
     # Present only during synchronous speech dispatch. Trigger actions use
     # their own simulation clock and have no speech correlation ID.
     rule_speech_context: tuple[float, str | None, str] | None = field(
@@ -3245,6 +3248,10 @@ class CrewConsole:
         if self.audio_events is not None:
             now_mono = time.monotonic()
             for event in self.audio_events.drain():
+                if self.wingman_playback_ended is not None:
+                    self.wingman_playback_ended(
+                        event.correlation_id, event.received_mono
+                    )
                 at_sim = now_sim - max(0.0, now_mono - event.received_mono)
                 outcome = cast(
                     Literal["finished", "interrupted", "dropped"], event.outcome

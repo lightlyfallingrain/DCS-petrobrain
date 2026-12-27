@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from threading import Lock
+from time import monotonic
+from uuid import uuid4
 
 from belief.ptt_hold import PttHoldGate
 from belief.speech_worker import SpeechWorker
@@ -19,7 +22,8 @@ from rules.actions import WingmanScope
 from rules.engine import RuleSet, run_rule, run_trigger_handlers
 from rules.gates import RADIO_CATEGORIES
 from rules.sandbox import RuleSandbox
-from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient, member_id
+from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient, RadioCommand, member_id
+from wingbrain.radio_replies import PLAYBACK_TIMEOUT_S, WingmanReplies
 from wingbrain.triggers import WINGMAN_LOST
 
 logger = logging.getLogger(__name__)
@@ -71,6 +75,8 @@ class WingmanSpeech:
     ) -> None:
         self._client = client
         self._worker = SpeechWorker(None, ptt_gate=ptt_gate)
+        self._lock = Lock()
+        self._triggers: dict[str, tuple[int, float]] = {}
 
     def open(self) -> None:
         self._worker.open()
@@ -80,16 +86,85 @@ class WingmanSpeech:
         self._worker.close()
 
     def say(self, number: int, text: str, kind: str) -> None:
+        correlation_id = uuid4().hex
+        with self._lock:
+            self._triggers[correlation_id] = (number, monotonic() + PLAYBACK_TIMEOUT_S)
+
+        def deliver() -> None:
+            playback_queued = None
+            try:
+                with self._lock:
+                    if correlation_id not in self._triggers:
+                        return
+                playback_queued = self._client.transmit(
+                    member_id(number),
+                    text,
+                    {"kind": kind},
+                    correlation_id=correlation_id if kind == "trigger" else None,
+                )
+            finally:
+                with self._lock:
+                    if playback_queued and correlation_id in self._triggers:
+                        self._triggers[correlation_id] = (
+                            number,
+                            monotonic() + PLAYBACK_TIMEOUT_S,
+                        )
+                    else:
+                        self._triggers.pop(correlation_id, None)
+
+        self._worker.enqueue(text, False, correlation_id, None, delivery=deliver)
+
+    def refresh(self) -> list[str]:
         self._worker.drain_results()
-        self._worker.enqueue(
-            text,
-            False,
-            None,
-            None,
-            delivery=lambda: self._client.transmit(
-                member_id(number), text, {"kind": kind}
-            ),
-        )
+        dropped = self._worker.drain_dropped()
+        with self._lock:
+            for correlation_id in dropped:
+                self._triggers.pop(correlation_id, None)
+            now = monotonic()
+            self._triggers = {
+                correlation_id: busy
+                for correlation_id, busy in self._triggers.items()
+                if now < busy[1]
+            }
+        return dropped
+
+    def playback_ended(self, correlation_id: str) -> None:
+        with self._lock:
+            self._triggers.pop(correlation_id, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._triggers.clear()
+        self._worker.interrupt()
+
+    def ready(self, number: int) -> bool:
+        with self._lock:
+            return all(
+                busy_number != number for busy_number, _ in self._triggers.values()
+            )
+
+    def queue_reply(
+        self,
+        number: int,
+        text: str,
+        correlation_id: str,
+        claim: Callable[[], bool],
+        done: Callable[[bool | None], None],
+    ) -> None:
+        def deliver() -> None:
+            result = None
+            try:
+                if claim():
+                    result = self._client.transmit(
+                        member_id(number),
+                        text,
+                        {"kind": "readback"},
+                        correlation_id=correlation_id,
+                    )
+            finally:
+                done(result)
+
+        self._worker.enqueue(text, False, correlation_id, None, delivery=deliver)
 
 
 class WingmanRadio:
@@ -104,12 +179,24 @@ class WingmanRadio:
         scope: WingmanScope,
         say: Callable[[int, str, str], None] | None,
         aircraft_type: Callable[[], str | None] = lambda: None,
+        replies: WingmanReplies | None = None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
         self._scope = scope
         self._speak = say
         self._aircraft_type = aircraft_type
+        self._replies = replies
+
+    def receive(self, call: RadioCommand) -> bool:
+        return self.command(
+            call.speech,
+            call.token,
+            False,
+            call.slots,
+            call.recipients,
+            received=call,
+        )
 
     def token_for(
         self, transcript: str, token: str | None, ambiguous: bool
@@ -129,15 +216,17 @@ class WingmanRadio:
         ambiguous: bool,
         slots: dict[str, int | str] | None,
         recipients: frozenset[int] | None = None,
+        *,
+        received: RadioCommand | None = None,
     ) -> bool:
         """Run a received command and transmit the addressed wingmen's readbacks."""
         token = self.token_for(transcript, token, ambiguous)
         if token is None:
+            self._respond([], [], received)
             return False
         logger.info('radio: "%s" -> %s', transcript, token)
         if token == RADIO_CHECK_IN:
-            for number in sorted(recipients or ()):
-                self._say(number, f"{callsign(number)}.", "readback")
+            self._respond(sorted(recipients or ()), [], received, check_in=True)
             return False
         self._scope.begin(recipients=recipients)
         try:
@@ -147,14 +236,32 @@ class WingmanRadio:
         finally:
             numbers = self._scope.end()
         if outcome.error:
+            self._respond([], [], received)
             return True
         if not numbers:
             logger.info("radio: %s reached no wingman, nobody answers", token)
-            return False
-        numbers.sort()
-        for number, text in zip(numbers, readback(numbers, outcome.lines), strict=True):
-            self._say(number, text, "readback")
+        self._respond(numbers, outcome.lines, received)
         return False
+
+    def _respond(
+        self,
+        numbers: list[int],
+        lines: list[str],
+        received: RadioCommand | None,
+        *,
+        check_in: bool = False,
+    ) -> None:
+        if self._replies is not None and received is not None:
+            self._replies.start(
+                received,
+                frozenset(numbers),
+                lambda reply: readback([reply.number], lines if reply.full else [])[0],
+                check_in=check_in,
+            )
+            return
+        numbers.sort()
+        for number, text in zip(numbers, readback(numbers, lines), strict=True):
+            self._say(number, text, "readback")
 
     def trigger(self, trigger: str, number: int) -> tuple[list[str], bool]:
         """Runs the `wingman`-role rules bound to `trigger` for wingman

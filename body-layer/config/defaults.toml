@@ -811,6 +811,27 @@ LINK_LOSS_STOP_S = 5.0
 # source: wingbrain/manager.py:WINGBRAIN_TICK_S
 WINGBRAIN_TICK_S = 1.0
 
+[wingbrain.radio_replies]
+# Maximum age of an exchange before unsent replies expire.
+# status: judgement | range: 15.0 .. 120.0
+# source: wingbrain/radio_replies.py:EXCHANGE_TIMEOUT_S
+EXCHANGE_TIMEOUT_S = 65.0
+
+# Bound a reply waiting for delivery or a playback completion event.
+# status: judgement | range: 12.0 .. 45.0
+# source: wingbrain/radio_replies.py:PLAYBACK_TIMEOUT_S
+PLAYBACK_TIMEOUT_S = 18.0
+
+# Silence on the frequency after a wingman reply finishes.
+# status: judgement | range: 0.0 .. 8.0
+# source: wingbrain/radio_replies.py:REPLY_GAP_S
+REPLY_GAP_S = 2.0
+
+# Time to wait for a silent wingman before moving to the next number.
+# status: judgement | range: 0.5 .. 12.0
+# source: wingbrain/radio_replies.py:REPLY_TIMEOUT_S
+REPLY_TIMEOUT_S = 3.0
+
 [wingbrain.wingbrain]
 # How close a fly-to wingman must come to its point to count as there.
 # status: judgement | range: 50.0 .. 2000.0

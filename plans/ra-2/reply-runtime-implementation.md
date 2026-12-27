@@ -1,0 +1,7 @@
+# RA-2 — Reply runtime implementation
+
+- Implementer worked from `038b14813ee3ee2c37f323e999a2e6269dfa414b`. **READY for independent review.** The crew poll captures reply participants from the received call, live wingman identities and the rule outcome. A worker claim checks that the offered reply still belongs to the current mission and member before transmission.
+- **U1 / E2** use the reply scheduler for normal and late replies, with real speech queue and trigger playback readiness, a completion-relative gap and bounded expiry. **E3** uses number-only replies through the same scheduler. Playback events go through the existing CrewConsole drain. Superseded queued replies are discarded while a committed send can settle.
+- **U2 / E4** tune behavior belongs to stage 3. The reply transport distinguishes a failed transmission, a transmitted line without playback and an accepted playback request. A poll-thread callback reports an acknowledgement transmitted by the same mission member.
+- Body-layer and radio fast verification passed, including Ruff, strict mypy, test collection and 61 targeted body-layer plus four radio tests. Generated defaults and diff whitespace passed. Deterministic fixtures cover late readiness, early and unrelated playback events, stale worker claims, an outstanding send across supersession and the transport outcome distinction.
+- Next action is independent runtime review, then stage 3 wiring and integrated full checks.

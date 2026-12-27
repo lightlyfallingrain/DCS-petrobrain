@@ -37,6 +37,8 @@ class RadioCommand:
     token: str
     slots: dict[str, int | str] | None
     recipients: frozenset[int]
+    addressee: RadioAddressee = None
+    transmission: tuple[str, int] | None = None
 
 
 class RadioClient:
@@ -73,17 +75,32 @@ class RadioClient:
             return None
         return result if isinstance(result, dict) else None
 
-    def transmit(self, sender: str, speech: str, data: dict[str, object]) -> None:
-        if (
-            self._request(
-                "POST",
-                "/transmit",
-                {"host": self._host, "from": sender, "speech": speech, "data": data},
-                timeout=2 if sender == "player" else 12,
-            )
-            is None
-        ):
+    def transmit(
+        self,
+        sender: str,
+        speech: str,
+        data: dict[str, object],
+        *,
+        correlation_id: str | None = None,
+    ) -> bool | None:
+        """Return whether playback was queued, or None without a transmission."""
+        payload: dict[str, object] = {
+            "host": self._host,
+            "from": sender,
+            "speech": speech,
+            "data": data,
+        }
+        if correlation_id is not None:
+            payload["correlation_id"] = correlation_id
+        result = self._request(
+            "POST", "/transmit", payload, timeout=2 if sender == "player" else 12
+        )
+        if result is None:
             logger.warning("radio transmission failed for %s", sender)
+            return None
+        if type(result.get("frequency_hz")) is not int:
+            return None
+        return result.get("playback_queued") is True
 
     def poll(self, mission: int | None, numbers: tuple[int, ...]) -> list[RadioCommand]:
         mission_changed = mission != self._mission
@@ -136,13 +153,14 @@ class RadioClient:
         for row in rows:
             if not isinstance(row, dict) or row.get("from") != "player":
                 continue
-            speech, data, recipients = (
-                row.get(key) for key in ("speech", "data", "recipients")
+            speech, data, recipients, row_seq = (
+                row.get(key) for key in ("speech", "data", "recipients", "seq")
             )
             if (
                 not isinstance(speech, str)
                 or not isinstance(data, dict)
                 or not isinstance(recipients, list)
+                or type(row_seq) is not int
             ):
                 continue
             token, slots = data.get("command"), data.get("slots")
@@ -166,7 +184,11 @@ class RadioClient:
                 and (type(addressee) is not int or number == addressee)
             )
             if addressed:
-                commands.append(RadioCommand(speech, token, slots, addressed))
+                commands.append(
+                    RadioCommand(
+                        speech, token, slots, addressed, addressee, (epoch, row_seq)
+                    )
+                )
         return commands
 
     def close(self) -> None:

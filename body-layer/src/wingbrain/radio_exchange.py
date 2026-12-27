@@ -88,11 +88,13 @@ class ReplyScheduler:
             and reply.exchange == self._generation
         )
 
-    def mark_transmitted(self, reply: Reply) -> None:
+    def mark_transmitted(self, reply: Reply, *, at: float | None = None) -> None:
         """Record a sent line even if the player could not hear its playback."""
         if self._pending is None or self._pending.reply != reply:
             return
         self._pending.transmitted = True
+        if at is not None:
+            self._pending.expires = at + self._playback_timeout
         if self._current is not None and reply.exchange == self._generation:
             self._current.transmitted = True
 

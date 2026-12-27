@@ -154,8 +154,17 @@ def test_radio_addresses_intersect_frequency_audience_and_current_roster(
     worker.transmit("Two, speed 100", "speed", {"speed_kmh": 100}, 2)
     worker.transmit("Flight", RADIO_CHECK_IN, None, "flight")
     assert _receive(worker, 1, 2, active) == [
-        RadioCommand("Two, speed 100", "speed", {"speed_kmh": 100}, frozenset({2})),
-        RadioCommand("Flight", RADIO_CHECK_IN, None, frozenset({2})),
+        RadioCommand(
+            "Two, speed 100",
+            "speed",
+            {"speed_kmh": 100},
+            frozenset({2}),
+            2,
+            ("test-run", 3),
+        ),
+        RadioCommand(
+            "Flight", RADIO_CHECK_IN, None, frozenset({2}), "flight", ("test-run", 4)
+        ),
     ]
 
 

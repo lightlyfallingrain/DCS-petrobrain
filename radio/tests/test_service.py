@@ -11,9 +11,12 @@ from flight_radio.service import Radio
 def test_routes_same_frequency_and_tags_member_speech() -> None:
     spoken = []
     audit = io.StringIO()
-    radio = Radio(
-        lambda: 125_000_000, lambda text, hz: spoken.append((text, hz)), audit
-    )
+
+    def speak(text: str, hz: int, correlation_id: str | None) -> bool:
+        spoken.append((text, hz, correlation_id))
+        return correlation_id is not None
+
+    radio = Radio(lambda: 125_000_000, speak, audit)
     radio.register("a", {"wingman-2": 125_001_000, "wingman-3": 125_001_001})
     radio.register("b", {"wingman-2": 125_000_000})
     data = {"command": "wingman_speed", "slots": {"speed_kmh": 200}}
@@ -32,15 +35,16 @@ def test_routes_same_frequency_and_tags_member_speech() -> None:
     ]
     assert radio.receive("other", 0, None)["transmissions"] == []
 
-    result = radio.transmit("wingman-2", "Two.", {"kind": "readback"}, "a")
+    result = radio.transmit("wingman-2", "Two.", {"kind": "readback"}, "a", "line-2")
     assert result["recipients"] == ["wingman-3", "wingman-2"]
-    assert spoken == [("Two.", 125_001_000)]
+    assert result["playback_queued"] is True
+    assert spoken == [("Two.", 125_001_000, "line-2")]
     assert len(audit.getvalue().splitlines()) == 2
 
 
 def test_unknown_player_radio_is_logged_without_routing() -> None:
     audit = io.StringIO()
-    radio = Radio(lambda: None, lambda _text, _hz: None, audit)
+    radio = Radio(lambda: None, lambda _text, _hz, _correlation: False, audit)
     radio.register("a", {"wingman-2": 125_000_000})
     assert radio.transmit("player", "Speed 200", {}, None)["recipients"] == []
     assert radio.receive("a", 0, None)["transmissions"] == []
@@ -48,7 +52,7 @@ def test_unknown_player_radio_is_logged_without_routing() -> None:
 
 
 def test_membership_replaced_and_new_epoch_resets_cursor() -> None:
-    radio = Radio(lambda: 125_000_000, lambda _text, _hz: None)
+    radio = Radio(lambda: 125_000_000, lambda _text, _hz, _correlation: False)
     radio.register("a", {"wingman-2": 125_000_000, "wingman-3": 125_000_000})
     radio.register("a", {"wingman-3": 125_000_000})
     radio.transmit("player", "Speed 200", {}, None)
@@ -58,7 +62,9 @@ def test_membership_replaced_and_new_epoch_resets_cursor() -> None:
 
 
 def test_http_member_transmit_and_receive() -> None:
-    radio = Radio(lambda: 125_000_000, lambda _text, _hz: None)
+    radio = Radio(
+        lambda: 125_000_000, lambda _text, _hz, correlation: correlation == "line-2"
+    )
     with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()
@@ -88,6 +94,20 @@ def test_http_member_transmit_and_receive() -> None:
             assert request("/receive?host=body&after=0")["transmissions"][0][
                 "data"
             ] == {"command": "speed"}
+            assert (
+                request(
+                    "/transmit",
+                    "POST",
+                    {
+                        "host": "body",
+                        "from": "wingman-2",
+                        "speech": "Two",
+                        "data": {"kind": "readback"},
+                        "correlation_id": "line-2",
+                    },
+                )["playback_queued"]
+                is True
+            )
         finally:
             server.shutdown()
             thread.join()
