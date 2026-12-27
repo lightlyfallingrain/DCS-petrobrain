@@ -104,6 +104,9 @@ from typing import Any, Literal
 
 _DEFAULT_TIMEOUT_S = 2.0
 
+#: The crew poll may read LOS and send a new batch in the same tick.
+_WINGMAN_SIGHTLINES_TIMEOUT_S = 0.2
+
 #: `get_mission_file`'s own size cap -- the collector's response is a
 #: trust boundary independent of its own 100 MB cap (a first cut, 6x the
 #: one measured sample); this client enforces the same figure rather than
@@ -209,7 +212,14 @@ class AircraftLayerClient:
         line_of_sight.py`'s `LineOfSightSnapshot.to_dict`), or `None` if
         nothing has been received yet -- same "not an error" posture as
         `get_unit_velocity_latest`."""
-        result = self._get_json("/line_of_sight/latest")
+        return self._get_line_of_sight_latest(self.timeout_s)
+
+    def get_wingman_sightlines_latest(self) -> dict[str, Any] | None:
+        """Read the LOS snapshot on the wingman scan's short timeout."""
+        return self._get_line_of_sight_latest(_WINGMAN_SIGHTLINES_TIMEOUT_S)
+
+    def _get_line_of_sight_latest(self, timeout_s: float) -> dict[str, Any] | None:
+        result = self._get_json("/line_of_sight/latest", timeout_s=timeout_s)
         if result is None:
             return None
         if not isinstance(result, dict):
@@ -656,6 +666,18 @@ class AircraftLayerClient:
             {"seq": seq, "points": [list(point) for point in points]},
         )
 
+    def post_wingman_sightlines(
+        self,
+        request_id: int,
+        rays: Sequence[tuple[float, float, float, float, float, float]],
+    ) -> None:
+        """Request a batch of simulated wingman LOS verdicts."""
+        self._post_json(
+            "/command/wingman_sightlines",
+            {"request_id": request_id, "rays": rays},
+            timeout_s=_WINGMAN_SIGHTLINES_TIMEOUT_S,
+        )
+
     def post_wingman_goal(self, message: dict[str, object]) -> None:
         """`POST /command/wingman` -> one WB-3 wingbrain goal
         (`aircraft-layer/src/schema/wingman_command.py`) to the mission-start
@@ -731,10 +753,12 @@ class AircraftLayerClient:
             )
         return body
 
-    def _get_json(self, path: str) -> Any:
+    def _get_json(self, path: str, *, timeout_s: float | None = None) -> Any:
         url = f"{self.base_url}{path}"
         try:
-            with urllib.request.urlopen(url, timeout=self.timeout_s) as response:
+            with urllib.request.urlopen(
+                url, timeout=self.timeout_s if timeout_s is None else timeout_s
+            ) as response:
                 body = response.read()
         except (urllib.error.URLError, OSError) as exc:
             raise AircraftLayerError(f"request to {url} failed: {exc}") from exc
@@ -743,7 +767,9 @@ class AircraftLayerClient:
         except json.JSONDecodeError as exc:
             raise AircraftLayerError(f"invalid JSON from {url}: {exc}") from exc
 
-    def _post_json(self, path: str, body: dict[str, Any]) -> Any:
+    def _post_json(
+        self, path: str, body: dict[str, Any], *, timeout_s: float | None = None
+    ) -> Any:
         url = f"{self.base_url}{path}"
         data = json.dumps(body).encode("utf-8")
         request = urllib.request.Request(
@@ -753,7 +779,9 @@ class AircraftLayerClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+            with urllib.request.urlopen(
+                request, timeout=self.timeout_s if timeout_s is None else timeout_s
+            ) as response:
                 response_body = response.read()
         except (urllib.error.URLError, OSError) as exc:
             raise AircraftLayerError(f"request to {url} failed: {exc}") from exc

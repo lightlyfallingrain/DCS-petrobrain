@@ -251,3 +251,37 @@ def test_non_string_terrain_key_is_treated_as_absent_not_dropped() -> None:
     snapshot = cache.latest()
     assert snapshot is not None
     assert snapshot.terrain is None
+
+
+def test_wingman_sightlines_parse_independently_of_player_verdicts() -> None:
+    envelope = {
+        "payload": "172|12|12|3|45|1234.5|Truck-1:1:0",
+        "bridge_call_ms": 1.6,
+    }
+    for raw, expected in (
+        (
+            "281474976710655|10?",
+            {"request_id": 281474976710655, "clear": [True, False, None]},
+        ),
+        ("1|2", None),
+        ("1|" + "1" * 13, None),
+        ("281474976710656|1", None),
+        ("0|1", None),
+    ):
+        cache = LineOfSightCache()
+        receiver = LineOfSightReceiver(cache, host="127.0.0.1", port=0)
+        wire = json.dumps({**envelope, "wingman_sightlines": raw}).encode()
+        receiver._handle_datagram(wire)
+        snapshot = cache.latest()
+        assert snapshot is not None
+        result = snapshot.to_dict()
+        assert result["verdicts"]["Truck-1"]["terrain_clear"] is False
+        assert result.get("wingman_sightlines") == (
+            {
+                **expected,
+                "dcs_model_time_s": snapshot.dcs_model_time_s,
+                "received_wall_clock_s": snapshot.received_wall_clock_s,
+            }
+            if expected is not None
+            else None
+        )

@@ -1654,7 +1654,7 @@ def _resolve_los_by_unit_name(
         skew_s = abs(
             float(world_objects_t_sim) - float(line_of_sight["dcs_model_time_s"])
         )
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return {}, None, None, None
 
     hour_used_raw = line_of_sight.get("hour_used")
@@ -1664,7 +1664,7 @@ def _resolve_los_by_unit_name(
         fov_half_deg_used_raw if isinstance(fov_half_deg_used_raw, int) else None
     )
 
-    if skew_s > LOS_MAX_AGE_S:
+    if not math.isfinite(skew_s) or skew_s > LOS_MAX_AGE_S:
         return {}, skew_s, hour_used, fov_half_deg_used
 
     verdicts = line_of_sight.get("verdicts")

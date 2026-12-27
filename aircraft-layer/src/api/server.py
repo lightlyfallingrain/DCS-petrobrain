@@ -163,7 +163,13 @@ from collector.firing_receiver import EmitterTracker
 from collector.mission_file import MissionFileCache
 from collector.radio_cache import RadioCache
 from schema import MAX_WATCHED_ARG_NUMBER, MAX_WATCHED_ARGS
-from schema.line_of_sight import MAX_PROBE_POINTS, MAX_TERRAIN_POINTS
+from schema.line_of_sight import (
+    MAX_PROBE_POINTS,
+    MAX_TERRAIN_POINTS,
+    MAX_WINGMAN_RAYS,
+    WINGMAN_RAY_COORD_MAX,
+    WINGMAN_RAY_MAX_ID,
+)
 from schema.screen_message import ScreenMessageError, parse_screen_message
 from schema.wingman_command import WingmanCommandError, parse_wingman_command
 
@@ -197,6 +203,7 @@ _COMMAND_PETROVICH_SEARCH_PATH = "/command/petrovich_search"
 _COMMAND_LOOK_DIRECTION_PATH = "/command/look_direction"
 _COMMAND_PROBE_POINTS_PATH = "/command/probe_points"
 _COMMAND_TERRAIN_POINTS_PATH = "/command/terrain_points"
+_COMMAND_WINGMAN_SIGHTLINES_PATH = "/command/wingman_sightlines"
 _COMMAND_COCKPIT_SWITCH_PATH = "/command/cockpit_switch"
 _COMMAND_WATCH_ARGS_PATH = "/command/watch_args"
 _QUERY_READ_ARGS_PATH = "/query/read_args"
@@ -806,6 +813,9 @@ def _make_handler(
             if path == _COMMAND_PROBE_POINTS_PATH:
                 self._handle_command_probe_points()
                 return
+            if path == _COMMAND_WINGMAN_SIGHTLINES_PATH:
+                self._handle_command_wingman_sightlines()
+                return
             if path == _COMMAND_TERRAIN_POINTS_PATH:
                 self._handle_command_terrain_points()
                 return
@@ -1075,6 +1085,48 @@ def _make_handler(
 
             try:
                 look_direction_sender.send_probe_points(seq, points)
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
+
+        def _handle_command_wingman_sightlines(self) -> None:
+            if look_direction_sender is None:
+                self._respond_json(503, {"error": "look direction not configured"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 4096:
+                    raise ValueError("invalid body length")
+                data = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, RecursionError):
+                self._respond_json(400, {"error": "expected bounded JSON body"})
+                return
+            if not isinstance(data, dict):
+                self._respond_json(400, {"error": "expected JSON object"})
+                return
+            request_id = data.get("request_id")
+            rays = data.get("rays")
+            if (
+                type(request_id) is not int
+                or not 0 < request_id <= WINGMAN_RAY_MAX_ID
+                or not isinstance(rays, list)
+                or not 1 <= len(rays) <= MAX_WINGMAN_RAYS
+                or any(
+                    not isinstance(ray, list)
+                    or len(ray) != 6
+                    or any(
+                        type(coord) not in (int, float)
+                        or not -WINGMAN_RAY_COORD_MAX <= coord <= WINGMAN_RAY_COORD_MAX
+                        for coord in ray
+                    )
+                    for ray in rays
+                )
+            ):
+                self._respond_json(400, {"error": "invalid sightline batch"})
+                return
+            try:
+                look_direction_sender.send_wingman_sightlines(request_id, rays)
             except CommandSendError as exc:
                 self._respond_json(500, {"error": str(exc)})
                 return

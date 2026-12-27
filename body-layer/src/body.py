@@ -7314,6 +7314,7 @@ def _run_crew_text_poll_loop(
         wingbrain_manager = WingbrainManager(
             aircraft_client,
             theatre=lambda: runner.theatre,
+            sightline_feeds=aircraft_client,
         )
     try:
         if theatre is not None and world_model_db is not None:
@@ -10172,6 +10173,7 @@ def main() -> None:
     wingbrain_manager = WingbrainManager(
         aircraft_client,
         theatre=lambda: crew_runner.theatre,
+        sightline_feeds=aircraft_client,
     )
     rules_sandbox = RuleSandbox()
     rules_ctx = ActionContext(

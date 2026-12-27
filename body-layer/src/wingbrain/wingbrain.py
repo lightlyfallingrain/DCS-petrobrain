@@ -52,7 +52,7 @@ from perception.emitters import is_burning
 from perception.motion import Vec3
 from perception.naked_eye_source import _resolve_velocity_by_object_id
 from perception.source import OwnshipState
-from perception.wingman_source import WingmanPerception
+from perception.wingman_source import SightlineGate, WingmanPerception
 from wingbrain.commands import (
     CannotFill,
     Goal,
@@ -366,6 +366,7 @@ class Wingbrain:
         *,
         candidates: tuple[WorldObjectCandidate, ...] | None = None,
         belief_time: float | None = None,
+        sightline: SightlineGate | None = None,
     ) -> None:
         """Update the wingman's state from this poll's snapshots, decide
         whether it is gone, and switch a fly-to at its point. `now` is
@@ -391,7 +392,7 @@ class Wingbrain:
                 aircraft_type=self.unit_type,
             )
             observations = self.perception.scan(
-                ownship, own_object_id, candidates, time.time()
+                ownship, own_object_id, candidates, time.time(), sightline
             )
             if observations:
                 self.belief.ingest(observations, ownship.t_sim)

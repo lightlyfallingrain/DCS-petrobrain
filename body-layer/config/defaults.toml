@@ -879,6 +879,17 @@ REPLY_GAP_S = 2.0
 # source: wingbrain/radio_replies.py:REPLY_TIMEOUT_S
 REPLY_TIMEOUT_S = 3.0
 
+[wingbrain.sightlines]
+# Simulation lifetime of a wingman sightline, measured from its world sample.
+# status: judgement | range: 2.0 .. 10.0
+# source: wingbrain/sightlines.py:CACHE_LIFETIME_S
+CACHE_LIFETIME_S = 3.0
+
+# Three-dimensional distance within which wingmen reuse fresh player LOS.
+# status: judgement | range: 0.0 .. 1500.0
+# source: wingbrain/sightlines.py:PLAYER_SHARE_RADIUS_M
+PLAYER_SHARE_RADIUS_M = 500.0
+
 [wingbrain.wingbrain]
 # How close a fly-to wingman must come to its point to count as there.
 # status: judgement | range: 50.0 .. 2000.0

@@ -707,6 +707,20 @@ class LookDirectionSender:
                 f"failed to send terrain points seq={seq!r} points={points!r}: {exc}"
             ) from exc
 
+    def send_wingman_sightlines(self, request_id: int, rays: list[list[float]]) -> None:
+        """Send a validated batch on the existing LOS command socket."""
+        if self._socket is None:
+            self.open()
+        sock = self._socket
+        assert sock is not None
+        payload = json.dumps(
+            {"op": "wingman_sightlines", "request_id": request_id, "rays": rays}
+        ).encode("utf-8")
+        try:
+            sock.sendto(payload, (self._host, self._port))
+        except OSError as exc:
+            raise CommandSendError(f"failed to send wingman sightlines: {exc}") from exc
+
 
 #: WB-3 wingman commands go to `petrobrain-mission-start-hook.lua`'s own
 #: listener (it holds the mission sequence and the flight's unit table).
