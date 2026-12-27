@@ -266,8 +266,8 @@ flowchart LR
   </pre></div>
 </section>
 <section>
-  <h2><span class="n">11</span> Wingmen on the radio <span class="badge">new</span></h2>
-  <p class="note">Press the trigger fully. Start with a wingman’s number to address them, or say “Flight” to call all wingmen on your frequency. A command without an address also goes to the tuned flight. The first reply gives the full readback. The others confirm with their numbers, and late confirmations come last. Give directions from your aircraft. Each wingman picks its nearest live member and continues until the contact is clear. “Say again target” means repeat the whole selection.</p>
+  <h2><span class="n">11</span> Wingmen on the radio</h2>
+  <p class="note">Press the trigger fully. Start with a wingman’s number to address them, or say “Flight” to call all wingmen on your frequency. A command without an address also goes to the tuned flight. The first reply gives the full readback. The others confirm with their numbers, and late confirmations come last. For “Flight, status”, each responding wingman gives its own full aircraft report. Give directions from your aircraft. Each wingman picks its nearest live member and continues until the contact is clear. “Say again target” means repeat the whole selection.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   S(["speed"]) --> K["km/h"]
@@ -280,8 +280,9 @@ flowchart LR
   W --> V["guns · rockets · missiles"]
   E --> C["attack selected contact"]
   X(["abort · disengage · stop attack"]) --> J["rejoin and keep target"]
-  FC(["flight ⟵ new"]) --> CI["check in by number"]
-  RT(["set radio channel ⟵ new"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
+  WS(["status ⟵ new"]) --> SR["remaining weapons, total fuel, overall damage"]
+  FC(["flight"]) --> CI["check in by number"]
+  RT(["set radio channel"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
   </pre></div>
   <p class="note">For a preset change, try “Flight, set radio channel three R eight six three.” Listen for acknowledgments on the old frequency. Tune your radio to the destination and say “Flight” for a check-in.</p>
   <p class="note">Try “set target armor two o'clock”, then “engage with rockets”. Or say “engage armor” in one call. After “Target destroyed” the wingman rejoins and clears the selection.</p>
@@ -303,6 +304,7 @@ flowchart LR
   "rule:mark_target": 8,
   "rule:set_mark_from": 8,
   "rule:set_mark_bearing": 8,
+  "rule:wingman_status": 11,
   "rule:wingman_speed": 11,
   "rule:wingman_heading": 11,
   "rule:wingman_altitude": 11,
@@ -374,7 +376,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "65ce335b944089ae76cf7cdc65c3050233ffb97238b3a2cb61e6d9a3f2634851"
+ "rules_sha256": "a72806b05facbdd38c5a9d5aff89771784732130440d291eccfa7468da63b475"
 }
 </script>
 </div>
