@@ -289,7 +289,12 @@ flowchart LR
   RT(["set radio channel"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
   </pre></div>
   <p class="note">Wingmen call when a carried weapon type runs out or total fuel drops below the flight’s bingo threshold, set in Briefing → Loadout and defaulting to 200 kilograms. Say “copy” or “roger”, optionally followed by “bingo fuel”, to acknowledge the latest bingo call on your frequency. Say “Two, roger” to acknowledge wingman two. A wingman repeats its bingo warning after 20 seconds without acknowledgement.</p>
-  <p class="note">Use ICS to say “send target data” for Petrovich’s selected contact, or add a description such as “armor two o’clock.” Tuned wingmen update their contacts and read back. The requesting wingman resumes the matching order after readback if it is still current.</p>
+  <p class="note">For target sharing, start with a contact Petrovich knows about.</p>
+  <ol class="note">
+    <li>On the radio, say “Two, engage armor two o’clock with rockets.” If Two has no contact, he asks for target data.</li>
+    <li>On ICS, say “send target data armor two o’clock.” If Petrovich already has that contact selected, say “send target data.”</li>
+    <li>Listen for Petrovich’s report on the selected frequency and the tuned wingmen’s readbacks. After Two reads back the matching report, he resumes the rocket engagement if the original order is still current.</li>
+  </ol>
   <p class="note">For a preset change, try “Flight, set radio channel three R eight six three.” Listen for acknowledgments on the old frequency. Tune your radio to the destination and say “Flight” for a check-in.</p>
   <p class="note">Try “set target armor two o'clock”, then “engage with rockets”. Or say “engage armor” in one call. After “Target destroyed” the wingman rejoins and clears the selection.</p>
 </section>
