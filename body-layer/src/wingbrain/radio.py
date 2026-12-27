@@ -24,10 +24,12 @@ from rules.gates import RADIO_CATEGORIES
 from rules.sandbox import RuleSandbox
 from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient, RadioCommand, member_id
 from wingbrain.radio_replies import PLAYBACK_TIMEOUT_S, WingmanReplies
+from wingbrain.status import status_report
 from wingbrain.triggers import WINGMAN_LOST
 
 logger = logging.getLogger(__name__)
 _SET_CHANNEL = "wingman_radio_channel"
+_STATUS = "wingman_status"
 
 #: Spoken flight numbers. A flight has at most 16 members.
 _CALLSIGNS: tuple[str, ...] = (
@@ -186,6 +188,7 @@ class WingmanRadio:
         replies: WingmanReplies | None = None,
         preset_frequency: Callable[[str, int], int | None] | None = None,
         retune: Callable[[int, int, int], None] | None = None,
+        status: Callable[[int], str] = lambda _: status_report(None, None),
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -195,6 +198,7 @@ class WingmanRadio:
         self._replies = replies
         self._preset_frequency = preset_frequency
         self._retune = retune
+        self._status = status
 
     def receive(self, call: RadioCommand) -> bool:
         return self.command(
@@ -235,6 +239,19 @@ class WingmanRadio:
         logger.info('radio: "%s" -> %s', transcript, token)
         if token == RADIO_CHECK_IN:
             self._respond(sorted(recipients or ()), [], received, check_in=True)
+            return False
+        if token == _STATUS:
+            reports = {
+                number: f"{callsign(number)}, {self._status(number)}"
+                for number in sorted(recipients or ())
+            }
+            if self._replies is not None and received is not None:
+                self._replies.start(
+                    received, frozenset(reports), lambda reply: reports[reply.number]
+                )
+            else:
+                for number, line in reports.items():
+                    self._say(number, line, "readback")
             return False
         if token == _SET_CHANNEL:
             self._change_channel(received, slots)

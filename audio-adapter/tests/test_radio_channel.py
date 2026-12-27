@@ -344,6 +344,9 @@ def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -
         ("engage armor", "wingman_engage", {"descriptor": "armor"}),
         ("engage target", "wingman_engage", {}),
         ("abort", "wingman_disengage", {}),
+        ("status", "wingman_status", {}),
+        ("Two, status", "wingman_status", {}),
+        ("Flight, status", "wingman_status", {}),
         (
             "Flight, set radio channel three R eight six three",
             "wingman_radio_channel",
@@ -398,6 +401,7 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
         "wingman_set_target",
         "wingman_engage",
         "wingman_disengage",
+        "wingman_status",
         "wingman_radio_channel",
     }
     assert not {rule.id for rule in SHIPPED} & {rule.id for rule in RADIO}
@@ -430,7 +434,10 @@ def test_radio_channel_rejects_unresolved_or_malformed_slots(suffix: str) -> Non
 def test_channel_prompt_includes_the_two_canonical_radio_names_once() -> None:
     prompt = radio_prompt(RADIO, frozenset()).split()
     assert prompt.count("R-863") == prompt.count("R-828") == 1
+    assert prompt.count("status") == 1
     # This byte-only counter deliberately exercises overflow reporting.
     assert radio_prompt_overflow(RADIO, WhisperTokenCounter(frozenset({b"x"}))) == (
         "altitude",
+        "radar",
+        "barometric",
     )
