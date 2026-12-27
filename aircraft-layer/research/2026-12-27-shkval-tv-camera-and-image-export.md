@@ -174,4 +174,4 @@ Source read: `github.com/NIGos/dcs-control` at `c219055` (2026-12-27). Static re
 - A VR form of A/B would be an OpenXR layer of our own, built on the MIT Quad-Views-Foveated: request quad views, give
   the player the periphery at full resolution, aim the focus pair from the simulated sight or eye direction, do not
   composite it, and read its pixels. No DCS binary patching, so no engine signatures to track. Not designed or tested.
-- Conclusion unchanged for the monitor case. The VR route depends on how the owner flies.
+- **Not applicable:** the owner flies on a monitor with TrackIR (2026-12-28). Conclusion above unchanged.
