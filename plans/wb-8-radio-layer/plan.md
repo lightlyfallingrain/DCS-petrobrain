@@ -1,9 +1,8 @@
 # WB-8 — Radio layer: simulated frequencies, transmissions with speech and data
 
-Roadmap: `wingbrain/ROADMAP/WB-8.md` (moves to `radio/ROADMAP/`, see U8). Context: Petrobrain is a
-single-player DCS World video-game add-on; no real hardware is controlled.
-Architect verdict at `818c0ead`: **Ready except Mi-24 copilot routing.** Implement the
-common frequency contract. Investigate the selector discrepancy before finalizing that resolver.
+Roadmap: `radio/ROADMAP/RA-1.md`. Context: Petrobrain is a single-player DCS World video-game
+add-on. No real hardware is controlled.
+Architect verdict at `818c0ead`: **Ready with copilot routing resolved by U2.**
 
 ## Goal
 
@@ -15,9 +14,9 @@ player) and a data payload (for the wingbrains).
 ## Decisions Requiring User Input
 
 - **U1 D2 location.** **Answered (2026-12-26):** own subproject `radio/`.
-- **U2 player net.** **Answered:** pilot-selected radio and its live tuned frequency, power and
-  volume. Both Mi-24 seats share the pilot's radio selection and tuning. The copilot's local
-  radio/ICS control is subject to cockpit verification.
+- **U2 player net.** **Answered:** each Mi-24 seat selects its own radio via SPU-8. Both seats
+  share preset tuning, with radio power and seat-local gain. The copilot's separate ICS/Radio
+  control stays outside the radio gate pending native cockpit evidence.
 - **U3 gated speech.** **Answered:** every wingman line goes over the radio; `wingman-lost` stays
   Petrovich on the intercom.
 - **U4 scope.** **Answered:** wingmen stay on one fixed net; channel changes stay WB-9. The original
@@ -38,7 +37,7 @@ player) and a data payload (for the wingbrains).
 | Pilot radio selector arg 455; position 0 = R-863, 2 = R-828, others outside WB-8 | cockpit research and SRS `Mi24P.lua` |
 | R-863 device 49, R-828 device 51. Start with protected `get_frequency()` reads. | SRS; repo research `2026-09-07-petrovich-perception-export.md` |
 | Power R-863 arg 375, R-828 arg 373; volume R-863 511, R-828 339; SPU-8 radio volume pilot 453, operator 657 | switch reference |
-| Copilot arg 659 is a source selector in SRS and Chuck's guide, conflicting with U2. Arg 660 is the separate ICS/radio switch; its audio effect is unverified. | [SRS](https://github.com/ciribob/DCS-SimpleRadioStandalone/blob/master/Scripts/DCS-SRS/Scripts/DCS-SRS-Modules/Mi24P.lua), [guide](https://assets.chucksguides.com/pdf/DCS%20Mi-24P%20Hind%20Guide.pdf#page=99), `mi24p-command-surface.md` |
+| Copilot arg 659 is a source selector in SRS and Chuck's guide, consistent with U2. Arg 660 is the separate ICS/radio switch; its audio effect is unverified. | [SRS](https://github.com/ciribob/DCS-SimpleRadioStandalone/blob/master/Scripts/DCS-SRS/Scripts/DCS-SRS-Modules/Mi24P.lua), [guide](https://assets.chucksguides.com/pdf/DCS%20Mi-24P%20Hind%20Guide.pdf#page=99), `mi24p-command-surface.md` |
 | Cockpit audio plays on Windows; the SPU-8 gate and volume scaling are applied per line right before playback | `aircraft-layer/src/collector/audio_sender.py` |
 
 ## Design
@@ -76,7 +75,7 @@ modes using the same Hz value. Wingmen register their own frequencies independen
 
 | Aircraft | Tuning and seat controls | Delivery |
 |---|---|---|
-| Mi-24 | Preset channels only. The pilot selects the radio and channel for both seats. Copilot radio/ICS routing is to be verified. | WB-8 |
+| Mi-24 | Preset channels only. Each seat selects its radio. The pilot controls shared preset tuning. | WB-8 |
 | Mi-8 | A switch selects preset or direct tuning. Each seat has its own radio selector and volume. Either seat can change the shared tuning of a radio. | Future |
 | Gazelle | Direct frequency entry. Either seat can change the frequency. | Future |
 | Ka-50 | A switch selects preset or direct tuning. Single seat. Petrobrain reads radio state and handles wingmen and their communications independently of Petrovich. | Future |
@@ -97,12 +96,9 @@ modes using the same Hz value. Wingmen register their own frequencies independen
 ### Player hearing (collector playback)
 
 A line with `frequency_hz` plays only if the active seat's resolved receive path is tuned within
-1 kHz. For the Mi-24, both seats use the powered, pilot-selected R-863 or R-828 for transmit
-and receive. Receive gain is radio volume × the listening seat's SPU-8 radio volume, using
-`scale_wav_volume`. Verify whether the copilot's local
-radio/ICS mode gates playback or PTT before wiring it into either path. Apply the gate just before
-playback and fail closed without a resolved receive path. Untagged lines (Petrovich, `wingman-lost`) keep the
-existing SPU-8 gate.
+1 kHz. Each Mi-24 seat uses its own SPU-8 source to select a powered R-863 or R-828 for transmit
+and receive. Receive gain is radio volume × seat SPU-8 radio volume. Check the receive path just
+before playback. Untagged lines retain the intercom gate.
 
 ### body-layer
 
@@ -119,7 +115,7 @@ existing SPU-8 gate.
 
 | Stage | Content | Checks |
 |---|---|---|
-| 1 aircraft-layer | Export radio state + debug flag log; verify copilot mode and routing; schema, cache, endpoint; playback radio gate | `subproject-checks aircraft-layer --verify`; parse, gate, volume, pilot tuning shared across seats, no-state tests |
+| 1 aircraft-layer | Export radio state + debug flag log; verify copilot mode and routing; schema, cache, endpoint; playback radio gate | `subproject-checks aircraft-layer --verify`; parse, gate, volume, seat-local sources with shared tuning, no-state tests |
 | 2 audio-adapter | `/speak` `frequency_hz` pass-through | `--verify` |
 | 3 radio | New subproject: pyproject, CLAUDE.md, README, ROADMAP `RA-`, run script, launcher entry; service | `--verify`; recipients, player tx rules, explicit Hz registration, same routing for equal frequencies from either tuning mode, restart re-register |
 | 4 body-layer | Client, transmit, receive, scope limit, speech via radio | `--verify`; routing, recipients-only, off-frequency silence |
@@ -130,8 +126,8 @@ existing SPU-8 gate.
 - Fast tests per stage; full suites at DoD.
 - Review the cockpit contract against the future aircraft cases. Check that the selected tuning
   mode controls frequency resolution and that seat-local controls can coexist with shared tuning.
-- Check cockpit evidence for `get_frequency` on devices 49/51, pilot selector mapping and copilot
-  radio/ICS routing before implementation. The flag-gated Export log can capture unresolved
+- Check cockpit evidence for `get_frequency` on devices 49/51, seat selector mapping and copilot
+  radio/ICS routing. The flag-gated Export log can capture unresolved
   telemetry on the first flight. Live verification is optional under the current agreement.
 
 ## Risks
