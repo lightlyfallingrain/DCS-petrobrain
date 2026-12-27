@@ -1,0 +1,6 @@
+# WB-12 review
+
+- Role: Reviewer. Revision: `8d31a75aab494441ba6116d162d4a245d82d6655`. Verdict: NEEDS REVISION.
+- Required E4 fix: a newer status or radio-check call can discard follow-through for an otherwise valid target report. `WingmanRadio.command` starts a normal reply exchange for either command without replacing the pending target order. If this happens before the report finishes playing, `ContactRadio._readback` passes the original report sequence to `WingmanReplies.start`, which silently rejects it as older. If it happens while the data readback plays, `_process_result` suppresses its completion callback because `is_current` compares the latest exchange generation. Preserve the target-data readback and completion across unrelated reply traffic, using the pending-order, mission/member, frequency and timeout guards to prevent an obsolete order from resuming. Add an end-to-end status or check-in interleaving regression for these timing windows.
+- Verification: Independently ran the contact radio, reply and exchange suites (29 passed). Reviewed normal radio delivery, rule dispatch and playback through the crew loop. Those suites cover complete and interrupted readbacks, wrong reports, abort and retune, but do not cover the interleaving above. No live check agreed.
+- Next: implementation fix and focused independent re-review.
