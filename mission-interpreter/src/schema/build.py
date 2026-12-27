@@ -26,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from miz.tree import Group, RawMission
+from miz.tree import Group, RawMission, Unit
 from schema.tags import Tagged
 from schema.understanding import (
     SCHEMA_VERSION,
@@ -55,7 +55,11 @@ _PLAYER_SKILLS = ("Player", "Client")
 @dataclass(frozen=True, slots=True)
 class OwnshipMatch:
     group: Group
-    unit_type: str
+    unit: Unit
+
+    @property
+    def unit_type(self) -> str:
+        return self.unit.type
 
 
 def find_ownship_side(mission: RawMission) -> str | None:
@@ -90,7 +94,7 @@ def find_ownship(groups: Iterable[Group]) -> tuple[OwnshipMatch | None, int]:
     for group in groups:
         for unit in group.units:
             if unit.skill in _PLAYER_SKILLS:
-                matches.append(OwnshipMatch(group=group, unit_type=unit.type))
+                matches.append(OwnshipMatch(group=group, unit=unit))
     if len(matches) != 1:
         return None, len(matches)
     return matches[0], 1

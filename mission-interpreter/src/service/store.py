@@ -61,6 +61,7 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
+from miz.radio_presets import PresetFrequenciesHz
 from runtime.compact import RuntimeMissionUnderstanding
 from runtime.route_read import RouteRead
 from schema.understanding import SCHEMA_VERSION, MissionUnderstanding
@@ -312,6 +313,12 @@ class ReadingStore:
 
     def load_route(self, key: str) -> dict[str, Any] | None:
         return _read_json(self._key_dir(key) / _ROUTE_FILE)
+
+    def save_route_presets(self, key: str, presets: PresetFrequenciesHz) -> None:
+        route = self.load_route(key)
+        if route is not None and "radio_presets_hz" not in route:
+            route["radio_presets_hz"] = presets
+            _atomic_write_json(self._key_dir(key) / _ROUTE_FILE, route)
 
     # -- full reading --------------------------------------------------
 

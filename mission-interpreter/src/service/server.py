@@ -19,7 +19,8 @@ Routes:
   upload. `miz.mission_key.mission_key` stays in this subproject only for
   the collector-parity hash test (`tests/test_miz_mission_key.py`) --
   nothing in this service calls it). Idempotent: a key with an
-  already-stored route is returned without re-parsing. Otherwise runs the
+  already-stored route is returned without re-parsing, except to populate
+  presets in a legacy route. Otherwise runs the
   model-free `runtime.route_read.read_route` synchronously (seconds, no model, no world
   model), stores the result, and returns it.
 - `POST /missions/{key}/start` -- no body; body-layer sends it on every
@@ -38,7 +39,10 @@ Routes:
   (`RunManager`'s own no-op-on-unknown-key posture) -- a caller racing a
   run's own natural completion against its own cancel request should
   never see an error for that race.
-- `GET /readings/{key}` -- `{state, start_kind, route, reading, reason}`.
+- `GET /readings/{key}` -- `{state, start_kind, route, radio_presets_hz, reading, reason}`.
+  The model-free route result exposes `radio_presets_hz` as cockpit radio
+  names to channel-to-Hz tables. An empty table means no authored presets
+  were found. A legacy cache can lack the field until the next start.
   `404` only when nothing at all is known for `key` (never `PUT`); every
   other state (including `failed`/`cancelled`) is a `200` with `state`
   naming it.
@@ -540,6 +544,9 @@ def _make_handler(
                     "state": state,
                     "start_kind": route_data.get("start_kind") if route_data else None,
                     "route": route_data.get("route") if route_data else None,
+                    "radio_presets_hz": route_data.get("radio_presets_hz")
+                    if route_data
+                    else None,
                     "reading": store.load_reading(key),
                     "reason": manager.reason_of(key),
                 },
@@ -557,8 +564,8 @@ def _make_handler(
 
             if store.has_route(key):
                 # Idempotent: PUT on a key with a stored route returns it
-                # without re-parsing.
-                self._respond_json(200, store.load_route(key))
+                # without overwriting the stored mission.
+                self._respond_json(200, self._load_route_for_start(key))
                 manager.announce_mission_start(key)
                 return
 
@@ -598,8 +605,22 @@ def _make_handler(
             if not store.has_route(key):
                 self._respond_json(404, {"error": f"no mission stored for key {key!r}"})
                 return
-            self._respond_json(200, store.load_route(key))
+            self._respond_json(200, self._load_route_for_start(key))
             manager.announce_mission_start(key)
+
+        def _load_route_for_start(self, key: str) -> dict[str, Any] | None:
+            route = store.load_route(key)
+            path = store.miz_path(key)
+            if route is None or "radio_presets_hz" in route or not path.is_file():
+                return route
+            try:
+                presets = read_route(path).radio_presets_hz
+            except BAD_MISSION_FILE_EXCEPTIONS as exc:
+                logger.warning("Cannot read cached radio presets for %s: %s", key, exc)
+                return route
+            store.save_route_presets(key, presets)
+            route["radio_presets_hz"] = presets
+            return route
 
         def _handle_get_brief_current(self) -> None:
             key = manager.current_key()

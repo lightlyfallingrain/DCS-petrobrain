@@ -2,7 +2,7 @@
 resolve the ownship group (`schema.build.find_ownship`, the exact same
 resolver `schema.build._build_ownship` uses -- not a second one) -> the
 resolved group's route as compact points (`place_name` always `None`,
-since nothing here calls the world model) -> the start kind.
+since nothing here calls the world model), start kind and ownship radio presets.
 
 No model, no world-model call, no HTTP -- a pure library function over a
 path, seconds not minutes (the MI service's synchronous
@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 from filter.crew_available import CrewAvailableMission, filter_crew_available
+from miz.radio_presets import PresetFrequenciesHz, mi24_preset_frequencies_hz
 from miz.reader import MizParseError, read_miz
 from miz.tree import Group
 from runtime.compact import CompactRoutePoint
@@ -49,10 +50,11 @@ _AIR_TYPE = "Turning Point"
 class RouteRead:
     """The route read's result: the ownship group's route (empty if no
     ownship could be resolved, or it has no route at all) plus the start
-    kind derived from its first point's `type`."""
+    kind derived from its first point's `type` and authored Mi-24P presets."""
 
     route: tuple[CompactRoutePoint, ...]
     start_kind: StartKind
+    radio_presets_hz: PresetFrequenciesHz = field(default_factory=dict)
 
 
 def read_route(miz_path: str | Path) -> RouteRead:
@@ -84,8 +86,13 @@ def read_route(miz_path: str | Path) -> RouteRead:
         )
         return RouteRead(route=(), start_kind="air")
 
+    presets = (
+        mi24_preset_frequencies_hz(match.unit.raw.get("Radio"))
+        if match.unit_type == "Mi-24P"
+        else {}
+    )
     if match.group.route is None:
-        return RouteRead(route=(), start_kind="air")
+        return RouteRead(route=(), start_kind="air", radio_presets_hz=presets)
 
     points = []
     for index, point in enumerate(match.group.route.points):
@@ -105,7 +112,11 @@ def read_route(miz_path: str | Path) -> RouteRead:
             CompactRoutePoint(index=index, x=point.x, y=point.y, place_name=None)
         )
     first_type = match.group.route.points[0].type if match.group.route.points else ""
-    return RouteRead(route=tuple(points), start_kind=_classify_start(first_type))
+    return RouteRead(
+        route=tuple(points),
+        start_kind=_classify_start(first_type),
+        radio_presets_hz=presets,
+    )
 
 
 def read_briefing_images(miz_path: str | Path) -> tuple[str, ...]:

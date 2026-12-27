@@ -216,14 +216,72 @@ def test_put_route_read_then_get_route_ready(
     assert status == 200
     assert body["start_kind"] == "cold"
     assert len(body["route"]) == 3
+    assert body["radio_presets_hz"] == {}
 
     assert store.has_route(synthetic_key)
     status, reading_body = _get(base_url, f"/readings/{synthetic_key}")
     assert status == 200
     assert reading_body["state"] == "route_ready"
     assert reading_body["start_kind"] == "cold"
+    assert reading_body["radio_presets_hz"] == {}
     assert reading_body["reading"] is None
     assert reading_body["reason"] is None
+
+
+@pytest.mark.parametrize("legacy_cache", [False, True])
+def test_mission_start_exposes_authored_presets_without_a_full_reading(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_miz_bytes: bytes,
+    legacy_cache: bool,
+) -> None:
+    base_url, store, _ = running_server
+    presets_lua = b"""
+        ["Radio"] = {
+            [1] = { ["channels"] = {
+                [1] = 119.7, [10] = 119.7, [0] = 130, [2] = -1,
+                [3] = true, [4] = "124.1", [5] = 0, ["01"] = 121.5,
+            } },
+            [2] = { ["channels"] = { [1] = 31.5 } },
+            [3] = { ["channels"] = { [1] = 114 } },
+        }
+    """
+    archive = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(synthetic_miz_bytes)) as source,
+        zipfile.ZipFile(archive, "w") as target,
+    ):
+        for name in source.namelist():
+            contents = source.read(name)
+            if name == "mission":
+                contents = contents.replace(
+                    b'["skill"] = "Player" }',
+                    b'["skill"] = "Player", ' + presets_lua + b"}",
+                    1,
+                )
+            target.writestr(name, contents)
+    key = mission_key(archive)
+    expected = {
+        "R-863": {"0": 119_700_000, "9": 119_700_000},
+        "R-828": {"0": 31_500_000},
+    }
+
+    if legacy_cache:
+        store.save_miz(key, archive.getvalue())
+        store.miz_path(key).with_name("route.json").write_text(
+            '{"route": [], "start_kind": "hot"}'
+        )
+        status, result = _post(base_url, f"/missions/{key}/start")
+        assert result["route"] == []
+        assert result["start_kind"] == "hot"
+    else:
+        status, result = _put(base_url, f"/missions/{key}", archive.getvalue())
+
+    assert status == 200
+    assert result["radio_presets_hz"] == expected
+    status, reading = _get(base_url, f"/readings/{key}")
+    assert status == 200
+    assert reading["radio_presets_hz"] == expected
+    assert reading["reading"] is None
 
 
 def test_put_is_idempotent_does_not_reparse(
