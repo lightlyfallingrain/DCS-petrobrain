@@ -84,6 +84,7 @@ from typing import Final
 
 from speech_lexicon import LEXICON
 from vocabulary import (
+    _DIGIT_WORDS,
     _WORD_DIGITS,
     _WORD_REPAIR_FLOOR,
     RADIO_CALLSIGNS,
@@ -206,6 +207,10 @@ Element = LiteralElement | SlotElement | WordSetElement | OptionalElement
 
 _FIXED_CALLSIGN_NAME = "dragonfly"
 _NAMED_CALLSIGN_TOKEN = re.compile(r"([a-z]+)([0-9]*)")
+# The shared normalizer spells these two-digit numeral tokens out.
+_NORMALIZED_CALLSIGN_PAIRS = {
+    word: digits for digits, word in _DIGIT_WORDS.items() if len(digits) == 2
+}
 
 
 def _consume_callsign(
@@ -233,6 +238,8 @@ def _consume_callsign(
     while idx < len(words) and words[idx] not in stop:
         word = words[idx]
         part = word if word.isascii() and word.isdecimal() else _WORD_DIGITS.get(word)
+        if part is None and prefix and not digits:
+            part = _NORMALIZED_CALLSIGN_PAIRS.get(word)
         if part is None:
             break
         digits += part

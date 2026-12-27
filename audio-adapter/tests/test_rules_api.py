@@ -435,10 +435,14 @@ def test_briefing_callsign_template_tracks_rule_snapshot(
         ("two", "2"),
         ("Springfield 1 2", "springfield12"),
         ("Springfield12", "springfield12"),
+        ("Springfield 11", "springfield11"),
+        ("Springfield 12", "springfield12"),
         ("Colt four one", "colt41"),
         ("Colt four two", "colt42"),
+        ("Colt 42", "colt42"),
         ("Dragonfly one", "dragonfly1"),
         ("Dragonfly one two", "dragonfly12"),
+        ("Dragonfly 12", "dragonfly12"),
     ):
         result = say(f"{callsign}, echo three")
         assert result["token"] == "callsign_echo", callsign
@@ -449,6 +453,11 @@ def test_briefing_callsign_template_tracks_rule_snapshot(
         "Colt three two",
         "Uzi four two",
         "Colt4two",
+        "Springfieldtwelve",
+        "Springfield1 12",
+        "Springfield 12 one",
+        "Springfield thirteen",
+        "Colt 12",
         "Colt four two one",
         "six two one four",
         "Dragonfly two one",
