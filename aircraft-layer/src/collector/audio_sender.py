@@ -102,7 +102,7 @@ def _always_open() -> Spu8GateState:
 #: `None` when the caller supplied none -- so the worker thread can log
 #: enqueue/playback-start/playback-finish against the right id once a line
 #: reaches the front.
-_QueueItem = tuple[str, str | None]
+_QueueItem = tuple[str, str | None, int | None]
 
 #: Sentinel put on the queue by `close()` to unblock the worker thread's
 #: blocking `queue.get()` call.
@@ -301,9 +301,11 @@ class AudioPlaybackSender:
         player: WavPlayer | None = None,
         gate_state: Callable[[], Spu8GateState] = _always_open,
         on_event: PlaybackEventSink | None = None,
+        radio_gate_state: Callable[[int], Spu8GateState] | None = None,
     ) -> None:
         self._player: WavPlayer = player if player is not None else _WinsoundPlayer()
         self._gate_state = gate_state
+        self._radio_gate_state = radio_gate_state
         self._on_event = on_event
         #: The line the worker has dequeued and not yet finished, and whether
         #: `interrupt` has cut it. Both guarded by `_current_lock`: the
@@ -327,7 +329,12 @@ class AudioPlaybackSender:
             self._worker = None
 
     def play_audio(
-        self, audio: bytes, urgent: bool, correlation_id: str | None = None
+        self,
+        audio: bytes,
+        urgent: bool,
+        correlation_id: str | None = None,
+        *,
+        frequency_hz: int | None = None,
     ) -> None:
         """Write `audio` (WAV bytes) to a temp file and enqueue it for
         playback. `urgent=True` clears any currently-queued routine lines
@@ -363,9 +370,14 @@ class AudioPlaybackSender:
                 correlation_id,
                 time.time(),
             )
-        self._enqueue(path, correlation_id)
+        self._enqueue(path, correlation_id, frequency_hz)
 
-    def _enqueue(self, path: str, correlation_id: str | None = None) -> None:
+    def _enqueue(
+        self,
+        path: str,
+        correlation_id: str | None = None,
+        frequency_hz: int | None = None,
+    ) -> None:
         """Put `path` on the playback queue, dropping the **oldest** queued
         (not-yet-playing) file if the queue is already at `_MAX_QUEUE_LEN`
         -- a stale queued callout is worth less than a fresh one, and the
@@ -377,7 +389,7 @@ class AudioPlaybackSender:
         routine lines outpacing playback."""
         while True:
             try:
-                self._queue.put_nowait((path, correlation_id))
+                self._queue.put_nowait((path, correlation_id, frequency_hz))
                 return
             except queue.Full:
                 try:
@@ -439,26 +451,33 @@ class AudioPlaybackSender:
             item = self._queue.get()
             if item is None:
                 return
-            path, correlation_id = item
+            path, correlation_id, frequency_hz = item
             with self._current_lock:
                 self._current_active = True
                 self._current_cut_reason = None
             try:
-                self._play_item(path, correlation_id)
+                self._play_item(path, correlation_id, frequency_hz)
             finally:
                 with self._current_lock:
                     self._current_active = False
                     self._current_cut_reason = None
 
-    def _play_item(self, path: str, correlation_id: str | None) -> None:
+    def _play_item(
+        self, path: str, correlation_id: str | None, frequency_hz: int | None = None
+    ) -> None:
         """One dequeued line, from gate check to its ended event."""
         # SPU-8 gate/volume, consulted once per item, right here --
         # whatever is current when this item reaches the front of the
         # queue, not re-checked mid-playback.
-        state = self._gate_state()
+        if frequency_hz is None:
+            state = self._gate_state()
+        elif self._radio_gate_state is None:
+            state = Spu8GateState(False, 0)
+        else:
+            state = self._radio_gate_state(frequency_hz)
         if not state.gate_open:
             logger.debug(
-                "SPU-8 gate closed -- dropping queued line %s without playing",
+                "playback gate closed -- dropping queued line %s without playing",
                 path,
             )
             self._cleanup(path)

@@ -45,7 +45,12 @@ class AircraftLayerClient:
         self._timeout_s = timeout_s
 
     def play_audio(
-        self, audio: bytes, urgent: bool, correlation_id: str | None = None
+        self,
+        audio: bytes,
+        urgent: bool,
+        correlation_id: str | None = None,
+        *,
+        frequency_hz: int | None = None,
     ) -> None:
         """`POST /audio/play` with `{"audio_b64": <base64 WAV>, "urgent":
         bool}`, plus an optional `correlation_id`
@@ -62,6 +67,8 @@ class AircraftLayerClient:
         }
         if correlation_id is not None:
             body["correlation_id"] = correlation_id
+        if frequency_hz is not None:
+            body["frequency_hz"] = frequency_hz
         data = json.dumps(body).encode("utf-8")
         request = urllib.request.Request(
             url,
@@ -101,10 +108,17 @@ class AircraftLayerAudioSink:
         self._client = AircraftLayerClient(base_url, timeout_s=timeout_s)
 
     def deliver(
-        self, audio: bytes, urgent: bool, correlation_id: str | None = None
+        self,
+        audio: bytes,
+        urgent: bool,
+        correlation_id: str | None = None,
+        *,
+        frequency_hz: int | None = None,
     ) -> None:
         try:
-            self._client.play_audio(audio, urgent, correlation_id)
+            self._client.play_audio(
+                audio, urgent, correlation_id, frequency_hz=frequency_hz
+            )
         except AircraftLayerError as exc:
             raise AudioDeliveryError(str(exc)) from exc
 

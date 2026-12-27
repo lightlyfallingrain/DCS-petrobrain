@@ -30,6 +30,16 @@ return {
         copilot_ics_on_cmd = 3015,
     },
 
+    radio = {
+        args = {
+            { "pilot_source", 455 }, { "operator_source", 659 },
+            { "pilot_volume", 453 }, { "operator_volume", 657 },
+            { "r863_power", 375 }, { "r863_volume", 511 },
+            { "r828_power", 373 }, { "r828_volume", 339 },
+        },
+        frequencies = { { "r863_hz", 49 }, { "r828_hz", 51 } },
+    },
+
     -- Seat from the camera's forward offset (`ai_pilot_wheel.lua`):
     -- pilot eye x = 3.15 m, operator x = 4.65 m; the boundary splits them.
     seats = {

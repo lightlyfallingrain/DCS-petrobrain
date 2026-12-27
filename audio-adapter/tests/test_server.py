@@ -53,14 +53,21 @@ class _RecordingSink:
         #: that list (bytes/urgent only) keeps working unchanged.
         self.delivered_correlation_ids: list[str | None] = []
         self.interrupt_calls = 0
+        self.frequency_hz: int | None = None
 
     def deliver(
-        self, audio: bytes, urgent: bool, correlation_id: str | None = None
+        self,
+        audio: bytes,
+        urgent: bool,
+        correlation_id: str | None = None,
+        *,
+        frequency_hz: int | None = None,
     ) -> None:
         if self.should_fail:
             raise AudioDeliveryError("delivery failed (test double)")
         self.delivered.append((audio, urgent))
         self.delivered_correlation_ids.append(correlation_id)
+        self.frequency_hz = frequency_hz
 
     def interrupt(self) -> None:
         if self.should_fail_interrupt:
@@ -515,3 +522,14 @@ def test_speak_valid_content_length_still_succeeds(
     assert resp_body == {"ok": True}
     assert engine.requested_text == ["Watching Charlie one seven."]
     assert sink.delivered == [(b"FAKE-WAV-BYTES", False)]
+
+
+def test_speak_passes_frequency_to_sink(
+    running_server: tuple[TTSAdapterServer, _FakeEngine, _RecordingSink],
+) -> None:
+    server, _engine, sink = running_server
+    status, _body = _post(
+        server, "/speak", {"text": "Two.", "frequency_hz": 125_000_000}
+    )
+    assert status == 200
+    assert sink.frequency_hz == 125_000_000

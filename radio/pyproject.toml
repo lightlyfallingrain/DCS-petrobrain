@@ -1,0 +1,17 @@
+[project]
+name = "petrobrain-radio"
+version = "0.1.0"
+description = "Simulated intra-flight radio routing"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["flight_radio"]

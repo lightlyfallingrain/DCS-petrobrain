@@ -44,6 +44,7 @@ _MAC: tuple[Service, ...] = (
     Service("world-model", "run-world-model-api.sh"),
     # MI never reads stdin (the pilot answers on the brief page), so it can run here.
     Service("mission-interpreter", "run-mission-interpreter.sh"),
+    Service("radio", "run-radio.sh"),
     Service("body-layer", "run-body-layer.sh", _BODY_HIDDEN),
 )
 
@@ -59,6 +60,7 @@ _WSL: tuple[Service, ...] = (
     ),
     Service("piper", "run-piper-windows.sh", windows_marker="piper.http_server"),
     Service("brain", "run-brain.sh"),
+    Service("radio", "run-radio.sh"),
     Service("body-layer", "run-body-layer.sh", _BODY_HIDDEN),
     Service(
         "chart-viewer", "run-chart-viewer.sh", windows_marker="-m raster_chart_viewer"

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Protocol
 
 from belief.ptt_hold import PttHoldGate
 from belief.speech_worker import SpeechWorker
@@ -20,6 +19,7 @@ from rules.actions import WingmanScope
 from rules.engine import RuleSet, run_rule, run_trigger_handlers
 from rules.gates import RADIO_CATEGORIES
 from rules.sandbox import RuleSandbox
+from wingbrain.radio_client import RadioClient, member_id
 from wingbrain.triggers import WINGMAN_LOST
 
 logger = logging.getLogger(__name__)
@@ -45,9 +45,6 @@ _CALLSIGNS: tuple[str, ...] = (
     "Sixteen",
 )
 
-#: `/speak`'s voice role for the wingmen.
-WINGMAN_VOICE = "wingman"
-
 
 def callsign(number: int) -> str:
     return _CALLSIGNS[number] if 0 <= number < len(_CALLSIGNS) else str(number)
@@ -66,57 +63,33 @@ def readback(numbers: list[int], lines: list[str]) -> list[str]:
     return out
 
 
-class VoicedSpeechClient(Protocol):
-    """`AudioAdapterClient.push_speech` with its voice role."""
-
-    def push_speech(
-        self,
-        text: str,
-        urgent: bool,
-        correlation_id: str | None = None,
-        voice: str | None = None,
-    ) -> None: ...
-
-
-class _WingmanVoiceClient:
-    """`SpeechClient` that speaks in the wingman voice. `stop` does nothing:
-    audio-adapter's stop silences every voice, and a wingman never cuts
-    Petrovich off."""
-
-    def __init__(self, client: VoicedSpeechClient) -> None:
-        self._client = client
-
-    def push_speech(
-        self, text: str, urgent: bool, correlation_id: str | None = None
-    ) -> None:
-        self._client.push_speech(text, urgent, correlation_id, voice=WINGMAN_VOICE)
-
-    def stop(self) -> None:
-        return
-
-
 class WingmanSpeech:
-    """The wingmen's mouth: its own `SpeechWorker`, so a readback is never
-    pushed from the poll thread and waits, like Petrovich's speech, while
-    the player holds the talk control. `client` is the `AudioAdapterClient`."""
+    """Deliver queued wingman transmissions after the player releases PTT."""
 
     def __init__(
-        self, client: VoicedSpeechClient, ptt_gate: PttHoldGate | None = None
+        self, client: RadioClient, ptt_gate: PttHoldGate | None = None
     ) -> None:
-        self._worker = SpeechWorker(_WingmanVoiceClient(client), ptt_gate=ptt_gate)
+        self._client = client
+        self._worker = SpeechWorker(None, ptt_gate=ptt_gate)
 
     def open(self) -> None:
         self._worker.open()
 
     def close(self) -> None:
+        self._worker.interrupt()
         self._worker.close()
 
-    def say(self, text: str) -> None:
-        # Nothing reads the worker's per-line results for the wingmen;
-        # draining keeps them from piling up.
+    def say(self, number: int, text: str, kind: str) -> None:
         self._worker.drain_results()
-        self._worker.drain_dropped()
-        self._worker.enqueue(text, False, None, None)
+        self._worker.enqueue(
+            text,
+            False,
+            None,
+            None,
+            delivery=lambda: self._client.transmit(
+                member_id(number), text, {"kind": kind}
+            ),
+        )
 
 
 class WingmanRadio:
@@ -129,7 +102,7 @@ class WingmanRadio:
         rule_set: Callable[[], RuleSet],
         sandbox: RuleSandbox,
         scope: WingmanScope,
-        say: Callable[[str], None] | None,
+        say: Callable[[int, str, str], None] | None,
         aircraft_type: Callable[[], str | None] = lambda: None,
     ) -> None:
         self._rule_set = rule_set
@@ -138,26 +111,32 @@ class WingmanRadio:
         self._speak = say
         self._aircraft_type = aircraft_type
 
+    def token_for(
+        self, transcript: str, token: str | None, ambiguous: bool
+    ) -> str | None:
+        rule = self._rule_set().rules.get(token) if token is not None else None
+        if ambiguous or rule is None or rule.category not in RADIO_CATEGORIES:
+            logger.info('radio: "%s" not understood, dropped', transcript)
+            return None
+        return rule.id
+
     def command(
         self,
         transcript: str,
         token: str | None,
         ambiguous: bool,
         slots: dict[str, int | str] | None,
+        recipients: frozenset[int] | None = None,
     ) -> bool:
-        """One radio transcript. Not understood, or no wingman to answer, is
-        logged and dropped. Returns `True` when the rule failed (a rule-file
-        error, announced like any other)."""
-        rule_set = self._rule_set()
-        rule = rule_set.rules.get(token) if token is not None else None
-        if ambiguous or rule is None or rule.category not in RADIO_CATEGORIES:
-            logger.info('radio: "%s" not understood, dropped', transcript)
+        """Run a received command and transmit the addressed wingmen's readbacks."""
+        token = self.token_for(transcript, token, ambiguous)
+        if token is None:
             return False
         logger.info('radio: "%s" -> %s', transcript, token)
-        self._scope.begin()
+        self._scope.begin(recipients=recipients)
         try:
             outcome = run_rule(
-                rule_set, rule.id, slots, self._sandbox, self._aircraft_type()
+                self._rule_set(), token, slots, self._sandbox, self._aircraft_type()
             )
         finally:
             numbers = self._scope.end()
@@ -166,8 +145,8 @@ class WingmanRadio:
         if not numbers:
             logger.info("radio: %s reached no wingman, nobody answers", token)
             return False
-        for text in readback(numbers, outcome.lines):
-            self._say(text)
+        for number, text in zip(numbers, readback(numbers, outcome.lines), strict=True):
+            self._say(number, text, "readback")
         return False
 
     def trigger(self, trigger: str, number: int) -> tuple[list[str], bool]:
@@ -190,10 +169,10 @@ class WingmanRadio:
         if lost:
             return outcome.lines, outcome.error
         for text in readback([number], outcome.lines) if outcome.lines else []:
-            self._say(text)
+            self._say(number, text, "trigger")
         return [], outcome.error
 
-    def _say(self, text: str) -> None:
+    def _say(self, number: int, text: str, kind: str) -> None:
         logger.info("wingman says: %s", text)
         if self._speak is not None:
-            self._speak(text)
+            self._speak(number, text, kind)

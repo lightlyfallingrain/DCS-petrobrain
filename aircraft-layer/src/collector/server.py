@@ -59,6 +59,7 @@ from collector.cache import (
 )
 from collector.cockpit_events import launch_authorized_event
 from collector.debug_buffer import DebugBuffer
+from collector.radio_cache import RadioCache
 from schema import (
     AiPilotWheelParseError,
     AiPilotWheelState,
@@ -85,6 +86,7 @@ from schema import (
     WorldObjectParseError,
     WorldObjectsSnapshot,
 )
+from schema.radio import resolve_radio
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +104,7 @@ logger = logging.getLogger(__name__)
 #: `Scripts\Petrobrain\` deploy, so it must change whenever the deployed
 #: file set does; a mismatch warning costs one log line and makes that
 #: failure loud instead of invisible.
-EXPECTED_EXPORT_VERSION = "2026-12-24"
+EXPECTED_EXPORT_VERSION = "2026-12-27"
 #: Loopback-only by design -- Export.lua and the collector run on the same
 #: Windows box; nothing outside this machine should be able to push
 #: telemetry samples.
@@ -170,6 +172,7 @@ class CollectorServer:
         on_cockpit_event: Callable[[dict[str, object]], None] | None = None,
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
+        radio_cache: RadioCache | None = None,
     ) -> None:
         self._cache = cache
         self._world_objects_cache = world_objects_cache
@@ -177,6 +180,7 @@ class CollectorServer:
         self._petrovich_wheel_cache = petrovich_wheel_cache
         self._ptt_cache = ptt_cache
         self._spu8_cache = spu8_cache
+        self._radio_cache = radio_cache
         self._watched_args_cache = watched_args_cache
         self._arg_read_broker = arg_read_broker
         self._sight_servo_cache = sight_servo_cache
@@ -282,6 +286,8 @@ class CollectorServer:
                 )
             finally:
                 conn.close()
+                if self._radio_cache is not None:
+                    self._radio_cache.clear()
                 logger.info("Export.lua connection from %s closed", addr)
 
     def _handle_connection(self, conn: socket.socket) -> None:
@@ -424,6 +430,11 @@ class CollectorServer:
                 return
             logger.debug("parsed petrovich-wheel sample: %r", wheel_sample)
             self._petrovich_wheel_cache.push(wheel_sample)
+            return
+
+        if "radio_aircraft" in data:
+            if self._radio_cache is not None:
+                self._radio_cache.push(resolve_radio(data))
             return
 
         if "net1" in data:

@@ -1,0 +1,156 @@
+"""Body-layer's connection to the independent simulated radio service."""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass
+from http.client import HTTPException
+from time import monotonic
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+logger = logging.getLogger(__name__)
+
+_REGISTER_INTERVAL_S = 5
+
+
+def member_id(number: int) -> str:
+    return f"wingman-{number}"
+
+
+@dataclass(frozen=True)
+class RadioCommand:
+    speech: str
+    token: str
+    slots: dict[str, int | str] | None
+    recipients: frozenset[int]
+
+
+class RadioClient:
+    def __init__(self, base_url: str, frequency_hz: int) -> None:
+        self._url = base_url.rstrip("/")
+        self._frequency_hz = frequency_hz
+        self._host = uuid4().hex
+        self._registered: tuple[int, ...] | None = None
+        self._register_at = 0.0
+        self._epoch: str | None = None
+        self._after = 0
+        self._mission: int | None = None
+        self._skip_pending = False
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, object] | None = None,
+        *,
+        timeout: float = 1.0,
+    ) -> dict[str, object] | None:
+        try:
+            request = Request(
+                self._url + path,
+                data=json.dumps(payload).encode() if payload is not None else None,
+                headers={"Content-Type": "application/json"},
+                method=method,
+            )
+            with urlopen(request, timeout=timeout) as response:
+                result = json.loads(response.read(5_000_000))
+        except (OSError, HTTPException, ValueError):
+            logger.debug("radio request failed: %s %s", method, path, exc_info=True)
+            return None
+        return result if isinstance(result, dict) else None
+
+    def transmit(self, sender: str, speech: str, data: dict[str, object]) -> None:
+        if (
+            self._request(
+                "POST",
+                "/transmit",
+                {"host": self._host, "from": sender, "speech": speech, "data": data},
+                timeout=2 if sender == "player" else 12,
+            )
+            is None
+        ):
+            logger.warning("radio transmission failed for %s", sender)
+
+    def poll(self, mission: int | None, numbers: tuple[int, ...]) -> list[RadioCommand]:
+        mission_changed = mission != self._mission
+        self._mission = mission
+        self._skip_pending |= mission_changed
+        now = monotonic()
+        if numbers != self._registered or now >= self._register_at or mission_changed:
+            response = self._request(
+                "PUT",
+                "/members",
+                {
+                    "host": self._host,
+                    "members": [
+                        {"id": member_id(number), "frequency_hz": self._frequency_hz}
+                        for number in numbers
+                    ],
+                },
+            )
+            if response is None:
+                self._registered = None
+                return []
+            self._registered = numbers
+            self._register_at = now + _REGISTER_INTERVAL_S
+        if not numbers:
+            return []
+        query = {"host": self._host, "after": str(self._after)}
+        if self._epoch is not None:
+            query["epoch"] = self._epoch
+        result = self._request("GET", "/receive?" + urlencode(query))
+        if result is None:
+            return []
+        epoch, seq, rows = (
+            result.get(key) for key in ("epoch", "seq", "transmissions")
+        )
+        if (
+            not isinstance(epoch, str)
+            or type(seq) is not int
+            or not isinstance(rows, list)
+        ):
+            return []
+        if self._epoch is not None and epoch != self._epoch:
+            # The next poll re-registers even if the regular refresh is not due.
+            self._registered = None
+        self._epoch, self._after = epoch, seq
+        if self._skip_pending:
+            self._skip_pending = False
+            return []
+
+        commands = []
+        for row in rows:
+            if not isinstance(row, dict) or row.get("from") != "player":
+                continue
+            speech, data, recipients = (
+                row.get(key) for key in ("speech", "data", "recipients")
+            )
+            if (
+                not isinstance(speech, str)
+                or not isinstance(data, dict)
+                or not isinstance(recipients, list)
+            ):
+                continue
+            token, slots = data.get("command"), data.get("slots")
+            if not isinstance(token, str):
+                continue
+            if slots is not None and (
+                not isinstance(slots, dict)
+                or not all(
+                    isinstance(k, str) and type(v) in (str, int)
+                    for k, v in slots.items()
+                )
+            ):
+                continue
+            addressed = frozenset(
+                number for number in numbers if member_id(number) in recipients
+            )
+            if addressed:
+                commands.append(RadioCommand(speech, token, slots, addressed))
+        return commands
+
+    def close(self) -> None:
+        self._request("PUT", "/members", {"host": self._host, "members": []})

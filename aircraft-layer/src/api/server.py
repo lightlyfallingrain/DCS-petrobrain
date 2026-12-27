@@ -159,6 +159,7 @@ from collector.command_sender import (
 from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import EmitterTracker
 from collector.mission_file import MissionFileCache
+from collector.radio_cache import RadioCache
 from schema import MAX_WATCHED_ARG_NUMBER, MAX_WATCHED_ARGS
 from schema.line_of_sight import MAX_PROBE_POINTS, MAX_TERRAIN_POINTS
 from schema.wingman_command import WingmanCommandError, parse_wingman_command
@@ -675,7 +676,10 @@ def _make_handler(
     flight_desired_cache: FlightDesiredCache,
     debug_buffer: DebugBuffer | None = None,
     wingman_sender: WingmanSender | None = None,
+    radio_cache: RadioCache | None = None,
 ) -> type[BaseHTTPRequestHandler]:
+    radio_state = radio_cache if radio_cache is not None else RadioCache()
+
     class TelemetryRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -731,6 +735,9 @@ def _make_handler(
                 return
             if path == _PTT_STATE_PATH:
                 self._respond_json(200, _handle_ptt_state(ptt_cache, spu8_cache))
+                return
+            if path == "/radio/state":
+                self._respond_json(200, radio_state.state.to_dict())
                 return
             if path == _SPU8_STATE_PATH:
                 self._respond_json(200, _handle_spu8_state(spu8_cache))
@@ -2015,7 +2022,20 @@ def _make_handler(
             # Never raises -- see AudioPlaybackSender.play_audio's own
             # docstring (never-raises posture, not
             # /command/petrovich_search's propagate-500 one).
-            audio_sender.play_audio(audio, urgent, correlation_id)
+            frequency_hz = data.get("frequency_hz")
+            if frequency_hz is not None and (
+                type(frequency_hz) is not int or frequency_hz <= 0
+            ):
+                self._respond_json(
+                    400, {"error": "'frequency_hz' must be a positive integer"}
+                )
+                return
+            if frequency_hz is None:
+                audio_sender.play_audio(audio, urgent, correlation_id)
+            else:
+                audio_sender.play_audio(
+                    audio, urgent, correlation_id, frequency_hz=frequency_hz
+                )
             self._respond_json(200, {"ok": True})
 
         def _handle_audio_stop(self) -> None:
@@ -2083,6 +2103,7 @@ class TelemetryAPIServer:
         flight_desired_cache: FlightDesiredCache | None = None,
         debug_buffer: DebugBuffer | None = None,
         wingman_sender: WingmanSender | None = None,
+        radio_cache: RadioCache | None = None,
     ) -> None:
         # `world_objects_cache`/`petrovich_indication_cache`/
         # `petrovich_wheel_cache`/`unit_velocity_cache`/`spu8_cache`
@@ -2172,6 +2193,7 @@ class TelemetryAPIServer:
         )
         self._command_sender = command_sender
         self._audio_sender = audio_sender
+        self._radio_cache = radio_cache
         self._look_direction_sender = look_direction_sender
         self._wingman_sender = wingman_sender
         self._host = host
@@ -2225,6 +2247,7 @@ class TelemetryAPIServer:
                 self._flight_desired_cache,
                 self._debug_buffer,
                 self._wingman_sender,
+                self._radio_cache,
             ),
         )
         logger.info("telemetry API listening on %s:%d", self._host, self.port)

@@ -196,7 +196,12 @@ class AudioDeliveryError(RuntimeError):
 
 class AudioSink(Protocol):
     def deliver(
-        self, audio: bytes, urgent: bool, correlation_id: str | None = None
+        self,
+        audio: bytes,
+        urgent: bool,
+        correlation_id: str | None = None,
+        *,
+        frequency_hz: int | None = None,
     ) -> None:
         """Deliver synthesized WAV bytes to their destination. Raises
         `AudioDeliveryError` on failure -- this call itself never swallows
@@ -417,6 +422,15 @@ def _make_handler(
                 )
                 return
 
+            frequency_hz = data.get("frequency_hz")
+            if frequency_hz is not None and (
+                type(frequency_hz) is not int or frequency_hz <= 0
+            ):
+                self._respond_json(
+                    400, {"error": "'frequency_hz' must be a positive integer"}
+                )
+                return
+
             synth_start = time.monotonic()
             try:
                 audio = (
@@ -439,7 +453,12 @@ def _make_handler(
 
             deliver_start = time.monotonic()
             try:
-                sink.deliver(audio, urgent, correlation_id)
+                if frequency_hz is None:
+                    sink.deliver(audio, urgent, correlation_id)
+                else:
+                    sink.deliver(
+                        audio, urgent, correlation_id, frequency_hz=frequency_hz
+                    )
             except AudioDeliveryError as exc:
                 logger.warning("audio delivery failed for %r: %s", text, exc)
                 _log_latency(
