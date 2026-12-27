@@ -1,0 +1,8 @@
+# WB-10 risk review
+
+- Role: Performance & Security. Reviewed revision: 8459aa762411b1059f07628548d001b6d6344ca9.
+- Overall verdict: APPROVED.
+- Performance: APPROVED. One shared decode per accepted simulator timestamp and theatre feeds all wingmen. Scans are simulation-time gated and cap elapsed exposure. Contact stores and object-to-observation mappings live with each wingbrain. The command queue lock covers queue access and pending-selection projection, with simulator sends outside the lock. The process-wide threshold and existing profile caches are keyed by simulator type, whose catalog bounds practical growth in the single-player feed.
+- Evidence: Independently ran the controlled harness with eight trials per case and three CPU repeats. The wingman used 7.7%, 5.5%, 4.0% and 2.5% of reference CPU at 12 and 72 candidates with one and three observers each. The harness includes candidate decoding and contact-store updates. Its measurements cover controlled workloads and exclude live simulator transport, radio dispatch and whole-process latency.
+- Security: APPROVED. The batch reuses existing local aircraft, debug and radio interfaces and adds no dependencies. Snapshot ingestion checks shape, candidate ID uniqueness, finite coordinates and clock compatibility. Estimated observations enter the existing belief boundary. Exact simulator IDs remain in the source-side action join. Commands use validated local contact IDs, snapshot recipient instances at queueing and recheck instance identity and current contact binding at application. No raw sortie recordings were committed.
+- Next: DoD checks at the reviewed implementation revision.
