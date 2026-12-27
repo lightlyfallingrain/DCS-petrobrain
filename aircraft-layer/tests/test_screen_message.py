@@ -1,4 +1,4 @@
-"""BL-B182 `POST /command/message` (`plans/briefing-url-text/plan.md`), DCS
+"""BL-B182 `POST /command/message` (`body-layer/ROADMAP/BL-B182.md`), DCS
 World video game add-on: the wire check in `schema.screen_message` and the
 route forwarding checked text to the mission-start Hook's listener over a
 real loopback socket."""

@@ -1,5 +1,5 @@
 """DCS on-screen text message wire format (BL-B182,
-`plans/briefing-url-text/plan.md`), DCS World video game add-on.
+`body-layer/ROADMAP/BL-B182.md`), DCS World video game add-on.
 
 Body-layer posts `{"text": <str>}` to `POST /command/message`; the
 collector checks it here and forwards it to `petrobrain-mission-start-

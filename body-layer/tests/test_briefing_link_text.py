@@ -1,4 +1,4 @@
-"""BL-B182 (`plans/briefing-url-text/plan.md`), DCS World video game
+"""BL-B182 (`body-layer/ROADMAP/BL-B182.md`), DCS World video game
 add-on: "Briefing ready." also shows the brief page link as DCS on-screen
 text, once, the poll the line is spoken."""
 

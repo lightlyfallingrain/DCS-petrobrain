@@ -36,7 +36,7 @@ not holding where it is; speed, altitude and ref are `fly` and `fly_to`;
 `target` and `weapons` are `attack` (WB-6, `plans/wb-6-attack/plan.md`).
 A command for another `sequence` is dropped.
 
-**BL-B182 on-screen text** (`plans/briefing-url-text/plan.md`). The same
+**BL-B182 on-screen text** (`body-layer/ROADMAP/BL-B182.md`). The same
 listener takes `{"op": "message", "text": "<string>"}`
 (`collector.command_sender.WingmanSender.send_message`) and shows it once
 with `trigger.action.outText` for `MESSAGE_SECONDS`. `text` is checked
