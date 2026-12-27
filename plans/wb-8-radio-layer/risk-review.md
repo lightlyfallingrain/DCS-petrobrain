@@ -1,20 +1,21 @@
 # WB-8 performance and security review
 
 Role: Performance & Security
-Assessed revision: `316ab5f6186a8b0252475611fc9adfc092ba1406`
-Verdict: **NEEDS REVISION**
+Assessed revision: `46086dffae6a64c274971b3a4f2a1cfc08365ed7`
+Verdict: **APPROVED**
 
-- **Performance — needs revision.** `body.py` invokes `RadioClient.poll` on the shared crew
-  poll thread before trigger processing. Registration and receive can each wait for a one-second
-  socket timeout. A local HTTP test double answering both requests after 0.9 seconds held that
-  caller for 1.824 seconds. This exceeds the default one-second crew cadence and delays unrelated
-  crew work. Isolate radio I/O from the crew tick and apply completed commands on the crew thread.
-  Verify with a delayed or unavailable radio service. Wingman synthesis already runs separately.
-- **Security — approved for the default deployment.** The new service binds to loopback by
-  default. It trusts callers that can reach it. The HTTP handler limits request size, member
-  count and query fields. Registrations have capacity and lease bounds, the receive ring retains
-  at most 128 entries, and configured upstream URLs stay outside request data. The optional
-  JSONL log contains transmissions by design. Four radio tests and the diff check passed.
+- **Performance — approved.** The radio worker runs registration, transmit, receive and release
+  outside the crew tick. The crew thread exchanges bounded queues and roster snapshots, with no
+  network wait under the condition lock. It processes finished commands against the active
+  roster. The delayed registration, transmit and receive tests now hold the HTTP request open
+  and verify that the crew-facing methods still return within 0.5 seconds. The queues are capped
+  at 16 outgoing calls and 128 received commands, and shutdown limits the worker join to six
+  seconds.
+- **Security — approved for the default deployment.** The worker leaves the loopback default and
+  HTTP boundary unchanged. Request size, member count and query fields are limited. Registrations
+  have capacity and lease bounds, the receive ring retains at most 128 entries, and configured
+  upstream URLs stay outside request data. The optional JSONL log contains transmissions by design.
 
-Live DCS timing, Windows playback and intentionally non-loopback deployments were outside this
-assessment.
+Independently ran 45 passing worker and wingman radio tests on this revision and verified the diff.
+The preceding review also ran all four radio service tests. Live DCS timing, Windows playback and
+intentionally non-loopback deployments were outside this assessment.
