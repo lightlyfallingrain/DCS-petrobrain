@@ -2,10 +2,9 @@
 
 The convention this module encodes was measured on Syria by edge-matching
 real tile pixels (research note section E) and is **not yet verified on
-any other terrain** (U3, plan "Risks & Unknowns") -- it is applied
-uniformly to every terrain's tiles regardless, per the user's "build it
-all first" decision; a terrain that renders scrambled becomes a follow-up,
-not a blocker.
+any other terrain** -- it is applied uniformly to every terrain's tiles
+regardless (user's choice: build it all first); a terrain that renders
+scrambled is a follow-up, not a blocker.
 
 Within a sheet, `z` is the tile column (increases east) and `x` is the
 tile row (increases south) -- research note section E, "inside a sheet".

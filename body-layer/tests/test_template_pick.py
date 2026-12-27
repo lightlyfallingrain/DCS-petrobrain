@@ -1,6 +1,5 @@
-"""`[[BL-B174]]` stage 3 (`plans/bl-b174-brain-template-pick/plan.md`): body
-side of the brain's template pick -- every row of the plan's Co-moving
-Fields table for `_pending_pick`, the wire parse, and the brain client.
+"""Body side of the brain's template pick -- every co-moving field of
+`_pending_pick`, the wire parse, and the brain client.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; Petrovich is a simulated crew member.
@@ -139,7 +138,7 @@ class TestStart:
         assert console._pending_pick is not None
 
     def test_a_verb_lost_garble_becomes_a_pick(self) -> None:
-        """User answer 1 (2026-12-18): the `fallthrough` route too."""
+        """User's choice: the `fallthrough` route too."""
         console, brain = _console()
         assert _say(console, "two nd twelve o'clock", 10.0, verb_anchored=False) == []
         assert brain.payloads[-1].mode == "template_pick"
@@ -253,8 +252,8 @@ class TestEnds:
         assert console.dispatched == []
 
     def test_a_pick_does_not_end_a_brain_turn(self) -> None:
-        """Plan D5: a garbled command does not cancel the pilot's own
-        "Petrovich, ..." question."""
+        """A garbled command does not cancel the pilot's own "Petrovich,
+        ..." question."""
         console, _brain = _console()
         _say(
             console, "Petrovich, what is that", 9.0, verb_anchored=False, addressed=True
@@ -332,7 +331,9 @@ class TestWire:
         console, brain = _console()
 
         class _Speech:
-            def get_transcripts(self) -> tuple[list[dict[str, object]], str | None]:
+            def get_transcripts(
+                self, modes: frozenset[str] | None = None
+            ) -> tuple[list[dict[str, object]], str | None]:
                 return (
                     [
                         {
@@ -383,6 +384,13 @@ class TestBrainClient:
             is None
         )
 
+    def test_say_reply_parses(self) -> None:
+        reply = _reply_from_dict({"utterance_id": "P1", "kind": "say", "text": "[A_1]"})
+        assert reply is not None and reply.kind == "say" and reply.text == "[A_1]"
+        assert (
+            _reply_from_dict({"utterance_id": "P1", "kind": "say", "text": 3}) is None
+        )
+
     def test_a_pick_does_not_replace_a_queued_turn(self) -> None:
         client = BrainLayerClient(base_url="http://127.0.0.1:9")
         posted: list[dict[str, Any]] = []
@@ -411,7 +419,8 @@ class TestBrainClient:
         client._post = lambda path, data: posted.append((path, data))  # type: ignore[method-assign]
         client._worker = threading.current_thread()
         client.handle(self._pick_payload())
-        client.warm_up()
+        client.warm_up({"tools": [], "commands": [{"rule": "report_all"}]})
         client._drain_pending_loop()
         assert [path for path, _ in posted] == ["/warm_up", "/escalate"]
+        assert posted[0][1] == {"tools": [], "commands": [{"rule": "report_all"}]}
         assert posted[1][1]["utterance_id"] == "P1"

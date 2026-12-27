@@ -1,8 +1,7 @@
-"""Control-point-style tests for `text_fold.fold_name` -- `plans/
-wm-m11-stage3/plan.md`'s "Design: name folding", verified directly against
-the brief's real theatre names rather than asserted. U1 (answered
-2026-12-07 by the user): "'Gumusler' must match 'Gümüşler' (ignore
-accents/diacritics)" is what this function exists to make true.
+"""Control-point-style tests for `text_fold.fold_name`, verified directly
+against real theatre names rather than asserted. User requirement:
+"'Gumusler' must match 'Gümüşler' (ignore accents/diacritics)" is what this
+function exists to make true.
 """
 
 from text_fold import fold_name
@@ -17,7 +16,7 @@ def test_fold_name_strips_precomposed_diacritics() -> None:
 
 
 def test_fold_name_u1_gumusler_query_matches_as_substring() -> None:
-    # U1's own worked example: an ASCII query folds to a substring of the
+    # The user's worked example: an ASCII query folds to a substring of the
     # folded diacritic-bearing name.
     assert fold_name("Gumusler") in fold_name("Gümüşler Göleti")
 

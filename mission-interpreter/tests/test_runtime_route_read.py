@@ -1,9 +1,8 @@
-"""Tests for `runtime.route_read.read_route` (BL-15 Stage 1, `plans/
-bl15-mission-start/plan-stage2.md`): the model-free route read -- WP0 is
-the mission's first route point with a running number after it, each
-start-point `type` maps to the right `start_kind` (U2), an unrecognized
+"""Tests for `runtime.route_read.read_route`: the model-free route read --
+WP0 is the mission's first route point with a running number after it,
+each start-point `type` maps to the right `start_kind`, an unrecognized
 type is never cold, and a hidden/late-activation group never contributes
-a route point (MI-1.5's filter still sits in the path)."""
+a route point (the crew-available filter still sits in the path)."""
 
 from __future__ import annotations
 
@@ -127,7 +126,7 @@ def test_no_unique_ownship_yields_empty_route_and_air(
 ) -> None:
     # Two Player-skill units in the one group that exists -- `find_ownship`
     # must see 2 matches and resolve to no ownship, the same zero/multiple-
-    # match rule MI-3's own `schema.build._build_ownship` applies (and
+    # match rule `schema.build._build_ownship` applies (and
     # delegates to this exact function for).
     path = tmp_path / "two-player.miz"
     with zipfile.ZipFile(path, "w") as archive:
@@ -205,9 +204,9 @@ def _raw_mission_with_route_point(x: float, y: float) -> RawMission:
 def test_non_finite_route_point_fails_bad_mission_file(
     monkeypatch: pytest.MonkeyPatch, x: float, y: float
 ) -> None:
-    # Plan's "Boundary values": "a non-finite x/y makes that mission's
-    # route empty and the route read fails `bad_mission_file` (never a
-    # plausible-looking point)" -- `MizParseError` is the exception
+    # A non-finite x/y makes that mission's route empty and the route
+    # read fails `bad_mission_file` (never a plausible-looking point) --
+    # `MizParseError` is the exception
     # `service/server.py`'s `PUT /missions/{key}` handler already maps to
     # that failure reason via `BAD_MISSION_FILE_EXCEPTIONS`.
     monkeypatch.setattr(

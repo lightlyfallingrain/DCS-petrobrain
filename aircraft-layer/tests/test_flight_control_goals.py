@@ -1,5 +1,4 @@
-"""The goal functions `flight_control.lua` keeps when today's law goes (BL-B154 Stage 8,
-`plans/flight-law-one-law/plan.md`, section 1.28 (1)): `law_apply_goal`, `law_break_goal`,
+"""The goal functions `flight_control.lua` keeps beside the one law: `law_apply_goal`, `law_break_goal`,
 `law_lambda` and `law_turn_rate_at_bank`, each on a state the one law's own `init_at_take`
 makes, never through DCS globals.
 
@@ -7,10 +6,8 @@ Petrobrain is a hobby add-on for the DCS World flight-simulation video game; the
 the Lua code that flies the simulated Mi-24P for the player's AI copilot. Nothing here controls
 real hardware.
 
-Moved here from `test_flight_control_law.py` and `test_flight_control_law_simple_break_2026_12_
-03.py`, where they were seated on today's law's `law_init_at_take`. The one law's state carries
-the same goal fields under the same names (`flight_law_one.lua`, `M.init_at_take`), so each test
-keeps its assertions."""
+The one law's state carries the goal fields these functions read and write
+(`flight_law_one.lua`, `M.init_at_take`)."""
 
 from __future__ import annotations
 
@@ -94,7 +91,7 @@ def _run(driver: str) -> list[str]:
 
 
 def test_the_state_is_the_one_laws() -> None:
-    """Every test below is seated on the one law's take, not today's law's."""
+    """Every test below is seated on the one law's take."""
     lines = _run("""
 local state = new_state(200.0, 300.0)
 print(state.kind, state.alt_goal_m, state.alt_goal_ref, string.format("%.6f", state.speed_goal_mps * 3.6))
@@ -316,3 +313,127 @@ class TestTheThreeGoals:
     def test_a_missing_or_zero_constant_leaves_the_speed_out(self, off: str) -> None:
         setup = f"state.speed_goal_mps = -5.0; PROFILE.break_speed_goal_kmh = {off}"
         assert _goal(setup).split()[2] == "nil"
+
+
+class TestHoverGoals:
+    """BL-B144: the hover part as law goals -- a slide on the nose, "hold" as a spot (stopping a
+    continuous turn), a move up or down on the height over the ground from where the plan is; a
+    speed ends a slide, a height ends a move, "hold" ends a move."""
+
+    def test_each_slide_is_on_the_nose(self) -> None:
+        lines = _run("""
+local base = new_state(0.0, 50.0)
+for _, dir in ipairs({ "left", "right", "forward", "back" }) do
+    local s = flight_control.law_apply_goal(base, { hover_h = dir, hover_kmh = 10.0 }, LIMITS, PROFILE)
+    print(dir, s.hover_h.kind, string.format("%.4f %.4f", s.hover_h.f * 3.6, s.hover_h.r * 3.6))
+end
+""")
+        assert [" ".join(line.split()) for line in lines] == [
+            "left move 0.0000 -10.0000",
+            "right move 0.0000 10.0000",
+            "forward move 10.0000 0.0000",
+            "back move -10.0000 0.0000",
+        ]
+
+    def test_hold_is_a_spot_and_stops_a_turn_and_a_move(self) -> None:
+        lines = _run("""
+local s = new_state(0.0, 50.0)
+s = flight_control.law_apply_goal(s, { turn = 1 }, LIMITS, PROFILE)
+s = flight_control.law_apply_goal(s, { hover_v_set = true, hover_v = "down", hover_mps = 2.0,
+    hover_stop_m = 15.0 }, LIMITS, PROFILE)
+print(s.hover_v.rate, s.hover_v.stop_m, s.alt_goal_ref, s.alt_goal_m)
+s = flight_control.law_apply_goal(s, { hover_h = "hold", hover_v_set = true }, LIMITS, PROFILE)
+print(s.hover_h.kind, tostring(s.hover_h.x), tostring(s.hover_v), s.turn_goal_deg_s)
+""")
+        assert lines[0].split() == ["-2", "15", "agl", "50"]
+        assert lines[1].split() == ["spot", "nil", "nil", "0"]
+
+    def test_a_speed_ends_the_slide_and_a_height_ends_the_move(self) -> None:
+        """A speed always ends the slide (the same channel); it only ends
+        a move up/down when the result is above the hover boundary
+        (`PROFILE.lambda_hover_kmh`, 25 km/h here) -- at or below it the
+        move stands."""
+        lines = _run("""
+local s = new_state(0.0, 50.0)
+s = flight_control.law_apply_goal(s, { hover_h = "left", hover_kmh = 10.0, hover_v_set = true,
+    hover_v = "up", hover_mps = 2.0 }, LIMITS, PROFILE)
+local a = flight_control.law_apply_goal(s, { ias_kmh = 20.0 }, LIMITS, PROFILE)
+print(tostring(a.hover_h), a.hover_v.rate)
+local c = flight_control.law_apply_goal(s, { ias_kmh = 60.0 }, LIMITS, PROFILE)
+print(tostring(c.hover_h), tostring(c.hover_v), c.hover_end)
+local b = flight_control.law_apply_goal(s, { alt_m = 100.0 }, LIMITS, PROFILE)
+print(b.hover_h.kind, tostring(b.hover_v))
+""")
+        assert lines[0].split() == ["nil", "2"]
+        assert lines[1].split() == ["nil", "nil", "speed"]
+        assert lines[2].split() == ["move", "nil"]
+
+    def test_a_repeated_move_down_bypasses_the_stop_once_committed_or_in_its_margin(
+        self,
+    ) -> None:
+        """A repeated "move down" is his own call to go on past the 15 m stop, not a
+        re-armed stop -- once the plant has already committed to it (the stop has begun), or
+        he is already within the bypass margin of it (2 m here, `PROFILE.one_law.hover_down_
+        bypass_margin_m`) even on a first command from there. Clear of both, a fresh command
+        still gets the stop."""
+        lines = _run("""
+local function down(s)
+    return flight_control.law_apply_goal(s, { hover_v_set = true, hover_v = "down",
+        hover_mps = 2.0, hover_stop_m = 15.0 }, LIMITS, PROFILE)
+end
+-- Fresh, far from the stop: the stop stands.
+print(down(new_state(0.0, 50.0)).hover_v.stop_m)
+-- The plant already committed to the stop (however far above it that now reads): bypassed.
+local committed = new_state(0.0, 50.0)
+committed.hover_v = { rate = -2.0, stop_m = 15.0, committed = true }
+print(tostring(down(committed).hover_v.stop_m))
+-- Never committed, but already within the margin of the stop: bypassed too.
+print(tostring(down(new_state(0.0, 16.0)).hover_v.stop_m))
+-- Never committed, clear of the margin: the stop stands.
+print(down(new_state(0.0, 20.0)).hover_v.stop_m)
+""")
+        assert lines[0] == "15"
+        assert lines[1] == "nil"
+        assert lines[2] == "nil"
+        assert lines[3] == "15"
+
+    def test_hold_and_a_resulting_speed_revert_to_the_prior_baro_reference(
+        self,
+    ) -> None:
+        """A move up/down started under a barometric height goal comes back to it, at the
+        height actually reached, once "hold" or a resulting speed above the hover boundary
+        ends it -- above the 50 m floor; under it, AGL stands (no unwanted jump back up from
+        near the ground)."""
+        lines = _run("""
+local function started_from_baro()
+    local s = new_state(0.0, 20.0)
+    s = flight_control.law_apply_goal(s, { alt_m = 500.0, alt_ref = "baro" }, LIMITS, PROFILE)
+    s = flight_control.law_apply_goal(s, { hover_v_set = true, hover_v = "up", hover_mps = 2.0 },
+        LIMITS, PROFILE)
+    return s
+end
+local s1 = started_from_baro()
+print(tostring(s1.hover_prior_alt_ref), s1.alt_goal_ref, s1.alt_goal_m)
+-- Climbed to 80 m AGL (above the floor), then "hold": reverts to baro there.
+s1.h_ref = 80.0
+local e1 = flight_control.law_apply_goal(s1, { hover_h = "hold", hover_v_set = true,
+    asl_agl_offset = 500.0 }, LIMITS, PROFILE)
+print(e1.alt_goal_ref, e1.alt_goal_m, e1.hover_end, tostring(e1.hover_prior_alt_ref))
+-- A resulting speed above the hover boundary, from the same height: the same reversion. A
+-- move up/down in progress keeps `alt_goal_m` chasing the height actually flown every step
+-- (`M.hover_vertical`'s own per-step write, not run by this harness) -- simulated directly.
+s1.alt_goal_m = 80.0
+local e2 = flight_control.law_apply_goal(s1, { ias_kmh = 60.0, asl_agl_offset = 500.0 },
+    LIMITS, PROFILE)
+print(e2.alt_goal_ref, e2.alt_goal_m, e2.hover_end)
+-- Only 40 m AGL (under the 50 m floor) when "hold" ends it: stays AGL, no jump.
+local s2 = started_from_baro()
+s2.h_ref = 40.0
+local e3 = flight_control.law_apply_goal(s2, { hover_h = "hold", hover_v_set = true,
+    asl_agl_offset = 500.0 }, LIMITS, PROFILE)
+print(e3.alt_goal_ref, e3.alt_goal_m, e3.hover_end)
+""")
+        assert lines[0].split() == ["baro", "agl", "20"]
+        assert lines[1].split() == ["baro", "580", "hold", "nil"]
+        assert lines[2].split() == ["baro", "580", "speed"]
+        assert lines[3].split() == ["agl", "40", "hold"]

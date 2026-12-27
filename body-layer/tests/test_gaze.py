@@ -1,12 +1,11 @@
-"""Tests for `perception.gaze` -- `Gaze`, `within_gaze`, `gaze_for`
-(`plans/detection-cones-slice2/plan.md`'s 2B), `ScanPlan`/`gaze_at` (2C's
-o'clock scan loop).
+"""Tests for `perception.gaze` -- `Gaze`, `within_gaze`, `gaze_for`,
+`ScanPlan`/`gaze_at` (the o'clock scan loop).
 
 Pure mechanism tests, mirroring `test_optics.py`/`test_cockpit_mask.py`'s
 posture -- no telemetry, no `check_visibility`. `test_visibility.py` covers
 the gate-chain integration (ordering, trace attribution, the boresight-
 follows-gaze wiring); `test_attention.py` covers `RelativeSector`'s own
-belief-level wedge table, now re-imported from this module rather than
+belief-level wedge table, re-imported from this module rather than
 defined in `belief.attention`; `test_naked_eye_source.py` covers the
 end-to-end scan-loop integration (a flank contact only detected on the
 cycles when its cone is gazed).
@@ -124,7 +123,7 @@ def test_gaze_for_synthetic_non_peripheral_optic_also_does_not_bypass() -> None:
     assert gaze_for(1, gaze, frozenset({1}), no_peripheral_optic) is gaze
 
 
-# -- ScanPlan / gaze_at (2C, plans/detection-cones-slice2/plan.md) ----------
+# -- ScanPlan / gaze_at --------------------------------------------------------
 
 
 def test_scan_plan_rejects_a_commanded_sector_with_no_command_time() -> None:
@@ -186,11 +185,10 @@ def test_free_scan_is_a_pure_function_of_sim_time_not_a_state_machine() -> None:
 
 
 def test_commanded_ahead_cycles_its_own_11_12_1_legs_from_command_time() -> None:
-    # Sortie 2026-10-05 debrief, Item 4 (user correction mid-task: "still
-    # one clock hour at a time ... repeating loop 11-12-1 o'clock") --
-    # `_SECTOR_LEGS["ahead"] == (11, 12, 1)` now cycles exactly like
-    # `left`/`right` below, not a static stare at 12. Each leg still gets
-    # the ordinary `FOCUS_DWELL_S` (2 s) dwell.
+    # User's rule: "still one clock hour at a time ... repeating loop
+    # 11-12-1 o'clock" -- `_SECTOR_LEGS["ahead"] == (11, 12, 1)` cycles
+    # exactly like `left`/`right` below, not a static stare at 12. Each leg
+    # gets the ordinary `FOCUS_DWELL_S` (2 s) dwell.
     plan = ScanPlan(commanded_sector="ahead", command_t_sim=5.0)
 
     assert gaze_at(5.0, plan).label == "11_oclock"
@@ -210,10 +208,10 @@ def test_commanded_ahead_cycles_its_own_11_12_1_legs_from_command_time() -> None
 
 
 def test_commanded_left_cycles_its_own_three_oclock_legs_from_command_time() -> None:
-    # User, 2026-09-21 (hard part 2a): "within a sector it is itself a
-    # smaller cone moving in a scan pattern" -- a commanded "left" steps
-    # 11 -> 10 -> 9 -> 11 ..., 2 s each, timed from when the command was
-    # issued (not from absolute sim time, unlike free scan).
+    # User's rule: "within a sector it is itself a smaller cone moving in a
+    # scan pattern" -- a commanded "left" steps 11 -> 10 -> 9 -> 11 ...,
+    # 2 s each, timed from when the command was issued (not from absolute
+    # sim time, unlike free scan).
     plan = ScanPlan(commanded_sector="left", command_t_sim=10.0)
 
     assert gaze_at(10.0, plan).label == "11_oclock"
@@ -251,8 +249,7 @@ def test_commanded_scan_is_relative_to_command_time_not_absolute_sim_time() -> N
     assert gaze_at(3.0, early).label == gaze_at(103.0, late).label
 
 
-# -- commanded_legs / legs_within_wedge (Stage 5, plans/
-# voice-command-completeness/plan.md Decision 5) --------------------------
+# -- commanded_legs / legs_within_wedge ----------------------------------------
 
 
 def test_scan_plan_rejects_both_commanded_sector_and_commanded_legs() -> None:
@@ -276,9 +273,8 @@ def test_scan_plan_rejects_empty_commanded_legs() -> None:
 
 
 def test_commanded_legs_single_hour_is_a_static_gaze_like_a_one_leg_sector() -> None:
-    # An o'clock command (`scan_clock_1`) is a one-leg plan, exactly as
-    # `ahead` already degenerates to one leg under `commanded_sector`
-    # (`ScanPlan`'s own module docstring, Stage 5's whole point).
+    # An o'clock command (`scan_clock_1`) is a one-leg plan (`ScanPlan`'s
+    # own module docstring).
     plan = ScanPlan(commanded_sector=None, command_t_sim=5.0, commanded_legs=(1,))
 
     for t_sim in (5.0, 5.5, 6.9, 100.0):
@@ -351,13 +347,13 @@ def test_legs_within_wedge_never_empty_for_a_real_compass_sector_half_width() ->
         assert len(legs_within_wedge(float(degrees), 45.0)) > 0, degrees
 
 
-# --- BL-B110 Stage 1: sector partition (`perception.geometry.sector_
-# runs_for_legs`/`n_sectors_for_legs`) ---------------------------------
+# --- sector partition (`perception.geometry.sector_runs_for_legs`/
+# `n_sectors_for_legs`) ---------------------------------------------------------
 
 
 def test_sector_runs_for_legs_default_table_gives_four_sectors() -> None:
-    # `plans/expected-area-check/plan.md` Stage 1's own worked table:
-    # ahead-outbound-left / left / ahead-outbound-right / right.
+    # The worked table: ahead-outbound-left / left / ahead-outbound-right /
+    # right.
     assert sector_runs_for_legs(SCAN_PLAN) == (
         (12, 11),
         (10, 9),
@@ -368,8 +364,8 @@ def test_sector_runs_for_legs_default_table_gives_four_sectors() -> None:
 
 
 def test_sector_runs_for_legs_pendulum_table_also_gives_four_sectors() -> None:
-    # "Alternative considered and not chosen" -- the partition rule
-    # handles it unchanged, per the plan's own claim.
+    # An alternative table, not chosen -- the partition rule handles it
+    # unchanged.
     pendulum = (1, 12, 11, 10, 9, 11, 12, 1, 2, 3)
     assert sector_runs_for_legs(pendulum) == (
         (1, 12, 11),
@@ -381,8 +377,8 @@ def test_sector_runs_for_legs_pendulum_table_also_gives_four_sectors() -> None:
 
 
 def test_sector_runs_for_legs_three_leg_table_gives_three_sectors() -> None:
-    # A plain left/ahead/right table (the first pass's "third of full
-    # scan" reading, superseded but still a valid table to partition).
+    # A plain left/ahead/right table ("third of full scan"), still a valid
+    # table to partition.
     three_third = (9, 10, 11, 12, 1, 2, 3)
     assert sector_runs_for_legs(three_third) == ((9, 10), (11, 12, 1), (2, 3))
     assert n_sectors_for_legs(three_third) == 3
@@ -414,11 +410,11 @@ def test_sector_runs_for_legs_empty_is_empty() -> None:
     assert n_sectors_for_legs(()) == 0
 
 
-# --- BL-B110 Stage 1: `sector_azimuth_span_deg`/`sector_legs_for` -------
+# --- `sector_azimuth_span_deg`/`sector_legs_for` -------------------------------
 
 
 def test_sector_azimuth_span_deg_matches_the_worked_table() -> None:
-    # `plan.md` Stage 1's own "eye covers" column, one sector per row.
+    # The "eye covers" column, one sector per row.
     assert sector_azimuth_span_deg((12, 11)) == (-45.0, 15.0)
     assert sector_azimuth_span_deg((10, 9)) == (-105.0, -45.0)
     assert sector_azimuth_span_deg((12, 1)) == (-15.0, 45.0)
@@ -432,7 +428,7 @@ def test_sector_legs_for_matches_the_commanded_sector_table() -> None:
     assert sector_legs_for("full") == SCAN_PLAN
 
 
-# --- BL-B110 Stage 1: `ScanPlan.sweep_legs`/`sweep_started_sim` --------
+# --- `ScanPlan.sweep_legs`/`sweep_started_sim` ----------------------------------
 
 
 def test_gaze_at_free_scan_without_sweep_anchor_keeps_absolute_indexing() -> None:
@@ -476,7 +472,7 @@ def test_gaze_at_with_sweep_anchor_before_the_anchor_clamps_to_the_first_leg() -
     assert gaze_at(50.0, plan).label == "10_oclock"
 
 
-# --- BL-B110 Stage 1: `WORST_REVISIT_S`/`GLASS_BUDGET_PER_CYCLE_S` -----
+# --- `WORST_REVISIT_S`/`GLASS_BUDGET_PER_CYCLE_S` -------------------------------
 
 
 def test_worst_revisit_s_matches_its_own_formula_at_defaults() -> None:

@@ -1,12 +1,9 @@
-"""Tests for the BL-0 replay harness (`replay.py`).
+"""Tests for the replay harness (`replay.py`).
 
 Uses a trivial `FakePerceptionSource` -- seeded from the committed
 `tests/fixtures/world_objects_sample.json` fixture, standing in for a real
 Tier 3 proxy's aircraft-layer client -- to prove the harness drives any
 `PerceptionSource` end to end without a live DCS/aircraft-layer connection.
-This is the same shape `plans/pb1-perception-logger/plan.md` stage 6's
-interface-swap smoke test will later reuse, once a second concrete tier
-exists to swap in.
 """
 
 from __future__ import annotations

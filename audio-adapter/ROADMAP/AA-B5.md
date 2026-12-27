@@ -33,6 +33,9 @@
   `silence`, the urgent interrupt — is currently keyed on a number nobody has measured in flight.
   One real signal retires it.
 
+  **Part 2 is built by `[[AC-B6]]`** (closed 2026-12-21): body-layer paces speech on real playback ends,
+  and `INTER_UTTERANCE_GAP_S` is applied once after each one. What remains here is the gap itself.
+
   **It is a two-subproject change.** Playback happens on the Windows box, in the aircraft-layer
   collector's `winsound` worker (`POST /audio/play`), so the "stopped" event originates there and
   audio-adapter relays it. See `[[AC-B6]]`.

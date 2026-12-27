@@ -1,5 +1,4 @@
-"""`mission_memory.tools` -- the two brain-facing tool functions, Stage 5
-(`plans/bl8-mission-memory/plan.md` Decision 5)."""
+"""`mission_memory.tools` -- the two brain-facing tool functions."""
 
 from __future__ import annotations
 
@@ -80,8 +79,8 @@ def test_remember_location_target_anchor_marks_the_named_contact() -> None:
     )
 
     assert result is not None
-    # A mark is not a contact (2026-12-13): it takes the contact's
-    # position, and names nothing.
+    # A mark is not a contact: it takes the contact's position, and names
+    # nothing.
     assert result["belief_ref"] is None
     assert result["payload"]["anchor"] == "target"
     assert (result["pos"]["x"], result["pos"]["z"]) == (2000.0, 500.0)

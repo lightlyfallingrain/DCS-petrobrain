@@ -1,15 +1,14 @@
 """Loads the curated effector registry (`config/sequences/<aircraft-dir>/
 effectors.toml`) against the generated raw dump (`config/effectors-raw/
-<aircraft-dir>.toml`) -- `plans/effector-sequences/plan.md`, "File formats
-(Stages 1-2)", D5 and R13 (per-aircraft layout).
+<aircraft-dir>.toml`), one registry per aircraft.
 
 **Pure, startup-time loading. No engine, no poll-loop wiring** (that is
-Stage 2, `belief.effector_engine`) -- this module's only job is to turn
-two TOML files into a `dict[str, EffectorDef]` a sequence file (or,
-later, the engine) can look a friendly name up in.
+`belief.effector_engine`) -- this module's only job is to turn two TOML
+files into a `dict[str, EffectorDef]` a sequence file or the engine can
+look a friendly name up in.
 
-**A bad curated entry is never fatal** (D5: "a bad curated entry drops
-that entry, and any sequence file using it becomes a bad file in turn").
+**A bad curated entry is never fatal**: it drops that entry, and any
+sequence file using it becomes a bad file in turn.
 `load_registry` never raises on bad *content* -- a missing
 `source_element`, an unresolved join, or a bad `values` table each drop
 *that* entry and are reported as one `RegistryError` each, while every
@@ -19,12 +18,10 @@ all -- that returns an *empty* registry with one file-level
 `RegistryError`, which is deliberately the same shape as "every entry
 was individually bad": a sequence file that references any effector
 will fail its own "unknown effector" check against the empty dict and be
-dropped in turn by `effector_sequences.load_sequences`, which is exactly
-D5's "disables every sequence" -- no separate fatal-file flag is needed
-to get that behaviour.
+dropped in turn by `effector_sequences.load_sequences` -- every sequence
+disabled, with no separate fatal-file flag.
 
-**Per-aircraft (R13, user direction 2026-10-23: "effectors.toml has to be
-aircraft specific ... better to be ready now")**: `load_registries_by_
+**Per-aircraft (user's rule: effectors are aircraft-specific)**: `load_registries_by_
 aircraft` discovers one registry per subdirectory of `config/sequences/`,
 each loaded independently via `load_registry` against `config/
 effectors-raw/<dirname>.toml` -- a bad registry in one aircraft directory
@@ -33,11 +30,10 @@ name` is the single place a sequence file's `aircraft` header value
 (e.g. `"Mi-24P"`) is mapped to its directory name (`"mi-24p"`) --
 `effector_sequences.py` imports it rather than lower-casing its own copy.
 
-**Collision rule (R13, superseding Stage 1's "drop both"): first wins.**
-When two curated entries in the same registry resolve to the same
-`(device, cmd, arg)` triple, the one that appears first in the TOML
-file (the order `tomllib` preserves) is kept; every later one is dropped
-and reported. User, verbatim: "keep first."
+**Collision rule: first wins (user's rule).** When two curated entries in
+the same registry resolve to the same `(device, cmd, arg)` triple, the one
+that appears first in the TOML file (the order `tomllib` preserves) is
+kept; every later one is dropped and reported.
 
 Only `OSError`/`tomllib.TOMLDecodeError` are caught here; anything else
 (a bug in this module) is a real exception and should not be silently
@@ -53,9 +49,8 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 #: Where the generated raw dumps (`generate_effector_registry.py
-#: --write`, Stage 0) live, one file per aircraft directory name
-#: (`config/effectors-raw/<aircraft-dir>.toml`) -- moved here from a
-#: single flat `config/effectors-raw.toml` by R13 (Stage 2, 2026-10-23).
+#: --write`) live, one file per aircraft directory name
+#: (`config/effectors-raw/<aircraft-dir>.toml`).
 DEFAULT_RAW_DUMP_DIR = (
     Path(__file__).resolve().parent.parent.parent / "config" / "effectors-raw"
 )
@@ -80,16 +75,14 @@ def aircraft_dir_name(aircraft: str) -> str:
 
 #: Shapes confirmed live as an absolute set (`performClickableAction(cmd,
 #: value)` always leaves the control at `value`, regardless of where it
-#: was) -- plan S4.3: "true only for `default_2_position_tumb`, the one
-#: helper shape whose ... is confirmed live ... all six shipped
-#: effectors, BL-B66." A row's implicit self-check (R12) may write on an
+#: was). A row's implicit self-check may write on an
 #: *unknown* readback only for an effector whose `shape` is in this set --
 #: every other shape (buttons, covers, springloaded, 3-position,
 #: multiposition, axes) is not absolute until a later research note
 #: confirms it live and widens this tuple. Widening is a one-line change
 #: here, each widening with its own `aircraft-layer/research/` note.
-#: **`multiposition_switch` added `[[BL-B67]]` Stage 6** (`plans/
-#: bl-b67-atgm-run/plan.md`, Q3) -- `aircraft-layer/research/
+#: `default_2_position_tumb` is confirmed live for every shipped toggle.
+#: **`multiposition_switch`**: `aircraft-layer/research/
 #: 2026-11-27-bl-b67-shscho-knob-command.md` confirms, live and
 #: reproduced across two sessions, that `SHSCHO-KNOB-PTR` (device
 #: `WEAP_SYS`, cmd 3038) is an absolute set: a scripted write of `0.1`
@@ -120,30 +113,27 @@ class EffectorDef:
     values: dict[str, float]
     shape: str
     unverified: bool = False
-    #: Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
-    #: defect 4): a per-entry opt-in, curated-file-only (default
-    #: `False`, so every existing entry is unaffected), that skips BOTH
-    #: the implicit self-check (R12) and the "unknown readback" skip
+    #: A per-entry opt-in, curated-file-only (default `False`), that skips
+    #: BOTH the implicit self-check and the "unknown readback" skip
     #: below -- writes every fire, regardless of the effector's current
     #: or unresolved readback. Deliberately NOT the same thing as
     #: `absolute_write` (which still self-checks, and only widens for a
-    #: shape *confirmed live* as an absolute set, plan S4.3's own
-    #: standard): `blind_write` is for a momentary button whose own arg
-    #: is the click pulse, not a persisted state -- there is no "lands
-    #: the wrong way" risk a self-check could protect against, so a
-    #: failed/stale readback blocking the press (as happened to `p_sau_
-    #: h/k/t_channel_off` at a take, 2026-11-29 sortie) is pure cost with
-    #: no safety benefit. The author of a curated entry states this
+    #: shape *confirmed live* as an absolute set): `blind_write` is for a
+    #: momentary button whose own arg is the click pulse, not a persisted
+    #: state -- there is no "lands the wrong way" risk a self-check could
+    #: protect against, so a failed/stale readback blocking the press (seen
+    #: on `p_sau_h/k/t_channel_off` at a take) is pure cost with no safety
+    #: benefit. The author of a curated entry states this
     #: directly rather than this module inferring it from `shape`, since
     #: inferring it would have the same "confirmed live" bar `absolute_
-    #: write`/`_ABSOLUTE_WRITE_SHAPES` already sets and this fix is not
-    #: that kind of confirmation.
+    #: write`/`_ABSOLUTE_WRITE_SHAPES` sets, and this flag is not that kind
+    #: of confirmation.
     blind_write: bool = False
 
     @property
     def absolute_write(self) -> bool:
-        """`True` only for a shape confirmed live as an absolute set
-        (plan S4.3) -- a fail-safe for sequence files that may name *any*
+        """`True` only for a shape confirmed live as an absolute set -- a
+        fail-safe for sequence files that may name *any*
         switch, not new reach: sequencing a non-absolute control (press +
         release) is not designed here. See `_ABSOLUTE_WRITE_SHAPES`."""
         return self.shape in _ABSOLUTE_WRITE_SHAPES
@@ -151,11 +141,11 @@ class EffectorDef:
 
 @dataclass(frozen=True, slots=True)
 class RegistryError:
-    """One loader finding, collected rather than raised (D5). `scope`
+    """One loader finding, collected rather than raised. `scope`
     distinguishes a whole-file problem (`"raw-dump"`/`"curated-file"`/
     `"polled-file"`, `name` is `None`) from one bad entry (`"entry"`,
     `name` is the curated effector/indicator name). `"polled-file"` is
-    `load_polled_config`'s own (S4.4a) -- a separate scope from
+    `load_polled_config`'s own -- a separate scope from
     `"curated-file"` so a reader can tell "bad effectors.toml" apart from
     "bad polled.toml" without parsing `name`."""
 
@@ -301,7 +291,7 @@ def load_registry(
 ) -> tuple[dict[str, EffectorDef], list[RegistryError]]:
     """Returns `(registry, errors)`. `registry` holds every curated entry
     that resolved cleanly; `errors` is every finding, file-level or
-    entry-level. Never raises on bad content (D5) -- see the module
+    entry-level. Never raises on bad content -- see the module
     docstring for the one case (`raw_dump_path`/`curated_path`
     unreadable or unparsable) that is not entry-scoped."""
     raw_doc, raw_error = _read_toml(raw_dump_path, "raw-dump")
@@ -342,8 +332,8 @@ def load_registry(
             resolved[name] = result
 
     # Collision check: two curated entries resolving to the same
-    # (device, cmd, arg) triple -- first wins (R13, user: "keep first"),
-    # superseding Stage 1's "drop both". `resolved.items()` iterates in
+    # (device, cmd, arg) triple -- first wins (user's rule).
+    # `resolved.items()` iterates in
     # the curated TOML's own file order (the order `tomllib` parsed
     # `curated_entries`, which `_resolve_entry` preserved into
     # `resolved` above), so `names[0]` below is genuinely "declared
@@ -377,13 +367,13 @@ def load_registries_by_aircraft(
     raw_dump_dir: Path = DEFAULT_RAW_DUMP_DIR,
 ) -> dict[str, tuple[dict[str, EffectorDef], list[RegistryError]]]:
     """Returns one `load_registry` result per aircraft directory under
-    `sequences_dir` (R13), keyed by that directory's own name (already
+    `sequences_dir`, keyed by that directory's own name (already
     the lower-cased form `aircraft_dir_name` produces, since the
     directory *is* the key). For aircraft directory `<name>`, the raw
     dump is expected at `raw_dump_dir/<name>.toml` and the curated file
     at `sequences_dir/<name>/effectors.toml` -- a missing raw dump is not
     a special case, it is simply an unreadable `raw_dump_path`, reported
-    by `load_registry` the same way any other missing raw dump is (D5).
+    by `load_registry` the same way any other missing raw dump is.
 
     Each aircraft directory's registry is loaded fully independently --
     a bad registry under `mi-24p/` cannot affect a hypothetical `mi-8/`
@@ -398,8 +388,8 @@ def load_registries_by_aircraft(
     return result
 
 
-#: `load_polled_config`'s own cap (plan S4.4a): "required ∪ config, max 64
-#: in total" -- the same wire bound `watch_args`/`SequenceFile.read_args`
+#: `load_polled_config`'s own cap: required ∪ config, max 64 in total --
+#: the same wire bound `watch_args`/`SequenceFile.read_args`
 #: use, stated again here rather than imported (no shared constant across
 #: these three load-time call sites in this file's own module, by the
 #: project's "no reinventing the wheel" rule's own exception clause: each
@@ -413,7 +403,7 @@ _INDICATOR_NAME_RE: Final[re.Pattern[str]] = re.compile(r"[a-z0-9_]+")
 
 @dataclass(frozen=True, slots=True)
 class PolledSet:
-    """The final resolved continuous-poll set (plan S4.4a) -- `args` is
+    """The final resolved continuous-poll set -- `args` is
     ordered (code-required first, then `polled.toml`'s own file order,
     per `effectors` then `indicators`), `names` is `{arg: name}` for
     logging ("polling N args: observ(886), align_lamp(898), ...")."""
@@ -427,22 +417,20 @@ def load_polled_config(
     registry: Mapping[str, EffectorDef],
     required: Mapping[int, str],
 ) -> tuple[PolledSet, list[RegistryError], list[str]]:
-    """Returns `(polled_set, errors, warnings)` (plan S4.4a).
+    """Returns `(polled_set, errors, warnings)`.
 
     `required` is `sight_effector.REQUIRED_POLLED_ARGS` (`{arg: reason}`,
     dict order = union order) -- always included, first. `errors` are
-    collected D5-style (never raised, scope `"polled-file"`/`"entry"`);
+    collected, never raised (scope `"polled-file"`/`"entry"`);
     `warnings` are informational only and never set `config_error_pending`
     -- currently only "config omits required arg" messages, since the
     behaviour is already correct (required args poll regardless) and the
     warning only keeps the file honest as a reference.
 
-    A **missing** `polled_path` is not an error -- required-only, per the
-    plan ("A missing file is not an error: required-only, with an INFO
-    log" -- the INFO log itself is the caller's job, `body.py`'s
-    startup banner). An unreadable/unparsable file *is* a `"polled-file"`
-    D5 error, and the result is still required-only (never a partial
-    config)."""
+    A **missing** `polled_path` is not an error -- required-only, with an
+    INFO log (the caller's job, `body.py`'s startup banner). An
+    unreadable/unparsable file *is* a `"polled-file"` error, and the
+    result is still required-only (never a partial config)."""
     required_order = list(required.keys())
 
     if not polled_path.exists():
@@ -515,10 +503,9 @@ def load_polled_config(
         if arg in names:
             if arg in required:
                 # Already in the set via `required` -- the config's own
-                # friendly name still wins for logging (plan's own
-                # startup-line example names a required arg by its
-                # config name, e.g. "ready_lamp(960)", not by its
-                # required-reason string).
+                # friendly name still wins for logging (the startup line
+                # names a required arg by its config name, e.g.
+                # "ready_lamp(960)", not by its required-reason string).
                 names[arg] = name
             else:
                 errors.append(
@@ -609,7 +596,7 @@ def load_polled_config(
 
     if len(order) > _MAX_POLLED_ARGS:
         # Required args are never dropped; overflow config entries are
-        # dropped from the end of the file (plan S4.4a).
+        # dropped from the end of the file.
         required_set = set(required_order)
         kept: list[int] = []
         dropped: list[int] = []

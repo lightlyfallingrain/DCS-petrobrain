@@ -1,13 +1,12 @@
-"""M7 Stage 2: SRTM `.hgt` tiles -> the primary full-theatre `elevation` grid.
+"""SRTM `.hgt` tiles -> the primary full-theatre `elevation` grid.
 
-Locked decision (see `plans/m7-full-theatre-pipeline/plan.md` Status /
-Locked Decision 1): SRTM becomes the **primary** elevation source for a
-full-theatre build, not a comparison-only DEM. SRTM ships at its own native
-~30-90m grid density everywhere in the theatre with no probing gap, unlike
-the DCS live-mission probe (`build.ingest_probe`), which is repurposed to a
-small scattered spot-check control-point set that validates SRTM alignment
-accuracy (see `build.validate.compare_probe_to_srtm`) rather than supplying
-the primary grid.
+SRTM is the **primary** elevation source for a full-theatre build, not a
+comparison-only DEM. SRTM ships at its own native ~30-90m grid density
+everywhere in the theatre with no probing gap, unlike the DCS live-mission
+probe (`build.ingest_probe`), which serves as a small scattered spot-check
+control-point set that validates SRTM alignment accuracy (see
+`build.validate.compare_probe_to_srtm`) rather than supplying the primary
+grid.
 
 Mirrors `ingest_probe`'s shape (a caller-supplied regular grid definition --
 `origin_x`/`origin_z`/`spacing_m`/`n_rows`/`n_cols` -- from
@@ -25,14 +24,11 @@ same "absence reported as absence" contract every other grid/feature ingest
 module in this package already follows -- never silently guessed or
 zero-filled.
 
-**Row-count sizing is a real, undecided-by-this-module concern.** At the
-existing 500m probe-grid spacing, `syria-full`'s ~827x771 km padded bbox
-produces on the order of 1,650 x 1,540 = ~2.5 million grid cells -- SQLite
-handles millions of rows without issue per M5's own findings, but this is
-the first full-theatre-scale grid this pipeline has ever built, and
-`build.pipeline.build_region`'s caller (the CLI, ultimately the user
-per the plan's "Execution boundary") chooses the actual spacing to use, not
-this module.
+**Row count is the caller's concern.** At 500m spacing, `syria-full`'s
+~827x771 km padded bbox produces on the order of 1,650 x 1,540 = ~2.5
+million grid cells -- SQLite handles millions of rows without issue, and
+`build.pipeline.build_region`'s caller (the CLI, ultimately the user, who
+runs real full-theatre builds) chooses the actual spacing, not this module.
 """
 
 import logging
@@ -47,15 +43,11 @@ logger = logging.getLogger(__name__)
 
 # `store.models.ElevationGrid.provenance` tag for grids built by this
 # module -- distinct from `build.ingest_probe.GRID_PROVENANCE_DCS_PROBE`.
-# See `store/schema.py`'s version-3 note.
+# See `store/schema.py`'s module docstring.
 GRID_PROVENANCE_SRTM = "srtm"
 
-# How often the row loop below logs progress, in seconds -- migrated from a
-# fixed every-50-rows interval to this project's standard time-based
-# throttle (see `progress.py`): per-row cost is dominated by `pyproj`
-# transforms and tile lookups, roughly constant here, but a count-based
-# interval is still the wrong default to keep reaching for (see
-# `plans/osm-landcover-optimization/progress-logging.md`).
+# How often the row loop below logs progress, in seconds -- this project's
+# standard time-based throttle (see `progress.py`).
 _PROGRESS_LOG_INTERVAL_S = 30.0
 
 

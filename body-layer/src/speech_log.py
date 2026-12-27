@@ -55,14 +55,13 @@ class SpeechLogWriter:
         otherwise be indistinguishable.
 
         **A write failure is reported once, then this writer gives up for
-        the rest of the run** (`BL-11` Stage 5, the same policy as
+        the rest of the run** (the same policy as
         `detection_trace_writer`/`belief_truth_log`). `CrewConsole.
         _log_transcript`'s own `except Exception` deliberately swallows
         everything, so a logging failure never costs the player the command
-        they just spoke — which is right, and also meant a full disk or an
-        unwritable path produced no symptom anywhere at all. Reporting here
-        closes that without weakening the caller's guarantee: nothing is
-        propagated.
+        they just spoke -- and so a full disk or an unwritable path would
+        produce no symptom anywhere at all. Reporting here gives one without
+        weakening the caller's guarantee: nothing is propagated.
         """
         if self._disabled:
             return

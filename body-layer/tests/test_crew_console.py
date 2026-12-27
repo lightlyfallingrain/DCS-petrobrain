@@ -1,12 +1,11 @@
-"""Tests for `belief.crew_console` -- `plans/bl5a-text-mode-crew-interaction/
-plan.md` Stage 4's typed-input/printed-output crew session.
+"""Tests for `belief.crew_console` -- the typed-input/printed-output crew
+session.
 
-Includes the plan's required acceptance test: a scripted session reproducing
+Includes the acceptance test: a scripted session reproducing
 `docs/concept/PETROBRAIN_RUNTIME.md`'s "First useful success criterion"
 (detect -> watch -> readback -> lost -> reacquired -> "where was that BMP?"
 -> memory-backed answer), plus one contact-report trigger and one injected
-urgent call -- the four pieces the milestone's acceptance criterion names
-explicitly."""
+urgent call."""
 
 from __future__ import annotations
 
@@ -17,9 +16,11 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Self, cast
 
 import pytest
+from shipped_rules import install_rules
 
 from aircraft_client import AircraftLayerError
 from belief import enrichment as enrichment_module
@@ -31,7 +32,6 @@ from belief.brain_client import BrainLayerClient
 from belief.classification import AIR_DEFENSE_OP_CLASSES, PRESENCE_CLASS
 from belief.contacts import Contact, ContactStore
 from belief.crew_console import (
-    _GREETING_TIMES_OF_DAY,
     _MAX_PENDING_POSITIONAL_REPLIES,
     _NOTHING_TO_STOP,
     ALTIMETER_QNH_NO_RESPONSE_LINE,
@@ -75,6 +75,7 @@ from belief.voice_commands import (
     CONFIRM_WINDOW_S,
 )
 from connection_reporter import ConnectionReporter
+from perception import cockpit_mask
 from perception.geometry import GeoPosition
 from perception.hybrid_source import SOURCE_PETROVICH_DETECTION_ASSOCIATED
 from perception.source import (
@@ -87,17 +88,15 @@ from perception.source import (
 
 class FakeSpeechClient:
     """A `push_speech`/`stop`-only double -- used to exercise
-    `CrewConsole.speech_client` (BL-10 first
-    slice, `plans/tts-voice-output/plan.md`, `stop` added `plans/
-    inbound-speech/plan.md` Stage 3 follow-up). Records `(text, urgent)`
-    pairs so tests can assert `bypass_gate` was threaded through as
-    `push_speech`'s `urgent` argument, and a separate `stop_calls` count
-    for `stop()` -- a different call with no text/urgent argument at all.
-    `fail_on` names texts that raise `AudioAdapterError` from `push_speech`
-    instead of recording (used to exercise `CrewConsole._print`'s per-push
-    isolation for this sink); `"Copy."` in `fail_on` also makes `stop()`
-    raise, reusing the same set rather than adding a second constructor
-    flag purely for one stop_talking test."""
+    `CrewConsole.speech_client`. Records `(text, urgent)` pairs so tests
+    can assert `bypass_gate` was threaded through as `push_speech`'s
+    `urgent` argument, and a separate `stop_calls` count for `stop()` -- a
+    different call with no text/urgent argument at all. `fail_on` names
+    texts that raise `AudioAdapterError` from `push_speech` instead of
+    recording (used to exercise `CrewConsole._print`'s per-push isolation
+    for this sink); `"Copy."` in `fail_on` also makes `stop()` raise,
+    reusing the same set rather than adding a second constructor flag
+    purely for one stop_talking test."""
 
     def __init__(self, fail_on: frozenset[str] = frozenset()) -> None:
         self.pushed: list[tuple[str, bool]] = []
@@ -123,9 +122,9 @@ class FakeSpeechClient:
 
 
 class FakeSpeechWorker:
-    """`[[BL-B106]]` -- a `belief.speech_worker.SpeechWorker`-shaped
-    double for testing `CrewConsole`'s own *wiring* to a worker
-    (`_print`'s worker-vs-fallback split, `drain_speech_results`,
+    """A `belief.speech_worker.SpeechWorker`-shaped double for testing
+    `CrewConsole`'s own *wiring* to a worker (`_print`'s
+    worker-vs-fallback split, `drain_speech_results`,
     `_handle_stop_talking`/`reset_for_new_mission`'s interrupt routing)
     without a real background thread -- `test_speech_worker.py` covers
     the real class's own threading/ordering/overflow/interrupt
@@ -153,13 +152,16 @@ class FakeSpeechWorker:
         drained, self.results = self.results, []
         return drained
 
+    def drain_dropped(self) -> list[str]:
+        return []
+
 
 class _CapturingBrainClient:
-    """`plans/brain-layer/plan.md` extends `BrainReply` with
-    `poll_replies()`; `replies_to_return` is test-controlled queue-less
-    override -- each `poll_replies()` call returns it once, then reverts
-    to `[]`, mirroring a real drain-on-poll client without needing an
-    actual FIFO for these tests' scripted single-reply scenarios."""
+    """`BrainReply` polling via `poll_replies()`; `replies_to_return` is a
+    test-controlled queue-less override -- each `poll_replies()` call
+    returns it once, then reverts to `[]`, mirroring a real drain-on-poll
+    client without needing an actual FIFO for these tests' scripted
+    single-reply scenarios."""
 
     def __init__(self) -> None:
         self.payloads: list[EscalationPayload] = []
@@ -176,11 +178,10 @@ class _CapturingBrainClient:
         return replies
 
     def available(self) -> bool:
-        """`plans/brain-tool-calls/plan.md` D4 -- this fake is always
-        available, so every test using it exercises an addressed turn's
-        real escalation/reply path rather than the "Unable, no brain."
-        short-circuit. `test_handle_transcript_*_no_brain` below covers
-        that path with its own fake."""
+        """This fake is always available, so every test using it exercises
+        an addressed turn's real escalation/reply path rather than the
+        "Unable, no brain." short-circuit. `test_handle_transcript_*_no_
+        brain` below covers that path with its own fake."""
         return True
 
 
@@ -235,9 +236,8 @@ class _FakeDescription:
 
 
 def _enrichment_context(monkeypatch: pytest.MonkeyPatch) -> EnrichmentContext:
-    """`plans/f10-crew-commands/plan.md`'s `_nearest_contact_id` needs a
-    real `EnrichmentContext` to read `facts["relative_now"]["range_m"]`
-    through: `describe_position` is
+    """`_nearest_contact_id` needs a real `EnrichmentContext` to read
+    `facts["relative_now"]["range_m"]` through: `describe_position` is
     stubbed to a fixed settlement, `project_terrain_aware` is a no-op
     passthrough of the observer position it is given, so a contact's
     projected world position is exactly its most recent observation's
@@ -256,13 +256,12 @@ def _enrichment_context(monkeypatch: pytest.MonkeyPatch) -> EnrichmentContext:
         "project_terrain_aware",
         lambda conn, theatre, observer, bearing, rng, *, max_iterations: observer,
     )
-    # `terrain_divide_qualifier` (`plans/terrain-feature-probing/plan.md`
-    # Revision 3) queries `store.reader`'s R*Tree-backed `features_in_bbox`
-    # directly rather than through `describe_position` -- the fixture's
-    # `_FAKE_CONN` has no `feature_bbox` table at all, so a non-zero
-    # ownship->target segment would hit a real `sqlite3.OperationalError`
-    # without this stub. `0` means "no divides crossed", the same no-op
-    # answer a flat/featureless store would give.
+    # `terrain_divide_qualifier` queries `store.reader`'s R*Tree-backed
+    # `features_in_bbox` directly rather than through `describe_position`
+    # -- the fixture's `_FAKE_CONN` has no `feature_bbox` table at all, so a
+    # non-zero ownship->target segment would hit a real
+    # `sqlite3.OperationalError` without this stub. `0` means "no divides
+    # crossed", the same no-op answer a flat/featureless store would give.
     monkeypatch.setattr(
         enrichment_module,
         "divides_between",
@@ -311,12 +310,12 @@ def _observation_at(
     classification_raw: str = "BMP-2",
     classification_level: int = 2,
 ) -> Observation:
-    """Places a contact at a controlled world position for `plans/
-    voice-command-completeness/plan.md`'s report-family tests, via
-    `ownship_at_observation`'s x/z rather than `bearing_deg`/`range_m` --
-    `_enrichment_context`'s monkeypatched `project_terrain_aware` returns
-    its `observer` argument unchanged (identity, ignoring bearing/range
-    entirely), and `_terrain_aware_world_position` calls it with
+    """Places a contact at a controlled world position for the
+    report-family tests, via `ownship_at_observation`'s x/z rather than
+    `bearing_deg`/`range_m` -- `_enrichment_context`'s monkeypatched
+    `project_terrain_aware` returns its `observer` argument unchanged
+    (identity, ignoring bearing/range entirely), and
+    `_terrain_aware_world_position` calls it with
     `percept.ownship_at_observation` as that observer. So, under this
     fixture, a contact's *reported* world position is exactly the
     observing ownship's own position at the moment of its most recent
@@ -325,14 +324,13 @@ def _observation_at(
     driving `relative_now`.
 
     **`classification_level` defaults to 2 (class), matching every
-    existing caller's assumption** -- but a `classification_raw` default of
+    caller's assumption** -- but a `classification_raw` default of
     `"BMP-2"` (a type-shaped reporting name) paired with level 2 is a state
     no real producer emits: `perception.naked_eye_source.
     _classification_for_tier`'s `hires`/`hybrid_source.py`'s only producers
     of a type-shaped string always pair it with level 3 (type); level 2 is
     only ever paired with an `op_class` bucket string. A caller that wants
-    several same-type contacts to cohere into a group (`plans/
-    group-collapse/plan.md` Stage 3's fixture-correction note) must pass
+    several same-type contacts to cohere into a group must pass
     `classification_level=3` explicitly -- see the two `_observation_at`
     call sites that do."""
     return Observation(
@@ -442,26 +440,25 @@ def _two_ambiguous_bmp_contacts() -> ContactStore:
 def _make_because_valid_for_d10(
     console: CrewConsole, utterance_id: str, because: str
 ) -> None:
-    """`belief.brain_reply.validate_brain_reply` (D10) requires a `PICK`
-    reply's `BECAUSE` words to appear both in the escalated transcript
-    and in the chosen candidate's own `why` text. "watch that bmp" (the
-    deterministic grammar's own ambiguity trigger for
-    `_two_ambiguous_bmp_contacts`) carries no word that discriminates
-    `BMP-1` from `BMP-2` by construction -- `belief.utterance.
-    _resolve_reference` matches the *entire* filler-stripped reference as
-    one substring, so a reference specific enough to discriminate (e.g.
-    "BMP-1") would resolve unambiguously and never escalate at all.
-    Stands in for what a live pilot utterance naming the specific vehicle
-    would have looked like, without re-running `parse_utterance` (which
-    would collapse the ambiguity), by directly extending this console's
-    own tracked transcript for the already-pending brain turn."""
+    """`belief.brain_reply.validate_brain_reply` requires a `PICK` reply's
+    `BECAUSE` words to appear both in the escalated transcript and in the
+    chosen candidate's own `why` text. "watch that bmp" (the deterministic
+    grammar's own ambiguity trigger for `_two_ambiguous_bmp_contacts`)
+    carries no word that discriminates `BMP-1` from `BMP-2` by
+    construction -- `belief.utterance._resolve_reference` matches the
+    *entire* filler-stripped reference as one substring, so a reference
+    specific enough to discriminate (e.g. "BMP-1") would resolve
+    unambiguously and never escalate at all. Stands in for what a live
+    pilot utterance naming the specific vehicle would have looked like,
+    without re-running `parse_utterance` (which would collapse the
+    ambiguity), by directly extending this console's own tracked
+    transcript for the already-pending brain turn."""
     console._brain_turns[utterance_id].transcript = f"watch that bmp, the {because}"
 
 
 def test_drain_brain_speaks_stand_by_once_at_the_threshold() -> None:
-    """`plans/brain-layer/plan.md` D8, and the plan's own Stage 1
-    acceptance criterion: "stand by" is spoken once, not repeatedly, once
-    an escalation has been outstanding for `STAND_BY_AFTER_S`.
+    """The "stand by" line is spoken once, not repeatedly, once an
+    escalation has been outstanding for `STAND_BY_AFTER_S`.
 
     `_speak_stand_by_if_due` speaks through `_print` directly rather than
     returning the line from `drain_brain` (see that method's own
@@ -492,11 +489,9 @@ def test_drain_brain_speaks_stand_by_once_at_the_threshold() -> None:
 
 
 def test_drain_brain_pick_contact_deleted_during_delay_yields_lost_him() -> None:
-    """`plans/brain-layer/plan.md` D4 and the plan's own Stage 1
-    acceptance criterion: "a contact deleted during the delay yields
-    'lost him' rather than an action on a stale id." A brain-decided
-    `PICK` naming a contact_id no longer present in the store must not
-    act on it."""
+    """Rule: "a contact deleted during the delay yields 'lost him' rather
+    than an action on a stale id." A brain-decided `PICK` naming a contact_id
+    no longer present in the store must not act on it."""
     store = _two_ambiguous_bmp_contacts()
     contact_id = store.contacts[0].id
     brain_client = _CapturingBrainClient()
@@ -527,9 +522,9 @@ def test_drain_brain_pick_contact_deleted_during_delay_yields_lost_him() -> None
 
 
 def test_drain_brain_pick_contact_present_acts_and_reads_back() -> None:
-    """D4: `PICK <id>`, contact still present -> act, and read back as
-    today. `matched_intent == "set_attention"` (the escalating utterance
-    was "watch that bmp") means the readback is `render_readback`'s
+    """`PICK <id>`, contact still present -> act, and read back as usual.
+    `matched_intent == "set_attention"` (the escalating utterance was
+    "watch that bmp") means the readback is `render_readback`'s
     "Watching <id>."."""
     store = _two_ambiguous_bmp_contacts()
     contact_id = store.contacts[0].id
@@ -556,13 +551,10 @@ def test_drain_brain_pick_contact_present_acts_and_reads_back() -> None:
 
 
 def test_drain_brain_ask_two_survivors_speaks_disambiguation() -> None:
-    """`plans/brain-tool-calls/plan.md` D7's `ask` final, Stage 2 wire
-    shape: a plain `kind="ask"` reply with no `refs` falls back to the
-    turn's own most-recently-recorded `candidate_sets` entry (as a
-    `find_contact` tool call this turn would have produced) -- "ask,
-    using the survivors," reworked for the tool-loop seam rather than
-    the BR-1 decider's `parse.referenced_contact_candidates`, which no
-    longer carries Stage 2's wire at all."""
+    """The `ask` final: a plain `kind="ask"` reply with no `refs` falls
+    back to the turn's own most-recently-recorded `candidate_sets` entry
+    (as a `find_contact` tool call this turn would have produced) -- "ask,
+    using the survivors"."""
     store = _two_ambiguous_bmp_contacts()
     ids = [contact.id for contact in store.contacts]
     brain_client = _CapturingBrainClient()
@@ -584,10 +576,9 @@ def test_drain_brain_ask_two_survivors_speaks_disambiguation() -> None:
 
 
 def test_drain_brain_ask_zero_survivors_yields_lost_him() -> None:
-    """D4 revalidation applies to the Stage 2 `ask` path too: every
-    candidate from the recorded set is gone from the store by the time
-    the reply lands -> "lost him", not a question about contacts that no
-    longer exist."""
+    """Revalidation applies to the `ask` path too: every candidate from the
+    recorded set is gone from the store by the time the reply lands ->
+    "lost him", not a question about contacts that no longer exist."""
     store = _two_ambiguous_bmp_contacts()
     ids = [contact.id for contact in store.contacts]
     brain_client = _CapturingBrainClient()
@@ -611,12 +602,10 @@ def test_drain_brain_ask_zero_survivors_yields_lost_him() -> None:
 
 
 def test_drain_brain_ask_one_survivor_reports_it_directly() -> None:
-    """D4 revalidation: exactly one candidate from the recorded set
-    survives -> there is nothing left to ask, so it is reported directly
-    (Stage 2 has no confirm-band re-dispatch for this path; that was the
-    BR-1 decider's own `_pending_confirmation.contact_pick` mechanism,
-    tied to re-running `_act` on a `parse_utterance` match that Stage 2's
-    tool-loop turns never produce)."""
+    """Revalidation: exactly one candidate from the recorded set survives
+    -> there is nothing left to ask, so it is reported directly (this path
+    has no confirm-band re-dispatch; tool-loop turns never produce a
+    `parse_utterance` match to re-run `_act` on)."""
     store = _two_ambiguous_bmp_contacts()
     survivor_id = store.contacts[0].id
     doomed_id = store.contacts[1].id
@@ -645,11 +634,12 @@ def test_drain_brain_ask_one_survivor_reports_it_directly() -> None:
 
 
 def test_drain_brain_confirm_sets_pending_confirmation() -> None:
-    """D9: a `CONFIRM <token>` reply sets `_pending_confirmation`, reusing
-    the exact voice confirm-band mechanism."""
+    """A `CONFIRM <token>` reply sets `_pending_confirmation`, reusing the
+    exact voice confirm-band mechanism."""
     store = ContactStore()
     brain_client = _CapturingBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
+    install_rules(console)
 
     console.handle_line("Petrovich, scan somethinggarbled", now_sim=0.0)
     assert len(brain_client.payloads) == 1
@@ -668,10 +658,8 @@ def test_drain_brain_confirm_sets_pending_confirmation() -> None:
 
 
 def test_drain_brain_unable_speaks_the_reason() -> None:
-    """Stage 2's own `unable` reason vocabulary (`belief.brain_reply.
-    VALID_TURN_UNABLE_REASONS`, D7) replaces the BR-1 decider's three
-    (`NO_SUCH_COMMAND`/`NO_MATCH`/`NO_LINE_OF_SIGHT`) for every addressed
-    turn's final reply -- a tool-loop turn never produces the old three."""
+    """Every addressed turn's final reply uses the tool loop's own `unable`
+    reason vocabulary (`belief.brain_reply.VALID_TURN_UNABLE_REASONS`)."""
     store = ContactStore()
     brain_client = _CapturingBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
@@ -693,7 +681,7 @@ def test_drain_brain_unable_speaks_the_reason() -> None:
 
 
 def test_drain_brain_discards_stale_reply() -> None:
-    """D4: a reply older than `BRAIN_REPLY_MAX_AGE_S` is discarded
+    """A reply older than `BRAIN_REPLY_MAX_AGE_S` is discarded
     silently."""
     from belief.crew_console import BRAIN_REPLY_MAX_AGE_S
 
@@ -715,10 +703,9 @@ def test_drain_brain_discards_stale_reply() -> None:
 
 
 def test_drain_brain_expires_an_overdue_turn_and_speaks_no_answer_once() -> None:
-    """D9 (`plans/brain-tool-calls/plan.md`): an addressed turn that has
-    waited `BRAIN_REPLY_MAX_AGE_S` with no reply at all is popped and
-    answered "Unable, no answer." exactly once -- D4's old silent
-    discard is gone. A reply that lands afterwards for the same
+    """An addressed turn that has waited `BRAIN_REPLY_MAX_AGE_S` with no
+    reply at all is popped and answered "Unable, no answer." exactly once
+    -- never a silent discard. A reply that lands afterwards for the same
     utterance is untracked and dropped, not spoken a second time."""
     from belief.crew_console import BRAIN_REPLY_MAX_AGE_S
 
@@ -753,10 +740,10 @@ def test_drain_brain_expires_an_overdue_turn_and_speaks_no_answer_once() -> None
 
 
 def test_start_brain_turn_supersedes_the_outstanding_one_silently() -> None:
-    """D3: brain-layer itself only ever holds one job in flight, so a
-    second addressed utterance before the first one's reply lands
-    silently drops the first turn -- no "Unable, no answer." for it,
-    unlike a genuine budget expiry."""
+    """Brain-layer itself only ever holds one job in flight, so a second
+    addressed utterance before the first one's reply lands silently drops
+    the first turn -- no "Unable, no answer." for it, unlike a genuine
+    budget expiry."""
     store = ContactStore()
     brain_client = _CapturingBrainClient()
     speech_client = FakeSpeechClient()
@@ -814,13 +801,13 @@ def test_drain_brain_poll_failure_is_logged_and_continues() -> None:
 
 class _WedgedBrainServer:
     """A TCP listener that accepts every connection and never answers it
-    -- the "up but wedged" brain process
-    `plans/brain-layer/performance-review.md` measured (5015ms per
-    `poll_replies()` call, every call, no backoff, ~83% tick-rate loss on
-    the shared crew-text poll thread). Own copy of `test_brain_client.
-    _WedgedServer` (test files in this project are self-contained, no
-    shared `conftest.py` helper for this yet) -- raw `socket`, not
-    `http.server`, so nothing can accidentally answer the request."""
+    -- the "up but wedged" brain process (measured: 5015 ms per
+    `poll_replies()` call, every call, without backoff, ~83% tick-rate
+    loss on the shared crew-text poll thread). Own copy of
+    `test_brain_client._WedgedServer` (test files in this project are
+    self-contained, no shared `conftest.py` helper for this yet) -- raw
+    `socket`, not `http.server`, so nothing can accidentally answer the
+    request."""
 
     def __init__(self) -> None:
         self._sock: socket.socket | None = None
@@ -863,15 +850,15 @@ class _WedgedBrainServer:
 
 
 def test_drain_brain_tick_rate_unaffected_by_a_wedged_brain() -> None:
-    """User direction, 2026-09-25: "brain must not block any other
-    functionality... if thinking takes time, other things happen
-    meanwhile." Proves the actual acceptance criterion end to end through
-    `CrewConsole.drain_brain` against a real (if fake) HTTP-level wedge --
-    not just `BrainLayerClient.poll_replies()`'s own unit-level guarantee
+    """User's rule: "brain must not block any other functionality... if
+    thinking takes time, other things happen meanwhile." Proves the
+    acceptance criterion end to end through `CrewConsole.drain_brain`
+    against a real (if fake) HTTP-level wedge -- not just
+    `BrainLayerClient.poll_replies()`'s own unit-level guarantee
     (`test_brain_client.py`) -- since `drain_brain` is what the shared
     crew-text poll thread actually calls once per tick alongside
-    `drain_events`/`_poll_transcripts`. Before the
-    fix, this exact scenario cost 5015ms per call, every call."""
+    `drain_events`/`_poll_transcripts`. A blocking client would cost
+    5015 ms per call, every call, here."""
     with _WedgedBrainServer() as server:
         brain_client = BrainLayerClient(base_url=server.base_url, poll_timeout_s=5.0)
         console = CrewConsole(store=ContactStore(), brain_client=brain_client)
@@ -888,13 +875,13 @@ def test_drain_brain_tick_rate_unaffected_by_a_wedged_brain() -> None:
 
 
 def test_drain_events_not_gated_by_an_in_flight_escalation() -> None:
-    """User direction, 2026-09-25: "while the model is thinking, everything
-    else must keep running and keep being spoken -- contact reports, watch
-    reporting, callouts. The brain being mid-decision must never gate
-    speech." Proves it directly: with a real brain turn outstanding
-    (`_brain_turns` non-empty, no reply has landed yet), a queued
-    lifecycle event still speaks normally through `drain_events` -- nothing
-    in `_print`/`CalloutScheduler` reads brain-turn state at all (confirmed
+    """User's rule: "while the model is thinking, everything else must keep
+    running and keep being spoken -- contact reports, watch reporting,
+    callouts. The brain being mid-decision must never gate speech." Proves
+    it directly: with a real brain turn outstanding (`_brain_turns`
+    non-empty, no reply has landed yet), a queued lifecycle event still
+    speaks normally through `drain_events` -- nothing in
+    `_print`/`CalloutScheduler` reads brain-turn state at all (confirmed
     by inspection), pinned here as a regression guard rather than left
     implicit."""
     store = ContactStore()
@@ -920,7 +907,7 @@ def test_drain_events_not_gated_by_an_in_flight_escalation() -> None:
 def test_scripted_crew_session_reproduces_the_first_useful_success_criterion() -> None:
     """`docs/concept/PETROBRAIN_RUNTIME.md`'s "First useful success
     criterion", plus a readback, a contact report, and an injected urgent
-    call -- the plan's full acceptance criterion in one scripted session."""
+    call -- the full acceptance criterion in one scripted session."""
     store = ContactStore()
     brain_client = _CapturingBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
@@ -948,12 +935,9 @@ def test_scripted_crew_session_reproduces_the_first_useful_success_criterion() -
     assert lost_lines == []
 
     # Petrovich later detects it again, at the same believed classification
-    # and position -- `plans/group-reporting/plan.md` Stage 1's disclosure
-    # gate suppresses this `CONTACT_REACQUIRED`, since its rendered text
-    # ("BMP-2.") is byte-identical to the "BMP-2." already spoken above.
-    # (Behaviour change from this test's own pre-Stage-1 assertion, which
-    # expected the identical line to be re-spoken -- exactly the repeat
-    # Stage 1 exists to suppress.)
+    # and position -- the disclosure gate suppresses this
+    # `CONTACT_REACQUIRED`, since its rendered text ("BMP-2.") is
+    # byte-identical to the "BMP-2." already spoken above.
     reacquired_at = lost_at + 1.0
     store.ingest(
         [_observation(obs_id="OBS_2", t_sim=reacquired_at, classification_raw="BMP-2")],
@@ -974,7 +958,7 @@ def test_scripted_crew_session_reproduces_the_first_useful_success_criterion() -
     assert len(report_lines) == 1
     assert report_lines[0].startswith("BMP-2")
 
-    # An injected urgent call -- Stage 5's manual bypass_gate test harness.
+    # An injected urgent call -- the manual bypass_gate test harness.
     urgent_lines = console.handle_line(
         f"!inject-urgent {contact_id} Missile launch, 9 o'clock! Break right!",
         now_sim=reacquired_at,
@@ -1025,7 +1009,7 @@ def test_console_prints_to_its_configured_output() -> None:
     assert output.getvalue() == "test call\n"
 
 
-# -- speech_client (BL-10 first slice, plans/tts-voice-output/plan.md) ------
+# -- speech_client -----------------------------------------------------------
 
 
 def test_no_speech_push_when_speech_client_is_unset() -> None:
@@ -1085,7 +1069,7 @@ def test_urgent_call_pushes_to_speech_client_as_urgent() -> None:
     assert lines == ["Missile launch, 9 o'clock! Break right!"]
     # The speech sink gets the *unmodified* text with urgent=True --
     # bypass_gate is threaded straight through as push_speech's urgent
-    # argument, not encoded into the text (plan Decision 3).
+    # argument, not encoded into the text.
     assert speech_client.pushed == [("Missile launch, 9 o'clock! Break right!", True)]
 
 
@@ -1123,14 +1107,14 @@ def test_failed_speech_push_degrades_without_raising_and_recovers_on_the_next_li
 def test_speech_push_failure_reports_through_the_shared_reporter_and_recovers(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """BL-B96 Stage 4 (user direction: "warn and keep trying ... as with a
-    bad config file"): with `audio_adapter_reporter` wired (`body.py`'s own
-    posture, not the `None`-fallback the test above exercises), a failed
-    push reports through it once, on the transition, rather than a full
-    traceback -- and the *same* reporter instance is what `_poll_
-    transcripts` reports through too (not asserted here, see `test_body.
-    py`'s own test for that half), which is the entire reason this must be
-    shared rather than built fresh per call site."""
+    """User's rule: "warn and keep trying ... as with a bad config file":
+    with `audio_adapter_reporter` wired (`body.py`'s own posture, not the
+    `None`-fallback the test above exercises), a failed push reports
+    through it once, on the transition, rather than a full traceback --
+    and the *same* reporter instance is what `_poll_transcripts` reports
+    through too (not asserted here, see `test_body.py`'s own test for that
+    half), which is the entire reason this must be shared rather than
+    built fresh per call site."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, classification_raw="BMP-2")],
@@ -1150,6 +1134,7 @@ def test_speech_push_failure_reports_through_the_shared_reporter_and_recovers(
     with caplog.at_level(logging.INFO, logger="body"):
         console.drain_events(now_sim=0.0)  # the failing push
         speech_client._fail_on = frozenset()  # adapter recovers
+        install_rules(console)
         console.handle_line("radio check", now_sim=0.0)  # any later push
 
     messages = [r.getMessage() for r in caplog.records if r.name == "body"]
@@ -1159,7 +1144,7 @@ def test_speech_push_failure_reports_through_the_shared_reporter_and_recovers(
     ], messages
 
 
-# -- handle_command (plans/f10-crew-commands/plan.md) -------------------
+# -- handle_command ------------------------------------------------------
 
 
 def test_handle_command_unrecognized_token_returns_empty_list() -> None:
@@ -1167,15 +1152,13 @@ def test_handle_command_unrecognized_token_returns_empty_list() -> None:
     assert console.handle_command("shut_down_dcs", now_sim=0.0) == []
 
 
-# -- stop_talking (Stage 3, plans/inbound-speech/plan.md, revised by the ----
-# Stage 3 follow-up, user direction 2026-09-20: "no readback or            --
-# confirmation, just stop talking" -- an exception to the readback/confirm --
-# rule, not the deferred-from-Stage-2 "Copy." acknowledgement this token   --
-# originally shipped with) -----------------------------------------------
+# -- stop_talking (user's rule: "no readback or confirmation, just stop ----
+# talking" -- an exception to the readback/confirm rule) -------------------
 
 
 def test_stop_talking_speaks_nothing() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
     assert lines == []
 
@@ -1187,6 +1170,7 @@ def test_stop_talking_calls_speech_client_stop_not_push_speech() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
 
     assert lines == []
@@ -1201,16 +1185,16 @@ def test_stop_talking_interrupt_failure_does_not_raise() -> None:
     speech_client = FakeSpeechClient(fail_on=frozenset({"Copy."}))
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
 
     assert lines == []
 
 
 def test_stop_talking_routes_through_speech_worker_interrupt_when_configured() -> None:
-    """`[[BL-B106]]` Decision 3 -- when `speech_worker` is configured,
-    `stop_talking` must reach `speech_worker.interrupt()`, never
-    `speech_client.stop()` directly, consolidating every `speech_client`
-    access behind its one owner."""
+    """When `speech_worker` is configured, `stop_talking` must reach
+    `speech_worker.interrupt()`, never `speech_client.stop()` directly,
+    consolidating every `speech_client` access behind its one owner."""
     speech_client = FakeSpeechClient()
     speech_worker = FakeSpeechWorker()
     console = CrewConsole(
@@ -1219,6 +1203,7 @@ def test_stop_talking_routes_through_speech_worker_interrupt_when_configured() -
         speech_worker=speech_worker,  # type: ignore[arg-type]
     )
 
+    install_rules(console)
     lines = console.handle_command("stop_talking", now_sim=0.0)
 
     assert lines == []
@@ -1227,15 +1212,14 @@ def test_stop_talking_routes_through_speech_worker_interrupt_when_configured() -
     assert speech_client.pushed == []
 
 
-# -- `[[BL-B106]]` async speech: _print's worker-vs-fallback split and ------
-# `drain_speech_results` (`plans/async-speech/plan.md`) --------------------
+# -- Async speech: _print's worker-vs-fallback split and ---------------------
+# `drain_speech_results` ------------------------------------------------------
 
 
 def test_print_enqueues_to_speech_worker_instead_of_pushing_directly() -> None:
     """When `speech_worker` is configured, `_print`'s speech branch must
     enqueue there and must **not** call `speech_client.push_speech`
-    directly -- the whole point of Decision 1's worker-vs-fallback
-    split."""
+    directly -- the whole point of the worker-vs-fallback split."""
     speech_client = FakeSpeechClient()
     speech_worker = FakeSpeechWorker()
     console = CrewConsole(
@@ -1244,6 +1228,7 @@ def test_print_enqueues_to_speech_worker_instead_of_pushing_directly() -> None:
         speech_worker=speech_worker,  # type: ignore[arg-type]
     )
 
+    install_rules(console)
     console.handle_line("radio check", now_sim=0.0)
 
     assert speech_client.pushed == []
@@ -1256,7 +1241,7 @@ def test_print_enqueues_to_speech_worker_instead_of_pushing_directly() -> None:
 def test_print_with_worker_does_not_call_speech_log_sink_synchronously() -> None:
     """The timings aren't known yet at enqueue time -- `speech_log_sink`
     for an enqueued line is deferred to `drain_speech_results`, not
-    called from `_print` itself (Decision 2)."""
+    called from `_print` itself."""
     logged: list[object] = []
     speech_worker = FakeSpeechWorker()
     console = CrewConsole(
@@ -1265,6 +1250,7 @@ def test_print_with_worker_does_not_call_speech_log_sink_synchronously() -> None
         speech_log_sink=lambda *args: logged.append(args),
     )
 
+    install_rules(console)
     console.handle_line("radio check", now_sim=0.0)
 
     assert len(speech_worker.enqueued) == 1
@@ -1292,8 +1278,8 @@ def test_print_silenced_with_worker_configured_enqueues_nothing_but_still_logs()
 
     # Calling `_print` directly, not through `handle_command` -- any
     # *other* command token would end `silence` before `_print` ever
-    # ran (`plans/silence-command/plan.md`: "any subsequent command will
-    # end silence"), which would defeat this test's own point.
+    # ran ("any subsequent command will end silence"), which would defeat
+    # this test's own point.
     console._print(["Loud and clear."], now_sim=0.0)
 
     assert speech_worker.enqueued == []
@@ -1354,10 +1340,9 @@ def test_drain_speech_results_is_a_true_no_op_without_a_worker() -> None:
 def test_reset_for_new_mission_interrupts_speech_worker_and_preserves_reference() -> (
     None
 ):
-    """`[[BL-B106]]` Decision 4 -- the worker thread itself persists
-    across a mission restart (same object, by identity), but its queued
-    content must not: `reset_for_new_mission` must call
-    `speech_worker.interrupt()`."""
+    """The worker thread itself persists across a mission restart (same
+    object, by identity), but its queued content must not:
+    `reset_for_new_mission` must call `speech_worker.interrupt()`."""
     speech_worker = FakeSpeechWorker()
     console = CrewConsole(
         store=ContactStore(),
@@ -1371,9 +1356,8 @@ def test_reset_for_new_mission_interrupts_speech_worker_and_preserves_reference(
 
 
 def test_reset_for_new_mission_preserves_audio_adapter_reporter() -> None:
-    """A pre-existing `BL-B96` omission (`plans/async-speech/plan.md`'s
-    "Refresh" section) -- `audio_adapter_reporter` must survive a
-    mission restart, by identity, same as `speech_client`."""
+    """`audio_adapter_reporter` must survive a mission restart, by
+    identity, same as `speech_client`."""
     reporter = ConnectionReporter(logging.getLogger("test"), label="audio adapter")
     console = CrewConsole(store=ContactStore(), audio_adapter_reporter=reporter)
 
@@ -1383,9 +1367,9 @@ def test_reset_for_new_mission_preserves_audio_adapter_reporter() -> None:
 
 
 def test_reset_for_new_mission_clears_outstanding_brain_turns() -> None:
-    """`plans/brain-tool-calls/plan.md` Co-moving Fields: a mission
-    (re)start gives `_brain_turns` a clean slate -- a turn outstanding
-    against the mission that just ended has nothing left to answer."""
+    """A mission (re)start gives `_brain_turns` a clean slate -- a turn
+    outstanding against the mission that just ended has nothing left to
+    answer."""
     brain_client = _CapturingBrainClient()
     console = CrewConsole(store=ContactStore(), brain_client=brain_client)
     console.handle_line("Petrovich, should we go north of the ridge?", now_sim=0.0)
@@ -1396,16 +1380,16 @@ def test_reset_for_new_mission_clears_outstanding_brain_turns() -> None:
     assert console._brain_turns == {}
 
 
-# -- silence (`plans/silence-command/plan.md`, user direction 2026-10-04: -----
-# "make Petrovich not talk until my next command", absolute silence incl. -----
-# urgent callouts, one spoken acknowledgement, any subsequent command ends ----
-# it) -----------------------------------------------------------------------
+# -- silence (user's rule: "make Petrovich not talk until my next command", --
+# absolute silence incl. urgent callouts, one spoken acknowledgement, any ----
+# subsequent command ends it) ------------------------------------------------
 
 
 def test_silence_speaks_one_word_acknowledgement_then_goes_quiet() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     lines = console.handle_command("silence", now_sim=0.0)
 
     # Nothing comes back through handle_command's own return value (same
@@ -1422,6 +1406,7 @@ def test_silence_does_not_call_speech_client_stop() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     assert speech_client.stop_calls == 0
@@ -1434,6 +1419,7 @@ def test_silence_suppresses_a_drained_callout_that_would_otherwise_be_spoken() -
         store=store,
         speech_client=speech_client,  # type: ignore[arg-type]
     )
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     speech_client.pushed.clear()
 
@@ -1460,6 +1446,7 @@ def test_silence_suppresses_an_injected_urgent_call_too() -> None:
     a Shilka opens up and says nothing) and chose absolute anyway."""
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     speech_client.pushed.clear()
 
@@ -1481,6 +1468,7 @@ def test_silence_twice_is_a_no_op_not_a_toggle() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
 
+    install_rules(console)
     first = console.handle_command("silence", now_sim=0.0)
     second = console.handle_command("silence", now_sim=1.0)
 
@@ -1494,6 +1482,7 @@ def test_silence_twice_is_a_no_op_not_a_toggle() -> None:
 def test_a_subsequent_command_ends_silence_and_is_itself_heard() -> None:
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     speech_client.pushed.clear()
 
@@ -1508,6 +1497,7 @@ def test_silence_ends_and_the_next_drained_callout_is_heard() -> None:
     store = ContactStore()
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=store, speech_client=speech_client)  # type: ignore[arg-type]
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=1.0)  # any command ends it
     speech_client.pushed.clear()
@@ -1529,6 +1519,7 @@ def test_unrecognised_free_text_does_not_end_silence() -> None:
     picked up while silenced) must not break silence -- only a real
     command does."""
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     console.handle_line("should we go north of the ridge?", now_sim=1.0)
@@ -1548,6 +1539,7 @@ def test_recognised_free_text_command_ends_silence() -> None:
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
     console = CrewConsole(store=store)
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     console.handle_line(f"watch {contact_id}", now_sim=1.0)
@@ -1555,14 +1547,15 @@ def test_recognised_free_text_command_ends_silence() -> None:
     assert console.silenced is False
 
 
-# -- `[[BL-B81]]` radio check / greeting -- an ordinary command, like any ---
-# other: it ends an explicit `silence`, is answered on the ground, and gets ---
-# the refusal line in refusal mode (plans/radio-check/plan.md). ------------
+# -- Radio check / greeting -- an ordinary command, like any other: it ends --
+# an explicit `silence`, is answered on the ground, and gets the refusal ----
+# line in refusal mode. -----------------------------------------------------
 
 
 def test_radio_check_token_answers_loud_and_clear() -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_command("radio_check", now_sim=0.0) == ["Loud and clear."]
 
 
@@ -1570,11 +1563,13 @@ def test_radio_check_works_on_the_ground() -> None:
     console = CrewConsole(store=ContactStore())
     console.on_ground = True
 
+    install_rules(console)
     assert console.handle_command("radio_check", now_sim=0.0) == ["Loud and clear."]
 
 
 def test_radio_check_ends_an_explicit_silence() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
 
     console.handle_command("radio_check", now_sim=1.0)
@@ -1588,6 +1583,7 @@ def test_radio_check_in_refusal_mode_gets_the_refusal_line() -> None:
     console = CrewConsole(store=ContactStore())
     console.refused = True
 
+    install_rules(console)
     assert console.handle_command("radio_check", now_sim=0.0) == [
         WORLD_MODEL_NOT_LOADED_REFUSAL
     ]
@@ -1607,24 +1603,16 @@ def test_greeting_token_echoes_the_pilots_own_word(
 ) -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_command(
         "greeting", now_sim=0.0, slots={"time_of_day": time_of_day}
     ) == [expected]
 
 
-def test_greeting_times_of_day_are_exactly_the_four_greetings() -> None:
-    """This side of the `_GREETING_TIMES_OF_DAY` <-> audio-adapter's own
-    `vocabulary.TIME_OF_DAY_WORDS` hand-synced mirror --
-    `test_time_of_day_words_are_exactly_the_four_greetings` in
-    `audio-adapter/tests/test_vocabulary.py` asserts the same membership
-    against its own set; a drift then fails a test on whichever side
-    changed, rather than during a sortie."""
-    assert _GREETING_TIMES_OF_DAY == frozenset({"morning", "day", "evening", "night"})
-
-
 def test_greeting_with_missing_slot_degrades_to_say_again() -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_command("greeting", now_sim=0.0) == [
         "say again -- no greeting heard"
     ]
@@ -1633,6 +1621,7 @@ def test_greeting_with_missing_slot_degrades_to_say_again() -> None:
 def test_typed_radio_check_dispatches_through_handle_line() -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_line("radio check", now_sim=0.0) == ["Loud and clear."]
 
 
@@ -1649,6 +1638,7 @@ def test_typed_greeting_dispatches_through_handle_line(
 ) -> None:
     console = CrewConsole(store=ContactStore())
 
+    install_rules(console)
     assert console.handle_line(phrase, now_sim=0.0) == [expected]
 
 
@@ -1658,14 +1648,14 @@ def test_typed_radio_check_in_refusal_mode_gets_the_refusal_line() -> None:
     console = CrewConsole(store=ContactStore())
     console.refused = True
 
+    install_rules(console)
     assert console.handle_line("radio check", now_sim=0.0) == [
         WORLD_MODEL_NOT_LOADED_REFUSAL
     ]
 
 
-# -- BL-15 Stage 3: loud-refusal mode (plans/bl15-mission-start/plan.md, ----
-# user direction 2026-10-19: "on error loud refusal is better") -- every ----
-# player command gets the fixed line while CrewConsole.refused is set. ------
+# -- Loud-refusal mode (user's rule: "on error loud refusal is better") -- ---
+# every player command gets the fixed line while CrewConsole.refused is set.
 
 
 def test_refused_handle_command_returns_the_fixed_refusal_line() -> None:
@@ -1731,6 +1721,7 @@ def test_refused_does_not_end_silence_or_increment_commands_handled() -> None:
     and does set `silenced`; the refused call that follows must change
     neither."""
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.handle_command("silence", now_sim=0.0)
     commands_handled_before_refusal = console.commands_handled
     console.refused = True
@@ -1751,12 +1742,11 @@ def test_not_refused_by_default_dispatches_normally() -> None:
     assert lines != ["system error, world model not loaded"]
 
 
-# -- Batch 2 review required fix (`plans/bl15-mission-start/review.md`, ----
-# "(a)"): `drain_events`/`drain_brain` must not speak proactively while ----
-# `refused` either -- constructed directly against a non-empty store/ -----
+# -- `drain_events`/`drain_brain` must not speak proactively while ---------
+# `refused` either -- constructed directly against a non-empty store/ ------
 # pending-escalation state, bypassing the reset-always-precedes-refusal ----
-# call graph `body.py` happens to give today, so these do not depend on ---
-# that invariant holding. -----------------------------------------------
+# call graph `body.py` happens to give, so these do not depend on that -----
+# invariant holding. --------------------------------------------------------
 
 
 def test_refused_drain_events_speaks_nothing_against_a_non_empty_store() -> None:
@@ -1802,7 +1792,7 @@ def test_refused_drain_events_consumes_rather_than_leaves_the_event_queued() -> 
 def test_refused_drain_brain_speaks_nothing_against_a_pending_escalation() -> None:
     """A real escalation is outstanding and a reply for it is queued
     (built directly, not via `body.py`'s call graph) -- `console.refused`
-    set directly must stop both D8's "stand by" and the reply's own
+    set directly must stop both "stand by" and the reply's own
     readback/confirm/pick action, not merely suppress the returned lines
     while still running `_handle_brain_reply`'s side effects
     (`_print`/`_act`)."""
@@ -1856,13 +1846,12 @@ def test_refused_drain_brain_consumes_rather_than_leaves_the_reply_queued() -> N
     assert console.drain_brain(now_sim=2.0) == []
 
 
-# -- on_ground / look-command refusal (`[[BL-B82]]`, replacing the former --
-# `maybe_apply_on_ground_default` silence default -- plans/radio-check/ -----
-# plan.md) -------------------------------------------------------------
+# -- on_ground / look-command refusal -----------------------------------------
 
 
 def test_look_command_on_ground_answers_unable() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.on_ground = True
 
     assert console.handle_command("watch_nearest", now_sim=0.0) == [
@@ -1874,6 +1863,7 @@ def test_look_command_airborne_dispatches_normally() -> None:
     """The same token, the same store contents, airborne instead of on the
     ground -- the only thing that changed is `on_ground`."""
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.on_ground = False
 
     assert console.handle_command("watch_nearest", now_sim=0.0) == [
@@ -1881,17 +1871,68 @@ def test_look_command_airborne_dispatches_normally() -> None:
     ]
 
 
+def test_trigger_can_scan_without_speaking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_trigger_handlers
+    from rules.sandbox import RuleSandbox
+
+    (tmp_path / "custom.lua").write_text(
+        'when.trigger("seat-pilot", "any", function() scan.relative("right") end)'
+    )
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    sandbox = RuleSandbox()
+    ctx = ActionContext(console=console, now_sim=lambda: 4.0)
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    outcome = run_trigger_handlers(rules, "seat-pilot", "copilot", sandbox)
+    assert not outcome.error and not outcome.lines
+    assert tasks.tasks[0].area.relative_sector == "right"
+
+
+def test_invalid_relative_direction_has_no_effect() -> None:
+    console = CrewConsole(store=ContactStore())
+    with pytest.raises(ValueError):
+        console.scan_relative("up", 0.0)
+    assert console.point_request_transition is None
+
+
 def test_scan_command_on_ground_answers_unable() -> None:
     console = CrewConsole(store=ContactStore())
-    console.on_ground = True
+    install_rules(console)
+    from belief.boresight import PendingBoresightTarget
 
+    console.on_ground = True
+    console._pending_boresight_target = PendingBoresightTarget(0.0, 3.0)
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "Unable, on the ground."
     ]
+    assert console._pending_boresight_target is None
+    assert console.point_request_transition is None
+
+
+@pytest.mark.parametrize("ground", [False, True])
+def test_missing_scan_bearing_supersedes_before_asking_again(ground: bool) -> None:
+    from belief.boresight import PendingBoresightTarget
+
+    console = CrewConsole(store=ContactStore())
+    install_rules(console)
+    console.on_ground = ground
+    console._pending_boresight_target = PendingBoresightTarget(0.0, 3.0)
+    assert console.handle_command("scan_bearing_deg", now_sim=1.0) == [
+        "Unable, on the ground." if ground else "say again -- no bearing heard"
+    ]
+    assert console._pending_boresight_target is None
+    assert console.point_request_transition == (None if ground else "clear")
 
 
 def test_follow_on_ground_answers_unable() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.on_ground = True
 
     assert console.handle_command(
@@ -1902,8 +1943,7 @@ def test_follow_on_ground_answers_unable() -> None:
 def test_look_command_on_ground_still_ends_silence() -> None:
     """A refused-on-the-ground look command is still a real command --
     it was heard and understood, the "any command ends silence" rule
-    (`plans/silence-command/plan.md`) applies to it exactly like every
-    other command."""
+    applies to it exactly like every other command."""
     console = CrewConsole(store=ContactStore())
     console.silenced = True
     console.on_ground = True
@@ -1917,13 +1957,14 @@ def test_non_look_command_on_ground_dispatches_normally() -> None:
     """`mark_here`/`observ_on`/etc are not in `_LOOK_COMMAND_TOKENS` -- on
     the ground they dispatch exactly as if airborne (they only read
     existing belief or register a non-perception task). `sight_ready`
-    set so this exercises the on-ground path, not `BL-B66` Stage 3's
-    separate readiness gate (see `test_observ_on_signals_the_poll_loop`
-    for that one). **Returns `[]`** (`[[BL-B119]]`), same as off-ground."""
+    set so this exercises the on-ground path, not the separate readiness
+    gate (see `test_observ_on_signals_the_poll_loop` for that one).
+    **Returns `[]`**, same as off-ground."""
     console = CrewConsole(store=ContactStore())
     console.on_ground = True
     console.sight_ready = True
 
+    install_rules(console)
     assert console.handle_command("observ_on", now_sim=0.0) == []
 
 
@@ -1949,6 +1990,7 @@ def test_watch_nearest_without_enrichment_reports_no_contact_to_watch() -> None:
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store)
+    install_rules(console)
     console.on_ground = False
 
     assert console.handle_command("watch_nearest", now_sim=0.0) == [
@@ -1961,6 +2003,7 @@ def test_watch_nearest_reports_no_contact_to_watch_when_store_is_empty(
 ) -> None:
     store = ContactStore()
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert console.handle_command("watch_nearest", now_sim=0.0) == [
@@ -1990,6 +2033,7 @@ def test_watch_nearest_selects_the_nearest_contact_by_range(
     near_contact = next(c for c in store.contacts if c.classification.value == "T-72")
 
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("watch_nearest", now_sim=0.0)
 
@@ -2003,14 +2047,14 @@ def test_watch_nearest_selects_the_nearest_contact_by_range(
 def test_watch_nearest_tags_every_group_member_watched(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Sortie 2026-10-05 debrief, Item 3: "follow/watch group <where>
-    should tag all units in that group as watched." Two contacts at the
-    same clock/range resolve into one real `belief.groups.Group`
-    (`GroupStore`'s own proximity reconciliation); `watch_nearest` picking
-    one of them must mark both watched, and register a cancellable task
-    for both when a `TaskStore` is configured -- the group tag reuses the
-    identical per-member mechanism the single-contact case already uses,
-    not a special-cased bulk write."""
+    """User: "follow/watch group <where> should tag all units in that
+    group as watched." Two contacts at the same clock/range resolve into
+    one real `belief.groups.Group` (`GroupStore`'s own proximity
+    reconciliation); `watch_nearest` picking one of them must mark both
+    watched, and register a cancellable task for both when a `TaskStore`
+    is configured -- the group tag reuses the identical per-member
+    mechanism the single-contact case already uses, not a special-cased
+    bulk write."""
     store = ContactStore()
     store.ingest(
         [
@@ -2038,6 +2082,7 @@ def test_watch_nearest_tags_every_group_member_watched(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("watch_nearest", now_sim=0.0)
@@ -2082,6 +2127,7 @@ def test_follow_tags_every_group_member_watched(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("follow", now_sim=0.0, slots={"descriptor": "armor"})
@@ -2108,6 +2154,7 @@ def test_watch_nearest_a_single_ungrouped_contact_is_unaffected_by_group_tagging
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("watch_nearest", now_sim=0.0)
@@ -2120,15 +2167,14 @@ def test_watch_nearest_a_single_ungrouped_contact_is_unaffected_by_group_tagging
 def test_watch_nearest_group_readback_counts_only_members_actually_marked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Security review 2026-10-05, finding 1: `Group.member_contact_ids`
-    is recomputed from the live `Contact` set by `GroupStore.reconcile`,
-    so between a reconcile and the next command a member id can stop
-    resolving to a live contact. Speaking `len(member_ids)` would then
-    assert a count the code never verified -- and the pilot cannot
-    observe the discrepancy, because the un-tagged member simply never
-    reports. A two-member group that has lost one member must fall back
-    to the single-contact readback rather than say "Watching two.", and
-    must register exactly one task."""
+    """`Group.member_contact_ids` is recomputed from the live `Contact` set
+    by `GroupStore.reconcile`, so between a reconcile and the next command
+    a member id can stop resolving to a live contact. Speaking
+    `len(member_ids)` would then assert a count the code never verified --
+    and the pilot cannot observe the discrepancy, because the un-tagged
+    member simply never reports. A two-member group that has lost one
+    member must fall back to the single-contact readback rather than say
+    "Watching two.", and must register exactly one task."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, classification_raw="BMP-2")],
@@ -2147,6 +2193,7 @@ def test_watch_nearest_group_readback_counts_only_members_actually_marked(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("watch_nearest", now_sim=0.0)
@@ -2161,11 +2208,11 @@ def test_watch_nearest_group_readback_counts_only_members_actually_marked(
 def test_a_unit_that_joins_the_group_later_is_not_retroactively_watched(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The user's own settled scope (Item 3): "Tag once, static." A third
-    contact that is not part of the group at command time, and never
-    joins it, must not be marked watched just because it exists in the
-    same store -- this is the cheapest version of the "a late arrival
-    goes unreported" property the static design accepts by design."""
+    """The user's own settled scope: "Tag once, static." A third contact
+    that is not part of the group at command time, and never joins it,
+    must not be marked watched just because it exists in the same store --
+    this is the cheapest version of the "a late arrival goes unreported"
+    property the static design accepts by design."""
     store = ContactStore()
     store.ingest(
         [
@@ -2208,6 +2255,7 @@ def test_a_unit_that_joins_the_group_later_is_not_retroactively_watched(
 
 def test_scan_ahead_without_enrichment_reports_not_configured() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.on_ground = False
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "no world-model connection configured"
@@ -2220,6 +2268,7 @@ def test_scan_ahead_without_tasks_reports_not_configured(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     assert console.handle_command("scan_ahead", now_sim=0.0) == [
         "no task store configured"
@@ -2231,9 +2280,9 @@ def test_scan_ahead_registers_a_task_and_fires_no_dcs_effector(
 ) -> None:
     """Scan is this project's own naked-eye/binocular perception, not DCS
     Petrovich's 9K113 sight -- `docs/concept/state-transitions.jpg`'s
-    glossary keeps *Scan* and *Observ* as separate verbs, and a live test
-    on 2026-09-16 found Scan driving the 9K113. The task must still be
-    registered; only the effector call is gone."""
+    glossary keeps *Scan* and *Observ* as separate verbs (a live test on
+    2026-09-16 found Scan driving the 9K113). The task must still be
+    registered; there is no effector call."""
     store = ContactStore()
     tasks = TaskStore()
     client = _RecordingAircraftClient()
@@ -2243,6 +2292,7 @@ def test_scan_ahead_registers_a_task_and_fires_no_dcs_effector(
         enrichment=_enrichment_context(monkeypatch),
         aircraft_client=client,  # type: ignore[arg-type]
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_ahead", now_sim=0.0)
@@ -2266,6 +2316,7 @@ def test_scan_bearing_n_registers_a_task_with_the_absolute_sector(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_bearing_n", now_sim=0.0)
@@ -2279,8 +2330,7 @@ def test_scan_bearing_n_registers_a_task_with_the_absolute_sector(
 def test_scan_clock_1_registers_a_task_with_the_relative_clock_hour(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Stage 5's ownship-relative o'clock scan family (`plans/
-    voice-command-completeness/plan.md` Decision 5) -- the fine-grained
+    """The ownship-relative o'clock scan family -- the fine-grained
     sibling of `scan_ahead`/`scan_bearing_n`, registering `AttentionArea.
     relative_clock_hour` instead of `relative_sector`/`sector`."""
     store = ContactStore()
@@ -2288,6 +2338,7 @@ def test_scan_clock_1_registers_a_task_with_the_relative_clock_hour(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_clock_1", now_sim=0.0)
@@ -2302,7 +2353,7 @@ def test_scan_clock_1_registers_a_task_with_the_relative_clock_hour(
 def test_scan_boresight_registers_a_task_with_the_boresight_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B172]]` -- "scan boresight" registers the 12 o'clock leg
+    """Scan boresight registers the 12 o'clock leg
     under `BORESIGHT_SCAN_REASON` (the marker `body._active_gaze` keys
     the HUD search box off), with the plain scan readback."""
     from belief.crew_console import BORESIGHT_SCAN_REASON
@@ -2312,6 +2363,7 @@ def test_scan_boresight_registers_a_task_with_the_boresight_reason(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_boresight", now_sim=0.0)
@@ -2337,6 +2389,7 @@ def test_scan_boresight_on_the_ground_is_refused(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = True
 
     assert console.handle_command("scan_boresight", now_sim=0.0) == [
@@ -2379,10 +2432,11 @@ def _ingest_clock_contact(
 def test_target_boresight_with_a_known_contact_in_the_box_selects_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B172]]` D3/D5 -- known in the HUD box (12 o'clock): select
+    """Known in the HUD box (12 o'clock): select
     at once through the ordinary `_select_contact` path, no scan
     started, no pending intent left armed."""
     store, tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
 
     lines = console.handle_command(
@@ -2402,6 +2456,7 @@ def test_target_boresight_ignores_a_contact_outside_the_box(
     +/-4.3 deg box, so the command takes the scan-first path instead
     of selecting it."""
     store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=1, range_m=2000.0)
 
     lines = console.handle_command(
@@ -2416,9 +2471,10 @@ def test_target_boresight_ignores_a_contact_outside_the_box(
 def test_target_boresight_scans_first_then_targets_what_appears(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D3: blank box -> scan + pending intent; a contact appearing in
+    """Blank box -> scan + pending intent; a contact appearing in
     the box on a later poll is targeted by the drain."""
     store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
 
     lines = console.handle_command(
         "select_target", now_sim=0.0, slots={"boresight": True}
@@ -2426,7 +2482,7 @@ def test_target_boresight_scans_first_then_targets_what_appears(
     assert lines == ["Scanning boresight."]
 
     # While the box is still blank the drain is a cheap no-op and
-    # the intent stays armed (performance-review pre-check).
+    # the intent stays armed.
     assert console.drain_boresight_target(now_sim=1.0) == []
     assert console._pending_boresight_target is not None
 
@@ -2444,9 +2500,10 @@ def test_target_boresight_scans_first_then_targets_what_appears(
 def test_target_boresight_scan_first_expiry_says_nothing_on_the_nose(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D3/F2: the scan-first window expiring with nothing found speaks
+    """The scan-first window expiring with nothing found speaks
     the unable line once, then the intent is gone."""
     _store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
 
     lines = console.drain_boresight_target(now_sim=16.0)
@@ -2459,7 +2516,7 @@ def test_target_boresight_scan_first_expiry_says_nothing_on_the_nose(
 def test_target_boresight_pending_is_superseded_by_cancel_scan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D3 lifecycle: "cancel scan" drops the pending intent -- a
+    """Cancel scan drops the pending intent -- a
     contact appearing in the box afterwards is not targeted."""
     store, _tasks, console = _boresight_console(monkeypatch)
     console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
@@ -2473,7 +2530,7 @@ def test_target_boresight_pending_is_superseded_by_cancel_scan(
 def test_target_boresight_pending_drops_silently_when_an_attack_run_engages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D3 lifecycle: once a run is engaged the intent is dropped with
+    """Once a run is engaged the intent is dropped with
     no speech -- the run owns the target."""
     store, _tasks, console = _boresight_console(monkeypatch)
     console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
@@ -2487,9 +2544,10 @@ def test_target_boresight_pending_drops_silently_when_an_attack_run_engages(
 def test_engage_boresight_with_a_known_contact_in_the_box_engages_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B172]]` D4/D5 -- known in the box: engage exactly as
+    """Known in the box: engage exactly as
     `engage <what> <where>` would (task, priority, transition)."""
     store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
 
     lines = console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
@@ -2502,11 +2560,12 @@ def test_engage_boresight_with_a_known_contact_in_the_box_engages_it(
 def test_engage_boresight_with_nothing_known_there_is_unable_and_never_scans(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D4's asymmetry with target: engage does **not** scan first --
+    """Engage does **not** scan first --
     nothing known in the box is the unable line, no transition, no
     scan task, no pending intent. An out-of-box contact (1 o'clock)
     does not count."""
     store, tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=1, range_m=2000.0)
 
     lines = console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
@@ -2521,7 +2580,7 @@ def test_engage_boresight_with_nothing_known_there_is_unable_and_never_scans(
 def test_engage_boresight_takes_the_bl168_top_unit_over_the_nearest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D5: inside the box the BL-B168 ranking is unchanged -- a far
+    """Inside the box the target ranking is unchanged -- a far
     dangerous unit beats a near truck, and engage never asks."""
     store = ContactStore()
     store.ingest(
@@ -2549,6 +2608,7 @@ def test_engage_boresight_takes_the_bl168_top_unit_over_the_nearest(
     console = CrewConsole(
         store=store, tasks=TaskStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("engage", now_sim=0.0, slots={"boresight": True})
@@ -2563,6 +2623,7 @@ def test_engage_boresight_keeps_the_weapon_slot(
     """The existing weapon tail is shared: `engage boresight rockets`
     carries the weapon slot through exactly like ordinary engage."""
     store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
 
     console.handle_command(
@@ -2576,13 +2637,14 @@ def test_engage_boresight_keeps_the_weapon_slot(
 def test_target_boresight_blank_box_on_the_ground_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review fix (BL-B172): the scan-first half cannot run on the
+    """The scan-first half cannot run on the
     ground (perception is not running), so a blank-box "target
     boresight" answers the same ON_GROUND refusal a scan command
     gets -- no scan task registered, no pending intent armed. A
     contact already known in the box still selects on the ground,
     matching every other select_target form."""
     store, tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     console.on_ground = True
 
     lines = console.handle_command(
@@ -2601,9 +2663,9 @@ def test_target_boresight_blank_box_on_the_ground_is_refused(
 def test_target_boresight_drain_asks_the_bl168_question_on_a_choice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review fix (BL-B172): the drain's Choice branch -- a scan-first
+    """The drain's Choice branch -- a scan-first
     intent that finds a most-dangerous-vs-nearest conflict asks the
-    BL-B168 "Which one?" question with a live expiry window, exactly
+    "Which one?" question with a live expiry window, exactly
     as an immediate "target boresight" would. `_choose_attack_target`
     is stubbed to force the Choice (the ranking itself is pinned by
     test_target_choice.py and the engage test above); the drain's
@@ -2611,6 +2673,7 @@ def test_target_boresight_drain_asks_the_bl168_question_on_a_choice(
     from belief.target_choice import Choice
 
     store, _tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"boresight": True})
     assert console._pending_boresight_target is not None
 
@@ -2636,11 +2699,12 @@ def test_target_boresight_drain_asks_the_bl168_question_on_a_choice(
 def test_engage_boresight_missiles_keeps_the_seat_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review fix (BL-B172): the missiles seat/readiness gates run
+    """The missiles seat/readiness gates run
     ahead of the boresight branch, exactly as for ordinary engage --
     in the pilot seat a ready guidance unit still refuses, and
     neither the transition nor the weapon slot is set."""
     store, tasks, console = _boresight_console(monkeypatch)
+    install_rules(console)
     _ingest_clock_contact(store, obs_id="OBS_1", t_sim=0.0, clock=12, range_m=2000.0)
     console.sight_ready = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
@@ -2656,12 +2720,10 @@ def test_engage_boresight_missiles_keeps_the_seat_gate(
 
 
 def test_scan_never_calls_the_aircraft_layer_even_if_it_would_fail() -> None:
-    """Replaces a D5-era test that asserted a *failed* trigger still left
-    the task registered. There is no trigger on this path any more, so that
-    ordering guarantee has nothing to protect; what is worth pinning now is
-    the stronger property that the aircraft layer is not called at all. The
-    double is armed to raise, so any reintroduced call fails loudly here
-    rather than silently driving the 9K113 in flight."""
+    """There is no trigger on this path; the property worth pinning is that
+    the aircraft layer is not called at all. The double is armed to raise,
+    so any reintroduced call fails loudly here rather than silently
+    driving the 9K113 in flight."""
     store = ContactStore()
     tasks = TaskStore()
     client = _RecordingAircraftClient()
@@ -2674,6 +2736,7 @@ def test_scan_never_calls_the_aircraft_layer_even_if_it_would_fail() -> None:
         ),
         aircraft_client=client,  # type: ignore[arg-type]
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("scan_full", now_sim=0.0)
@@ -2685,10 +2748,8 @@ def test_scan_never_calls_the_aircraft_layer_even_if_it_would_fail() -> None:
 
 
 def test_scan_then_cancel_task_actually_cancels_it() -> None:
-    """The `cancel_task` docstring's own claim: before this milestone's D5
-    fix, `--crew-text` mode had no command path that ever registered a
-    task, so `cancel_task` was dead in practice. A `scan_*` token now
-    registers one, and `cancel_task` finds it."""
+    """The `cancel_task` docstring's own claim: a `scan_*` token registers
+    a task, and `cancel_task` finds it."""
     store = ContactStore()
     tasks = TaskStore()
     console = CrewConsole(
@@ -2698,6 +2759,7 @@ def test_scan_then_cancel_task_actually_cancels_it() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -2705,8 +2767,8 @@ def test_scan_then_cancel_task_actually_cancels_it() -> None:
 
     lines = console.handle_command("cancel_task", now_sim=1.0)
 
-    # Names what was stopped, never the task id (live-test finding
-    # 2026-09-16: the player heard "cancelled task TASK_4").
+    # Names what was stopped, never the task id (the player must not hear
+    # "cancelled task TASK_4").
     assert lines == ["Copy, stop scan ahead."]
     assert task_id not in lines[0]
     assert tasks.get(task_id) is not None
@@ -2729,6 +2791,7 @@ def test_cancel_task_reaches_an_already_succeeded_scan() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -2744,6 +2807,7 @@ def test_cancel_task_reaches_an_already_succeeded_scan() -> None:
 
 def test_cancel_task_without_tasks_configured_reports_nothing_to_stop() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     assert console.handle_command("cancel_task", now_sim=0.0) == ["nothing to stop"]
 
 
@@ -2752,6 +2816,7 @@ def test_cancel_task_reports_nothing_to_stop_when_none_pending() -> None:
     tasks = TaskStore()
     console = CrewConsole(store=store, tasks=tasks)
 
+    install_rules(console)
     assert console.handle_command("cancel_task", now_sim=0.0) == ["nothing to stop"]
 
 
@@ -2783,15 +2848,16 @@ def test_cancel_task_cancels_the_most_recently_created_pending_task() -> None:
         reason="second",
     )
 
+    install_rules(console)
     lines = console.handle_command("cancel_task", now_sim=2.0)
 
     # This task was built directly with no sector on its area, so the
     # phrase falls back to the bare kind rather than naming a sector.
     assert lines == ["Copy, stop scan."]
     assert task2.id not in lines[0]
-    # Both are cancelled, not only the newest (2026-09-25). The readback
-    # still names only the governing one -- naming a superseded scan would
-    # be noise about something that was already inert.
+    # Both are cancelled, not only the newest. The readback still names
+    # only the governing one -- naming a superseded scan would be noise
+    # about something that was already inert.
     resolved_task2 = tasks.get(task2.id)
     resolved_task1 = tasks.get(task1.id)
     assert resolved_task2 is not None and resolved_task2.status == "cancelled"
@@ -2824,6 +2890,7 @@ def test_watch_nearest_air_defence_skips_a_closer_non_air_defence_contact(
     tank = next(c for c in store.contacts if c.classification.value == "T-72")
 
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("watch_nearest_air_defence", now_sim=0.0)
 
@@ -2836,15 +2903,13 @@ def test_watch_nearest_air_defence_skips_a_closer_non_air_defence_contact(
 def test_watch_nearest_air_defence_selects_a_long_range_sam(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Regression, 2026-09-24: `OP_LRSAM` was absent from the air-defence
-    class set -- then `crew_console`'s own local `_AIR_DEFENCE_OP_CLASSES`,
-    since `BL-B51` the shared `belief.classification.
-    AIR_DEFENSE_OP_CLASSES` -- so an S-300, long-range SAM and
-    unambiguously air defence, could never be selected by "watch nearest
-    air defence".
+    """`OP_LRSAM` must be in the air-defence class set
+    (`belief.classification.AIR_DEFENSE_OP_CLASSES`), so an S-300 --
+    long-range SAM and unambiguously air defence -- can be selected by
+    "watch nearest air defence".
 
-    This is the worst contact to have missed. The vision calibration found
-    the S-300's tracking-radar mast detectable out to 8.89 km, further than
+    This is the worst contact to miss. The vision calibration found the
+    S-300's tracking-radar mast detectable out to 8.89 km, further than
     anything else in the profile table, so it is both the most dangerous
     thing the command can be asked about and the one most likely to be the
     only air-defence contact held at all."""
@@ -2868,6 +2933,7 @@ def test_watch_nearest_air_defence_selects_a_long_range_sam(
     tank = next(c for c in store.contacts if c.classification.value == "T-72")
 
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("watch_nearest_air_defence", now_sim=0.0)
 
@@ -2877,10 +2943,9 @@ def test_watch_nearest_air_defence_selects_a_long_range_sam(
 
 
 def test_watch_nearest_air_defence_resolves_through_the_one_shared_set() -> None:
-    """`BL-B51`: the `<=` drift guard that used to live here moved to
+    """The `<=` drift guard for the set lives in
     `tests/test_classification.py::test_air_defence_classes_cover_every_
-    air_defence_class_in_the_object_model` with the set itself, so it is
-    not duplicated.
+    air_defence_class_in_the_object_model`, with the set itself.
 
     What stays here is this command's own wiring, asserted as an
     equivalence rather than as a provenance claim: the predicate behind
@@ -2888,10 +2953,9 @@ def test_watch_nearest_air_defence_resolves_through_the_one_shared_set() -> None
     across that set's own boundary in **both** directions -- a class in
     the set is air defence to this command, and a profiled class outside
     it is not. **It cannot distinguish reading the shared set from
-    reading an identical local copy**, and does not claim to -- no test
-    asserts that, only `BL-B51`'s grep over `src`/`tests`/`tools` did.
-    What this one buys is that the command's verdict tracks the set's
-    *contents*, which is what breaks first if either side drifts."""
+    reading an identical local copy**, and does not claim to. What this
+    one buys is that the command's verdict tracks the set's *contents*,
+    which is what breaks first if either side drifts."""
     console_predicate = CrewConsole._believed_air_defence
 
     def verdict(value: str) -> bool:
@@ -2922,6 +2986,7 @@ def test_watch_nearest_air_defence_reports_none_when_no_contact_is_air_defence(
     store.tick(now_sim=0.0)
 
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     # Distinct from the plain "no contact to watch" -- there *is* a contact,
@@ -2981,6 +3046,7 @@ def test_watch_nearest_air_defence_ignores_a_presence_level_contact(
     assert blob.classification.level.name.lower() == "presence"
 
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert console.handle_command("watch_nearest_air_defence", now_sim=0.0) == [
@@ -3003,6 +3069,7 @@ def test_cancel_task_names_a_bearing_scan_by_its_compass_word() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_bearing_se", now_sim=0.0)
@@ -3012,10 +3079,9 @@ def test_cancel_task_names_a_bearing_scan_by_its_compass_word() -> None:
 
 
 def test_cancel_task_names_a_clock_hour_scan_by_its_number_word() -> None:
-    """The o'clock half of the cancel readback (Stage 5) -- `_describe_
-    task_for_speech` reads a third field for these (`area.
-    relative_clock_hour`), so neither the relative- nor the compass-scan
-    test alone covers it."""
+    """The o'clock half of the cancel readback -- `_describe_task_for_
+    speech` reads a third field for these (`area.relative_clock_hour`), so
+    neither the relative- nor the compass-scan test alone covers it."""
     store = ContactStore()
     tasks = TaskStore()
     console = CrewConsole(
@@ -3025,6 +3091,7 @@ def test_cancel_task_names_a_clock_hour_scan_by_its_number_word() -> None:
             conn=_FAKE_CONN, theatre="Syria", ownship=_ownship(x=0.0, z=0.0)
         ),
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_clock_1", now_sim=0.0)
@@ -3033,17 +3100,16 @@ def test_cancel_task_names_a_clock_hour_scan_by_its_number_word() -> None:
     assert lines == ["Copy, stop scan one o'clock."]
 
 
-# --- plans/watch-as-standing-mode/plan.md: watch as a cancellable mode -----
+# --- watch as a cancellable mode ---------------------------------------------
 
 
 def test_watch_nearest_registers_a_cancellable_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The 2026-09-21 sortie's root cause: `_handle_watch_nearest` used to
-    call `belief.tools.set_attention` directly, registering nothing
-    `cancel_task` could ever find. With a `TaskStore` configured, watching
-    the nearest contact must now also register a `"watch_contact"`
-    `PendingIntent` for it."""
+    """With a `TaskStore` configured, watching the nearest contact must also
+    register a `"watch_contact"` `PendingIntent` for it -- calling
+    `belief.tools.set_attention` alone would register nothing `cancel_task`
+    could ever find."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, classification_raw="BMP-2")],
@@ -3055,6 +3121,7 @@ def test_watch_nearest_registers_a_cancellable_task(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("watch_nearest", now_sim=0.0)
@@ -3084,6 +3151,7 @@ def test_watch_then_cancel_task_stops_the_watch(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("watch_nearest", now_sim=0.0)
     assert contact.attention == "watch"
@@ -3112,6 +3180,7 @@ def test_watch_nearest_without_tasks_still_falls_back_to_a_bare_mark(
     store.tick(now_sim=0.0)
     contact = store.contacts[0]
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command("watch_nearest", now_sim=0.0)
@@ -3140,6 +3209,7 @@ def test_scan_and_watch_coexist_and_cancel_task_stops_both(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -3157,25 +3227,21 @@ def test_scan_and_watch_coexist_and_cancel_task_stops_both(
 def test_cancel_task_cancels_superseded_tasks_too_so_none_resurrect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cancel everything must really cancel everything (user, 2026-09-25,
-    after flying it).
+    """Cancel everything must really cancel everything (user, after flying
+    it).
 
-    **This test previously asserted the opposite**, under the name
-    `test_cancel_task_only_cancels_the_newest_task_per_kind`, on the
-    reasoning that a superseded scan is not "currently governing" and so
-    should not be swept up. That reasoning had the consequence backwards.
     A superseded `scan_area` is inert *precisely because* a newer one
-    outranks it in `body._active_gaze`'s most-recent-wins tie-break --
-    so cancelling only the newest **promotes the older one straight back
-    into steering the gaze**.
+    outranks it in `body._active_gaze`'s most-recent-wins tie-break -- so
+    cancelling only the newest **promotes the older one straight back into
+    steering the gaze**.
 
     The user hit exactly the sequence below: he said "cancel", confirmed
     "cancel everything", heard both current modes named back, and an
     earlier "scan south" was still steering afterwards.
 
-    The readback is unchanged and still names only the governing tasks --
-    naming every stale scan would be noise about things that were not
-    doing anything anyway."""
+    The readback still names only the governing tasks -- naming every
+    stale scan would be noise about things that were not doing anything
+    anyway."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, classification_raw="BMP-2")],
@@ -3186,6 +3252,7 @@ def test_cancel_task_cancels_superseded_tasks_too_so_none_resurrect(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     console.handle_command("scan_ahead", now_sim=0.0)
@@ -3202,23 +3269,20 @@ def test_cancel_task_cancels_superseded_tasks_too_so_none_resurrect(
     assert second_scan.status == "cancelled"
 
 
-# --- Stage 2 of plans/inbound-speech/plan.md: handle_transcript ------------
+# --- handle_transcript -------------------------------------------------------
 
 
 def test_handle_transcript_fallthrough_uses_handle_line_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Behaviour #4: `verb_anchored=False` falls through to the exact same
-    path a typed line takes -- proven here by checking the stand-in brain
-    client never received anything, not just that the returned lines
-    happen to match. `plans/inbound-speech/plan.md`'s original Decision 4
-    REVISED AGAIN "second route in" (unaddressed speech that matches no
-    command reaches the brain) is now **superseded by `plans/
-    brain-tool-calls/plan.md` U1**: a high `confidence` (0.95, well above
-    `ACT_FLOOR`) transcript with no wake word and no command match is
-    answered deterministically ("say again"), never escalated -- see
-    `test_handle_transcript_addressed_fallthrough_reaches_the_brain`
-    below for the one case that still does."""
+    """`verb_anchored=False` falls through to the exact same path a typed
+    line takes -- proven here by checking the stand-in brain client never
+    received anything, not just that the returned lines happen to match.
+    Unaddressed speech that matches no command never reaches the brain: a
+    high `confidence` (0.95, well above `ACT_FLOOR`) transcript with no
+    wake word and no command match is answered deterministically ("say
+    again"), never escalated -- see `test_handle_transcript_addressed_
+    fallthrough_reaches_the_brain` below for the one case that is."""
     brain_client = _CapturingBrainClient()
     console = CrewConsole(store=ContactStore(), brain_client=brain_client)  # type: ignore[arg-type]
 
@@ -3237,10 +3301,10 @@ def test_handle_transcript_fallthrough_uses_handle_line_unchanged(
 
 
 def test_handle_transcript_addressed_fallthrough_reaches_the_brain() -> None:
-    """D4: the wire's own `addressed` flag (set from `audio-adapter`'s
-    `opens_with_wake_word`) is what still routes a `verb_anchored=False`
-    transcript to the brain -- U1 only closes the *unaddressed* half of
-    the old second route in."""
+    """The wire's own `addressed` flag (set from `audio-adapter`'s
+    `opens_with_wake_word`) is what routes a `verb_anchored=False`
+    transcript to the brain -- only *unaddressed* speech is answered
+    deterministically."""
     brain_client = _CapturingBrainClient()
     console = CrewConsole(store=ContactStore(), brain_client=brain_client)  # type: ignore[arg-type]
 
@@ -3261,11 +3325,10 @@ def test_handle_transcript_addressed_fallthrough_reaches_the_brain() -> None:
 
 
 def test_unaddressed_ambiguous_reference_asks_which_one_without_the_brain() -> None:
-    """U1's other branch (`plans/brain-tool-calls/plan.md`): unaddressed
-    speech `parse_utterance` cannot resolve to a single contact, but
-    *can* narrow to several candidates, is answered "which one?"
-    deterministically -- never a model call, same as the zero-candidate
-    "say again" case."""
+    """Unaddressed speech `parse_utterance` cannot resolve to a single
+    contact, but *can* narrow to several candidates, is answered "which
+    one?" deterministically -- never a model call, same as the
+    zero-candidate "say again" case."""
     store = _two_ambiguous_bmp_contacts()
     brain_client = _CapturingBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)
@@ -3278,12 +3341,11 @@ def test_unaddressed_ambiguous_reference_asks_which_one_without_the_brain() -> N
 
 
 def test_addressed_utterance_never_acts_on_a_resolvable_parse_directly() -> None:
-    """D4: even when `parse_utterance` would have resolved an addressed
+    """Even when `parse_utterance` would have resolved an addressed
     utterance to a `"handled"` disposition (a single, unambiguous
     contact), it is never acted on directly -- it still becomes a brain
-    turn, with the parse carried along only as a hint. This is the exact
-    case the plan's own "what exists today" section names: "Petrovich,
-    where's the Shilka?" must reach the brain, not answer itself."""
+    turn, with the parse carried along only as a hint. "Petrovich, where's
+    the Shilka?" must reach the brain, not answer itself."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, classification_raw="BMP-2")],
@@ -3302,10 +3364,9 @@ def test_addressed_utterance_never_acts_on_a_resolvable_parse_directly() -> None
 
 
 class _UnavailableBrainClient:
-    """`plans/brain-tool-calls/plan.md` D4 -- a brain client that is
-    reachable (so `handle`/`poll_replies` would work) but reports
-    `available() == False`, the "wedged" half of the "brain unavailable/
-    wedged" test pair this plan's Stage 1 names -- `NullBrainClient`/
+    """A brain client that is reachable (so `handle`/`poll_replies` would
+    work) but reports `available() == False` -- the "wedged" half of the
+    "brain unavailable/wedged" test pair; `NullBrainClient`/
     `DebugPrintBrainClient` cover the "no brain at all" half."""
 
     def __init__(self) -> None:
@@ -3327,10 +3388,9 @@ class _UnavailableBrainClient:
 def test_addressed_utterance_with_unavailable_brain_speaks_no_brain_immediately() -> (
     None
 ):
-    """D4/A6: `brain_client.available()` false answers "Unable, no
-    brain." the instant an addressed utterance is heard -- no
-    escalation is ever posted, and no turn is left outstanding to time
-    out later."""
+    """`brain_client.available()` false answers "Unable, no brain." the
+    instant an addressed utterance is heard -- no escalation is ever
+    posted, and no turn is left outstanding to time out later."""
     store = ContactStore()
     brain_client = _UnavailableBrainClient()
     console = CrewConsole(store=store, brain_client=brain_client)  # type: ignore[arg-type]
@@ -3344,10 +3404,9 @@ def test_addressed_utterance_with_unavailable_brain_speaks_no_brain_immediately(
 
 def test_null_brain_client_default_speaks_no_brain_for_an_addressed_utterance() -> None:
     """The default `brain_client` (`DebugPrintBrainClient`) is always
-    unavailable (`plans/brain-tool-calls/plan.md` D4) -- an addressed
-    utterance against a freshly-constructed `CrewConsole` with no brain
-    wired in at all hears "Unable, no brain." rather than the old
-    escalate-into-silence behaviour."""
+    unavailable -- an addressed utterance against a freshly-constructed
+    `CrewConsole` with no brain wired in at all hears "Unable, no brain."
+    rather than escalating into silence."""
     console = CrewConsole(store=ContactStore())
 
     lines = console.handle_line("Petrovich, where's the Shilka?", now_sim=0.0)
@@ -3364,6 +3423,7 @@ def test_handle_transcript_acts_above_act_floor(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_transcript(
@@ -3389,6 +3449,7 @@ def test_handle_transcript_confirm_band_asks_and_holds_pending(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
 
     lines = console.handle_transcript(
@@ -3439,12 +3500,12 @@ def test_handle_transcript_says_again_below_confirm_floor() -> None:
 
 
 def test_handle_transcript_unresolved_verb_says_again_even_when_heard_clearly() -> None:
-    """The subtle half of Decision 4 REVISED AGAIN's table (`plans/
-    inbound-speech/plan.md`, user 2026-09-20): "Scan somethinggarbled",
-    heard clearly (high confidence) but unresolved (no token), is *not*
-    free speech -- the player plainly tried to issue a command, so this
-    must say again, never fall through to the brain. `verb_anchored`
-    decides between the two right-hand table cells, not confidence."""
+    """The subtle half of the user's transcript table: "Scan
+    somethinggarbled", heard clearly (high confidence) but unresolved (no
+    token), is *not* free speech -- the player plainly tried to issue a
+    command, so this must say again, never fall through to the brain.
+    `verb_anchored` decides between the two right-hand table cells, not
+    confidence."""
     console = CrewConsole(store=ContactStore())
 
     lines = console.handle_transcript(
@@ -3469,6 +3530,7 @@ def test_handle_transcript_confirm_then_affirm_commits(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3506,6 +3568,7 @@ def test_handle_transcript_confirm_then_negative_discards_silently(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3534,16 +3597,16 @@ def test_handle_transcript_confirm_then_negative_discards_silently(
 def test_handle_transcript_confirm_then_unrelated_answer_discards_and_processes_new(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ "Anything else... discards silently" (Decision 4 Layer 3) discards
-    the *stale question*, not the player's new utterance -- the second
-    transcript here is a fresh, fully-matched command and must still be
-    acted on."""
+    """ "Anything else... discards silently" discards the *stale question*,
+    not the player's new utterance -- the second transcript here is a
+    fresh, fully-matched command and must still be acted on."""
     tasks = TaskStore()
     console = CrewConsole(
         store=ContactStore(),
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3581,6 +3644,7 @@ def test_handle_transcript_confirm_expires_after_window(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3605,8 +3669,8 @@ def test_handle_transcript_confirm_expires_after_window(
     # The window elapsed -- "roger" no longer commits anything. It is still
     # inside `CONFIRM_LATE_ANSWER_GRACE_S`, so it is recognised as a late
     # *answer* and draws a "Say again?" rather than being escalated as free
-    # speech (which is what produced "Unable, no such command." on the
-    # 2026-09-26 sortie). The command itself must still not have fired.
+    # speech (which would come back "Unable, no such command."). The command
+    # itself must still not have fired.
     assert lines == ["Say again?"]
     assert tasks.tasks == []
 
@@ -3617,16 +3681,17 @@ def test_handle_transcript_late_answer_beyond_the_grace_falls_through(
     """Past the grace window a yes/no word is ordinary speech again -- the
     late-answer branch is a short courtesy after a question, not a
     permanent reinterpretation of the word. "roger" carries no wake word
-    and resolves to no command, so U1 (`plans/brain-tool-calls/plan.md`)
-    answers "say again" deterministically rather than falling silently
-    into an escalation -- the regression this test actually guards is
-    that it is *not* read as a late confirm-band answer."""
+    and resolves to no command, so it is answered "say again"
+    deterministically rather than falling silently into an escalation --
+    the regression this test actually guards is that it is *not* read as a
+    late confirm-band answer."""
     tasks = TaskStore()
     console = CrewConsole(
         store=ContactStore(),
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
         "scan ahead",
@@ -3665,6 +3730,7 @@ def test_handle_transcript_grace_window_does_not_swallow_a_real_utterance(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -3696,16 +3762,17 @@ def test_handle_transcript_grace_window_does_not_swallow_a_real_utterance(
 def test_handle_transcript_confirm_commits_on_the_questions_own_word(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The 2026-09-26 sortie's exact sequence: a command lands in the
-    confirm band, Petrovich asks "<X>, confirm?", and the pilot answers
-    with the word the question asked for. That used to fall through to the
-    brain layer and come back "Unable, no such command."."""
+    """A sortie's exact sequence: a command lands in the confirm band,
+    Petrovich asks "<X>, confirm?", and the pilot answers with the word
+    the question asked for. That must not fall through to the brain layer
+    and come back "Unable, no such command."."""
     tasks = TaskStore()
     console = CrewConsole(
         store=ContactStore(),
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     asked = console.handle_transcript(
@@ -3741,6 +3808,7 @@ def test_handle_transcript_cancel_task_needs_the_higher_floor(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     assert len(tasks.tasks) == 1
@@ -3772,6 +3840,7 @@ def test_voice_repl_harness_drives_the_same_pipeline(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_line("!voice scan_ahead 1.0 1.0 1 0 scan ahead", now_sim=0.0)
@@ -3795,11 +3864,10 @@ def test_voice_repl_harness_reports_usage_on_bad_input() -> None:
 def test_cancel_scan_leaves_the_watch_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """User direction 2026-09-23, reversing this console's own earlier
-    decision: *"One cancel does not automatically cancel other ongoing
-    tasks."* Stopping the scan while continuing to watch a contact is an
-    ordinary thing to want, and the cancel-everything reading made it
-    impossible to express."""
+    """User's rule: *"One cancel does not automatically cancel other
+    ongoing tasks."* Stopping the scan while continuing to watch a contact
+    is an ordinary thing to want, and a cancel-everything reading would
+    make it impossible to express."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, classification_raw="BMP-2")],
@@ -3811,6 +3879,7 @@ def test_cancel_scan_leaves_the_watch_running(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=0.0)
@@ -3842,6 +3911,7 @@ def test_cancel_watch_leaves_the_scan_running(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     console.handle_command("watch_nearest", now_sim=0.0)
@@ -3871,6 +3941,7 @@ def test_cancel_scan_with_nothing_scanning_says_so(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("watch_nearest", now_sim=0.0)
 
@@ -3886,6 +3957,7 @@ def test_every_transcript_is_logged_with_what_was_done_about_it() -> None:
     the most useful case for debugging recognition left no trace at all."""
     rows: list[dict[str, object]] = []
     console = CrewConsole(store=ContactStore(), transcript_log=rows.append)
+    install_rules(console)
 
     console.handle_transcript(
         transcript="scan left",
@@ -3932,6 +4004,7 @@ def test_a_failing_log_sink_never_costs_the_player_a_command() -> None:
         raise OSError("disk full")
 
     console = CrewConsole(store=ContactStore(), transcript_log=explode)
+    install_rules(console)
 
     lines = console.handle_transcript(
         transcript="scan left",
@@ -3946,21 +4019,20 @@ def test_a_failing_log_sink_never_costs_the_player_a_command() -> None:
     assert lines  # the command still ran and still spoke
 
 
-# -- plans/voice-command-completeness/plan.md ---------------------------
+# -- voice command completeness -----------------------------------------------
 
 
 def test_dispatched_command_tokens_all_return_something(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The regression guard for the whole milestone: every token this
-    project claims to have wired must either speak something or be one of
-    `NO_RETURN_VALUE_COMMAND_TOKENS`' documented, deliberate no-readback-
-    via-return-value no-ops (`stop_talking`, `silence`) -- never the
-    silent `[]` that sent 20 of 41 recognised voice tokens nowhere.
+    """The completeness regression guard: every token this project claims
+    to have wired must either speak something or be one of
+    `NO_RETURN_VALUE_COMMAND_TOKENS`' documented, deliberate
+    no-readback-via-return-value no-ops (`stop_talking`, `silence`) --
+    never a silent `[]` that sends a recognised voice token nowhere.
 
-    **Each token gets its own, well-separated `now_sim`** (`plans/
-    voice-latency-instrumentation/plan.md` Stage 6): a positional readback
-    now defers to `[]` when the channel is modeled busy, and a prior
+    **Each token gets its own, well-separated `now_sim`**: a positional
+    readback defers to `[]` when the channel is modeled busy, and a prior
     token's own `note_reply` claims the channel for its estimated speech
     duration -- calling every token at the same `now_sim` would make this
     loop's own dispatch order, not a wiring gap, the reason a later token
@@ -3968,17 +4040,18 @@ def test_dispatched_command_tokens_all_return_something(
     takes, so every call here sees a clear channel, exactly as a real
     sortie's well-spaced commands would.
 
-    `sight_ready` set (`[[BL-B119]]`) so `observ_on` takes its own
-    accepted path (`[]`, per `NO_RETURN_VALUE_COMMAND_TOKENS`'s own
-    comment) rather than its "Unable, guidance unit not ready." refusal
-    -- that refusal is real and unaffected by this flag, just not what
-    this completeness sweep is checking."""
+    `sight_ready` set so `observ_on` takes its own accepted path (`[]`,
+    per `NO_RETURN_VALUE_COMMAND_TOKENS`'s own comment) rather than its
+    "Unable, guidance unit not ready." refusal -- that refusal is real and
+    unaffected by this flag, just not what this completeness sweep is
+    checking."""
     tasks = TaskStore()
     console = CrewConsole(
         store=ContactStore(),
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.sight_ready = True
     for index, token in enumerate(sorted(DISPATCHED_COMMAND_TOKENS)):
         lines = console.handle_command(token, now_sim=index * 100.0)
@@ -3991,11 +4064,10 @@ def test_dispatched_command_tokens_all_return_something(
 def test_unknown_token_returns_nothing_and_logs_a_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The failure mode this milestone exists to fix was *silence* -- an
-    unrecognised token reaching `handle_command` and doing nothing,
-    indistinguishable from not having been heard at all. Post-fix, the
-    empty result is unchanged (there is genuinely nothing to say for a
-    token nobody defined), but it must no longer be silent in the logs."""
+    """An unrecognised token reaching `handle_command` must not be silent
+    -- doing nothing is indistinguishable from not having been heard at
+    all. The empty result stays (there is genuinely nothing to say for a
+    token nobody defined), but it must not be silent in the logs."""
     console = CrewConsole(store=ContactStore())
     with caplog.at_level("WARNING"):
         lines = console.handle_command("not_a_real_token", now_sim=0.0)
@@ -4003,7 +4075,7 @@ def test_unknown_token_returns_nothing_and_logs_a_warning(
     assert any("not_a_real_token" in record.message for record in caplog.records)
 
 
-# -- say again (`[[BL-B157]]`, `plans/say-again-repeat/plan.md`) ------------
+# -- say again ----------------------------------------------------------------
 
 
 def test_say_again_repeats_latest_started_message() -> None:
@@ -4045,9 +4117,9 @@ def test_say_again_does_not_repeat_its_own_say_again_prompt() -> None:
 
 
 def test_say_again_while_silenced_is_unable_silence_and_does_not_end_silence() -> None:
-    """Answer 8 (amended 2026-12-12, D4 reversed): "Unable, silence." is
-    itself spoken despite `silenced` -- the one stated exception -- and
-    silence is not ended by it (unlike every other command)."""
+    """User's rule: "Unable, silence." is itself spoken despite `silenced`
+    -- the one stated exception -- and silence is not ended by it (unlike
+    every other command)."""
     speech_client = FakeSpeechClient()
     console = CrewConsole(
         store=ContactStore(),
@@ -4085,15 +4157,16 @@ def test_say_again_does_not_reset_one_shot_command_state() -> None:
 def test_say_again_does_not_touch_task_or_flight_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """E4 -- a standing `scan_area` task survives a "say again" dispatch
-    untouched, and `commands_handled` (the player-command counter `_note_
-    player_command` drives) is not incremented for it (D2)."""
+    """A standing `scan_area` task survives a "say again" dispatch
+    untouched, and `commands_handled` (the player-command counter
+    `_note_player_command` drives) is not incremented for it."""
     tasks = TaskStore()
     console = CrewConsole(
         store=ContactStore(),
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("scan_ahead", now_sim=0.0)
     assert len(tasks.tasks) == 1
@@ -4106,13 +4179,12 @@ def test_say_again_does_not_touch_task_or_flight_state(
 
 
 def test_say_again_repeats_in_progress_message_order() -> None:
-    """Answer 7's ordering falls out of `SpeechWorker.enqueue`'s own FIFO
-    append for free (plan "What exists today"): a routine repeat never
-    calls `interrupt()`, so it simply joins the back of the queue behind
-    whatever is already there. Observational -- this fake has no real
-    in-flight/queued distinction, so it only pins the one guarantee the
-    mechanism actually gives (append order, no interrupt), not a timing
-    contract."""
+    """The repeat's ordering falls out of `SpeechWorker.enqueue`'s own FIFO
+    append for free: a routine repeat never calls `interrupt()`, so it
+    simply joins the back of the queue behind whatever is already there.
+    Observational -- this fake has no real in-flight/queued distinction,
+    so it only pins the one guarantee the mechanism actually gives (append
+    order, no interrupt), not a timing contract."""
     speech_worker = FakeSpeechWorker()
     console = CrewConsole(store=ContactStore(), speech_worker=speech_worker)  # type: ignore[arg-type]
     console._print(["First message."], now_sim=0.0)
@@ -4153,6 +4225,7 @@ def test_say_again_reopens_pending_confirmation_from_band(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     lines = console.handle_transcript(
@@ -4194,10 +4267,11 @@ def test_say_again_reopens_pending_confirmation_from_band(
 
 def test_say_again_reopens_observ_off_confirm() -> None:
     """The OBSERV-off confirm flow (`_handle_point`), the second covered
-    call site D3 names -- its own "Need observ, confirm?" question
-    reaches `last_message.confirm` through `handle_command`'s shared
-    tail call, not `_act_on_voice_decision`'s confirm branch."""
+    call site -- its own "Need observ, confirm?" question reaches
+    `last_message.confirm` through `handle_command`'s shared tail call,
+    not `_act_on_voice_decision`'s confirm branch."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     console.on_ground = False
     console.sight_ready = True
 
@@ -4236,6 +4310,7 @@ def test_say_again_after_committed_confirm_has_no_confirm_to_reopen(
         tasks=tasks,
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     console.on_ground = False
     confidence_mid = (ACT_FLOOR + CONFIRM_FLOOR) / 2
     console.handle_transcript(
@@ -4287,12 +4362,11 @@ def test_say_again_is_read_only_wrt_last_message() -> None:
 
 
 def test_say_again_skips_messages_suppressed_by_silence() -> None:
-    """Scope change from the plan check (E7): a line never actually
-    handed to speech must never become what a later "say again" repeats.
-    While silenced, several routine lines are `_print`'d (and printed to
-    `output`) but never voiced; once silence ends, "say again" must still
-    repeat the last message that *was* voiced, before silence began --
-    not one of the suppressed ones."""
+    """A line never actually handed to speech must never become what a
+    later "say again" repeats. While silenced, several routine lines are
+    `_print`'d (and printed to `output`) but never voiced; once silence
+    ends, "say again" must still repeat the last message that *was*
+    voiced, before silence began -- not one of the suppressed ones."""
     speech_client = FakeSpeechClient()
     console = CrewConsole(store=ContactStore(), speech_client=speech_client)  # type: ignore[arg-type]
     console._print(["Heard before silence."], now_sim=0.0)
@@ -4321,11 +4395,13 @@ def test_report_all_with_no_contacts_says_clear(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_all", now_sim=0.0) == ["Clear."]
 
 
 def test_report_all_without_enrichment_reports_not_configured() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     assert console.handle_command("report_all", now_sim=0.0) == [
         "no world-model connection configured"
     ]
@@ -4335,15 +4411,12 @@ def test_report_all_speaks_a_known_contact(monkeypatch: pytest.MonkeyPatch) -> N
     """The test that would fail if `report_all`'s dispatch were removed --
     and pins the spoken output, not just that something was said.
 
-    **The expected text changed with BL-13 Stage 3** (`plans/
-    crew-query-path/plan.md` Decision C, user decision 13): the answer is
-    a summary, not a per-contact enumeration. It used to read
-    `"BMP-2, 3 o'clock, 1 kilometre near Jableh (about 200 metres)."` -- note
-    what the summary drops and why. The type name goes because the summary
-    speaks the *class* bucket (`parent_class_of`), the enrichment
-    parenthetical goes because a pointer does not need a landmark to aim
-    a look, and the exact range becomes a band. What survives is count,
-    direction and band, which is the pointer."""
+    The answer is a summary, not a per-contact enumeration (user's
+    choice): the summary speaks the *class* bucket (`parent_class_of`),
+    not the type name; it drops the enrichment parenthetical, because a
+    pointer does not need a landmark to aim a look; and the exact range
+    becomes a band. What survives is count, direction and band, which is
+    the pointer."""
     store = ContactStore()
     store.ingest(
         [_observation_at(obs_id="OBS_1", t_sim=0.0, ownship_x=0.0, ownship_z=1000.0)],
@@ -4351,6 +4424,7 @@ def test_report_all_speaks_a_known_contact(monkeypatch: pytest.MonkeyPatch) -> N
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=0.0)
 
@@ -4358,7 +4432,7 @@ def test_report_all_speaks_a_known_contact(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_report_all_drops_a_lost_contact(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Decision 1 step 1: contacts are never pruned, so a report must drop
+    """Contacts are never pruned, so a report must drop
     `certainty == "lost"` itself or it would grow monotonically over a
     sortie -- a contact past `LOST_THRESHOLD_S` must not be reported."""
     store = ContactStore()
@@ -4368,6 +4442,7 @@ def test_report_all_drops_a_lost_contact(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=LOST_THRESHOLD_S + 1.0)
 
@@ -4380,6 +4455,7 @@ def test_report_clock_3_with_no_contact_says_clock_position_clear(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_clock_3", now_sim=0.0) == [
         "Three o'clock, clear."
     ]
@@ -4413,14 +4489,14 @@ def test_report_clock_3_finds_the_matching_contact(
     # and `test_report_speaks_a_persisted_group_through_render_group_full_
     # disclosure`, below.
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     # OBS_E is east of ownship (3 o'clock); OBS_N is dead ahead (12 o'clock)
     # -- only the 3 o'clock contact must be named.
     lines = console.handle_command("report_clock_3", now_sim=0.0)
 
-    # Summary wording since BL-13 Stage 3; the clock-scoping claim this
-    # test exists for is unchanged -- only one of the two contacts is in
-    # the answer, and the count says so.
+    # Summary wording; the clock-scoping claim this test exists for: only
+    # one of the two contacts is in the answer, and the count says so.
     assert lines == ["One armor, at 3 o'clock, inside 2 kilometres."]
 
 
@@ -4433,19 +4509,21 @@ def test_report_bearing_n_with_no_contact_and_forward_heading_says_clear(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_n", now_sim=0.0) == ["North, clear."]
 
 
 def test_report_bearing_s_with_forward_heading_cannot_see_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 2's carve-out: ownship heads north, so south is dead
+    """The rear-hemisphere carve-out: ownship heads north, so south is dead
     astern -- past the cockpit mask's `rear_cutoff_deg` (130). Answering
     "clear" would claim a look that is physically impossible; the honest
     answer is a refusal, not an empty report."""
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_s", now_sim=0.0) == [
         "Can't see south."
     ]
@@ -4464,12 +4542,12 @@ def test_report_bearing_s_still_reports_a_contact_believed_to_be_there(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_bearing_s", now_sim=0.0)
 
-    # Summary wording since BL-13 Stage 3. The claim is unchanged and is
-    # the one that matters here: the contact is *named*, so only the
-    # absence claim is withheld for the rear hemisphere.
+    # Summary wording. The claim that matters here: the contact is *named*,
+    # so only the absence claim is withheld for the rear hemisphere.
     assert lines == ["One armor, at 6 o'clock, inside 2 kilometres."]
 
 
@@ -4510,17 +4588,18 @@ def _enrichment_context_with_heading(
 def test_report_bearing_s_just_inside_rear_cutoff_says_clear(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Optional refinement, `plans/voice-command-completeness/review.md`:
-    the two existing rear-hemisphere tests (dead-ahead-north, dead-astern-
-    south) are far from `COCKPIT_MASKS[STATION_CO_PILOT].rear_cutoff_deg`
-    (130 degrees) -- this pins the `>=` comparison itself. Heading 51 puts
-    `S`'s sector center (180) at exactly 129 degrees relative -- just
-    inside the forward-visible envelope, so an empty result must still
-    answer "clear", not the rear-hemisphere refusal."""
+    """The two other rear-hemisphere tests (dead-ahead-north,
+    dead-astern-south) are far from
+    `COCKPIT_MASKS[STATION_CO_PILOT].rear_cutoff_deg` (130 degrees) --
+    this pins the `>=` comparison itself. Heading 51 puts `S`'s sector
+    center (180) at exactly 129 degrees relative -- just inside the
+    forward-visible envelope, so an empty result must still answer
+    "clear", not the rear-hemisphere refusal."""
     console = CrewConsole(
         store=ContactStore(),
         enrichment=_enrichment_context_with_heading(monkeypatch, 51.0),
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_s", now_sim=0.0) == ["South, clear."]
 
 
@@ -4535,6 +4614,7 @@ def test_report_bearing_s_just_past_rear_cutoff_cannot_see_it(
         store=ContactStore(),
         enrichment=_enrichment_context_with_heading(monkeypatch, 49.0),
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_s", now_sim=0.0) == [
         "Can't see south."
     ]
@@ -4543,7 +4623,7 @@ def test_report_bearing_s_just_past_rear_cutoff_cannot_see_it(
 def test_report_bearing_s_rear_cutoff_uses_the_pilot_seats_own_mask(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B123]]` -- `_report_scope`'s rear-hemisphere check reads
+    """`_report_scope`'s rear-hemisphere check reads
     `COCKPIT_MASKS[STATION_PILOT]` while Petrovich is pilot, not always
     the co-pilot's. Heading 49 (just past the co-pilot's 130-degree
     cutoff, per `test_report_bearing_s_just_past_rear_cutoff_cannot_see_
@@ -4551,16 +4631,16 @@ def test_report_bearing_s_rear_cutoff_uses_the_pilot_seats_own_mask(
     permissive `STATION_PILOT` mask is swapped in and the player moves
     to the front seat -- the selection happens, not merely that some
     mask is consulted."""
-    import belief.crew_console as crew_console_module
     from perception.cockpit_mask import STATION_PILOT, OcclusionMask
 
     permissive = OcclusionMask(breakpoints=((0.0, 90.0),), rear_cutoff_deg=200.0)
-    monkeypatch.setitem(crew_console_module.COCKPIT_MASKS, STATION_PILOT, permissive)
+    monkeypatch.setitem(cockpit_mask.COCKPIT_MASKS, STATION_PILOT, permissive)
 
     console = CrewConsole(
         store=ContactStore(),
         enrichment=_enrichment_context_with_heading(monkeypatch, 49.0),
     )
+    install_rules(console)
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
     assert console.handle_command("report_bearing_s", now_sim=0.0) == ["South, clear."]
@@ -4569,14 +4649,15 @@ def test_report_bearing_s_rear_cutoff_uses_the_pilot_seats_own_mask(
 def test_report_bearing_deg_quantises_onto_the_nearest_sector(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 3: a numeric bearing reduces to the nearest of the eight
-    compass sectors and behaves exactly like `report_bearing_<compass>` --
-    185 degrees is inside the `S` (180) bucket, so this must also refuse
-    with `"Can't see south."` under a forward-facing ownship, not answer
+    """A numeric bearing reduces to the nearest of the eight compass
+    sectors and behaves exactly like `report_bearing_<compass>` -- 185
+    degrees is inside the `S` (180) bucket, so this must also refuse with
+    `"Can't see south."` under a forward-facing ownship, not answer
     `"Clear."`"""
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     lines = console.handle_command(
         "report_bearing_deg", now_sim=0.0, slots={"bearing_degrees": 185}
     )
@@ -4589,6 +4670,7 @@ def test_report_bearing_deg_without_a_bearing_says_say_again(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report_bearing_deg", now_sim=0.0) == [
         "say again -- no bearing heard"
     ]
@@ -4597,34 +4679,26 @@ def test_report_bearing_deg_without_a_bearing_says_say_again(
 def test_report_all_summarises_rather_than_truncating_multiple_contacts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**This test's original subject no longer exists on this path, and
-    that is the change rather than a regression.** It was named
-    `test_report_all_groups_and_truncates_multiple_contacts` and pinned
-    `group_facts`' bucketing driven together with `render_report`'s
-    `REPORT_MAX_GROUPS` cap through the real dispatch -- four contacts
-    becoming three sentences plus `"And more."`. BL-13 Stage 3 replaced
-    the pull site's enumeration with one summary (`plans/
-    crew-query-path/plan.md` Decision C), which has no per-group cap to
-    truncate at: the whole scene folds into a count, a dominant class, a
-    span and a band, so four contacts cost the same breath as two.
+    """The pull site answers with one summary, which has no per-group cap
+    to truncate at: the whole scene folds into a count, a dominant class,
+    a span and a band, so four contacts cost the same breath as two.
 
     `render_report`/`REPORT_MAX_GROUPS` are deliberately left in place and
-    still unit-tested in `test_speech.py`, because reverting the summary
-    has to stay a one-call-site change until the user has flown it.
+    still unit-tested in `test_speech.py`, so reverting the summary stays a
+    one-call-site change until the user has flown it.
 
-    What this test keeps is the reason it was written: the seam is driven
-    end to end through the real dispatch, over a scene of four contacts of
-    four classes at four ranges, rather than trusting the renderer's unit
-    tests.
+    This test drives the seam end to end through the real dispatch, over
+    a scene of four contacts of four classes at four ranges, rather than
+    trusting the renderer's unit tests.
 
     Three of the four are armour-family (BMP-2/T-72/BTR-70) and the fourth
     is a `"ZSU-23-4"`, which `classification.parent_class_of` does **not**
-    resolve -- measured while updating this test, and consistent with this
-    fixture's own existing note that the ZSU falls back to
-    `GROUP_REPORTING_UNKNOWN_SIZE_M`. So the fourth contact is
-    unclassified rather than air defence, the answer hedges with "mostly",
-    and no air-defence clause is due. Q2's carve-out is tested separately,
-    with a type the lattice actually resolves."""
+    resolve (measured, and consistent with this fixture's own note that
+    the ZSU falls back to `GROUP_REPORTING_UNKNOWN_SIZE_M`). So the fourth
+    contact is unclassified rather than air defence, the answer hedges
+    with "mostly", and no air-defence clause is due. The air-defence
+    carve-out is tested separately, with a type the lattice actually
+    resolves."""
     store = ContactStore()
     store.ingest(
         [
@@ -4672,6 +4746,7 @@ def test_report_all_summarises_rather_than_truncating_multiple_contacts(
     # `REPORT_MAX_GROUPS` truncation alone" -- was true of the test this
     # replaced; the docstring above says what it is about now.)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=0.0)
 
@@ -4690,32 +4765,26 @@ def test_report_speaks_a_persisted_group_as_one_counted_answer(
     on `store.tick`, and the report is **one** answer naming all three,
     not three separate reports.
 
-    **Renamed from `..._through_render_group_full_disclosure`, because that
-    renderer is no longer how this path answers** (`plans/crew-query-path/
-    plan.md` Decision C, BL-13 Stage 3): the summary is computed from the
-    in-scope facts, so group cohesion no longer decides the *shape* of the
-    answer at all -- three contacts are three contacts whether or not a
-    `Group` formed. The property this test protects survives the change
-    and is still worth pinning: the pull path accounts for every in-scope
-    contact exactly once.
+    The summary is computed from the in-scope facts, so group cohesion
+    does not decide the *shape* of the answer at all -- three contacts are
+    three contacts whether or not a `Group` formed. The property this test
+    protects: the pull path accounts for every in-scope contact exactly
+    once.
 
     Its sibling, `test_report_speaks_an_already_spoken_group_in_full`,
-    carries the half that was about the renderer split -- see that test's
-    own docstring for why the pull path must not inherit the push path's
-    delta gate."""
+    carries the renderer-split half -- see that test's own docstring for
+    why the pull path must not inherit the push path's delta gate."""
     store = ContactStore()
     store.ingest(
         [
             # `classification_level=3` (type): `_observation_at`'s own
             # default (2/class) paired with a type-shaped raw string like
             # "BMP-2" is a state no real producer emits (see that
-            # function's own docstring) -- `plans/group-collapse/plan.md`
-            # Stage 3's fixture-correction note, found when `_group_
-            # composition_clause`'s re-expression over `collapse_members`
-            # started reading `classification.level`, not just the literal
-            # string. Corrected to the reachable pairing; the expected
-            # "Three BMP-2" wording below is unchanged, since a type-level
-            # value renders verbatim either way.
+            # function's own docstring) -- `_group_composition_clause`'s
+            # re-expression over `collapse_members` reads
+            # `classification.level`, not just the literal string. The
+            # expected "Three BMP-2" wording below renders verbatim from a
+            # type-level value.
             _observation_at(
                 obs_id=f"OBS_{i}",
                 t_sim=0.0,
@@ -4731,6 +4800,7 @@ def test_report_speaks_a_persisted_group_as_one_counted_answer(
     store.tick(now_sim=0.0)
     assert len(store.groups) == 1
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     lines = console.handle_command("report_all", now_sim=0.0)
 
@@ -4740,9 +4810,8 @@ def test_report_speaks_a_persisted_group_as_one_counted_answer(
     # bucket, as everywhere else the summary speaks.
     assert lines == ["Three armor, at 3 o'clock, inside 2 kilometres."]
     # The push-path renderer still works and still speaks the full roster
-    # -- it is simply no longer what answers a pull. Asserted so that
-    # "the pull path changed" cannot be confused with "the group renderer
-    # broke".
+    # -- it is simply not what answers a pull. Asserted so that "the pull
+    # path changed" cannot be confused with "the group renderer broke".
     pushed = render_group_full_disclosure(
         store, store.groups[0], now_sim=0.0, enrichment=console.enrichment
     )
@@ -4764,14 +4833,10 @@ def test_report_speaks_an_already_spoken_group_in_full(
     (proving the taxonomy really would gate this) while `"report"` still
     answers in full.
 
-    **The claim outlived the mechanism it was written against.** It used
-    to hold because `_handle_report` called the always-full-roster
-    renderer rather than the taxonomy-gated one; since BL-13 Stage 3 it
-    holds because the summary is computed from facts and consults no
-    spoken-signature state at all. The same sentence, protected by a
-    different construction -- and still worth a test, because Decision D
-    is the standing instruction that D11's own observability work must not
-    start filtering this path (`plans/crew-query-path/plan.md`)."""
+    The claim holds because the summary is computed from facts and
+    consults no spoken-signature state at all -- and it is still worth a
+    test, because the standing instruction is that observability work must
+    not start filtering this path."""
     store = ContactStore()
     store.ingest(
         [
@@ -4818,22 +4883,22 @@ def test_report_speaks_an_already_spoken_group_in_full(
     )
 
     console = CrewConsole(store=store, enrichment=enrichment)
+    install_rules(console)
     lines = console.handle_command("report_all", now_sim=1.0)
 
     # All three contacts, after the push path has gone silent about them.
     assert lines == ["Three armor, at 3 o'clock, inside 2 kilometres."]
 
 
-# --- the slotted crew query (plans/crew-query-path/plan.md, BL-13) ---
+# --- the slotted crew query ---
 
 
 def test_slotted_report_sector_words_mirror_audio_adapters_table() -> None:
     """This side of the `SECTOR_WORDS` <-> `_SECTOR_FOR_WORD` hand-synced
-    mirror (`plans/crew-query-path/plan.md` Decision E -- body-layer cannot
-    import `audio-adapter`, so the eight words are written down twice).
-    audio-adapter's `test_vocabulary.py` asserts the same membership
-    against its own table; between them, a word added or renamed on either
-    side fails a test rather than a sortie.
+    mirror (body-layer cannot import `audio-adapter`, so the eight words
+    are written down twice). audio-adapter's `test_vocabulary.py` asserts
+    the same membership against its own table; between them, a word added
+    or renamed on either side fails a test rather than a sortie.
 
     Spelled out literally rather than derived from `_SECTOR_SCAN_LABELS`:
     deriving it would make this test agree with that table by
@@ -4865,24 +4930,25 @@ def test_slotted_report_with_no_slots_answers_the_whole_scene(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.handle_command("report", now_sim=0.0) == ["Clear."]
 
 
 def test_slotted_report_clock_matches_the_legacy_clock_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Stage 1's channel test: the slotted token with a `clock` slot
-    answers exactly what `report_clock_3` answers. Driven through
-    `handle_command` twice on the same store so the two paths are compared
-    against each other rather than against a transcribed string -- the
-    claim is equivalence, and a pinned string would only test one side.
+    """The channel test: the slotted token with a `clock` slot answers
+    exactly what `report_clock_3` answers. Driven through `handle_command`
+    twice on the same store so the two paths are compared against each
+    other rather than against a transcribed string -- the claim is
+    equivalence, and a pinned string would only test one side.
 
-    `scheduler.busy_until_sim` is reset between the two calls (`plans/
-    voice-latency-instrumentation/plan.md` Stage 6): the first call's own
-    readback claims the channel for its estimated speech duration, which
-    would otherwise make the second call's own report defer to `[]` at the
-    same `now_sim` -- a dispatch-order artefact of this comparison, not
-    something either path's answer should depend on."""
+    `scheduler.busy_until_sim` is reset between the two calls: the first
+    call's own readback claims the channel for its estimated speech
+    duration, which would otherwise make the second call's own report
+    defer to `[]` at the same `now_sim` -- a dispatch-order artefact of
+    this comparison, not something either path's answer should depend
+    on."""
     store = ContactStore()
     store.ingest(
         [_observation_at(obs_id="OBS_E", t_sim=0.0, ownship_x=0.0, ownship_z=1000.0)],
@@ -4890,6 +4956,7 @@ def test_slotted_report_clock_matches_the_legacy_clock_token(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     legacy = console.handle_command("report_clock_3", now_sim=0.0)
     console.scheduler.busy_until_sim = 0.0
@@ -4913,6 +4980,7 @@ def test_slotted_report_sector_matches_the_legacy_bearing_token(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     assert console.handle_command("report", now_sim=0.0, slots={"sector": "north"}) == [
         "North, clear."
@@ -4938,6 +5006,7 @@ def test_slotted_report_drops_an_unrecognised_slot_value_rather_than_refusing(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     for slots in (
         {"sector": "nowhere"},
         {"clock": 6},
@@ -4952,11 +5021,13 @@ def test_slotted_report_drops_an_unrecognised_slot_value_rather_than_refusing(
 
 def test_slotted_report_is_dispatched_and_describable() -> None:
     """The two registrations a new token needs beyond its handler:
-    membership in `DISPATCHED_COMMAND_TOKENS` (which is what routes a
+    membership in `enabled_rule_ids` (which is what routes a
     confirm-band answer and a brain-layer reply to it at all), and a
     `_describe_token_for_confirm` readback that is not the raw token
     name."""
-    assert "report" in DISPATCHED_COMMAND_TOKENS
+    console = CrewConsole(store=ContactStore())
+    install_rules(console)
+    assert "report" in console.enabled_rule_ids
     assert "report" not in NO_RETURN_VALUE_COMMAND_TOKENS
     assert _describe_token_for_confirm("report") == "report"
     assert _describe_token_for_confirm("report", {"relative": "left"}) == "report left"
@@ -4969,10 +5040,10 @@ def test_slotted_report_is_dispatched_and_describable() -> None:
 
 def test_slotted_report_confirm_readback_names_a_slot_it_cannot_yet_filter_on() -> None:
     """The confirm prompt's job is to expose a mishearing, so it reads
-    back every slot Petrovich heard -- including `band`, which Stage 1
-    does not yet filter on. Hiding a word he heard would defeat the
-    prompt; this is the same reasoning that makes `report_bearing_deg`
-    read back the *sector* it will act on rather than the raw number."""
+    back every slot Petrovich heard -- including `band`. Hiding a word he
+    heard would defeat the prompt; this is the same reasoning that makes
+    `report_bearing_deg` read back the *sector* it will act on rather than
+    the raw number."""
     assert (
         _describe_token_for_confirm("report", {"clock": 2, "band": "near"})
         == "report two o'clock near"
@@ -4985,13 +5056,14 @@ def test_scan_bearing_deg_quantises_and_registers_the_nearest_sector_task(
     """Mirrors `test_scan_bearing_n_registers_a_task_with_the_absolute_
     sector` -- `scan_bearing_deg(317)` must reduce to exactly the same
     behaviour as `scan_bearing_nw`, including the readback naming the
-    sector, never the raw number (Decision 3's "readback names the sector,
-    not the number")."""
+    sector, never the raw number ("readback names the sector, not the
+    number")."""
     store = ContactStore()
     tasks = TaskStore()
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command(
@@ -5012,10 +5084,9 @@ def test_nearest_sector_quantises_to_the_nearest_compass_bucket() -> None:
 
 
 def test_describe_token_for_confirm_names_the_quantised_sector_not_the_number() -> None:
-    """Decision 3 item 5 -- the confirm prompt's job is to expose a
-    misunderstanding, and repeating the raw number while the dispatch
-    itself acts on a coarser bucket would hide the only discrepancy worth
-    hearing."""
+    """The confirm prompt's job is to expose a misunderstanding, and
+    repeating the raw number while the dispatch itself acts on a coarser
+    bucket would hide the only discrepancy worth hearing."""
     assert (
         _describe_token_for_confirm("scan_bearing_deg", {"bearing_degrees": 317})
         == "scan northwest"
@@ -5043,6 +5114,7 @@ def test_a_confirm_band_bearing_survives_the_affirm_round_trip(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     confirm_confidence = (ACT_FLOOR + CONFIRM_FLOOR) / 2
 
@@ -5076,13 +5148,13 @@ def test_a_confirm_band_bearing_survives_the_affirm_round_trip(
 def test_a_reply_extends_the_callout_scheduler_occupancy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 2's fix for the latent defect: every command readback has
-    been unbudgeted since readbacks existed, so a routine callout could
-    queue immediately behind one. `_print`'s non-urgent path must now
-    claim the channel via `CalloutScheduler.note_reply`."""
+    """Every command readback is budgeted, so a routine callout cannot
+    queue immediately behind one: `_print`'s non-urgent path must claim
+    the channel via `CalloutScheduler.note_reply`."""
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.scheduler.busy_until_sim == 0.0
 
     console.handle_command("report_all", now_sim=10.0)
@@ -5090,7 +5162,7 @@ def test_a_reply_extends_the_callout_scheduler_occupancy(
     assert console.scheduler.busy_until_sim > 10.0
 
 
-# --- follow (plans/watch-reporting/plan.md Decision 2b) --------------------
+# --- follow ------------------------------------------------------------------
 
 
 def _xz_for_clock(clock: int, range_m: float) -> tuple[float, float]:
@@ -5115,11 +5187,10 @@ def _observation_for_follow(
     classification -- `_observation_at`'s shape, extended with
     `classification_level` for `follow`'s descriptor-matching tests.
     `surface_alt_m` is left `None` (an air contact, `Contact.on_surface
-    is False`) -- `[[BL-B112]]`'s `contact_growth_rate_mps` therefore
-    takes the unconditional class-rate branch for every contact this
-    fixture builds, regardless of observed motion (that function's own
-    docstring: "air contacts are gated on `on_surface`, not on `contact.
-    motion`")."""
+    is False`) -- `contact_growth_rate_mps` therefore takes the
+    unconditional class-rate branch for every contact this fixture builds,
+    regardless of observed motion (that function's own docstring: "air
+    contacts are gated on `on_surface`, not on `contact.motion`")."""
     x, z = _xz_for_clock(clock, range_m)
     return Observation(
         id=obs_id,
@@ -5166,6 +5237,7 @@ def test_follow_with_descriptor_only_picks_the_matching_class(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0, slots={"descriptor": "armor"})
     armor_id = next(c.id for c in store.contacts if c.last_class_raw == "OP_ARMORED")
@@ -5173,8 +5245,8 @@ def test_follow_with_descriptor_only_picks_the_matching_class(
     # Both contacts sit at the same clock/range, so `GroupStore` resolves
     # them into one real `belief.groups.Group` -- `follow` resolving to
     # the armor contact therefore tags the whole group, not just the one
-    # the descriptor picked (sortie 2026-10-05 debrief, Item 3). The
-    # readback names the count rather than the single contact's class
+    # the descriptor picked (user's rule). The readback names the count
+    # rather than the single contact's class
     # (`render_watch_group_readback`), and the truck gets tagged watched
     # too even though the descriptor never matched it directly.
     assert "two" in lines[0].lower()
@@ -5211,6 +5283,7 @@ def test_follow_with_clock_only_picks_the_nearest_matching_clock(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0, slots={"clock": 2})
     assert "armor" in lines[0].lower()
@@ -5218,27 +5291,26 @@ def test_follow_with_clock_only_picks_the_nearest_matching_clock(
 
 def test_follow_with_no_qualifiers_says_again() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0)
     assert lines == ["say again -- follow needs at least one of what/where/how far"]
 
 
-# --- Stage 4 (plans/sortie-2026-09-26-fixes/plan.md, Fix C): --------------
-# command-dependent lowering. `body.py` reads `commands_handled`/
-# `last_command_target_contact_id` to decide whether to lower the
-# binoculars -- these tests pin the `CrewConsole`-side facts that decision
-# rests on: what actually increments `commands_handled`, and what
+# --- Command-dependent lowering. `body.py` reads ---------------------------
+# `commands_handled`/`last_command_target_contact_id` to decide whether to
+# lower the binoculars -- these tests pin the `CrewConsole`-side facts that
+# decision rests on: what actually increments `commands_handled`, and what
 # `_handle_follow` records.
 
 
 def test_an_unrecognised_utterance_does_not_burn_the_optic_interrupt() -> None:
-    """Decision 2: "not every player command should lower the binoculars.
+    """User's rule: "not every player command should lower the binoculars.
     Especially not those that are not understood." An utterance the
     free-text parser also fails to understand escalates to the brain layer
-    (`disposition == "escalated"`) rather than acting on anything -- this
-    is the actual bug Stage 4 fixes (`_note_player_command()` used to be
-    called unconditionally at the top of `_handle_utterance`, before this
-    check)."""
+    (`disposition == "escalated"`) rather than acting on anything, and
+    must not count as a player command (`_note_player_command()` is called
+    only after this check)."""
     console = CrewConsole(store=ContactStore())
     commands_before = console.commands_handled
 
@@ -5250,11 +5322,11 @@ def test_an_unrecognised_utterance_does_not_burn_the_optic_interrupt() -> None:
 
 
 def test_say_again_does_not_burn_the_optic_interrupt() -> None:
-    """Regression guard (plan Stage 4): `say_again` is handled entirely
-    inside `_act_on_voice_decision`'s own branch and already never called
+    """Regression guard: `say_again` is handled entirely inside
+    `_act_on_voice_decision`'s own branch and never calls
     `_note_player_command()` -- nothing was asked for yet, so there is
     nothing to prefer over the current look. Pinned so a future change
-    cannot reintroduce the interrupt here."""
+    cannot introduce the interrupt here."""
     console = CrewConsole(store=ContactStore())
     commands_before = console.commands_handled
 
@@ -5295,6 +5367,7 @@ def test_follow_records_its_resolved_target(monkeypatch: pytest.MonkeyPatch) -> 
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     assert console.last_command_target_contact_id is None
 
@@ -5325,6 +5398,7 @@ def test_follow_target_resets_between_unrelated_commands(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     console.handle_command("follow", now_sim=0.0, slots={"descriptor": "armor"})
     assert console.last_command_target_contact_id is not None
@@ -5338,8 +5412,8 @@ def test_follow_beyond_the_match_floor_watches_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A far-off descriptor/clock mismatch must not watch the least-bad
-    candidate -- Decision 2b-iii's own "watching the least-bad contact is
-    worse than admitting no match" reasoning."""
+    candidate -- "watching the least-bad contact is worse than admitting
+    no match"."""
     store = ContactStore()
     store.ingest(
         [
@@ -5356,6 +5430,7 @@ def test_follow_beyond_the_match_floor_watches_nothing(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command(
         "follow", now_sim=0.0, slots={"descriptor": "armor", "clock": 2}
@@ -5383,6 +5458,7 @@ def test_follow_with_only_a_clock_names_the_clock_when_nothing_matches(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0, slots={"clock": 2})
     assert lines == ["Nothing at two o'clock."]
@@ -5390,6 +5466,7 @@ def test_follow_with_only_a_clock_names_the_clock_when_nothing_matches(
 
 def test_follow_with_no_contacts_at_all() -> None:
     console = CrewConsole(store=ContactStore(), enrichment=None)
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0, slots={"descriptor": "armor"})
     assert lines == ["no world-model connection configured"]
@@ -5398,9 +5475,9 @@ def test_follow_with_no_contacts_at_all() -> None:
 def test_follow_unclassified_contact_matches_a_descriptor_softly(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 2b-iii: "he is pointing at a thing he *believes* is
-    armour -- matching it is right." A presence-level dot at the named
-    clock, with no competing classified contact, must still be picked."""
+    """User's rule: "he is pointing at a thing he *believes* is armour --
+    matching it is right." A presence-level dot at the named clock, with no competing
+    classified contact, must still be picked."""
     store = ContactStore()
     store.ingest(
         [
@@ -5417,6 +5494,7 @@ def test_follow_unclassified_contact_matches_a_descriptor_softly(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command(
         "follow", now_sim=0.0, slots={"descriptor": "armor", "clock": 2}
@@ -5452,6 +5530,7 @@ def test_follow_group_descriptor_matches_a_plural_cardinality(
         "OP_TO5UNITS", established_sim=0.0
     )
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command("follow", now_sim=0.0, slots={"descriptor": "group"})
     assert store.contacts[0].attention == "watch"
@@ -5487,6 +5566,7 @@ def test_follow_readback_survives_the_confirm_round_trip(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     confirm_confidence = (ACT_FLOOR + CONFIRM_FLOOR) / 2
 
@@ -5514,8 +5594,7 @@ def test_follow_readback_survives_the_confirm_round_trip(
     assert store.contacts[0].attention == "watch"
 
 
-# --- BL-14 attack-run selection (plans/attack-run/plan.md Decisions
-# 2/5/14, Stage 1) ---
+# --- attack-run selection ---
 
 
 def test_select_target_resolves_and_sets_priority_attention(
@@ -5540,6 +5619,7 @@ def test_select_target_resolves_and_sets_priority_attention(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     lines = console.handle_command(
         "select_target", now_sim=0.0, slots={"descriptor": "armor"}
@@ -5556,6 +5636,7 @@ def test_select_target_resolves_and_sets_priority_attention(
 
 def test_select_target_with_no_qualifiers_says_again() -> None:
     console = CrewConsole(store=ContactStore())
+    install_rules(console)
     lines = console.handle_command("select_target", now_sim=0.0)
     assert lines == ["say again -- select target needs what and/or where"]
 
@@ -5568,6 +5649,7 @@ def test_select_target_with_no_match_says_so(
         tasks=TaskStore(),
         enrichment=_enrichment_context(monkeypatch),
     )
+    install_rules(console)
     lines = console.handle_command(
         "select_target", now_sim=0.0, slots={"descriptor": "armor"}
     )
@@ -5577,9 +5659,9 @@ def test_select_target_with_no_match_says_so(
 def test_select_target_tags_other_group_members_watch_not_priority(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 5's split: only the selected contact itself reaches
-    `"priority"` -- its group-mates get the ordinary one-time `"watch"`
-    tag, never overridden back onto the target itself."""
+    """Only the selected contact itself reaches `"priority"` -- its
+    group-mates get the ordinary one-time `"watch"` tag, never overridden
+    back onto the target itself."""
     store = ContactStore()
     store.ingest(
         [
@@ -5607,6 +5689,7 @@ def test_select_target_tags_other_group_members_watch_not_priority(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
 
@@ -5619,11 +5702,11 @@ def test_select_target_tags_other_group_members_watch_not_priority(
 def _store_with_armor_and_truck(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[ContactStore, TaskStore, CrewConsole, Contact, Contact]:
-    """Two grouped, individually-selectable-by-descriptor contacts --
-    `plans/attack-run/security-review.md`'s "Required fix in detail"
-    reproduction needs two distinct targets reachable by ordinary
-    `select target <descriptor>`/`engage <descriptor>` commands with no
-    intervening cancel. Returns `(store, tasks, console, armor, truck)`."""
+    """Two grouped, individually-selectable-by-descriptor contacts -- the
+    stale-task reproduction needs two distinct targets reachable by
+    ordinary `select target <descriptor>`/`engage <descriptor>` commands
+    with no intervening cancel. Returns `(store, tasks, console, armor,
+    truck)`."""
     store = ContactStore()
     store.ingest(
         [
@@ -5642,8 +5725,8 @@ def _store_with_armor_and_truck(
                 classification_level=2,
                 clock=8,  # the maximal clock delta from 2 -- opposite side,
                 # so armor/truck are never clustered into one `belief.
-                # groups.Group`; this fixture is for the stale-task fix
-                # itself, not Decision 5's group-tagging split, which
+                # groups.Group`; this fixture is for the stale-task rule
+                # itself, not the group-tagging split, which
                 # `test_select_target_tags_other_group_members_watch_
                 # not_priority` already covers on its own grouped fixture.
                 range_m=5000.0,
@@ -5672,30 +5755,27 @@ def _active_attack_target_tasks(tasks: TaskStore) -> list[PendingIntent]:
 def test_reselecting_a_different_target_via_select_target_cancels_the_stale_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`plans/attack-run/security-review.md`'s required fix, reproduced
-    with its own exact two-command sequence: `select target armor` then,
-    with no intervening `drop target`/`disengage`/`cancel`, `select target
-    <something else>`. Before the fix, `TaskStore.tasks` held two
-    `"pending"` `attack_target` tasks and every reader of "the current
-    target" (`_active_attack_target_task`'s `next(... not cancelled)`)
-    resolved to the *oldest* one -- the stale target -- even though the
-    readback just spoke the new selection. This is the fail-before/
-    pass-after reproduction: reverting the fix in `tools.attack_target_
-    task` (dropping the cancel-existing-active-tasks loop) makes this test
-    fail with `active[0].contact_id == armor.id` (the stale task
-    resolving as "the" target) rather than `truck.id`, and leaves `armor.
-    attention == "priority"` instead of demoting to `"normal"` -- both
-    asserted below.
+    """The stale-task sequence: `select target armor` then, with no
+    intervening `drop target`/`disengage`/`cancel`, `select target
+    <something else>`. Two `"pending"` `attack_target` tasks would make
+    every reader of "the current target" (`_active_attack_target_task`'s
+    `next(... not cancelled)`) resolve to the *oldest* one -- the stale
+    target -- even though the readback just spoke the new selection.
+    Mutation: dropping the cancel-existing-active-tasks loop in
+    `tools.attack_target_task` makes this test fail with
+    `active[0].contact_id == armor.id` (the stale task resolving as "the"
+    target) rather than `truck.id`, and leaves `armor.attention ==
+    "priority"` instead of demoting to `"normal"` -- both asserted below.
 
-    `scheduler.busy_until_sim` is reset before the second command (`plans/
-    voice-latency-instrumentation/plan.md` Stage 6): one real second
-    between two corrections is well inside the first readback's own
+    `scheduler.busy_until_sim` is reset before the second command: one real
+    second between two corrections is well inside the first readback's own
     estimated speech duration, which would otherwise defer the second
-    command's readback to `[]` -- a real, correct consequence of Stage 6
-    for a genuinely tight correction, but a different thing from what this
-    test is reproducing (task-cancellation semantics), so it is held
-    constant here rather than conflated."""
+    command's readback to `[]` -- a real, correct consequence for a
+    genuinely tight correction, but a different thing from what this test
+    is reproducing (task-cancellation semantics), so it is held constant
+    here rather than conflated."""
     _store, tasks, console, armor, truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
 
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     assert armor.attention == "priority"
@@ -5726,14 +5806,14 @@ def test_reselecting_a_different_target_via_select_target_cancels_the_stale_task
 def test_select_target_readback_defers_while_the_channel_is_busy_then_drains(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Stage 6's actual deferred-then-drained path (`plans/
-    voice-latency-instrumentation/plan.md`), not merely the non-deferred
+    """The actual deferred-then-drained path, not merely the non-deferred
     case every other positional-readback test exercises: the selection
     itself (resolving the target, registering the task) is unconditional
     and immediate even while the channel is busy, only the readback's
     *speaking* waits for `drain_pending_positional_replies` to find the
     channel clear."""
     _store, _tasks, console, armor, _truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
     console.scheduler.busy_until_sim = 100.0
 
     lines = console.handle_command(
@@ -5766,8 +5846,9 @@ def test_select_target_readback_falls_back_to_lost_contact_if_it_vanishes_before
 ) -> None:
     """If the contact no longer resolves by the time the deferred readback
     is drained, it must say so rather than silently dropping it or raising
-    (the plan's own "lost track of that contact" requirement)."""
+    ("lost track of that contact")."""
     store, _tasks, console, armor, _truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
     console.scheduler.busy_until_sim = 100.0
 
     lines = console.handle_command(
@@ -5789,9 +5870,8 @@ def test_pending_positional_replies_caps_and_drops_oldest_warning_logged_once(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """`BL-B87` (security deep analysis, `plans/voice-latency-instrumentation/
-    security-review.md`) -- `_pending_positional_replies` must not grow
-    unboundedly under a sustained flood of deferred readbacks, mirroring
+    """`_pending_positional_replies` must not grow unboundedly under a
+    sustained flood of deferred readbacks, mirroring
     `TranscriptQueue`/`F10CommandQueue`'s own drop-oldest cap. A dropped
     entry loses only an already-stale spoken echo, never an action: each
     `select_target` call below still resolves and registers its own task
@@ -5801,6 +5881,7 @@ def test_pending_positional_replies_caps_and_drops_oldest_warning_logged_once(
     rate limiting is actually exercised, not just its first firing -- five
     separate drop events occur, and only the *first* may log."""
     _store, _tasks, console, _armor, _truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
     console.scheduler.busy_until_sim = 1e9  # always busy -- every call defers
 
     total_calls = _MAX_PENDING_POSITIONAL_REPLIES + 5
@@ -5832,6 +5913,7 @@ def test_reselecting_a_different_target_via_engage_descriptor_cancels_the_stale_
     names both call sites (`_handle_select_target` and `_handle_engage`),
     since both call `tools.attack_target_task` unconditionally."""
     _store, tasks, console, armor, truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
 
     console.handle_command("engage", now_sim=0.0, slots={"descriptor": "armor"})
     assert armor.attention == "priority"
@@ -5854,6 +5936,7 @@ def test_bare_engage_after_reselection_follows_the_newly_selected_target(
     resolves, so this is a direct check that the resolution the fix
     guarantees actually reaches that reader."""
     _store, _tasks, console, _armor, _truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     console.handle_command("select_target", now_sim=1.0, slots={"descriptor": "truck"})
 
@@ -5876,6 +5959,7 @@ def test_step_after_a_reselect_operates_on_the_newly_selected_targets_group(
     call with no intervening cancel) and then stepping must move within
     `L`'s own left/right ordering."""
     store, tasks, console, t_id, l_id, _r_id = _target_left_right_fixture(monkeypatch)
+    install_rules(console)
     # Simulate a second `select target`/`engage` call re-pointing onto `L`
     # without cancelling the `T` selection first -- the exact shape the
     # fix guards against, reached here by calling the fixed primitive
@@ -5908,6 +5992,7 @@ def test_reselecting_the_same_target_does_not_demote_its_own_attention(
     actually the same contact -- `cancel_task`'s demote and `attack_target_
     task`'s own promote must run in that order, not the reverse."""
     _store, tasks, console, armor, _truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
 
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     console.handle_command("select_target", now_sim=1.0, slots={"descriptor": "armor"})
@@ -5922,16 +6007,14 @@ def test_reselecting_mid_run_repoints_the_run_to_the_new_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Mid-run reselection (engaged, then `select target` something else)
-    is not covered by `docs/acceptance/2026-10-14-attack-run-guidance-
-    direction.md` -- resolved here by matching the precedent `step`
-    already sets while engaged (`_handle_step` mutates the active task's
-    `contact_id` in place with no special-case for "a run is active," and
-    `drain_attack_run`/`drain_events` both resolve the target fresh every
-    tick via `_active_attack_target_task` rather than caching it at
-    `engage` time): re-pointing, not refusing, is the existing shape for
-    "change the target while engaged," so a reselect takes the same path,
-    with nothing in `_handle_select_target` that refuses or special-cases
-    an in-progress run.
+    matches the precedent `step` sets while engaged (`_handle_step` mutates
+    the active task's `contact_id` in place with no special-case for "a
+    run is active," and `drain_attack_run`/`drain_events` both resolve the
+    target fresh every tick via `_active_attack_target_task` rather than
+    caching it at `engage` time): re-pointing, not refusing, is the shape
+    for "change the target while engaged" (user's rule), so a reselect
+    takes the same path, with nothing in `_handle_select_target` that
+    refuses or special-cases an in-progress run.
 
     This test does not re-assert `attack_run_transition` after the second
     command -- that field is a one-shot per-dispatch signal for the poll
@@ -5945,6 +6028,7 @@ def test_reselecting_mid_run_repoints_the_run_to_the_new_target(
     `engage` -- it re-points the standing task exactly as it would with no
     run active."""
     _store, tasks, console, armor, truck = _store_with_armor_and_truck(monkeypatch)
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     lines = console.handle_command("engage", now_sim=0.5, slots=None)
     assert console.attack_run_transition == "engage"
@@ -5981,6 +6065,7 @@ def test_drop_target_cancels_the_attack_target_task(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     contact = store.contacts[0]
     assert contact.attention == "priority"
@@ -5995,6 +6080,7 @@ def test_drop_target_cancels_the_attack_target_task(
 
 def test_drop_target_with_nothing_selected_says_nothing_to_stop() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("drop_target", now_sim=0.0)
     assert lines == [_NOTHING_TO_STOP]
 
@@ -6002,9 +6088,9 @@ def test_drop_target_with_nothing_selected_says_nothing_to_stop() -> None:
 def test_cancel_task_also_drops_the_attack_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The existing cancel/stop path also deselects, per Decision 2 --
-    `cancel_task`'s bare all-modes form cancels every active task kind,
-    `attack_target` included."""
+    """The cancel/stop path also deselects -- `cancel_task`'s bare
+    all-modes form cancels every active task kind, `attack_target`
+    included."""
     store = ContactStore()
     store.ingest(
         [
@@ -6032,8 +6118,7 @@ def test_cancel_task_also_drops_the_attack_target(
     assert contact.attention == "normal"
 
 
-# --- BL-14 attack-run `step` (plans/attack-run/plan.md Decision 6,
-# Stage 4) ---
+# --- attack-run `step` ---
 
 
 def _observation_at_xz(
@@ -6200,12 +6285,13 @@ def _target_left_right_fixture(
 def test_step_right_and_left_pick_neighbours_by_current_bearing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`scheduler.busy_until_sim` is reset between the two `step` calls
-    (`plans/voice-latency-instrumentation/plan.md` Stage 6): one second
-    apart is well inside the first readback's own estimated speech
-    duration, which would otherwise defer the second call's readback to
-    `[]` -- not what this test is checking (the re-ordering itself)."""
+    """`scheduler.busy_until_sim` is reset between the two `step` calls:
+    one second apart is well inside the first readback's own estimated
+    speech duration, which would otherwise defer the second call's
+    readback to `[]` -- not what this test is checking (the re-ordering
+    itself)."""
     store, tasks, console, t_id, _l_id, r_id = _target_left_right_fixture(monkeypatch)
+    install_rules(console)
     target_task = next(task for task in tasks.tasks if task.kind == "attack_target")
     assert target_task.contact_id == t_id
 
@@ -6227,19 +6313,19 @@ def test_step_right_and_left_pick_neighbours_by_current_bearing(
 def test_step_recomputes_order_from_ownships_present_position(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 6's own named requirement, and the user's own words
-    (direction document §3): *"it changes as/if we circle the contacts."*
+    """The user's own words: *"it changes as/if we circle the contacts."*
     From origin ownship, `step right` of `T` picks `R` (30 degrees
     clockwise of `T`'s own bearing). Flying to the *opposite* side of the
     formation (ownship at `(4000, 0)`, `T` now directly *behind*) mirrors
     the angular order -- `signed_angular_delta_deg` confirms `R` moves to
     the *left* of `T` and `L` to the *right* from that vantage, verified
-    by direct computation before this fixture was written, not assumed.
-    So the *same* `step right` command, issued from the *same* standing
-    selection, must now pick `L` -- a different unit -- proving the order
-    is recomputed at press time from ownship's current position, never a
-    list fixed at selection time."""
+    by direct computation, not assumed. So the *same* `step right`
+    command, issued from the *same* standing selection, must now pick `L`
+    -- a different unit -- proving the order is recomputed at press time
+    from ownship's current position, never a list fixed at selection
+    time."""
     _store, tasks, console, t_id, l_id, r_id = _target_left_right_fixture(monkeypatch)
+    install_rules(console)
     target_task = next(task for task in tasks.tasks if task.kind == "attack_target")
 
     console.handle_command("step", now_sim=1.0, slots={"direction": "right"})
@@ -6263,10 +6349,10 @@ def test_step_recomputes_order_from_ownships_present_position(
 def test_step_stops_at_the_end_rather_than_wrapping(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 6: wrapping would silently re-target a unit the pilot has
-    just stepped past, in the seconds before release -- stop, and say
-    so."""
+    """Wrapping would silently re-target a unit the pilot has just stepped
+    past, in the seconds before release -- stop, and say so."""
     _store, tasks, console, _t_id, _l_id, r_id = _target_left_right_fixture(monkeypatch)
+    install_rules(console)
     target_task = next(task for task in tasks.tasks if task.kind == "attack_target")
     console.handle_command("step", now_sim=1.0, slots={"direction": "right"})
     assert target_task.contact_id == r_id
@@ -6299,6 +6385,7 @@ def test_step_with_ungrouped_target_says_no_other_units(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
 
     lines = console.handle_command("step", now_sim=1.0, slots={"direction": "right"})
@@ -6308,15 +6395,16 @@ def test_step_with_ungrouped_target_says_no_other_units(
 
 def test_step_with_no_target_selected_says_so() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("step", now_sim=0.0, slots={"direction": "left"})
     assert lines == ["no target selected"]
 
 
 def test_step_near_and_far_order_by_range(monkeypatch: pytest.MonkeyPatch) -> None:
     """`near`/`far` use the identical signed machinery keyed on `range_m`
-    instead of angle (Decision 6) -- same-bearing, different-range
-    members, the exact shape `_cohering_contacts_across_a_band_boundary`
-    already builds (reused here rather than duplicated)."""
+    instead of angle -- same-bearing, different-range members, the exact
+    shape `_cohering_contacts_across_a_band_boundary` already builds
+    (reused here rather than duplicated)."""
     store = _cohering_contacts_across_a_band_boundary()
     assert len(store.groups) == 1
     near = next(c for c in store.contacts if c.last_class_raw == "OP_ARMORED")
@@ -6326,6 +6414,7 @@ def test_step_near_and_far_order_by_range(monkeypatch: pytest.MonkeyPatch) -> No
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     # `descriptor=None` -- this test is about the range-ordering
     # mechanism, not the descriptor filter (`_step_candidates`'s own
     # tests cover that); the three members are different classes
@@ -6343,16 +6432,15 @@ def test_step_near_and_far_order_by_range(monkeypatch: pytest.MonkeyPatch) -> No
     assert lines
 
 
-# --- BL-14 attack-run `engage`/`disengage` (plans/attack-run/plan.md
-# Decisions 1/2/15, Stage 5) ---
+# --- attack-run `engage`/`disengage` ---
 
 
 def test_engage_with_no_selection_starts_the_run_via_slots(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`engage <what> <where>` (Decision 15) -- selects exactly as
-    `select_target` does, then sets `attack_run_transition` to signal the
-    poll loop (`body.py`'s own wiring, not exercised by this test)."""
+    """`engage <what> <where>` -- selects exactly as `select_target` does,
+    then sets `attack_run_transition` to signal the poll loop (`body.py`'s
+    own wiring, not exercised by this test)."""
     store = ContactStore()
     store.ingest(
         [
@@ -6372,6 +6460,7 @@ def test_engage_with_no_selection_starts_the_run_via_slots(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     lines = console.handle_command("engage", now_sim=0.0, slots={"descriptor": "armor"})
 
@@ -6408,6 +6497,7 @@ def test_engage_bare_resumes_the_already_selected_target(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
 
     lines = console.handle_command("engage", now_sim=1.0, slots=None)
@@ -6419,11 +6509,10 @@ def test_engage_bare_resumes_the_already_selected_target(
 def test_engage_accepts_and_ignores_the_weapon_slot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`plans/attack-run/plan.md` Decision 15 is superseded by `[[BL-B67]]`
-    Stage 1: the weapon token now sets `attack_run_weapon`, read by
-    `body.py`'s engage-apply block via `drain_atgm_engage`. A non-
-    `"missiles"` value (here `"rockets"`) gates nothing and starts an
-    ordinary (non-ATGM) run exactly as before."""
+    """`[[BL-B67]]`: the weapon token sets `attack_run_weapon`, read by
+    `body.py`'s engage-apply block via `drain_atgm_engage`. A
+    non-`"missiles"` value (here `"rockets"`) gates nothing and starts an
+    ordinary (non-ATGM) run."""
     store = ContactStore()
     store.ingest(
         [
@@ -6443,6 +6532,7 @@ def test_engage_accepts_and_ignores_the_weapon_slot(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
 
     lines = console.handle_command(
         "engage", now_sim=0.0, slots={"descriptor": "armor", "weapon": "rockets"}
@@ -6456,22 +6546,23 @@ def test_engage_accepts_and_ignores_the_weapon_slot(
 
 def test_engage_with_no_target_selected_says_so() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("engage", now_sim=0.0, slots=None)
     assert lines == ["no target selected"]
     assert console.attack_run_transition is None
 
 
-# -- `[[BL-B67]]` Stage 1: engage ... missiles / the refusal path / -----
+# -- `[[BL-B67]]`: engage ... missiles / the refusal path / ---------------
 # `drain_atgm_engage` ----------------------------------------------------
 
 
 def test_engage_missiles_refused_when_guidance_unit_not_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`plans/bl-b67-atgm-run/plan.md` Stage 1, Decision 3 -- gated
-    synchronously, before anything else `_handle_engage` does: no target
-    resolution, no task registration, no `attack_run_transition`/
-    `attack_run_weapon` set. The refusal path starts nothing."""
+    """`[[BL-B67]]`: gated synchronously, before anything else
+    `_handle_engage` does: no target resolution, no task registration, no
+    `attack_run_transition`/`attack_run_weapon` set. The refusal path
+    starts nothing."""
     store = ContactStore()
     store.ingest(
         [
@@ -6491,6 +6582,7 @@ def test_engage_missiles_refused_when_guidance_unit_not_ready(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.sight_ready is False  # the safe default
 
     lines = console.handle_command(
@@ -6507,10 +6599,10 @@ def test_engage_missiles_refused_when_guidance_unit_not_ready(
 def test_engage_missiles_refused_from_the_pilot_seat(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B123]]` Stage 4 (U3) -- seat-gated ahead of the readiness
-    gate: a ready guidance unit in the pilot seat still answers bare
-    "Unable.", and nothing (target resolution, task registration,
-    `attack_run_transition`/`attack_run_weapon`) starts."""
+    """Seat-gated ahead of the readiness gate: a ready guidance unit in the
+    pilot seat still answers bare "Unable.", and nothing (target
+    resolution, task registration, `attack_run_transition`/
+    `attack_run_weapon`) starts."""
     store = ContactStore()
     store.ingest(
         [
@@ -6530,6 +6622,7 @@ def test_engage_missiles_refused_from_the_pilot_seat(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.sight_ready = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
@@ -6568,6 +6661,7 @@ def test_engage_missiles_dispatches_when_guidance_unit_ready(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.sight_ready = True
 
     lines = console.handle_command(
@@ -6602,6 +6696,7 @@ def test_engage_guns_never_gated_on_guidance_unit(
     console = CrewConsole(
         store=store, tasks=TaskStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     assert console.sight_ready is False
 
     lines = console.handle_command(
@@ -6642,9 +6737,9 @@ def test_drain_atgm_engage_returns_none_when_no_target_task() -> None:
 def test_drain_atgm_engage_speaks_observ_on_wait_when_observ_is_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Plan Goal: "He brings OBSERV up, arms, selects a loaded pylon" --
-    "Observ on, wait." is spoken and `observ_transition` is set to `"on"`
-    the poll an ATGM run starts with OBSERV not already on."""
+    """Requirement: "he brings OBSERV up, arms, selects a loaded pylon" -- "Observ on,
+    wait." is spoken and `observ_transition` is set to `"on"` the poll an
+    ATGM run starts with OBSERV not already on."""
     import io
 
     store = ContactStore()
@@ -6670,6 +6765,7 @@ def test_drain_atgm_engage_speaks_observ_on_wait_when_observ_is_off(
         enrichment=_enrichment_context(monkeypatch),
         output=output,
     )
+    install_rules(console)
     console.sight_ready = True
     console.handle_command(
         "engage", now_sim=0.0, slots={"descriptor": "armor", "weapon": "missiles"}
@@ -6713,6 +6809,7 @@ def test_drain_atgm_engage_is_silent_when_observ_already_on(
         enrichment=_enrichment_context(monkeypatch),
         output=output,
     )
+    install_rules(console)
     console.sight_ready = True
     console.handle_command(
         "engage", now_sim=0.0, slots={"descriptor": "armor", "weapon": "missiles"}
@@ -6729,9 +6826,9 @@ def test_drain_atgm_engage_is_silent_when_observ_already_on(
 def test_disengage_signals_transition_and_keeps_the_selection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 2: `disengage` ends the run's own phase only -- "stop the
-    run, keep the watch" -- the standing `attack_target` task (and its
-    `"priority"` attention) survives."""
+    """`disengage` ends the run's own phase only -- "stop the run, keep the
+    watch" -- the standing `attack_target` task (and its `"priority"`
+    attention) survives."""
     store = ContactStore()
     store.ingest(
         [
@@ -6751,6 +6848,7 @@ def test_disengage_signals_transition_and_keeps_the_selection(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
     console.handle_command("engage", now_sim=1.0, slots=None)
 
@@ -6766,19 +6864,21 @@ def test_disengage_signals_transition_and_keeps_the_selection(
 
 def test_disengage_speaks_unconditionally_even_with_no_run_active() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("disengage", now_sim=0.0)
     assert lines == ["Attack run off."]
 
 
 def test_where_is_it_with_no_target_selected_says_no_target() -> None:
-    """`plans/attack-run-los/plan.md` F3/Decision 1 -- the pilot's own
-    exact wording: *"if no target ... then say 'No target'"*. The token
-    sets `where_is_it_requested` and returns `[]` immediately
-    (`NO_RETURN_VALUE_COMMAND_TOKENS`); the real answer is spoken by
-    `drain_where_is_it`, called the way `body.py`'s poll loop calls it
-    -- right after `handle_command`, with `runner.attack_run_state`
-    (`None` here, since no run was ever engaged)."""
+    """The pilot's own exact wording: *"if no target ... then say 'No
+    target'"*. The token sets `where_is_it_requested` and returns `[]`
+    immediately (`NO_RETURN_VALUE_COMMAND_TOKENS`); the real answer is
+    spoken by `drain_where_is_it`, called the way `body.py`'s poll loop
+    calls it -- right after `handle_command`, with
+    `runner.attack_run_state` (`None` here, since no run was ever
+    engaged)."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("where_is_it", now_sim=0.0)
     assert lines == []
     assert console.where_is_it_requested is True
@@ -6790,11 +6890,9 @@ def test_where_is_it_with_no_target_selected_says_no_target() -> None:
 def test_where_is_it_with_target_selected_but_no_engaged_run_answers_the_guidance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 1: "where is it?" answers whether or not a run is
-    engaged -- the reproduction of the gap this decision closes. Before
-    Decision 1 this would have refused with "Unable, no attack run.";
-    now it answers from a throwaway, memoryless `AttackRunState` built
-    on the spot."""
+    """The "where is it?" query answers whether or not a run is engaged -- never
+    "Unable, no attack run.": with no run it answers from a throwaway,
+    memoryless `AttackRunState` built on the spot."""
     store = ContactStore()
     store.ingest(
         [
@@ -6814,8 +6912,9 @@ def test_where_is_it_with_target_selected_but_no_engaged_run_answers_the_guidanc
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.handle_command("select_target", now_sim=0.0, slots={"descriptor": "armor"})
-    # Deliberately never calls `engage` -- Decision 1's own case.
+    # Deliberately never calls `engage` -- the no-run case.
 
     lines = console.handle_command("where_is_it", now_sim=1.0)
     assert lines == []
@@ -6828,11 +6927,11 @@ def test_where_is_it_with_target_selected_but_no_engaged_run_answers_the_guidanc
 def test_where_is_it_with_an_engaged_run_reuses_the_live_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 1: when a run *is* engaged, `drain_where_is_it` must
-    reuse the live, per-contact `AttackRunState` -- not a throwaway one
-    -- so the answer reflects whatever that run has already accumulated
-    (here, `terrain_blocked_held=True`), which a fresh default instance
-    would not."""
+    """When a run *is* engaged, `drain_where_is_it` must reuse the live,
+    per-contact `AttackRunState` -- not a throwaway one -- so the answer
+    reflects whatever that run has already accumulated (here,
+    `terrain_blocked_held=True`), which a fresh default instance would
+    not."""
     store = ContactStore()
     # `_observation`, not `_observation_for_follow` -- the latter's
     # clock/range offset compounds with its own fixed `bearing_deg=0.0,
@@ -6852,6 +6951,7 @@ def test_where_is_it_with_an_engaged_run_reuses_the_live_state(
     task = attack_target_task(store, tasks, contact_id, now_sim=0.0)
     assert task is not None
 
+    install_rules(console)
     lines = console.handle_command("where_is_it", now_sim=1.0)
     assert lines == []
     assert console.where_is_it_requested is True
@@ -6864,28 +6964,28 @@ def test_where_is_it_with_an_engaged_run_reuses_the_live_state(
 
 
 def test_observ_on_signals_the_poll_loop() -> None:
-    """`BL-B64` Stage 2, direction §6 -- the same one-shot-signal shape
-    `attack_run_transition` uses, since `OpticState.home_phase` lives on
-    `logger.ConsolePerceptionRunner`, not here. `sight_ready` set so this
-    exercises the accepted path, not `BL-B66` Stage 3's readiness gate
-    (see `test_observ_on_refused_when_guidance_unit_not_ready` for that
-    one). **Returns `[]`** (`[[BL-B119]]`) -- "Observ on." is now the
-    `observ-on` sequence file's own line, spoken by the engine when its
-    row completes, not by this handler."""
+    """The same one-shot-signal shape `attack_run_transition` uses, since
+    `OpticState.home_phase` lives on `logger.ConsolePerceptionRunner`, not
+    here. `sight_ready` set so this exercises the accepted path, not the
+    readiness gate (see `test_observ_on_refused_when_guidance_unit_not_
+    ready` for that one). **Returns `[]`** -- "Observ on." is the
+    `observ-on` sequence file's own line, spoken by the engine when its row
+    completes, not by this handler."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_ready = True
+    install_rules(console)
     lines = console.handle_command("observ_on", now_sim=0.0)
     assert lines == []
     assert console.observ_transition == "on"
 
 
 def test_observ_on_refused_when_guidance_unit_not_ready() -> None:
-    """`BL-B66` Stage 3 (`plans/9k113-effectors/plan.md` §3, Decision 2)
-    -- gated synchronously, before `observ_transition` is ever set, so a
+    """Gated synchronously, before `observ_transition` is ever set, so a
     request that arrives before power-up completes is refused outright."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     assert console.sight_ready is False  # the safe default
 
+    install_rules(console)
     lines = console.handle_command("observ_on", now_sim=0.0)
 
     assert lines == ["Unable, guidance unit not ready."]
@@ -6893,12 +6993,13 @@ def test_observ_on_refused_when_guidance_unit_not_ready() -> None:
 
 
 def test_observ_off_needs_no_readiness() -> None:
-    """Plan §3: "OBSERV OFF needs no gating and no sequence" -- unlike
-    OBSERV ON, it dispatches regardless of `sight_ready`. **Returns `[]`**
-    (`[[BL-B119]]`) -- see `test_observ_on_signals_the_poll_loop`."""
+    """Rule "OBSERV OFF needs no gating and no sequence" -- unlike OBSERV ON, it
+    dispatches regardless of `sight_ready`. **Returns `[]`** -- see
+    `test_observ_on_signals_the_poll_loop`."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     assert console.sight_ready is False
 
+    install_rules(console)
     lines = console.handle_command("observ_off", now_sim=0.0)
 
     assert lines == []
@@ -6906,13 +7007,14 @@ def test_observ_off_needs_no_readiness() -> None:
 
 
 def test_observ_on_refused_from_the_pilot_seat() -> None:
-    """`[[BL-B123]]` Stage 4 (U1, U2) -- seat-gated ahead of the readiness
-    gate: a ready head in the pilot seat still answers bare "Unable.",
-    and `observ_transition` is never set."""
+    """Seat-gated ahead of the readiness gate: a ready head in the pilot
+    seat still answers bare "Unable.", and `observ_transition` is never
+    set."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_ready = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
+    install_rules(console)
     lines = console.handle_command("observ_on", now_sim=0.0)
 
     assert lines == ["Unable."]
@@ -6920,11 +7022,12 @@ def test_observ_on_refused_from_the_pilot_seat() -> None:
 
 
 def test_observ_off_refused_from_the_pilot_seat() -> None:
-    """`[[BL-B123]]` Stage 4 (U1, settled: OBSERV off is seat-gated too)
-    -- "Unable.", `observ_transition` never set."""
+    """OBSERV off is seat-gated too -- "Unable.", `observ_transition` never
+    set."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
+    install_rules(console)
     lines = console.handle_command("observ_off", now_sim=0.0)
 
     assert lines == ["Unable."]
@@ -6933,6 +7036,7 @@ def test_observ_off_refused_from_the_pilot_seat() -> None:
 
 def test_observ_off_signals_the_poll_loop() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     lines = console.handle_command("observ_off", now_sim=0.0)
     assert lines == []
     assert console.observ_transition == "off"
@@ -6945,6 +7049,7 @@ def test_observ_transition_is_reset_at_the_top_of_every_dispatch() -> None:
     evaluation."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_ready = True
+    install_rules(console)
     console.handle_command("observ_on", now_sim=0.0)
     assert console.observ_transition == "on"
 
@@ -6952,7 +7057,7 @@ def test_observ_transition_is_reset_at_the_top_of_every_dispatch() -> None:
     assert console.observ_transition is None
 
 
-# -- plans/9k113-scan-procedure/plan-stage2.md (BL-B89 Stage 2) ----------
+# -- Point/look commands and the bounded sight look ---------------------------
 
 
 def test_point_clock_observ_already_on_starts_bounded_look() -> None:
@@ -6963,7 +7068,9 @@ def test_point_clock_observ_already_on_starts_bounded_look() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     assert lines == ["Two o'clock."]
@@ -6976,9 +7083,9 @@ def test_point_relative_reuses_scan_dispatch_with_point_readback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`look left` sets `ScanPlan.commanded_sector` through the identical
-    `_handle_scan`/`scan_area` path `scan left` already uses -- the plan's
-    own "one write, never two competing writers" -- but with the point-
-    style readback, not `render_scan_readback`'s "Scanning left."."""
+    `_handle_scan`/`scan_area` path `scan left` already uses -- "one write,
+    never two competing writers" -- but with the point-style readback, not
+    `render_scan_readback`'s "Scanning left."."""
     console = CrewConsole(
         store=ContactStore(),
         tasks=TaskStore(),
@@ -6986,7 +7093,9 @@ def test_point_relative_reuses_scan_dispatch_with_point_readback(
     )
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"relative": "left"})
 
     assert lines == ["Left."]
@@ -7007,7 +7116,9 @@ def test_point_compass_sector_resolves_wedge_from_heading() -> None:
     )
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"sector": "north"})
 
     assert lines == ["North."]
@@ -7020,7 +7131,9 @@ def test_point_with_distance_narrows_the_band() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
 
+    install_rules(console)
     lines = console.handle_command(
         "point", now_sim=0.0, slots={"clock": 2, "distance_km": 3}
     )
@@ -7032,13 +7145,15 @@ def test_point_with_distance_narrows_the_band() -> None:
 
 
 def test_point_during_attack_run_is_refused() -> None:
-    """Approved 2026-10-25, "Attack-run interaction": the sight is
-    already committed to the run's own target."""
+    """User's rule, "attack-run interaction": the sight is already
+    committed to the run's own target."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.attack_run_engaged = True
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     assert lines == ["Unable, attack run."]
@@ -7046,18 +7161,19 @@ def test_point_during_attack_run_is_refused() -> None:
 
 
 def test_point_refused_from_the_pilot_seat() -> None:
-    """`[[BL-B123]]` Stage 4 (U3) -- seat-gated ahead of every other
-    `_handle_point` refusal, including a fully sighting, non-attack-run
-    state: bare "Unable.", no pending confirmation. (`point_request_
-    transition` is unconditionally set to `"clear"` by `handle_command`
-    itself before token-specific dispatch, for any member of
-    `_POINT_LOOK_SUPERSEDING_TOKENS` -- a pre-existing, harmless no-op
+    """Seat-gated ahead of every other `_handle_point` refusal, including
+    a fully sighting, non-attack-run state: bare "Unable.", no pending
+    confirmation. (`point_request_transition` is unconditionally set to
+    `"clear"` by `handle_command` itself before token-specific dispatch,
+    for any member of `_POINT_LOOK_SUPERSEDING_TOKENS` -- a harmless no-op
     this seat gate does not change, not a sign the request started.)"""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     assert lines == ["Unable."]
@@ -7067,13 +7183,14 @@ def test_point_refused_from_the_pilot_seat() -> None:
 def test_point_observ_off_asks_then_yes_queues_the_deferred_look() -> None:
     """OBSERV off -> "Need observ, confirm?" -> "yes" -> `_handle_observ_
     on` runs exactly once and, since `sight_ready` holds, queues a
-    `PendingPointRequest` with the original slots. **Returns `[]`**
-    (`[[BL-B119]]`) -- see `test_observ_on_signals_the_poll_loop`."""
+    `PendingPointRequest` with the original slots. **Returns `[]`** -- see
+    `test_observ_on_signals_the_poll_loop`."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_ready = True
     assert console.sight_phase_is_sighting is False
 
+    install_rules(console)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert lines == ["Need observ, confirm?"]
     assert console._pending_confirmation is not None
@@ -7098,6 +7215,7 @@ def test_point_observ_off_asks_then_yes_queues_the_deferred_look() -> None:
 def test_point_observ_off_no_cancels_silently() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert console._pending_confirmation is not None
 
@@ -7119,11 +7237,12 @@ def test_point_observ_off_saying_observ_on_also_counts_as_yes() -> None:
     """`classify_yes_no`'s own rule 2 ("a resolved command token is never
     an answer") would otherwise swallow this -- `"observ on"` resolves to
     the real `observ_on` token, scoped exception for this one pending-
-    confirmation kind only. **Returns `[]`** (`[[BL-B119]]`) -- see
+    confirmation kind only. **Returns `[]`** -- see
     `test_observ_on_signals_the_poll_loop`."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_ready = True
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert console._pending_confirmation is not None
 
@@ -7147,6 +7266,7 @@ def test_point_observ_off_guidance_not_ready_drops_no_pending_request() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     assert console.sight_ready is False
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     lines = console.handle_transcript(
@@ -7174,7 +7294,7 @@ def test_drain_pending_point_request_waits_for_sighting_phase() -> None:
 
     console.sight_ready = True
     console.sight_phase_is_sighting = True
-    console.sight_aligned = True  # `[[BL-B169]]` D3: the gyros must have aligned too
+    console.sight_aligned = True  # the gyros must have aligned too
     lines = console.drain_pending_point_request(now_sim=1.0)
     assert lines == ["Two o'clock."]
     assert console.pending_point_request is None
@@ -7192,12 +7312,14 @@ def test_drain_pending_point_clear_speaks_render_clear() -> None:
 
 
 def test_a_new_scan_command_supersedes_a_running_point_request() -> None:
-    """`plans/9k113-scan-procedure/plan-stage2.md`'s "Supersession" --
-    any scan/look command clears `point_request_transition`, applied by
-    `body.py` to `OpticState.bounded_look`."""
+    """Supersession: any scan/look command clears
+    `point_request_transition`, applied by `body.py` to
+    `OpticState.bounded_look`."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    install_rules(console)
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert isinstance(console.point_request_transition, BoundedSightLook)
 
@@ -7209,6 +7331,8 @@ def test_cancel_scan_cancels_a_running_point_request() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
 
     console.handle_command("cancel_scan", now_sim=1.0)
@@ -7219,6 +7343,8 @@ def test_silence_does_not_cancel_a_running_point_request() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     started = console.point_request_transition
     assert isinstance(started, BoundedSightLook)
@@ -7237,6 +7363,8 @@ def test_report_does_not_cancel_a_running_point_request(
     )
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
+    install_rules(console)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     started = console.point_request_transition
     assert isinstance(started, BoundedSightLook)
@@ -7248,8 +7376,8 @@ def test_report_does_not_cancel_a_running_point_request(
 def test_drain_attack_run_is_noop_while_not_engaged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`state=None` means "selected but not engaged" (Stage 5's own
-    contract) -- `drain_attack_run` must not compute or speak anything."""
+    """`state=None` means "selected but not engaged" -- `drain_attack_run`
+    must not compute or speak anything."""
     store = ContactStore()
     store.ingest(
         [
@@ -7283,11 +7411,10 @@ def test_drain_attack_run_is_noop_while_not_engaged(
 def test_drain_attack_run_ends_the_run_when_the_contact_record_vanishes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 13 -- a merge that abandons the target's own contact id
-    with no successor recorded anywhere leaves nothing to guide on. The
-    run ends and says so once (`render_lost_contact`), and the standing
-    task is cancelled too -- unlike `disengage`, there is no selection
-    left to keep."""
+    """A merge that abandons the target's own contact id with no successor
+    recorded anywhere leaves nothing to guide on. The run ends and says so
+    once (`render_lost_contact`), and the standing task is cancelled too
+    -- unlike `disengage`, there is no selection left to keep."""
     store = ContactStore()
     store.ingest(
         [
@@ -7330,13 +7457,12 @@ def _attack_run_contact_off_boresight(
     """A `Contact` carrying a real off-boresight `RelativeDirection` --
     mirrors `test_attack_run.py`'s own `_contact_with_relative_direction`
     helper (kept as a local copy per this file's per-test-file fixture
-    convention). 100 m right of boresight at ~1000 m forward is the
-    Stage 4-5 review's own reproduction figure (`atan(100/1000)` =~ 5.71
-    degrees): past `ATTACK_RUN_LINED_UP_AZIMUTH_DEG` (5.0) but inside the
-    "a bit right" band (half the 12 o'clock sector, 7.5), so `decide`
-    renders `"A bit right."` and wants to speak on the first call -- real
-    geometry, not a stubbed `decide_attack_run`, per this plan's own
-    "confirmed by direct reproduction" standard."""
+    convention). 100 m right of boresight at ~1000 m forward
+    (`atan(100/1000)` =~ 5.71 degrees): past
+    `ATTACK_RUN_LINED_UP_AZIMUTH_DEG` (5.0) but inside the "a bit right"
+    band (half the 12 o'clock sector, 7.5), so `decide` renders
+    `"A bit right."` and wants to speak on the first call -- real
+    geometry, not a stubbed `decide_attack_run`."""
     percept = Percept(
         t_sim=t_sim,
         source="naked_eye_visual_filtered",
@@ -7351,16 +7477,15 @@ def _attack_run_contact_off_boresight(
 
 
 def test_drain_attack_run_reoffers_the_line_once_the_channel_frees() -> None:
-    """Stage 4-5 review, required fix 1: a guidance change that arrives
-    while `scheduler.busy_until_sim` is still ahead of `now_sim` must not
-    be recorded as spoken -- `_should_emit`'s baseline is the last
-    *spoken* value (direction doc Sec 10), and `decide()` already updates
-    `last_spoken_*` as if the line had been heard, before the caller ever
-    checks occupancy. Reproduces the reviewer's own busy-then-free
-    sequence directly against `drain_attack_run`, with no `engage` in the
-    way, then asserts the fixed behaviour: nothing printed while busy, the
-    carried-forward state unchanged, and the line spoken once the channel
-    frees with the geometry never having moved."""
+    """A guidance change that arrives while `scheduler.busy_until_sim` is
+    still ahead of `now_sim` must not be recorded as spoken --
+    `_should_emit`'s baseline is the last *spoken* value, and `decide()`
+    updates `last_spoken_*` as if the line had been heard, before the
+    caller ever checks occupancy. Reproduces a busy-then-free sequence
+    directly against `drain_attack_run`, with no `engage` in the way, then
+    asserts: nothing printed while busy, the carried-forward state
+    unchanged, and the line spoken once the channel frees with the
+    geometry never having moved."""
     ownship = _ownship(x=0.0, z=0.0)
     store = ContactStore()
     contact_id = "CONTACT_1"
@@ -7398,9 +7523,9 @@ def test_drain_attack_run_reoffers_the_line_once_the_channel_frees() -> None:
 def test_drain_attack_run_passes_the_current_seats_station(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B123]]` -- `drain_attack_run` derives `station` from
-    `current_crew_state().seat` and passes it to `decide_attack_run`,
-    not always `STATION_CO_PILOT`."""
+    """`drain_attack_run` derives `station` from
+    `current_crew_state().seat` and passes it to `decide_attack_run`, not
+    always `STATION_CO_PILOT`."""
     import belief.crew_console as crew_console_module
     from perception.cockpit_mask import STATION_CO_PILOT, STATION_PILOT
 
@@ -7433,12 +7558,12 @@ def test_drain_attack_run_passes_the_current_seats_station(
 
 
 def test_drain_attack_run_pauses_while_pilot_seat_and_flying() -> None:
-    """`[[BL-B123]]` Stage 6 (U3: "pause, not cancel") -- `seat ==
-    "pilot" and has_controls` suppresses the print exactly like a busy
-    scheduler does: nothing printed, state carried forward unchanged
-    (not `new_state`), so the baseline has not moved. Mirrors
-    `test_drain_attack_run_reoffers_the_line_once_the_channel_frees`'s
-    own busy-then-free shape, one clock hour at a time."""
+    """User's rule, "pause, not cancel": `seat == "pilot" and has_controls`
+    suppresses the print exactly like a busy scheduler does: nothing
+    printed, state carried forward unchanged (not `new_state`), so the
+    baseline has not moved. Mirrors `test_drain_attack_run_reoffers_the_
+    line_once_the_channel_frees`'s own busy-then-free shape, one clock hour
+    at a time."""
     ownship = _ownship(x=0.0, z=0.0)
     store = ContactStore()
     contact_id = "CONTACT_1"
@@ -7534,6 +7659,7 @@ def test_drain_attack_run_first_utterance_after_engage_survives_a_busy_channel(
         enrichment=_enrichment_context(monkeypatch),
         output=output,
     )
+    install_rules(console)
     console.on_ground = False
 
     engage_lines = console.handle_command("engage", now_sim=0.0, slots=None)
@@ -7576,14 +7702,13 @@ def test_drain_attack_run_first_utterance_after_engage_survives_a_busy_channel(
 def test_drain_attack_run_ends_the_run_after_drop_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Stage 4-5 review, required fix 2: `drop target` cancels the
-    standing `attack_target` task but (before this fix) left `drain_
-    attack_run` returning the unchanged, still-non-`None` state once the
-    task was gone -- the engaged flag then survived to wrongly claim the
-    gaze for whatever was selected next. `drain_attack_run` must treat
-    "the standing task is gone" exactly like the vanished-contact branch:
-    return `None`, which is what `body.py` assigns straight onto
-    `runner.attack_run_state`, clearing `attack_run_engaged`."""
+    """`drop target` cancels the standing `attack_target` task; returning
+    the unchanged, still-non-`None` state once the task is gone would let
+    the engaged flag survive to wrongly claim the gaze for whatever is
+    selected next. `drain_attack_run` must treat "the standing task is
+    gone" exactly like the vanished-contact branch: return `None`, which is
+    what `body.py` assigns straight onto `runner.attack_run_state`,
+    clearing `attack_run_engaged`."""
     ownship = _ownship(x=0.0, z=0.0)
     store = ContactStore()
     contact_id = "CONTACT_1"
@@ -7595,6 +7720,7 @@ def test_drain_attack_run_ends_the_run_after_drop_target(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     console.handle_command("engage", now_sim=0.0, slots=None)
 
@@ -7626,6 +7752,7 @@ def test_drain_attack_run_ends_the_run_after_the_generic_cancel_task(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
     console.on_ground = False
+    install_rules(console)
     console.handle_command("engage", now_sim=0.0, slots=None)
 
     console.handle_command("cancel_task", now_sim=1.0)
@@ -7636,8 +7763,7 @@ def test_drain_attack_run_ends_the_run_after_the_generic_cancel_task(
     assert result is None
 
 
-# --- the slotted query's filter slots (plans/crew-query-path/plan.md
-# Decision B, Stage 2) ---
+# --- the slotted query's filter slots ---
 
 
 def _in_scope(
@@ -7653,19 +7779,15 @@ def _in_scope(
     """The raw class words of the contacts one query is in scope for.
 
     **Asserted against the scope, not the spoken sentence, deliberately.**
-    The enumerated answer goes through `render_group_full_disclosure`,
-    whose rule is to name a group's *full roster*, so an in-scope contact
-    pulls its out-of-scope group-mates into the text. A spoken assertion
-    would therefore be testing `belief.groups`' cohesion, not the filter
-    -- and the cohesion it would have tested has since moved: this
-    docstring cited the 1/3/7 km spread of `_three_banded_contacts`
-    cohering into one `Group`, which was `BL-B48`'s infantry bridge and
-    stopped being true at BL-12 Stage 0a. The leak itself is unchanged;
-    `_cohering_contacts_across_a_band_boundary` is the fixture that still
-    produces it. Stage 3's summary (`render_report_summary`) is computed
-    from this same in-scope set, which is what removes the leak -- see
-    `test_slotted_report_summary_does_not_leak_an_out_of_scope_group_
-    member`."""
+    An enumerated answer through `render_group_full_disclosure` names a
+    group's *full roster*, so an in-scope contact would pull its
+    out-of-scope group-mates into the text. A spoken assertion would
+    therefore be testing `belief.groups`' cohesion, not the filter.
+    `_cohering_contacts_across_a_band_boundary` is the fixture that
+    produces such a straddling group. The summary
+    (`render_report_summary`) is computed from this same in-scope set,
+    which is what prevents the leak -- see `test_slotted_report_summary_
+    does_not_leak_an_out_of_scope_group_member`."""
     scope = console._report_scope(
         now_sim,
         clock=clock,
@@ -7705,15 +7827,11 @@ def _cohering_contacts_across_a_band_boundary(now_sim: float = 0.0) -> ContactSt
     `Group` while straddling the near/medium band boundary -- armor just
     inside 2 km, truck and infantry just outside it.
 
-    **This exists because `_three_banded_contacts` stopped forming a
-    group.** That fixture's 1/3/7 km spread only ever cohered through
-    `BL-B48`'s unbounded infantry edge, which BL-12 Stage 0a removed, so
-    it can no longer demonstrate a roster leak at all. The spacing here is
-    inside the real per-pair backstops instead (armor<->truck ~100 m
-    against `20.0 * mean(7.0, 6.0) = 130` m; truck<->infantry ~70 m
+    `_three_banded_contacts`' 1/3/7 km spread does not form a group. The
+    spacing here is inside the real per-pair backstops (armor<->truck
+    ~100 m against `20.0 * mean(7.0, 6.0) = 130` m; truck<->infantry ~70 m
     against `20.0 * mean(6.0, 1.8) = 78` m), so the group forms on the
-    ordinary rule with no eager latitude anywhere in it -- which makes it
-    a *better* fixture for the leak than the original was.
+    ordinary rule with no eager latitude anywhere in it.
 
     The band split is in `range_m`, which `_enrichment_context`'s
     passthrough `project_terrain_aware` makes the reported range exactly:
@@ -7722,8 +7840,8 @@ def _cohering_contacts_across_a_band_boundary(now_sim: float = 0.0) -> ContactSt
     three sit on one radial -- which is why 100 m / 70 m spacing and a
     2 km band boundary coexist here at all.
 
-    `_three_banded_contacts` is left exactly as it was: its own two tests
-    assert band filtering and band labelling and never read a group."""
+    `_three_banded_contacts`' own two tests assert band filtering and band
+    labelling and never read a group."""
     store = ContactStore()
     store.ingest(
         [
@@ -7798,12 +7916,12 @@ def _three_banded_contacts(now_sim: float = 0.0) -> ContactStore:
 def test_slotted_report_band_filters_rather_than_sorts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Q1, answered by the user 2026-10-08: **"filter."** The band narrows
-    the answer, it does not merely order it -- so a contact outside the
-    named band is *absent* from the scope, not merely later in it. Three
-    contacts, one per band; each query admits exactly one, and the
-    unfiltered query admits all three, which is the contrast that makes
-    "filter, not sort" checkable."""
+    """User's choice: **"filter."** The band narrows the answer, it does
+    not merely order it -- so a contact outside the named band is *absent*
+    from the scope, not merely later in it. Three contacts, one per band;
+    each query admits exactly one, and the unfiltered query admits all
+    three, which is the contrast that makes "filter, not sort"
+    checkable."""
     store = _three_banded_contacts()
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
     console.on_ground = False
@@ -7819,8 +7937,8 @@ def test_slotted_report_band_boundary_is_lower_inclusive(
 ) -> None:
     """A contact at exactly 2 000 m is `medium`, not `near` -- the bounds
     are `lo <= range < hi`, so the two bands cannot both claim it and
-    neither can drop it. Decision 12 words it as *near <2 km / medium
-    2-5 km*, which is this comparison exactly."""
+    neither can drop it: *near <2 km / medium 2-5 km*, which is this
+    comparison exactly."""
     store = ContactStore()
     store.ingest(
         [
@@ -7837,6 +7955,7 @@ def test_slotted_report_band_boundary_is_lower_inclusive(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, band="near") == set()
@@ -7917,6 +8036,7 @@ def test_slotted_report_descriptor_can_empty_the_answer(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, descriptor="ship") == set()
@@ -8016,6 +8136,7 @@ def test_slotted_report_relative_uses_the_same_wedge_table_as_scan(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, relative="ahead") == {"OP_ARMORED"}
@@ -8054,13 +8175,13 @@ def test_every_relative_sector_is_inside_the_cockpit_mask(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     for relative in RELATIVE_SECTORS:
-        # Reset between iterations (`plans/voice-latency-instrumentation/
-        # plan.md` Stage 6): the previous relative's own readback would
-        # otherwise still be claiming the channel at the same `now_sim`,
-        # deferring this one to `[]` -- a loop-ordering artefact, not a
-        # mask question.
+        # Reset between iterations: the previous relative's own readback
+        # would otherwise still be claiming the channel at the same
+        # `now_sim`, deferring this one to `[]` -- a loop-ordering
+        # artefact, not a mask question.
         console.scheduler.busy_until_sim = 0.0
         lines = console.handle_command(
             "report", now_sim=0.0, slots={"relative": relative}
@@ -8072,17 +8193,16 @@ def test_every_relative_sector_is_inside_the_cockpit_mask(
 def test_slotted_report_clock_filter_spans_one_hour_either_side(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision B's widening, and **a behaviour change to the shipped
-    `report_clock_*` commands**: the filter was an exact hour and is now
-    +/- `callouts.CALLOUT_GROUP_CLOCK_SPAN_HOURS`, because a pilot saying
-    "two o'clock" means *around* two and D13's answer speaks a span.
+    """The `report_clock_*` filter is +/-
+    `callouts.CALLOUT_GROUP_CLOCK_SPAN_HOURS`, not an exact hour, because a
+    pilot saying "two o'clock" means *around* two and the answer speaks a
+    span.
 
-    One contact at three o'clock. Querying two o'clock now finds it
-    (delta 1, inside the span) and one o'clock still does not (delta 2) --
-    so the test shows both the widening and its bound, rather than only
-    that something got wider. Reads the constant rather than the literal
-    1, so a retune moves the test with the code; the three/one o'clock
-    *contrast* is what pins the behaviour."""
+    One contact at three o'clock. Querying two o'clock finds it (delta 1,
+    inside the span) and one o'clock does not (delta 2) -- so the test
+    shows both the widening and its bound. Reads the constant rather than
+    the literal 1, so a retune moves the test with the code; the
+    three/one o'clock *contrast* is what pins the behaviour."""
     from belief.callouts import CALLOUT_GROUP_CLOCK_SPAN_HOURS
 
     assert CALLOUT_GROUP_CLOCK_SPAN_HOURS == 1
@@ -8102,6 +8222,7 @@ def test_slotted_report_clock_filter_spans_one_hour_either_side(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, clock=3) == {"OP_ARMORED"}
@@ -8109,12 +8230,10 @@ def test_slotted_report_clock_filter_spans_one_hour_either_side(
     assert _in_scope(console, clock=4) == {"OP_ARMORED"}
     assert _in_scope(console, clock=1) == set()
     assert _in_scope(console, clock=12) == set()
-    # Through the shipped legacy token too, since this is a change to its
-    # behaviour and not only to the new one's. `scheduler.busy_until_sim`
-    # is reset between the two calls -- see
+    # Through the shipped legacy token too. `scheduler.busy_until_sim` is
+    # reset between the two calls -- see
     # `test_slotted_report_clock_matches_the_legacy_clock_token`'s
-    # identical note (`plans/voice-latency-instrumentation/plan.md`
-    # Stage 6).
+    # identical note.
     assert "armor" in console.handle_command("report_clock_2", now_sim=0.0)[0].lower()
     console.scheduler.busy_until_sim = 0.0
     assert console.handle_command("report_clock_1", now_sim=0.0) == [
@@ -8173,18 +8292,18 @@ def test_slotted_report_combines_a_where_and_a_how_far(
 def test_slotted_report_does_not_filter_by_where_petrovich_is_looking(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision D, and the sentence that exists so D11's work does not
-    silently break this one: **`contacts._callout_may_speak` must not be
-    applied to the pull path.** A query is the pilot asking; belief is
-    already perception-bounded, so a contact he believes in is reported
+    """**`contacts._callout_may_speak` must not be applied to the pull
+    path.** A query is the pilot asking; belief is already
+    perception-bounded, so a contact he believes in is reported
     *qualified*, never withheld because the aircraft has since turned
     away.
 
     Driven by making the contact stale enough that the push path's own
     observability/eligibility reasoning would have something to say about
-    it -- `certainty` has fallen to `estimated` (`[[BL-B112]]`: past
+    it -- `certainty` has fallen to `estimated` (past
     `LAST_I_SAW_GROWTH_THRESHOLD_M`'s plausible-displacement bound, not a
-    bare elapsed-time window) -- and asserting the report still names it."""
+    bare elapsed-time window) -- and asserting the report still names
+    it."""
     from belief.decay import LAST_I_SAW_GROWTH_THRESHOLD_M, LOST_THRESHOLD_S
     from belief.position_belief import plausible_speed_mps
 
@@ -8210,6 +8329,7 @@ def test_slotted_report_does_not_filter_by_where_petrovich_is_looking(
     assert later < LOST_THRESHOLD_S, "fixture must land in 'estimated', not 'lost'"
     store.tick(now_sim=later)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert _in_scope(console, later, clock=2) == {"OP_ARMORED"}
@@ -8219,18 +8339,18 @@ def test_slotted_report_does_not_filter_by_where_petrovich_is_looking(
     assert lines == ["Last I saw, one armor, at 2 o'clock, inside 2 kilometres."]
 
 
-# --- the summary answer at the pull site (Decision C, Stage 3) ---
+# --- the summary answer at the pull site ---
 
 
 def test_slotted_report_summary_does_not_leak_an_out_of_scope_group_member(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**The defect Stage 3 closes, and the reason Stage 2's filter tests
-    assert the scope rather than the sentence.**
+    """**The roster leak the summary prevents, and the reason the filter
+    tests assert the scope rather than the sentence.**
 
     `render_group_full_disclosure` names a group's *full roster* by
-    design, so while the pull site enumerated groups, a filtered query
-    whose scope held one member of a group spoke that group's
+    design, so a pull site enumerating groups would let a filtered query
+    whose scope held one member of a group speak that group's
     out-of-scope members too: three cohering contacts straddling the
     near/medium boundary, and `report two o'clock near` answered by
     naming the truck and the infantry outside the band to a pilot who
@@ -8238,14 +8358,13 @@ def test_slotted_report_summary_does_not_leak_an_out_of_scope_group_member(
 
     The summary is computed from the in-scope facts, so it cannot leak by
     construction. The group is asserted to actually exist, because
-    without it this test would pass while exercising nothing -- and that
-    guard is what caught the fixture going hollow when BL-12 Stage 0a
-    removed the `BL-B48` infantry bridge the old 1/3/7 km fixture had
-    cohered through. See `_cohering_contacts_across_a_band_boundary`."""
+    without it this test would pass while exercising nothing. See
+    `_cohering_contacts_across_a_band_boundary`."""
     store = _cohering_contacts_across_a_band_boundary()
     assert len(store.groups) == 1, "fixture must reproduce the cohering group"
     assert len(store.groups[0].member_contact_ids) == 3
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     lines = console.handle_command(
@@ -8279,9 +8398,10 @@ def test_slotted_report_band_label_follows_the_query_then_the_furthest(
 
     `scheduler.busy_until_sim` is reset between calls -- see
     `test_slotted_report_clock_matches_the_legacy_clock_token`'s identical
-    note (`plans/voice-latency-instrumentation/plan.md` Stage 6)."""
+    note."""
     store = _three_banded_contacts()
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     assert (
@@ -8316,13 +8436,13 @@ def test_slotted_report_band_labels_are_derived_from_the_filter_bounds() -> None
 def test_slotted_report_freshness_window_is_growth_distance_based(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`[[BL-B112]]`: the live call site's wording trigger is no longer a
-    bare elapsed-time window -- `speech._needs_hedge` reads `certainty ==
-    "estimated"`, and `certainty_of`'s tracked/estimated boundary is now
-    growth-distance-based (`belief.decay.LAST_I_SAW_GROWTH_THRESHOLD_M`),
-    not `decay.OBSERVED_WINDOW_S` (the test this one replaces pinned that
-    constant; `decay.py`'s own docstring on `POSITION_HALF_LIFE_S` records
-    why `OBSERVED_WINDOW_S` no longer decides this wording either).
+    """The live call site's wording trigger is not a bare elapsed-time
+    window -- `speech._needs_hedge` reads `certainty == "estimated"`, and
+    `certainty_of`'s tracked/estimated boundary is growth-distance-based
+    (`belief.decay.LAST_I_SAW_GROWTH_THRESHOLD_M`), not
+    `decay.OBSERVED_WINDOW_S` (`decay.py`'s own docstring on
+    `POSITION_HALF_LIFE_S` explains why `OBSERVED_WINDOW_S` does not
+    decide this wording).
 
     Driven across the real boundary rather than by reading the constant
     back: the same scene answers unqualified just inside the distance the
@@ -8333,7 +8453,7 @@ def test_slotted_report_freshness_window_is_growth_distance_based(
 
     `scheduler.busy_until_sim` is reset between the two calls -- see
     `test_slotted_report_clock_matches_the_legacy_clock_token`'s identical
-    note (`plans/voice-latency-instrumentation/plan.md` Stage 6)."""
+    note."""
     store = ContactStore()
     store.ingest(
         [
@@ -8350,6 +8470,7 @@ def test_slotted_report_freshness_window_is_growth_distance_based(
     )
     store.tick(now_sim=0.0)
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
 
     growth_rate_mps = plausible_speed_mps("OP_ARMORED")
@@ -8386,10 +8507,10 @@ def _facts_with_classification(
 
 
 def test_descriptor_verdict_three_outcomes() -> None:
-    """The predicate `_descriptor_score` and the report filter now share
-    (Decision B, and D10's intended target). Three outcomes rather than a
-    boolean, because the middle one decides real behaviour: an
-    unclassified contact is neither a match nor a mismatch."""
+    """The predicate `_descriptor_score` and the report filter share. Three
+    outcomes rather than a boolean, because the middle one decides real
+    behaviour: an unclassified contact is neither a match nor a
+    mismatch."""
     from belief.crew_console import descriptor_verdict
 
     assert (
@@ -8473,21 +8594,20 @@ def test_descriptor_score_maps_the_shared_verdict_onto_its_weights(
     assert W_FOLLOW_DESC_UNKNOWN != W_FOLLOW_DESC_WRONG
 
 
-# --- `[[BL-B102]]`: "that"/"it" referent resolution ----------------------
-# `plans/that-it-referent/plan.md`. `belief.referent`'s own mechanics
-# (window pruning, qualified-filter, group reduction, nearest-wins) are
-# unit-tested directly in `test_referent.py`; these tests are the
-# `CrewConsole`-level integration: mention recording via `_print`, and
-# every referent-bearing command's own dispatch branch.
+# --- "that"/"it" referent resolution -----------------------------------------
+# `belief.referent`'s own mechanics (window pruning, qualified-filter, group
+# reduction, nearest-wins) are unit-tested directly in `test_referent.py`;
+# these tests are the `CrewConsole`-level integration: mention recording via
+# `_print`, and every referent-bearing command's own dispatch branch.
 
 
 def test_where_is_it_with_a_referent_resolves_without_any_target_selected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 1: "where is it" now resolves through the referent, not
-    only through a selected attack target -- with no target ever
-    selected, a bare "where is it" still answers from the last-mentioned
-    contact instead of "No target."."""
+    """The "where is it" query resolves through the referent, not only through a
+    selected attack target -- with no target ever selected, a bare "where
+    is it" still answers from the last-mentioned contact instead of "No
+    target."."""
     store = ContactStore()
     store.ingest(
         [
@@ -8511,6 +8631,7 @@ def test_where_is_it_with_a_referent_resolves_without_any_target_selected(
         mentions=[Mention(kind="contact", id=contact_id, t_sim=0.0)],
     )
 
+    install_rules(console)
     lines = console.handle_command("where_is_it", now_sim=1.0, slots={"referent": True})
     assert lines == []
     answer = console.drain_where_is_it(None, now_sim=1.0, ownship=_ownship())
@@ -8522,10 +8643,10 @@ def test_where_is_it_with_a_referent_resolves_without_any_target_selected(
 def test_where_is_it_referent_during_a_run_prefers_the_engaged_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 2's own target-priority clause: once a target is engaged,
-    a bare "where is it" that also names the target (the common case --
-    attack-run steering re-mentions it every tick) still speaks the
-    existing run-guidance phrase, not the plain positional answer."""
+    """Target priority: once a target is engaged, a bare "where is it"
+    that also names the target (the common case -- attack-run steering
+    re-mentions it every tick) still speaks the run-guidance phrase, not
+    the plain positional answer."""
     store = ContactStore()
     store.ingest([_observation(obs_id="OBS_ARMOR", t_sim=0.0)], now_sim=0.0)
     store.tick(now_sim=0.0)
@@ -8599,6 +8720,7 @@ def test_where_is_it_referent_picks_a_more_recently_mentioned_contact_over_the_t
         mentions=[Mention(kind="contact", id=aaa_id, t_sim=1.0)],
     )
 
+    install_rules(console)
     lines = console.handle_command("where_is_it", now_sim=2.0, slots={"referent": True})
     assert lines == []
     answer = console.drain_where_is_it(None, now_sim=2.0, ownship=_ownship())
@@ -8613,15 +8735,15 @@ def test_where_is_it_referent_picks_a_more_recently_mentioned_contact_over_the_t
 def test_where_is_it_referent_resolves_an_unseen_lost_contact_from_belief(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 4 (explore-notes, user: "time ok, but use belief if not
-    visible") -- a mentioned contact that has since gone `"lost"` (no
-    further sighting) still resolves within the window, and still
-    answers positionally from belief rather than "unable". Measured: a
-    `"lost"` contact's `relative_now` is computed from its believed
-    position regardless of certainty (`belief.tools._add_enrichment_
-    facts`), and `_report_scope`'s own `restrict_to_ids` mode (used by
-    the qualified path exercised here) does not drop it on that account
-    -- unlike its unqualified `report`/`follow` filtering, which does."""
+    """User: "time ok, but use belief if not visible" -- a mentioned
+    contact that has since gone `"lost"` (no further sighting) still
+    resolves within the window, and still answers positionally from belief
+    rather than "unable". Measured: a `"lost"` contact's `relative_now` is
+    computed from its believed position regardless of certainty
+    (`belief.tools._add_enrichment_facts`), and `_report_scope`'s own
+    `restrict_to_ids` mode (used by the qualified path exercised here)
+    does not drop it on that account -- unlike its unqualified
+    `report`/`follow` filtering, which does."""
     store = ContactStore()
     store.ingest(
         [
@@ -8657,6 +8779,7 @@ def test_where_is_it_referent_resolves_an_unseen_lost_contact_from_belief(
     )
 
     now_sim = later + 1.0
+    install_rules(console)
     lines = console.handle_command(
         "where_is_it", now_sim=now_sim, slots={"referent": True, "descriptor": "aaa"}
     )
@@ -8678,6 +8801,7 @@ def test_where_is_it_referent_expired_is_unable(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
 
+    install_rules(console)
     lines = console.handle_command("where_is_it", now_sim=0.0, slots={"referent": True})
     assert lines == []
     answer = console.drain_where_is_it(None, now_sim=0.0, ownship=_ownship())
@@ -8708,6 +8832,7 @@ def test_follow_referent_resolves_the_last_mentioned_contact(
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     console._print(
         ["Armor, two o'clock, far."],
@@ -8732,7 +8857,7 @@ def test_target_it_resolves_the_last_mentioned_contact_via_select_target(
 ) -> None:
     """The user's own worked example: *"Petrovich: 'unit in 11 o'clock
     group is armor' / Player: 'target that/it' <- that is the armor
-    unit"*. `command_matcher`'s own `_SELECT_TARGET_VERBS` now admits
+    unit"*. `command_matcher`'s own `_SELECT_TARGET_VERBS` admits
     `"target"` as a verb, so "target it"/"target that" reach
     `select_target` with `slots={"referent": True}`."""
     store = ContactStore()
@@ -8755,6 +8880,7 @@ def test_target_it_resolves_the_last_mentioned_contact_via_select_target(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console._print(
         ["Unit in eleven o'clock group is armor."],
         now_sim=0.0,
@@ -8796,6 +8922,7 @@ def test_engage_it_selects_then_engages_the_mentioned_contact(
     console = CrewConsole(
         store=store, tasks=tasks, enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console._print(
         ["Armor, eleven o'clock."],
         now_sim=0.0,
@@ -8834,13 +8961,13 @@ def test_mark_it_marks_the_mentioned_contacts_believed_position(
         enrichment=_enrichment_context(monkeypatch),
     )
 
-    # `plans/set-mark/plan.md` Stage 5 -- "mark it" is now dispatched
-    # through the rule engine (`mark_target` is a Lua rule id), so this
-    # fakes `rule_runner` the same way `test_crew_console_rules.py`'s own
-    # fakes do -- a real Lua sandbox is not needed to pin this test's own
-    # subject, which is `console.mark_referent_target_id`'s referent
-    # resolution (`[[BL-B102]]`), not the rule-dispatch machinery itself
-    # (that machinery is `test_rules_mark_action.py`'s job).
+    # "Mark it" is dispatched through the rule engine (`mark_target` is a
+    # Lua rule id), so this fakes `rule_runner` the same way
+    # `test_crew_console_rules.py`'s own fakes do -- a real Lua sandbox is
+    # not needed to pin this test's own subject, which is
+    # `console.mark_referent_target_id`'s referent resolution, not the
+    # rule-dispatch machinery itself (that machinery is
+    # `test_rules_mark_action.py`'s job).
     def _rule_runner(
         token: str, slots: dict[str, int | str] | None
     ) -> tuple[list[str], bool]:
@@ -8890,6 +9017,7 @@ def test_watch_that_dispatches_through_the_follow_handler(
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     console._print(
         ["Armor, two o'clock, far."],
@@ -8906,9 +9034,9 @@ def test_watch_that_dispatches_through_the_follow_handler(
 def test_report_records_every_in_scope_contact_as_one_mention_batch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 2: "every line... sets the referent" -- a `report`
-    naming two ungrouped contacts records both as mentions, in one
-    batch, so a later qualified referent can pick either one back out."""
+    """Rule "every line... sets the referent" -- a `report` naming two
+    ungrouped contacts records both as mentions, in one batch, so a later
+    qualified referent can pick either one back out."""
     store = ContactStore()
     store.ingest(
         [
@@ -8935,6 +9063,7 @@ def test_report_records_every_in_scope_contact_as_one_mention_batch(
     armor_id = next(c.id for c in store.contacts if c.last_class_raw == "OP_ARMORED")
     aaa_id = next(c.id for c in store.contacts if c.last_class_raw == "OP_ZU23")
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
 
     console.handle_command("report_all", now_sim=0.0)
 
@@ -8945,10 +9074,10 @@ def test_report_records_every_in_scope_contact_as_one_mention_batch(
 def test_follow_that_group_resolves_to_a_member_of_the_mentioned_group(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 3: *"'that group' always takes the whole group"* --
-    reduced to the group's own lead member, which `_mark_watched_with_
-    group` then tags along with every other member, same as a bare
-    "follow" that happens to resolve onto a grouped contact."""
+    """*"'That group' always takes the whole group"* -- reduced to the
+    group's own lead member, which `_mark_watched_with_group` then tags
+    along with every other member, same as a bare "follow" that happens to
+    resolve onto a grouped contact."""
     store = ContactStore()
     store.ingest(
         [
@@ -8974,6 +9103,7 @@ def test_follow_that_group_resolves_to_a_member_of_the_mentioned_group(
     store.tick(now_sim=0.0)
     group = store.groups[0]
     console = CrewConsole(store=store, enrichment=_enrichment_context(monkeypatch))
+    install_rules(console)
     console.on_ground = False
     console._print(
         ["Group, two o'clock, far."],
@@ -8991,9 +9121,8 @@ def test_follow_that_group_resolves_to_a_member_of_the_mentioned_group(
 
 
 class TestDrainSightLockTracking:
-    """`CrewConsole.drain_sight_lock_tracking` (`plans/
-    atgm-run-sight-tracking/plan.md`, user: *"Say 'tracking' when on
-    target."*) -- speaks "Tracking." exactly on the `False -> True` edge
+    """`CrewConsole.drain_sight_lock_tracking` (user: *"Say 'tracking' when
+    on target."*) -- speaks "Tracking." exactly on the `False -> True` edge
     of the caller's own `previously_seen`/`seen` pair, the same edge-only
     shape `drain_guidance_unit_ready` already uses for the 960 lamp."""
 
@@ -9041,10 +9170,9 @@ class TestDrainSightLockTracking:
 
 
 class TestDrainAltimeterQnhFailed:
-    """`CrewConsole.drain_altimeter_qnh_failed` (`[[BL-B118]]`, `plans/
-    bl16-qnh-mission-start/plan.md`, "The closed loop" step 4) -- mirrors
-    `drain_config_error`'s own gated-until-open, deferred-while-silenced
-    shape (D5/D6, `plans/effector-sequences/plan.md`), speaking one of two
+    """`CrewConsole.drain_altimeter_qnh_failed` (the closed QNH loop's
+    failure line) -- mirrors `drain_config_error`'s own
+    gated-until-open, deferred-while-silenced shape, speaking one of two
     fixed lines depending on `phase`."""
 
     def _console(self) -> tuple[CrewConsole, object]:
@@ -9102,7 +9230,7 @@ class TestDrainAltimeterQnhFailed:
         assert output.getvalue() == ALTIMETER_QNH_TIMEOUT_LINE + "\n"
 
     def test_held_while_silenced(self) -> None:
-        """D6: silenced defers, it does not lose the line."""
+        """Silenced defers, it does not lose the line."""
         console, output = self._console()
         console.silenced = True
         console.altimeter_qnh_failed_pending = True
@@ -9158,8 +9286,7 @@ class TestDrainAltimeterQnhFailed:
 
 
 class TestDrainCommandResetSlow:
-    """`CrewConsole.drain_command_reset_slow` (BL-16 fail-loud,
-    2026-11-20, `docs/acceptance/2026-11-20-sortie-feedback.md`) -- same
+    """`CrewConsole.drain_command_reset_slow` (fail loud) -- same
     gated-until-open, deferred-while-silenced, preserved-across-a-
     mission-restart shape `drain_config_error` already has."""
 
@@ -9225,10 +9352,10 @@ class TestDrainCommandResetSlow:
 
 
 class TestCurrentCrewStateCommandsReady:
-    """BL-16 fail-loud (2026-11-20) -- `current_crew_state().
-    commands_ready` is `self.commands_ready` passed straight through,
-    the field `body.py`'s poll loop refreshes from `runner.command_
-    reset_confirmed` every poll."""
+    """Fail loud: `current_crew_state().commands_ready` is
+    `self.commands_ready` passed straight through, the field `body.py`'s
+    poll loop refreshes from `runner.command_reset_confirmed` every
+    poll."""
 
     def test_defaults_true(self) -> None:
         console = CrewConsole(store=ContactStore())
@@ -9241,11 +9368,11 @@ class TestCurrentCrewStateCommandsReady:
 
 
 class TestCurrentCrewStateSeat:
-    """`[[BL-B123]]` Stage 1 -- `current_crew_state().seat` derives from
+    """`current_crew_state().seat` derives from
     `self.parked_flight_state.player_seat`: `"pilot"` (player in the rear
     seat) or `None` (unknown/pre-mission-start) both mean Petrovich is
-    `"copilot"` -- today's long-standing default, unchanged; `"operator"`
-    (player in the front seat) means Petrovich is `"pilot"`."""
+    `"copilot"` -- the default; `"operator"` (player in the front seat)
+    means Petrovich is `"pilot"`."""
 
     def test_defaults_copilot_when_player_seat_unknown(self) -> None:
         console = CrewConsole(store=ContactStore())
@@ -9263,91 +9390,66 @@ class TestCurrentCrewStateSeat:
         assert console.current_crew_state().seat == "pilot"
 
 
-class TestBrainCommandsAreRealDispatchTokens:
-    """`plans/brain-tool-calls/plan.md` D5/Stage 3: `belief.tool_api.
-    BRAIN_COMMANDS`' own docstring claims every member's `name` resolves
-    to a real dispatch in `handle_command` -- `tool_api.py` cannot import
-    `crew_console` to check that itself (the import runs the other way),
-    so this is the one place it actually is checked, per that module's
-    own comment. A member's `name` is either a static
-    `DISPATCHED_COMMAND_TOKENS` entry or a real shipped Lua rule id
-    (`plans/set-mark/plan.md` Stage 5 ported `mark_here`/`mark_target`
-    off the static table onto `config/rules/marks.lua`, the same
-    migration `turn_heading_relative` already went through -- a rule id
-    is dispatched through `enabled_rule_ids`, never a member of the
-    static set)."""
+class TestBrainCatalogueFromShippedRules:
+    """The brain's commands are the shipped Lua rules (`belief.
+    brain_commands`, plan D2-D4): every `always` rule but the fixed-only
+    ones, with parameters whose values come from body's own tables."""
 
-    def test_every_brain_command_name_is_a_real_dispatched_token(self) -> None:
-        from belief.tool_api import BRAIN_COMMANDS
-        from rules.actions import ACTION_NAMESPACES, ActionContext
-        from rules.engine import RuleSet
-        from rules.loader import DEFAULT_RULES_DIR
-        from rules.sandbox import RuleSandbox
+    def _console(self) -> CrewConsole:
+        from shipped_rules import install_rules
 
-        sandbox = RuleSandbox()
-        ctx = ActionContext(console=CrewConsole(store=ContactStore()))
-        rule_set = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
-        assert rule_set.failures == ()
+        console = CrewConsole(store=ContactStore())
+        install_rules(console)
+        return console
 
-        for command in BRAIN_COMMANDS:
-            assert (
-                command.name in DISPATCHED_COMMAND_TOKENS
-                or command.name in rule_set.rules
-            ), (
-                f"BRAIN_COMMANDS names {command.name!r}, which handle_command "
-                "does not dispatch at all"
-            )
+    def test_every_eligible_rule_is_offered_or_knowingly_skipped(self) -> None:
+        """A new slot type in a rule file is noticed here, not guessed at."""
+        catalogue = self._console().brain_catalogue
+        assert catalogue.skipped == (
+            ("set_mark_snail", "slot type 'IRSA' is not for the brain"),
+        )
 
-    def test_the_clock_report_family_is_the_real_nine_forward_hours(self) -> None:
-        """D5's plan prose says "report_clock_1..12"; the real token set
-        (`_CLOCK_REPORT_TOKENS`) is the nine forward hours only -- no
-        5/6/7, the same no-omniscience reason `_CLOCK_SCAN_TOKENS`
-        excludes them. `BRAIN_COMMANDS` must match the real set, not the
-        plan's own shorthand."""
-        from belief.crew_console import _CLOCK_REPORT_TOKENS
-        from belief.tool_api import BRAIN_COMMANDS
+    def test_fixed_only_ids_are_shipped_rules_and_never_offered(self) -> None:
+        from belief.brain_commands import BRAIN_FIXED_ONLY_RULE_IDS
 
-        brain_clock_tokens = {c.name for c in BRAIN_COMMANDS if "clock" in c.name}
-        assert brain_clock_tokens == set(_CLOCK_REPORT_TOKENS)
+        console = self._console()
+        assert BRAIN_FIXED_ONLY_RULE_IDS <= console.enabled_rule_ids
+        assert not BRAIN_FIXED_ONLY_RULE_IDS & set(console.brain_catalogue.commands)
 
-    def test_the_bearing_report_family_is_the_real_eight_point_compass(self) -> None:
-        """Likewise the plan's "north/south/east/west" shorthand is four
-        words; the real token set (`_BEARING_REPORT_TOKENS`) is the full
-        eight-point compass."""
-        from belief.crew_console import _BEARING_REPORT_TOKENS
-        from belief.tool_api import BRAIN_COMMANDS
+    def test_only_always_category_rules_are_offered(self) -> None:
+        console = self._console()
+        for rule_id in console.brain_catalogue.commands:
+            assert console.rule_categories[rule_id] == "always", rule_id
+        assert "fly_to_waypoint" not in console.brain_catalogue.commands
+        assert "i_have_controls" not in console.brain_catalogue.commands
 
-        brain_bearing_tokens = {c.name for c in BRAIN_COMMANDS if "bearing" in c.name}
-        assert brain_bearing_tokens == set(_BEARING_REPORT_TOKENS)
+    def test_referent_rules_take_a_target_and_no_filters(self) -> None:
+        """Their handlers read descriptor/clock only beside a referent, so a
+        bare filter would fall through to the attack target (review P1)."""
+        commands = self._console().brain_catalogue.commands
+        for rule_id in ("mark_target", "where_is_it"):
+            assert commands[rule_id].params == (), rule_id
+            assert commands[rule_id].takes_target, rule_id
 
-    def test_u2_excluded_tokens_are_not_in_brain_commands(self) -> None:
-        """U2 (user decision): weapons/sight tokens, flight tokens and
-        the never-a-free-speech-job tokens are excluded by construction
-        -- not by a denylist, by simply never appearing here."""
-        from belief.tool_api import BRAIN_COMMANDS
-
-        excluded = {
-            "engage",
-            "disengage",
-            "weapons_armed",
-            "weapons_safe",
-            "observ_on",
-            "observ_off",
-            "point",
-            "silence",
-            "stop_talking",
-            "radio_check",
-            "greeting",
-            "step",
-        }
-        brain_names = {c.name for c in BRAIN_COMMANDS}
-        assert brain_names & excluded == set()
+    def test_parameters_follow_the_rule_patterns(self) -> None:
+        commands = self._console().brain_catalogue.commands
+        scan_waypoint = {p.name: p for p in commands["scan_waypoint"].params}
+        assert scan_waypoint["index"].required
+        assert not scan_waypoint["radius"].required
+        report = {p.name: p for p in commands["report"].params}
+        assert set(report) == {"descriptor", "clock", "sector", "relative", "band"}
+        assert report["relative"].choices == ("ahead", "left", "right", "full")
+        assert report["clock"].accepts(2) and not report["clock"].accepts(6)
+        assert commands["follow"].takes_target
+        assert not commands["scan_waypoint"].takes_target
+        identification = {p.name: p for p in commands["set_identification"].params}
+        assert identification["identification"].required
+        assert commands["scan_clock_2"].params == ()
 
 
 class TestDrainBriefingLines:
-    """`CrewConsole.drain_briefing_ready`/`drain_briefing_unable` (the
-    questions line went with MI's console, BL-B12) -- `plans/bl15-mission-start/plan-stage2.md`
-    Stage 6. Same gated-until-open, deferred-while-silenced shape as
+    """`CrewConsole.drain_briefing_ready`/`drain_briefing_unable`. Same
+    gated-until-open, deferred-while-silenced shape as
     `drain_config_error`, **plus** a channel-clear check ("when nothing
     else is being said") neither that line nor any other one-shot system
     line has."""
@@ -9407,9 +9509,8 @@ class TestDrainBriefingLines:
         assert output.getvalue() == UNABLE_BRIEFING_LINE + "\n"
 
     def test_held_while_refused(self) -> None:
-        """`BL-15` Stage 3's loud-refusal mode is a fourth gate these three
-        lines carry that `drain_config_error` does not (plan's "Lines"
-        section, Stage 6's own test list)."""
+        """`BL-15`'s loud-refusal mode is a fourth gate these three lines
+        carry that `drain_config_error` does not."""
         console, output = self._console()
         console.refused = True
         console.briefing_ready_pending = True
@@ -9454,6 +9555,7 @@ def test_look_at_point_starts_a_ground_point_bounded_look() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     point = GeoPosition(x=4000.0, z=0.0, alt_m=0.0)
 
     result = console.look_at_point(point, 1000.0)
@@ -9479,6 +9581,7 @@ def test_look_at_point_refuses_while_observ_is_off() -> None:
 def test_look_at_point_rejects_a_bad_radius() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     for bad in (0.0, -5.0, math.nan, math.inf):
         result = console.look_at_point(GeoPosition(x=0.0, z=0.0, alt_m=0.0), bad)
         assert result["ok"] is False
@@ -9492,6 +9595,7 @@ def test_cancel_scan_also_ends_a_point_scan() -> None:
     result = console.scan_point(GeoPosition(x=4000.0, z=0.0, alt_m=0.0), 500.0, 0.0)
     assert result["ok"] is True
 
+    install_rules(console)
     lines = console.handle_command("cancel_scan", now_sim=1.0)
 
     assert lines == ["Copy, stop scan."]
@@ -9518,6 +9622,7 @@ def test_scan_point_stops_a_running_sight_look_and_sight_after_scan_wins() -> No
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_phase_is_sighting = True
+    console.sight_aligned = True
     point = GeoPosition(x=4000.0, z=0.0, alt_m=0.0)
 
     console.scan_point(point, 500.0, 0.0)
@@ -9525,3 +9630,123 @@ def test_scan_point_stops_a_running_sight_look_and_sight_after_scan_wins() -> No
 
     console.look_at_point(point, 500.0)
     assert isinstance(console.point_request_transition, BoundedSightLook)
+
+
+def test_removed_crew_rules_have_no_static_fallback() -> None:
+    console = CrewConsole(store=ContactStore())
+    install_rules(console)
+    console.set_enabled_rule_ids(frozenset())
+    console.sight_ready = True
+    for token in (
+        "radio_check",
+        "greeting",
+        "stop_talking",
+        "silence",
+        "observ_on",
+        "observ_off",
+        "weapons_armed",
+        "weapons_safe",
+    ):
+        assert console.handle_command(token, now_sim=0.0) == [
+            "Unable, no such command."
+        ]
+        assert console.observ_transition is None
+        assert console.weapon_safety_transition is None
+        assert not console.silenced
+
+
+def test_direction_rules_are_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    for token in (
+        "scan_bearing_e",
+        "scan_bearing_deg",
+        "scan_clock_3",
+        "scan_boresight",
+        "report",
+        "report_clock_1",
+        "report_bearing_n",
+        "report_all",
+    ):
+        assert console.handle_command(token, 2.0) == []
+    assert not tasks.tasks
+    assert console.point_request_transition is None
+
+
+def test_trigger_can_scan_and_report_a_bearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_trigger_handlers
+    from rules.sandbox import RuleSandbox
+
+    (tmp_path / "custom.lua").write_text(
+        'when.trigger("seat-pilot", "any", function() scan.bearing(315) say(report.bearing(0).text) end)'
+    )
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    sandbox = RuleSandbox()
+    ctx = ActionContext(console=console, now_sim=lambda: 4.0)
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    outcome = run_trigger_handlers(rules, "seat-pilot", "copilot", sandbox)
+    assert not outcome.error
+    assert outcome.lines == ["North, clear."]
+    assert tasks.tasks[0].area.sector == "NW"
+
+
+def test_rule_report_keeps_deferred_correlation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    console = CrewConsole(
+        store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
+    )
+    install_rules(console)
+    console.scheduler.busy_until_sim = 8.0
+    assert console.handle_command("report_clock_2", 7.0, correlation_id="query") == []
+    (pending,) = console._pending_positional_replies
+    assert pending.correlation_id == "query"
+    assert pending.queued_since_sim == 7.0
+    assert console.rule_speech_context is None
+
+
+def test_disabled_target_rules_do_not_change_targeting_state() -> None:
+    console = CrewConsole(store=ContactStore(), tasks=TaskStore())
+    for token, slots in (
+        ("watch_nearest", None),
+        ("select_target", {"boresight": True}),
+        ("engage", None),
+        ("choose_group", {"option": 1}),
+    ):
+        assert console.handle_command(token, 2.0, slots=slots) == []
+    assert console.point_request_transition is None
+    assert console.attack_run_transition is None
+
+
+def test_targeting_action_cannot_bypass_the_command_gate(tmp_path: Path) -> None:
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_rule
+    from rules.sandbox import RuleSandbox
+
+    (tmp_path / "custom.lua").write_text(
+        'when.speech("custom", "custom", "always", function() target.watch_nearest() end)'
+    )
+    console = CrewConsole(store=ContactStore())
+    console.on_ground = True
+    sandbox = RuleSandbox()
+    rules = RuleSet.load(
+        tmp_path, sandbox, ACTION_NAMESPACES, ActionContext(console=console)
+    )
+    console.set_enabled_rule_ids(frozenset(rules.rules))
+
+    def run(token: str, slots: dict[str, int | str] | None) -> tuple[list[str], bool]:
+        outcome = run_rule(rules, token, slots, sandbox)
+        return outcome.lines, outcome.error
+
+    console.rule_runner = run
+    assert console.handle_command("custom", 2.0) == ["Unable, not ready."]

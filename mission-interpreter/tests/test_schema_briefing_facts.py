@@ -1,16 +1,14 @@
-"""Tests for `schema.briefing_facts.build_briefing_facts` --
-`plans/mi-briefing-reading/plan.md` Stage 4. Reproduces the explore
-notes' own worked numbers (Rescue Angels: date/start-time/weather/
-bullseye/friendly-flights) and Flaming Aleppo's (unset bullseye, nav-
-table bearings) directly as hand-built `RawMission` dataclasses --
-mirroring `test_runtime_route_read.py`'s own precedent for exercising
-this pipeline without a real `.miz`/zip -- rather than depending on the
+"""Tests for `schema.briefing_facts.build_briefing_facts`. Reproduces
+real worked numbers (Rescue Angels: date/start-time/weather/bullseye/
+friendly-flights) and Flaming Aleppo's (unset bullseye, nav-table
+bearings) directly as hand-built `RawMission` dataclasses -- mirroring
+`test_runtime_route_read.py`'s own precedent for exercising this
+pipeline without a real `.miz`/zip -- rather than depending on the
 gitignored real sample missions.
 
-Checked directly against both real sample missions while writing this
-plan (`mission-interpreter/research/
-2026-12-07-briefing-fields-real-bytes.md`); the numbers below are copied
-from that check, not invented.
+The numbers below are copied from a check against both real sample
+missions (`mission-interpreter/research/
+2026-12-07-briefing-fields-real-bytes.md`), not invented.
 """
 
 from __future__ import annotations
@@ -65,12 +63,10 @@ class _FakeWorldModelClient:
     """Canned, obviously fake data -- resolves every position to a
     nearby, name-bearing settlement, since `bullseye_name`'s resolution
     path (no name to search on, position-only) depends on
-    `describe_position` itself returning one. `distance_m` (2026-12-08
-    brief-route-loadout feedback) is well within
+    `describe_position` itself returning one. `distance_m` is well within
     `_WAYPOINT_LABEL_RADIUS_M` so `_route_point_name`'s own qualification
     test passes for the nav-table tests that reuse this fake -- `_place_
-    name` (every other caller) ignores `distance_m` entirely, so this
-    addition changes nothing for them."""
+    name` (every other caller) ignores `distance_m` entirely."""
 
     def get_describe_position(self, x: float, z: float) -> dict[str, Any]:
         return {
@@ -94,10 +90,9 @@ class _NoPlaceWorldModelClient(_FakeWorldModelClient):
 
 
 class _FakeWorldModelClientWithMgrs(_FakeWorldModelClient):
-    """Plan Stage 6: `NavLeg.to_mgrs`/`FriendlyGround.mgrs` read
-    `describe_position`'s own `mgrs` field -- `_FakeWorldModelClient`
-    doesn't carry one (mirrors an older world-model build), so this
-    variant is used only by the tests that exercise that field."""
+    """Adds a `mgrs` field to `describe_position`'s answer. Production
+    ignores it -- MGRS is converted in-process (`coords`) -- so a test
+    using this client still sees only the in-process MGRS."""
 
     def get_describe_position(self, x: float, z: float) -> dict[str, Any]:
         result = super().get_describe_position(x, z)
@@ -375,8 +370,8 @@ def test_side_flight_task() -> None:
 
 
 def test_mission_name_from_sortie() -> None:
-    """2026-12-08 brief-page feedback, item 1: the page's title is the
-    mission's own `sortie` field, already DictKey-resolved."""
+    """The page's title is the mission's own `sortie` field, already
+    DictKey-resolved."""
     import dataclasses
 
     raw = dataclasses.replace(
@@ -418,10 +413,9 @@ def test_weather_conversions() -> None:
 
 
 def test_weather_rejects_non_finite_qnh() -> None:
-    """Review required fix 2 (`plans/mi-briefing-reading/review-
-    stages1-4.md`): a non-finite weather field degrades the whole
-    `Weather` to `None` -- same "no guessed value" posture as a missing
-    field -- rather than carrying NaN/Inf into `qnh_hpa`/`qnh_inhg`."""
+    """A non-finite weather field degrades the whole `Weather` to `None`
+    -- same "no guessed value" posture as a missing field -- rather than
+    carrying NaN/Inf into `qnh_hpa`/`qnh_inhg`."""
     weather = dict(_RESCUE_ANGELS_WEATHER, qnh=math.nan)
 
     assert _build_weather(weather) is None
@@ -523,12 +517,11 @@ def test_nav_table_true_bearings() -> None:
 
 
 def test_nav_table_uses_the_factored_leg_formula_byte_identical() -> None:
-    """`plans/mi-brief-nav-edit/plan.md` Implementation Plan step 2:
-    `_build_nav_table` must call `leg_bearing_distance_m` rather than
-    reimplementing the math, so the recompute endpoint shares the exact
-    same formula -- confirmed here by recomputing leg0 independently from
-    the same mission's own route points and checking the two agree
-    exactly, not just "close"."""
+    """`_build_nav_table` must call `leg_bearing_distance_m` rather than
+    reimplementing the math, so the nav-recompute endpoint shares the
+    exact same formula -- confirmed here by recomputing leg0
+    independently from the same mission's own route points and checking
+    the two agree exactly, not just "close"."""
     raw = _rescue_angels_mission()
     own_side = find_ownship_side(raw)
     crew_available = filter_crew_available(raw, own_side)
@@ -565,10 +558,10 @@ def test_leg_bearing_distance_m_known_case() -> None:
 
 
 def test_nav_table_legs_carry_place_names_from_already_enriched_route() -> None:
-    """Stage 7's rendering needs a place name per leg endpoint -- reuses
-    the same already-enriched `world_ref` each route point carries (MI-2),
-    not a new world-model lookup (`_FakeWorldModelClient` resolves every
-    position to `f"Place({x},{z})"`)."""
+    """Rendering needs a place name per leg endpoint -- reuses the same
+    already-enriched `world_ref` each route point carries, not a new
+    world-model lookup (`_FakeWorldModelClient` resolves every position
+    to `f"Place({x},{z})"`)."""
     facts = _build_facts(_rescue_angels_mission())
 
     leg0 = facts.nav_table[0]
@@ -582,9 +575,9 @@ def _world_ref(position: dict[str, Any]) -> WorldRef:
 
 
 def test_route_point_name_inside_settlement_qualifies() -> None:
-    """2026-12-08 brief-route-loadout feedback: "inside it" always
-    qualifies -- `inside_settlement`'s own `distance_m` is forced to 0.0
-    by `describe_position` (`world-model/src/query/describe.py`)."""
+    """ "Inside it" always qualifies -- `inside_settlement`'s own
+    `distance_m` is forced to 0.0 by `describe_position`
+    (`world-model/src/query/describe.py`)."""
     name = _route_point_name(
         _world_ref({"inside_settlement": {"name": "Ozurgeti", "distance_m": 0.0}})
     )
@@ -609,9 +602,8 @@ def test_route_point_name_beyond_400m_does_not_qualify() -> None:
 
 
 def test_route_point_name_airfield_preferred_over_settlement() -> None:
-    """ "When both an airfield and a settlement qualify, use the airfield
-    name" (`docs/acceptance/2026-12-08-brief-route-loadout-feedback.md`)
-    -- the real Convoy Hunt mission's own WP0/WP5: 241.7 m from
+    """When both an airfield and a settlement qualify, use the airfield
+    name -- the real Convoy Hunt mission's own WP0/WP5: 241.7 m from
     Kobuleti's airfield, 2.7 km from the nearest *named* settlement
     (which wouldn't qualify anyway, but the airfield must win even when
     both are within range)."""
@@ -663,9 +655,9 @@ def test_friendly_flights_present_with_correct_counts_and_callsigns() -> None:
     assert by_callsign["242"].count == 1
     assert by_callsign["124"].count == 1
     # "225" is one group carrying both the 225 and 226 units in this
-    # fixture (confirmed real on Rescue Angels itself, 2026-12-07) -- the
-    # plan's own stated reason this field exists at all ("nothing
-    # guarantees every mission keeps" the one-unit-per-group convention).
+    # fixture (real on Rescue Angels itself) -- the reason this field
+    # exists at all: nothing guarantees every mission keeps the
+    # one-unit-per-group convention.
     assert by_callsign["225"].count == 2
     assert by_callsign["225"].aircraft_type == "Su-25"
     # The `{1, 2, 3, name}` mapping shape resolves to its `name`.
@@ -684,12 +676,11 @@ def test_ownship_group_excluded_from_friendly_flights() -> None:
 
 
 def test_static_own_side_group_is_not_a_friendly_flight() -> None:
-    """Performance review, `plans/mi-brief-prose/performance.md`: a
-    `category == "static"` own-side group is scenery, not a flight (451
-    of 459 own-side candidates on the real CSAR mission were static) --
-    it must never surface as a `FriendlyFlight`. Already covered by
-    `_GROUND_CATEGORIES` for `vehicle`/`ship`; this is the third,
-    previously-unfiltered category."""
+    """A `category == "static"` own-side group is scenery, not a flight
+    (451 of 459 own-side candidates on the real CSAR mission were
+    static) -- it must never surface as a `FriendlyFlight`. `vehicle`/
+    `ship` are covered by `_GROUND_CATEGORIES`; this is the third
+    category."""
     statue = Group(
         group_id=90,
         name="Statue",
@@ -720,9 +711,8 @@ def test_static_own_side_group_is_not_a_friendly_flight() -> None:
 
 
 def test_friendly_flights_carry_group_id() -> None:
-    """`plans/mi-brief-prose/plan.md` Stage 3: `group_id` is the flight's
-    own `Group.group_id`, needed by `filter.relevance`'s order test and
-    a later Follow-grouping stage."""
+    """`group_id` is the flight's own `Group.group_id`, needed by
+    `filter.relevance`'s order test."""
     facts = _build_facts(_rescue_angels_mission())
 
     by_callsign = {f.callsign: f for f in facts.friendly_flights}
@@ -740,7 +730,7 @@ def test_friendly_flights_with_no_route_are_never_relevant() -> None:
 
 
 def test_friendly_flight_near_own_route_is_relevant() -> None:
-    """Stage 3's own wiring, end to end: a flight with a real waypoint
+    """Relevance wiring, end to end: a flight with a real waypoint
     sitting on ownship's own route, at a low altitude, is relevant --
     added on top of the base fixture rather than editing it."""
     import dataclasses
@@ -826,8 +816,8 @@ def test_no_ownship_resolved_degrades_to_none_not_a_guess() -> None:
 
 
 def test_loadout_station_numbers_come_from_the_pylon_table_key() -> None:
-    """A real Syria `.miz` (2026-12-07) keys `payload.pylons` by station
-    number with no `num` field; the brief prints those numbers."""
+    """A real Syria `.miz` keys `payload.pylons` by station number with
+    no `num` field; the brief prints those numbers."""
     raw = _rescue_angels_mission()
     for coalition in raw.coalitions:
         for country in coalition.countries:
@@ -876,10 +866,10 @@ def _with_extra_red_groups(raw: RawMission, *extra: Group) -> RawMission:
 
 
 def test_follow_linked_group_folds_into_one_friendly_flight() -> None:
-    """Plan Stage 4: a `Follow` task on one group's route, naming
-    another own-side group, folds into one `FriendlyFlight` -- count
-    summed, `mission_label` from the lead group's own task (the CSAR
-    21+252 worked example, `plans/mi-brief-prose/explore-notes.md`)."""
+    """A `Follow` task on one group's route, naming another own-side
+    group, folds into one `FriendlyFlight` -- count summed,
+    `mission_label` from the lead group's own task (the CSAR 21+252
+    worked example)."""
     lead = Group(
         group_id=21,
         name="21",
@@ -957,22 +947,19 @@ def test_follow_linked_group_folds_into_one_friendly_flight() -> None:
 
 
 def test_own_group_follow_order_folds_lead_into_the_flight_line() -> None:
-    """2026-12-08 brief-page feedback, item 3: when the player's own
-    group is linked by a `Follow`/`Escort` order to a lead group, the
-    Flight line counts the whole flight and that lead group leaves the
-    Allied operations table entirely (data, not just the page filter --
-    it is our own flight, not an ally's).
+    """When the player's own group is linked by a `Follow`/`Escort` order
+    to a lead group, the Flight line counts the whole flight and that
+    lead group leaves the Allied operations table entirely (data, not
+    just the page filter -- it is our own flight, not an ally's).
 
-    **Measured against the real CSAR mission (this pass): no such
-    structural link exists there** -- group `220`'s own route carries
-    only an `EngageTargets` task, and `218`'s route carries none naming
-    `220` either; the "220, wingman to 218" relationship in that
-    mission's own `mission_summary` comes from the model reading the
-    author's free-text briefing, not a `Follow`/`Escort` task. So this
-    test exercises the mechanism against a synthetic fixture, the same
-    posture `test_follow_linked_group_folds_into_one_friendly_flight`
-    already uses for the predecessor Follow-fold case -- see this
-    pass's `implementation.md` for the full finding."""
+    **The real CSAR mission has no such structural link** -- group
+    `220`'s own route carries only an `EngageTargets` task, and `218`'s
+    route carries none naming `220` either; the "220, wingman to 218"
+    relationship in that mission's own `mission_summary` comes from the
+    model reading the author's free-text briefing, not a
+    `Follow`/`Escort` task. So this test exercises the mechanism against
+    a synthetic fixture, the same posture
+    `test_follow_linked_group_folds_into_one_friendly_flight` uses."""
     lead = Group(
         group_id=218,
         name="218",
@@ -1036,10 +1023,9 @@ def test_own_group_follow_order_folds_lead_into_the_flight_line() -> None:
 
 
 def test_attack_task_names_a_static_target_but_not_a_mobile_one() -> None:
-    """Plan Stage 4: `target_place_name` resolves only when the attack
-    task's target group's `category == "static"` -- never for a mobile
-    (e.g. `"vehicle"`) target (explore notes: "only if it is 'known
-    unit'... fixed targets... yes. Non-fixed targets... not built yet")."""
+    """`target_place_name` resolves only when the attack task's target
+    group's `category == "static"` -- never for a mobile (e.g.
+    `"vehicle"`) target: only a fixed target is a known place."""
 
     def _attacker(group_id: int, target_group_id: int) -> Group:
         point = RoutePoint(
@@ -1134,9 +1120,9 @@ def test_attack_task_names_a_static_target_but_not_a_mobile_one() -> None:
 
 
 def test_friendly_ground_relevant_near_route_not_relevant_far() -> None:
-    """Plan Stage 4, E10: an own-side `vehicle` group near the own
-    route is `relevant`, one far away is kept as data but not relevant
-    (CSAR's "PAN"/"SAA" worked example)."""
+    """An own-side `vehicle` group near the own route is `relevant`, one
+    far away is kept as data but not relevant (CSAR's "PAN"/"SAA" worked
+    example)."""
     pan = Group(
         group_id=40,
         name="PAN",
@@ -1194,8 +1180,8 @@ def test_friendly_ground_relevant_near_route_not_relevant_far() -> None:
 
 
 def test_friendly_ground_keeps_every_units_type_in_order() -> None:
-    """MI-B12: the chart label summarises a group's main categories, so
-    every unit's type is stored, not only the first."""
+    """The chart label summarises a group's main categories, so every
+    unit's type is stored, not only the first."""
     units = tuple(
         Unit(
             unit_id=50 + i,
@@ -1230,8 +1216,8 @@ def test_friendly_ground_keeps_every_units_type_in_order() -> None:
 
 
 def test_friendly_ground_takes_the_first_units_callsign_that_has_one() -> None:
-    """MI-B12 ground tag (user, 2026-12-16: "most don't, mission important
-    ones may have")."""
+    """A ground group's callsign: most units have none; mission-important
+    ones may."""
     units = (
         Unit(
             unit_id=60,
@@ -1274,16 +1260,15 @@ def test_friendly_ground_takes_the_first_units_callsign_that_has_one() -> None:
 
 def _caucasus_rescue_angels() -> RawMission:
     """The fixture on a real, registered theatre: MGRS is converted
-    in-process by `dcs_coords` now (user, 2026-12-11), which needs the
-    theatre's projection -- `TestTheatre` has none, so it yields no MGRS."""
+    in-process by `dcs_coords`, which needs the theatre's projection --
+    `TestTheatre` has none, so it yields no MGRS."""
     return dataclasses.replace(_rescue_angels_mission(), theatre="Caucasus")
 
 
 def test_nav_leg_carries_destination_mgrs() -> None:
-    """Plan Stage 6: `NavLeg.to_mgrs` is the leg's destination waypoint's
-    own MGRS, converted in-process (`coords`). 2026-12-08 late follow-up:
-    `from_mgrs` is the same lookup against the leg's own *origin*
-    waypoint -- the page's per-waypoint nav rows
+    """`NavLeg.to_mgrs` is the leg's destination waypoint's own MGRS,
+    converted in-process (`coords`); `from_mgrs` is the same against the
+    leg's own *origin* waypoint -- the page's per-waypoint nav rows
     (`schema.pilot_brief_page._nav_table`) need each waypoint's own
     position, not only where each leg ends."""
     facts = _build_facts(
@@ -1295,11 +1280,7 @@ def test_nav_leg_carries_destination_mgrs() -> None:
 
 
 class _CountingWorldModelClient(_FakeWorldModelClientWithMgrs):
-    """Counts `describe_position` calls -- performance review,
-    `plans/mi-brief-prose/performance.md`: `_mgrs_for` used to re-fetch a
-    coordinate MI-2's own enrichment pass had already resolved. Wraps
-    `_FakeWorldModelClientWithMgrs` so the `mgrs` field is still present,
-    the same shape the fix reads off the already-enriched `world_ref`."""
+    """Counts `describe_position` calls."""
 
     def __init__(self) -> None:
         self.describe_position_calls = 0
@@ -1312,14 +1293,11 @@ class _CountingWorldModelClient(_FakeWorldModelClientWithMgrs):
 def test_nav_table_and_friendly_ground_mgrs_make_no_extra_describe_position_call() -> (
     None
 ):
-    """Stage 4's `to_mgrs`/`mgrs` fields read `mgrs` off the `WorldRef`
-    MI-2's own enrichment pass already built for that exact coordinate
-    (`world_enrich.enrich.enrich_mission`'s route-point and group-
-    representative-position walks) -- never a second `describe_position`
-    call for a coordinate already resolved. Counts calls across the
-    whole `_build_facts` pipeline (enrichment + `build_briefing_facts`),
-    so a regression anywhere in that path would show up here, not just
-    at the two sites the performance review named."""
+    """`to_mgrs`/`mgrs` are converted in-process (`coords`) -- never a
+    second `describe_position` call for a coordinate the enrichment pass
+    already resolved. Counts calls across the whole pipeline (enrichment
+    + `build_briefing_facts`), so a regression anywhere in that path
+    would show up here."""
     pan = Group(
         group_id=40,
         name="PAN",
@@ -1363,8 +1341,7 @@ def test_nav_table_and_friendly_ground_mgrs_make_no_extra_describe_position_call
         raw, enriched, own_side, ownship_group, "Mi-8MT", client
     )
 
-    # `to_mgrs`/`mgrs` are still populated (the fix reads real data, not
-    # a dropped field) ...
+    # `to_mgrs`/`mgrs` are still populated ...
     assert facts.nav_table[0].to_mgrs is not None
     by_name = {g.name: g for g in facts.friendly_ground}
     assert by_name["PAN"].mgrs is not None

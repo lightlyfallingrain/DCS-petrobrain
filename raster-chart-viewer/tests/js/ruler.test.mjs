@@ -1,18 +1,16 @@
-// RC-3: unit tests for ruler.js's pure core (no DOM) -- the ruler's own fixed tick engraving, its
-// two end handles' hit-testing/rotate-about-the-other-end geometry, and (RC-3 next stage,
-// snap-spec.md) its own snap/leave distances. The mechanics it shares with every chart tool
-// (point-in-rect, z-order, and the marker-snap projection/distance/nearest-edge geometry) are
-// tested in chart-tools.test.mjs instead. Video game add-on context -- this tests a browser
-// measuring tool over DCS World's own RasterCharts, nothing here touches real hardware.
+// Unit tests for ruler.js's pure core (no DOM) -- the ruler's own fixed tick engraving, its two end
+// handles' hit-testing/rotate-about-the-other-end geometry, and its own snap/leave distances. The
+// mechanics it shares with every chart tool (point-in-rect, z-order, and the marker-snap
+// projection/distance/nearest-edge geometry) are tested in chart-tools.test.mjs instead. Video game
+// add-on context -- this tests a browser measuring tool over DCS World's own RasterCharts, nothing
+// here touches real hardware.
 //
-// U20/U21 rewrote this module's own engraving and coordinate frame: the adaptive 1-2-5-ladder/
-// level-of-detail tick system (pickMinorStepKm, the old buildTickList signature) and the
-// clamp-only rectHalfExtent are gone -- the ruler is now a fixed instrument (U26: 10 km, minor
-// tick every 500 m, major every 1 km), with no viewport-clamp left to feed. hitTestRuler's handle
-// radius is an explicit chart-px parameter, not a module constant read from inside the function.
+// The ruler is a fixed instrument (no zoom-dependent tick step, no viewport clamp). hitTestRuler's
+// handle radius is an explicit chart-px parameter, not a module constant read from inside the
+// function.
 //
-// Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
-// (the bare directory form fails to discover .mjs files on Node 22 here)
+// Run with: node --test raster-chart-viewer/tests/js/*.test.mjs (the bare directory form fails to
+// discover .mjs files on Node 22 here)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import Ruler from "../../static/ruler.js";
@@ -40,7 +38,7 @@ test("normalizeAngleDeg rejects a non-finite angle to 0 (sane values)", () => {
   assert.equal(Ruler.normalizeAngleDeg(-Infinity), 0);
 });
 
-// -- buildTickList (U21: fixed step, nothing adaptive) -----------------------
+// -- buildTickList (fixed step, nothing adaptive) -----------------------
 
 test("the built-in ruler is 30 km, 3 km wide, minor tick every 500 m, major every 1 km (U26, U37)", () => {
   // 32 m/px: 30 km = 937.5 chart px, 500 m = 15.625 chart px, 1 km = 31.25 chart px.
@@ -66,7 +64,7 @@ test("buildTickList refuses more than RULER_MAX_TICKS ticks (sane values)", () =
   assert.deepEqual(Ruler.buildTickList(Ruler.RULER_MAX_TICKS + 10, 1), []);
 });
 
-// -- rulerSpecFromConfig (U27: tools-config.json, first ruler wins) ------------
+// -- rulerSpecFromConfig (tools-config.json, first ruler wins) ------------
 
 test("rulerSpecFromConfig takes the first configured ruler", () => {
   const r = Ruler.rulerSpecFromConfig({
@@ -155,7 +153,7 @@ test("buildTickList returns no ticks for a non-finite or non-positive length/ste
   assert.deepEqual(Ruler.buildTickList(300, Infinity), []);
 });
 
-// -- engravedEdgeLine (coordinate-agnostic: unchanged by the chart-px switch, U20) -------------
+// -- engravedEdgeLine (coordinate-agnostic) -----------------------------------------------
 
 test("engravedEdgeLine: horizontal ruler's ticked edge runs along its top, 0 at the left", () => {
   const edge = Ruler.engravedEdgeLine({ x: 100, y: 50 }, 200, 20, 0);
@@ -174,8 +172,8 @@ test("engravedEdgeLine returns null for non-finite input (sane values)", () => {
   assert.equal(Ruler.engravedEdgeLine(null, 200, 20, 0), null);
 });
 
-// -- hitTestRuler (U19: the end handles, dragging-rotates-about-the-other-end; -----------------
-//    C6: handle radius is now an explicit parameter, not a module constant) --------------------
+// -- hitTestRuler (the end handles, dragging-rotates-about-the-other-end; -----------------
+//    handle radius is an explicit parameter, not a module constant) -----------------------
 
 // A horizontal ruler, center (100, 50), length 200, width 20: near/"0 km" end (handle 0) at
 // (0, 50), far end (handle 1) at (200, 50) -- matching engravedEdgeLine's own "zero"/"end" points
@@ -199,7 +197,7 @@ test("hitTestRuler hits handle 1 exactly at the far end", () => {
 test("hitTestRuler's handle hit area extends past the body rectangle (U19)", () => {
   // width 20 means the body rectangle's half-height is 10; handleRadius 14 is bigger, so a point
   // outside the rectangle on the y axis, and also past the length-wise end, still hits the handle
-  // -- the point this plan item exists to guarantee.
+  // -- handles win over the body.
   const point = { x: -4, y: 50 }; // 4px beyond the near end along the ruler's own axis
   assert.deepEqual(Ruler.hitTestRuler(point, { x: 100, y: 50 }, 200, 20, 0, 14), { zone: "handle", end: 0 });
 });
@@ -245,7 +243,7 @@ test("hitTestRuler returns null for non-finite input (sane values)", () => {
   assert.equal(Ruler.hitTestRuler({ x: 0, y: 0 }, { x: 100, y: 50 }, 200, 20, 0, 0), null);
 });
 
-// -- rotateAboutHandle (U19) -- unchanged by the chart-px switch, coordinate-agnostic ----------
+// -- rotateAboutHandle -- coordinate-agnostic --------------------------------------------
 
 test("rotateAboutHandle: dragging the far end (1) rotates about the fixed near end", () => {
   // Horizontal ruler, center (100, 50), length 200 -> near end (fixed) at (0, 50). Dragging the
@@ -262,7 +260,7 @@ test("rotateAboutHandle: dragging the near end (0) rotates about the fixed far e
 
 test("rotateAboutHandle keeps the length constant -- only direction, not distance, from the fixed end matters", () => {
   // A pointer far beyond the ruler's own length, in the same direction, produces the same result
-  // as one exactly lengthPx away (U19: "the dragged end follows the pointer's direction... not
+  // as one exactly lengthPx away ("the dragged end follows the pointer's direction... not
   // its distance").
   const near = Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: 0, y: 150 });
   const far = Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: 0, y: 5000 });
@@ -282,7 +280,7 @@ test("rotateAboutHandle returns null for non-finite input (sane values)", () => 
   assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, Infinity, { x: 0, y: 150 }), null);
 });
 
-// -- snapDistancesForWidth (RC-3 next stage, snap-spec.md S2/S4) ------------
+// -- snapDistancesForWidth ---------------------------------------------------
 // (snapEdge() itself -- the per-instance method combining this with engravedEdgeLine -- lives in
 // the DOM-gated factory closure, same as hitTest/handleDrag/draw, and is not separately reachable
 // from Node; see chart-tools.test.mjs for the cross-instance pickNearestEdge logic it feeds.)
@@ -298,7 +296,7 @@ test("snapDistancesForWidth returns null for non-finite/non-positive input (sane
   assert.equal(Ruler.snapDistancesForWidth(Infinity), null);
 });
 
-// -- tickLabelKm (numbers at major ticks, user 2026-12-09) -------------------
+// -- tickLabelKm (numbers at major ticks) ------------------------------------
 
 test("tickLabelKm prints km from the 0 end, clean for float chart-px steps", () => {
   const k = Ruler.CHART_PX_PER_KM;
@@ -310,7 +308,7 @@ test("tickLabelKm prints km from the 0 end, clean for float chart-px steps", () 
   assert.equal(Ruler.tickLabelKm(NaN), "");
 });
 
-// -- U30: rotation about the other end's scale-side corner ----------------------------------------
+// -- rotation about the other end's scale-side corner ---------------------------------------------
 
 function near(a, b, eps = 1e-6) {
   return Math.abs(a - b) < eps;
@@ -353,7 +351,7 @@ test("rotateAboutHandle with width returns null on the pivot corner or for non-f
   assert.equal(Ruler.rotateAboutHandle(1, { x: 100, y: 50 }, 200, 0, { x: NaN, y: 40 }, 20), null);
 });
 
-// -- U31: Shift + drag on the body rotates about the far end's scale corner -----------------------
+// -- Shift + drag on the body rotates about the far end's scale corner ----------------------------
 
 test("shiftRotateStart picks the corner of the end farther from the pointer", () => {
   const c = { x: 100, y: 50 }; // L 200, W 20 -> zero corner (0, 40), end corner (200, 40)

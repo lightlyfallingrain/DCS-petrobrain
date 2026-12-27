@@ -8,9 +8,8 @@ validity signal" -- a `.tmp` file populated across the *whole* pass,
 That is exactly what a resumable, per-tile cache must **not** do: a build
 interrupted partway through would either leave nothing at the canonical
 path (losing every tile already done, defeating resumability) or, if the
-rename happened early, present a half-populated file as complete. Per
-`plans/landform-geomorphons/plan.md`'s "The cache" section, this cache is
-instead populated **at its canonical path directly**, with per-tile
+rename happened early, present a half-populated file as complete. This
+cache is instead populated **at its canonical path directly**, with per-tile
 completion rows mutated in place inside individual SQLite transactions --
 SQLite's own atomic commit is the unit of durability, replacing the OS-level
 rename.

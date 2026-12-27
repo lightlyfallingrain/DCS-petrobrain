@@ -1,7 +1,7 @@
-"""`rules.actions.MARK_ACTIONS` (`plans/set-mark/plan.md` Stage 2) --
-param validation through the real sandbox, and the `mark_ops=None`
-degrade-to-"NOT_READY" posture every other action wrapper in this module
-already has (`_write_effector`'s own "no live collaborator" case)."""
+"""`rules.actions.MARK_ACTIONS` -- param validation through the real
+sandbox, and the `mark_ops=None` degrade-to-"NOT_READY" posture every other
+action wrapper in this module already has (`_write_effector`'s own "no
+live collaborator" case)."""
 
 from __future__ import annotations
 
@@ -51,10 +51,9 @@ def _fake_mark_ops(
         ),
         from_waypoint=from_waypoint,
         snail=lambda letter1, letter2, digits: snail_result or {"ok": True, "index": 4},
-        # `[[BL-20]]`, `plans/use-marks/plan.md` Stage 6 -- this test
-        # file predates `mark.fly_to`; this fake exists only so
-        # `MarkActionOps`'s now-required field constructs, not because
-        # this file tests the action (`test_fly_to_mark.py` does).
+        # This fake exists only so `MarkActionOps`'s required `fly_to`
+        # field constructs, not because this file tests the action
+        # (`test_fly_to_mark.py` does).
         fly_to=lambda index: fly_to_result or {"ok": False, "reason": "NOT_READY"},
     )
 

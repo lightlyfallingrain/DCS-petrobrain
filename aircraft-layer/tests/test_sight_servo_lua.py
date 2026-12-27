@@ -30,6 +30,7 @@ reproduced inline rather than imported."""
 from __future__ import annotations
 
 import itertools
+import json
 import math
 import re
 import shutil
@@ -903,6 +904,7 @@ end
             (_SIGHT_LUA, "sight_clip_to_field_body_deg"),
             (_SIGHT_LUA, "sight_mark_is_clipped"),
             (_SIGHT_LUA, "run_sight_servo"),
+            (_SIGHT_LUA, "sample_launch_permission"),
             (_SIGHT_LUA, "sight_servo_tick"),
         )
     )
@@ -1397,3 +1399,128 @@ class TestRunSightServoHandsOff:
         assert frames[0].mode == "closed"
         assert frames[0].az_write is not None
         assert frames[0].el_write is not None
+
+
+def _launch_authorized_lines(
+    frames: str, *, hands_off: bool = False
+) -> list[tuple[float, float]]:
+    """Runs the real `sight.lua` against a fake cockpit whose arg 962 is
+    the Lua global `lamp`; returns each `launch_authorized` line's
+    `(t, lit_since)`."""
+    exe = _lua_executable()
+    if exe is None:
+        pytest.skip("Lua interpreter unavailable")
+    harness = """
+lfs = {writedir = function() return "" end}
+debug_log = function() end
+connected = {send = function(self, line) io.write(line); return true end,
+             close = function(self) end}
+client = connected
+lamp = 1
+function GetDevice()
+    return {get_argument_value = function(self, arg)
+        if arg == 962 then return lamp end
+        return nil
+    end}
+end
+"""
+    core_functions = "\n".join(
+        _extract_lua_function(_CORE_LUA, name)
+        for name in ("safe_call", "is_finite_number", "fmt_num_or_null")
+    )
+    expose = "\n_G.safe_call = safe_call\n_G.fmt_num_or_null = fmt_num_or_null\n"
+    load = f"local sight = dofile({json.dumps(str(_SIGHT_LUA))})\n"
+    if hands_off:
+        # The flag file `sight.lua` checks at load time.
+        load = (
+            "local real_open = io.open\n"
+            "io.open = function(path, mode)\n"
+            "    if path:find('hands_off', 1, true) then\n"
+            "        return {close = function() end}\n"
+            "    end\n"
+            "    return real_open(path, mode)\n"
+            "end\n" + load
+        )
+    helper = """
+local function frame(t, value)
+    lamp = value
+    sight.sight_servo_tick(t)
+end
+"""
+    result = subprocess.run(
+        [exe, "-"],
+        input=harness + core_functions + expose + load + helper + frames,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = [json.loads(line) for line in result.stdout.splitlines()]
+    assert all(line["launch_authorized"] is True for line in lines)
+    return [(line["t"], line["lit_since"]) for line in lines]
+
+
+def test_launch_authorized_is_sent_once_when_the_lamp_has_been_lit_1_s() -> None:
+    frames = """
+frame(1, 1)
+frame(1.5, 1)
+frame(1.999, 1)
+frame(2, 1)
+frame(2.5, 1)
+frame(3, 1)
+"""
+    assert _launch_authorized_lines(frames) == [(2.0, 1.0)]
+
+
+def test_launch_authorized_a_single_dark_frame_restarts_the_interval() -> None:
+    # A dark frame (1.95), an unreadable lamp (3.5) and an out-of-range
+    # value (5.2) each end the interval; a new one must last 1 s again.
+    frames = """
+frame(1, 1)
+frame(1.9, 1)
+frame(1.95, 0)
+frame(2, 1)
+frame(2.99, 1)
+frame(3, 1)
+frame(3.5, nil)
+frame(4, 1)
+frame(4.9, 1)
+frame(5.2, 1.5)
+frame(5.3, 1)
+frame(6.3, 1)
+"""
+    assert _launch_authorized_lines(frames) == [(3.0, 2.0), (6.3, 5.3)]
+
+
+def test_launch_authorized_rewind_and_stop_start_a_new_interval() -> None:
+    frames = """
+frame(10, 1)
+frame(11, 1)
+frame(0.5, 1)
+frame(1.5, 1)
+sight.on_stop()
+frame(2, 1)
+frame(3, 1)
+"""
+    assert _launch_authorized_lines(frames) == [
+        (11.0, 10.0),
+        (1.5, 0.5),
+        (3.0, 2.0),
+    ]
+
+
+def test_launch_authorized_waits_for_a_connection_while_the_lamp_stays_lit() -> None:
+    frames = """
+client = nil
+frame(1, 1)
+frame(2, 1)
+client = connected
+frame(2.2, 1)
+frame(3, 1)
+"""
+    assert _launch_authorized_lines(frames) == [(2.2, 1.0)]
+
+
+def test_launch_authorized_is_sent_in_hands_off_mode() -> None:
+    assert _launch_authorized_lines("frame(1, 1)\nframe(2.5, 1)\n", hands_off=True) == [
+        (2.5, 1.0)
+    ]

@@ -1,7 +1,5 @@
-"""Run the MI service process (`plans/bl15-mission-start/plan-stage2.md`
-Implementation Plan Stage 2) -- `python -m service`, U3's own Mac
-terminal tab, started by hand, questions typed directly into this
-process's stdin.
+"""Run the MI service process -- `python -m service`, in its own Mac
+terminal tab, started by hand.
 
 Usage: python -m service [--host HOST] [--port PORT]
            [--readings-dir DIR] [--world-model-url URL]
@@ -32,8 +30,8 @@ from service.store import ReadingStore
 logger = logging.getLogger(__name__)
 
 #: `--readings-dir`'s own default -- outside the repo, beside the
-#: world-models directory (plan Stage 1: "third-party missions never
-#: near version control"), never committed and never read by any other
+#: world-models directory (third-party missions never near version
+#: control), never committed and never read by any other
 #: subproject directly (the HTTP seam is the only way in).
 DEFAULT_READINGS_DIR = Path("~/dcs-petrobrain-mission-readings").expanduser()
 

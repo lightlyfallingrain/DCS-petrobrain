@@ -254,52 +254,114 @@ when.speech("cbtm_break_away",
     say("Breaking away.")
   end)
 
--- HVRT translate/hold/step -- bare single-word commands. The adapter
+-- Hover commands -- bare single-word commands. The adapter
 -- recognises these via its own exact, pre-rule `_HVRT_BARE_WORD_TOKENS`
 -- shortcut (a measured fuzzy collision with `point`'s own verbs, see
 -- that table's comment), not ordinary rule matching -- these patterns
 -- exist so the rule still has one (for `PUT /rules`'s collision check
 -- and the loader) and would still self-match if that shortcut were ever
 -- bypassed. Category "flight_control": has-controls is the whole
--- category precondition here -- the hover-mode precondition
--- (`_ai_pilot_hvrt_ready`) stays the action's own finer check (D16/D18).
+-- category precondition here.
+--
+-- Mode 2 (AI overlay): ED's HVRT -- translate, hold, the 2 m step; the
+-- hover-mode precondition stays the action's own check (D16/D18).
+-- Mode 1 (BL-B144): at hover he slides on the nose at MOVE_KMH, moves up
+-- or down at VMOVE_MPS and "hold" keeps the spot. A move down said above
+-- MOVE_DOWN_STOP_M stops itself there; said at or below it goes on down
+-- until "hold".
+local HOVER_MAX_KMH = 25
+local MOVE_KMH = 10
+local VMOVE_MPS = 2
+local MOVE_DOWN_STOP_M = 15
+
+-- Mode 1: whether he is at hover; says why not when he is not.
+local function at_hover()
+  local ground_speed = param.ground_speed_kmh()
+  if ground_speed == nil then
+    say(unable("NOT_READY"))
+    return false
+  end
+  if ground_speed >= HOVER_MAX_KMH then
+    say("Unable, not in hover.")
+    return false
+  end
+  return true
+end
+
+local function hover_slide(direction, mode2, readback)
+  if param.flight_mode() == 1 then
+    if not at_hover() then
+      return
+    end
+    flight.hover_move(direction, MOVE_KMH)
+  else
+    mode2()
+  end
+  say(readback)
+end
+
+local function hover_vertical(direction, mode2, readback)
+  if param.flight_mode() == 1 then
+    if not at_hover() then
+      return
+    end
+    -- Refused at once, no move started, when the right pedal has
+    -- already been at its limit for a moment and he is not climbing. A
+    -- move up already running and stuck is the "hover-ped-notice"
+    -- trigger below.
+    if direction == "up" and param.pedal_margin_blocked() then
+      say("Unable, no right pedal.")
+      return
+    end
+    flight.hover_vertical(direction, VMOVE_MPS, MOVE_DOWN_STOP_M)
+  else
+    mode2()
+  end
+  say(readback)
+end
+
 when.speech("hvrt_translate_left",
     "move left",
     "flight_control",
   function(s)
-    flight.hvrt_translate_left()
-    say("Left.")
+    hover_slide("left", flight.hvrt_translate_left, "Left.")
   end)
 
 when.speech("hvrt_translate_right",
     "move right",
     "flight_control",
   function(s)
-    flight.hvrt_translate_right()
-    say("Right.")
+    hover_slide("right", flight.hvrt_translate_right, "Right.")
   end)
 
 when.speech("hvrt_translate_forward",
     "move forward",
     "flight_control",
   function(s)
-    flight.hvrt_translate_forward()
-    say("Forward.")
+    hover_slide("forward", flight.hvrt_translate_forward, "Forward.")
   end)
 
 when.speech("hvrt_translate_back",
     "move back",
     "flight_control",
   function(s)
-    flight.hvrt_translate_back()
-    say("Back.")
+    hover_slide("back", flight.hvrt_translate_back, "Back.")
   end)
 
+-- "hold" in mode 1: anything moving comes to rest, or at hover the spot
+-- is kept.
 when.speech("hvrt_hold",
     "hold",
     "flight_control",
   function(s)
-    flight.hvrt_hold()
+    if param.flight_mode() == 1 then
+      if param.hover() ~= "moving" and not at_hover() then
+        return
+      end
+      flight.hover_hold()
+    else
+      flight.hvrt_hold()
+    end
     say("Holding.")
   end)
 
@@ -307,17 +369,40 @@ when.speech("hvrt_step_up",
     "move up",
     "flight_control",
   function(s)
-    flight.hvrt_step_up()
-    say("Up.")
+    hover_vertical("up", flight.hvrt_step_up, "Up.")
   end)
 
 when.speech("hvrt_step_down",
     "move down",
     "flight_control",
   function(s)
-    flight.hvrt_step_down()
-    say("Down.")
+    hover_vertical("down", flight.hvrt_step_down, "Down.")
   end)
+
+-- A mode-1 hover goal ended. The speed-up for control has its own line;
+-- "hold" and a resulting speed above hover speed already got their own
+-- readback from the command that caused them, so neither is named here.
+when.trigger("hover-stop", "any", function()
+  local why = param.hover_end()
+  if why == "floor" then
+    if param.hover() == "moving" then
+      -- A slide is still going -- the height, not a hold.
+      say(MOVE_DOWN_STOP_M .. " meters.")
+    else
+      say("Holding, " .. MOVE_DOWN_STOP_M .. " meters.")
+    end
+  elseif why == "mode" and param.flight_mode() == 2 then
+    -- Parked during a move: ED's AI pilot holds the hover.
+    say("Holding.")
+  end
+end)
+
+-- A move up already running cannot climb on the right pedal left; the
+-- move itself keeps running (it climbs again by itself if the pedal
+-- frees up), said once per accepted "move up".
+when.trigger("hover-ped-notice", "any", function()
+  say("Unable, no right pedal.")
+end)
 
 -- "You have controls" / "I have controls" -- BL-16 mode 1 Decision 22.
 -- Category "flight_handover": always PASS, not limited by seat or

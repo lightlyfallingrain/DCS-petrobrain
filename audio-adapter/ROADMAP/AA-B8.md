@@ -1,4 +1,6 @@
-# AA-B8: `PUT /rules` has no bound on patterns-per-rule or rules-per-push
+# AA-B8 — `PUT /rules` has no bound on patterns-per-rule or rules-per-push
+
+- [ ] **AA-B8 — Bound rule-pattern input size.** #status/open
 
 **Filed by:** Security deep analysis, BL-17 multi-pattern batch (Stages 1-5 + review-fix round),
 `plans/speech-rules/security-multi-pattern.md`.
@@ -35,4 +37,4 @@ thread tied up; `ThreadingHTTPServer` isolates it from other connections, and th
 or code-execution angle) — not blocking DoD. Filed here rather than fixed inline per the security
 role's "every finding gets an ID or an explicit refusal" rule.
 
-**State:** `[ ]` open.
+

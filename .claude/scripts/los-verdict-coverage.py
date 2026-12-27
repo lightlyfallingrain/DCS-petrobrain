@@ -2,18 +2,16 @@
 """What fraction of a detection trace's objects ever received a *live* DCS
 line-of-sight verdict?
 
-This is the one number that decides `BL-11` Stage 4 step 3 ("fail closed": no
-live verdict means not admitted, and world-model's `line_of_sight_clear` leaves
-the live path). The baseline it is measured against: before the statics
-enumeration landed, **323 of 425 admitted objects never received a live verdict
-once -- 76 % had none**, which is precisely what made failing closed unsafe. If
-that share is now small, the join works for the population that matters.
+The visibility gate is fail-closed on the live verdict (no live verdict means
+not admitted; world-model's `line_of_sight_clear` is not on the live path), so
+this share is what decides admission. Baseline before the statics enumeration:
+**323 of 425 admitted objects never received a live verdict once -- 76 % had
+none**, which is what made failing closed unsafe then.
 
 Why a share and not a hunt for one object: nothing in the trace distinguishes a
 static from a unit (deliberately -- they are indistinguishable on the wire, which
 is why the body-layer join needed no change), so "did a static get a verdict"
-cannot be answered by filtering. The population-level number can be, and it is
-the number step 3 actually turns on.
+cannot be answered by filtering. The population-level number can be.
 
 Usage, from `body-layer/` (it reads that subproject's own logs by default):
 
@@ -21,8 +19,8 @@ Usage, from `body-layer/` (it reads that subproject's own logs by default):
     .venv/bin/python ../.claude/scripts/los-verdict-coverage.py path/to/trace.jsonl
 
 With no argument it takes the newest `logs/dcs-detection-trace-*.jsonl`, since
-those roll per sortie (`BL-11` Stage 5 -- the path passed on the command line is
-not the path written).
+those roll per sortie (the path passed on the command line is not the path
+written).
 
 Stdlib only, and no world-model/pyproj import, so any interpreter runs it.
 """
@@ -42,15 +40,13 @@ from pathlib import Path
 #: real state (the two are published never-pre-ANDed, by design).
 _VERDICT_FIELDS = ("live_los_clear", "building_clear", "terrain_clear")
 
-#: **The denominator correction, and the first version of this script got it
-#: wrong.** The Hook computes sightlines only for objects inside the player
-#: bubble AND inside the commanded look-direction wedge. An object that never
-#: got past either gate *cannot* have a verdict, and counting it as a miss is
-#: not a finding about the join -- it is a finding about where the pilot was
-#: looking. On the 2026-10-08 trace that mistake read 36.2% coverage over all
-#: 403 objects, where the real figure over the 145 actually evaluated was
-#: 100%. It also made the number non-comparable with the 76% baseline, which
-#: was itself measured over *admitted* objects.
+#: **The denominator.** The Hook computes sightlines only for objects inside the
+#: player bubble AND inside the commanded look-direction wedge. An object that
+#: never got past either gate *cannot* have a verdict, and counting it as a miss
+#: is not a finding about the join -- it is a finding about where the pilot was
+#: looking. Counting all objects read 36.2% on one trace where the real figure
+#: over the evaluated objects was 100%, and is not comparable with the 76%
+#: baseline, which was measured over *admitted* objects.
 #:
 #: So these two outcomes mean "never evaluated", not "no verdict".
 _NOT_EVALUATED = frozenset({"player_bubble", "gaze"})
@@ -171,15 +167,15 @@ def main() -> int:
         print("READ: nothing was evaluated this flight -- the pilot never looked at")
         print("anything in the bubble, or the gaze command never took effect.")
     elif pct_eval >= 99.0:
-        print("READ: the join reaches everything it can. BL-11 Stage 4 step 3")
-        print("('fail closed') is safe on this evidence.")
+        print("READ: the join reaches everything it can. Failing closed on a")
+        print("missing live verdict is safe on this evidence.")
     elif pct_eval >= 60.0:
         print("READ: better than the baseline but not clean. Ask WHICH evaluated")
         print("objects still have none -- a residue concentrated in one kind is a")
         print("different bug from a flat share.")
     else:
         print("READ: a large share of EVALUATED objects still have no verdict. The")
-        print("join is broken downstream of the wire. Do not take step 3 on this.")
+        print("join is broken downstream of the wire; failing closed drops real objects.")
     return 0
 
 

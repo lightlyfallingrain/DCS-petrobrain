@@ -1,24 +1,23 @@
-"""The MI service's one-worker-thread, FIFO run queue (`plans/
-bl15-mission-start/plan-stage2.md` Implementation Plan Stage 2) -- at most
-one full interpretation runs at a time, one run per mission key.
+"""The MI service's one-worker-thread, FIFO run queue -- at most one full
+interpretation runs at a time, one run per mission key.
 
-**Idempotent by key** (plan: "an existing run or reading for the key is
-returned, never a second run"). `request_full` checks `ReadingStore.
+**Idempotent by key**: an existing run or reading for the key is returned,
+never a second run. `request_full` checks `ReadingStore.
 has_reading` and this manager's own in-memory record before ever queuing
 anything new.
 
-**A cancel is honoured when the run ends** (plan: "the in-flight model
-call completes and is thrown away"): there is no cooperative cancellation
+**A cancel is honoured when the run ends** (the in-flight model call
+completes and is thrown away): there is no cooperative cancellation
 point inside a blocking Ollama/world-model HTTP call, so `_run_one` checks
 `cancel_requested` immediately before publishing a result, mirroring
 `brain-layer/src/server.py`'s `JobSlot.is_current` check at the one point
 that matters.
 
-**No questions console** (BL-B12, user 2026-12-16: *"all interaction is to
-be via briefing page"*): a run never pauses for answers; the pilot's areas
-arrive through the brief page's questions box (`service.areas`).
+**No questions console** (all interaction is via the brief page): a run
+never pauses for answers; the pilot's areas arrive through the brief
+page's questions box (`service.areas`).
 
-**Failure reasons are a closed set** (plan): `ollama_unavailable`,
+**Failure reasons are a closed set**: `ollama_unavailable`,
 `model_not_pulled`, `world_model_unavailable`, `bad_mission_file`,
 `internal_error` -- `_reason_for` is the one place that maps an exception
 to one of these; the exception's own text goes to the log only, never to
@@ -141,9 +140,9 @@ class RunManager:
         rebuild: bool = False,
     ) -> None:
         self._store = store
-        # `--rebuild` (user, 2026-12-09: "forces rebuilding the mission
-        # understanding, clears the old one first"): the first mission
-        # start of each key in this process wipes its stored reading.
+        # `--rebuild` forces rebuilding the mission understanding, clearing
+        # the old one first: the first mission start of each key in this
+        # process wipes its stored reading.
         # Once per key per process, so a restarted mission reuses the
         # reading this process just built.
         self._rebuild = rebuild
@@ -152,36 +151,29 @@ class RunManager:
         # The service terminal's stream (`sys.stdout` unless a test passes
         # one) -- where mission starts, runs and reused readings are
         # announced, so the person at this terminal sees every reading
-        # Petrovich is given (user, 2026-12-07).
+        # Petrovich is given.
         self._out = console_output
         self._world_model_url = world_model_url
         self._ollama_model = ollama_model
         self._ollama_url = ollama_url
         self._records: dict[str, _RunRecord] = {}
         self._records_lock = threading.Lock()
-        # `plans/mi-brief-prose/plan.md` Stage 6, `GET /brief/current` --
-        # the most-recently-started mission key, in-memory, lost on a
-        # service restart (same posture `RunManager`'s own in-flight
-        # records already accept -- the plan's Risks section: "the pilot
-        # would see a 404 until the next PUT /missions/{key}").
+        # `GET /brief/current` -- the most-recently-started mission key,
+        # in-memory, lost on a service restart (same posture `RunManager`'s
+        # own in-flight records accept: the pilot sees a 404 until the next
+        # mission start).
         self._current_key: str | None = None
-        # `plans/mi-brief-nav-edit/plan.md`, Decision U1 -- bumped on
-        # every mission start (`POST .../start` or `PUT /missions/{key}`,
-        # MI-B14; same event as `_current_key`
-        # above, same lock), so the page's own `localStorage` edit
-        # entries can be keyed by `(mission_key, run_id)`: a re-run of
-        # the *same* `.miz` still clears the pilot's page edits (the
-        # user's own "New run of MI - no" answer), even though the
-        # mission key itself is unchanged.
+        # Bumped on every mission start (`POST .../start` or
+        # `PUT /missions/{key}`; same event as `_current_key` above, same
+        # lock). The page uses it only to clear its old `localStorage`
+        # edit entries, keyed by `(mission_key, run_id)`.
         self._run_seq = 0
-        # WP0's resolved MGRS string, cached per mission key
-        # (`plans/mi-brief-nav-edit/performance-review.md`, finding 1):
-        # WP0 is immutable for the life of a run, so `/nav-recompute`
-        # resolving it fresh on every call was a wholly wasted
-        # ~140-500 ms `describe_position` round trip per request. Popped
-        # on the key's own next `announce_mission_start` (a new `PUT` --
-        # a new run, per Decision U1 above -- even of the same mission
-        # key), same invalidation event as `_run_seq`/`_current_key`.
+        # WP0's resolved MGRS string, cached per mission key: WP0 is
+        # immutable for the life of a run, so resolving it fresh on every
+        # `/nav-recompute` call would waste a ~140-500 ms
+        # `describe_position` round trip per request. Popped on the key's
+        # own next `announce_mission_start` (a new run, even of the same
+        # mission key), same invalidation event as `_run_seq`/`_current_key`.
         self._wp0_mgrs_cache: dict[str, str | None] = {}
         self._queue: queue.Queue[str] = queue.Queue()
         self._worker = threading.Thread(
@@ -203,8 +195,8 @@ class RunManager:
         """The key's lifecycle, combining the store (ground truth for
         `done`, survives a restart) with this process's own in-memory
         record (`queued`/`running`/`failed`/
-        `cancelled`, lost on restart -- "runs in flight at a service
-        restart are lost," plan Stage 2). `None` means nothing is known
+        `cancelled`, lost on restart -- runs in flight at a service
+        restart are lost). `None` means nothing is known
         for this key at all -- never `PUT`."""
         if self._store.has_reading(key):
             return "done"
@@ -244,7 +236,7 @@ class RunManager:
 
     def clear_for_rebuild(self, key: str) -> None:
         """Called first thing on every `POST /missions/{key}/start` and
-        `PUT /missions/{key}` (MI-B14). With
+        `PUT /missions/{key}`. With
         `--rebuild`, deletes the key's stored reading the first time this
         process sees the key, so the PUT re-reads the route and the full
         run builds a new understanding. No-op otherwise."""
@@ -265,13 +257,12 @@ class RunManager:
             )
 
     def current_key(self) -> str | None:
-        """The most-recently-started mission key (`GET /brief/current`,
-        plan Stage 6), or `None` if no mission has started this process."""
+        """The most-recently-started mission key (`GET /brief/current`), or
+        `None` if no mission has started this process."""
         return self._current_key
 
     def current_run_seq(self) -> int:
-        """The current key's own run counter (`plans/mi-brief-nav-edit/
-        plan.md`, Decision U1) -- `0` before any `PUT /missions/{key}`
+        """The current key's own run counter -- `0` before any `PUT /missions/{key}`
         has ever been seen, incremented on every call to
         `announce_mission_start` thereafter (same lock as
         `_records_lock`, since both are touched from the HTTP handler
@@ -297,12 +288,10 @@ class RunManager:
 
     def announce_mission_start(self, key: str) -> None:
         """One line per mission start (`POST /missions/{key}/start` for a
-        stored mission, else `PUT /missions/{key}`, MI-B14) -- every DCS
-        mission start body-layer hands over, reused or new, hot or cold. Also
-        the one place `current_key()`/`current_run_seq()` are updated --
-        "always show the current active mission" (explore notes, 2026-12-08),
-        and "a new MI run of the same file also wipes the edits"
-        (goal-check answer 1 / Decision U1)."""
+        stored mission, else `PUT /missions/{key}`) -- every DCS mission
+        start body-layer hands over, reused or new, hot or cold. Also the one
+        place `current_key()`/`current_run_seq()` are updated, so the page
+        always shows the current active mission."""
         self._current_key = key
         with self._records_lock:
             self._run_seq += 1
@@ -322,7 +311,7 @@ class RunManager:
 
     def _print_saved_reading(self, key: str) -> None:
         # Reads the full, stored `understanding.json` (not the compact
-        # `reading.json`) -- Stage 7's fixed template needs `briefing_
+        # `reading.json`) -- the fixed template needs `briefing_
         # facts`/`narrative`, which only the full `MissionUnderstanding`
         # carries structured (see `service.briefing_text`'s own module
         # docstring on why this renderer works off plain JSON dicts).
@@ -344,7 +333,7 @@ class RunManager:
         return self._out if self._out is not None else sys.stdout
 
     def read_free_text(self, text: str) -> FreeTextRead:
-        """BL-B12 Stage 3: the brief page's free-text box, read by the same
+        """The brief page's free-text box, read by the same
         model the reading uses (`synth.free_text_areas`). A model that
         cannot answer gives `"not_read"`, never an error: the typed boxes
         still count."""

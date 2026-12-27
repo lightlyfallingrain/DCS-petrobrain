@@ -1,8 +1,6 @@
-"""`CrewConsole`'s `mark_here`/`mark_target` dispatch -- BL-8 Stage 3,
-ported onto Lua rules + `rules.actions.MarkActionOps` by `plans/
-set-mark/plan.md` Stage 5. `mark_here_fn`/`mark_target_fn` (plain
-injected closures) are gone; both tokens now reach `handle_command`
-through `enabled_rule_ids` like every other ported command
+"""`CrewConsole`'s `mark_here`/`mark_target` dispatch (BL-8) -- both are Lua
+rules + `rules.actions.MarkActionOps`, reaching `handle_command` through
+`enabled_rule_ids` like every other rule command
 (`turn_heading_relative`'s own precedent), so these tests fake
 `console.rule_runner` the same way `test_crew_console_rules.py` does --
 a real Lua sandbox belongs to `test_rules_mark_action.py` instead.
@@ -45,8 +43,8 @@ def test_mark_here_dispatches_through_the_rule_runner() -> None:
 def test_mark_here_unrecognised_rule_id_is_not_dispatched() -> None:
     """`mark_here` with no rule enabled at all (e.g. a load failure) is
     the generic "no dispatch behaviour" case, not a bespoke mission-
-    memory message -- `CrewConsole` no longer knows anything about
-    mission memory directly (Decision 1)."""
+    memory message -- `CrewConsole` knows nothing about mission memory
+    directly."""
     console = CrewConsole(store=ContactStore())
     lines = console.handle_command("mark_here", now_sim=0.0)
     assert lines == []
@@ -78,20 +76,18 @@ def test_mark_target_dispatches_through_the_rule_runner() -> None:
 
 
 def test_mark_rule_dispatch_is_not_deferred_by_the_busy_channel() -> None:
-    """**Known, flagged behaviour change** (`plans/set-mark/plan.md`
-    Stage 5 implementation report): before this plan, `mark_target`'s
-    own readback was explicitly deferred through `_speak_or_defer` while
-    `CalloutScheduler.busy_until_sim` modeled the channel busy --
-    `body-layer/CLAUDE.md`'s "Every positional readback is deferred..."
-    paragraph names it by name, alongside `select_target`/`step`/
-    `follow`/`watch_nearest`/the `report` family. The Lua-rule dispatch
-    path (`handle_command`'s `elif token in self.enabled_rule_ids`
-    branch) has no equivalent generic deferral for an `"always"`-
-    category rule -- only `flight_control*` categories get one, through
-    a different mechanism (`pending_flight_readback_lines`). This test
-    pins that `lines` are spoken immediately regardless of
-    `scheduler.busy_until_sim`, so a future change to add deferral here
-    is a deliberate decision, not an accidental revert of this pin."""
+    """**Known, flagged behaviour**: the Lua-rule dispatch path
+    (`handle_command`'s `elif token in self.enabled_rule_ids` branch) has
+    no generic deferral for an `"always"`-category rule -- only
+    `flight_control*` categories get one, through a different mechanism
+    (`pending_flight_readback_lines`) -- unlike the positional readbacks
+    deferred through `_speak_or_defer` while
+    `CalloutScheduler.busy_until_sim` models the channel busy
+    (`select_target`/`step`/`follow`/`watch_nearest`/the `report` family).
+    This test pins that `mark_target`'s `lines` are spoken immediately
+    regardless of `scheduler.busy_until_sim`, so a future change to add
+    deferral here is a deliberate decision, not an accidental revert of
+    this pin."""
 
     def rule_runner(
         token: str, slots: dict[str, int | str] | None

@@ -52,7 +52,8 @@ def _make_handler(
             self._respond(404, {"error": "not found"})
 
         def do_GET(self) -> None:
-            if self.path == "/transcripts/poll":
+            received.append({"path": self.path})
+            if self.path.split("?", 1)[0] == "/transcripts/poll":
                 self._respond(
                     status,
                     transcripts if transcripts is not None else [],
@@ -123,7 +124,7 @@ def test_push_speech_urgent_true(
 def test_push_speech_speaks_tilde_as_about(
     server_and_received: tuple[HTTPServer, list[dict[str, object]]],
 ) -> None:
-    """Piper reads "~800" as "tilde 800" (2026-10-20 sortie)."""
+    """Piper reads "~800" as "tilde 800"."""
     httpd, received = server_and_received
     client = AudioAdapterClient(base_url=f"http://127.0.0.1:{httpd.server_port}")
     client.push_speech("Fuel for ~ 20 minutes, road ~800 metres.", urgent=False)
@@ -133,7 +134,7 @@ def test_push_speech_speaks_tilde_as_about(
 def test_push_speech_includes_correlation_id_when_given(
     server_and_received: tuple[HTTPServer, list[dict[str, object]]],
 ) -> None:
-    """`plans/voice-latency-instrumentation/plan.md` Stage 3."""
+    """The voice-latency correlation id rides the push."""
     httpd, received = server_and_received
     client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
     client.push_speech("Contact.", urgent=False, correlation_id="corr-bl-1")
@@ -204,6 +205,27 @@ def test_get_transcripts_returns_pending_transcripts_in_order() -> None:
         assert client.get_transcripts() == (events, None)
 
 
+@pytest.mark.parametrize(
+    ("modes", "path"),
+    [
+        (None, "/transcripts/poll"),
+        (frozenset(), "/transcripts/poll?modes="),
+        (frozenset({"flying"}), "/transcripts/poll?modes=flying"),
+        (frozenset({"operator", "flying"}), "/transcripts/poll?modes=flying,operator"),
+    ],
+)
+def test_get_transcripts_reports_modes_in_the_query(
+    modes: frozenset[str] | None, path: str
+) -> None:
+    """[[BL-B175]]: the poll carries Petrovich's modes; `None` sends no query
+    (the adapter keeps its current modes), empty sends `modes=` (in no mode)."""
+    received: list[dict[str, object]] = []
+    with _start_server(transcripts=[], received=received) as httpd:
+        client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
+        assert client.get_transcripts(modes=modes) == ([], None)
+    assert received == [{"path": path}]
+
+
 def test_get_transcripts_unreachable_host_raises() -> None:
     client = AudioAdapterClient("http://127.0.0.1:1", timeout_s=1.0)
     with pytest.raises(AudioAdapterError):
@@ -211,7 +233,7 @@ def test_get_transcripts_unreachable_host_raises() -> None:
 
 
 def test_get_transcripts_returns_the_rules_version_header() -> None:
-    """`[[BL-17]]` D2 -- absent until the first successful `put_rules`;
+    """`[[BL-17]]` -- absent until the first successful `put_rules`;
     present (and read back verbatim) once the adapter has one."""
     with _start_server(transcripts=[], rules_version="abc123") as httpd:
         client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
@@ -241,6 +263,8 @@ def test_put_rules_posts_version_and_rules() -> None:
                     "id": "turn_heading_relative",
                     "patterns": ["turn <d:left|right>"],
                     "category": "flight_control",
+                    "mode": "flying",
+                    "channel": "ics",
                 }
             ],
         }
@@ -248,8 +272,8 @@ def test_put_rules_posts_version_and_rules() -> None:
 
 
 def test_put_rules_posts_every_pattern_in_a_multi_pattern_rule() -> None:
-    """D21/D25 -- a rule with several patterns sends them all, in
-    declaration order, under the `patterns` key."""
+    """A rule with several patterns sends them all, in declaration order,
+    under the `patterns` key."""
     received: list[dict[str, object]] = []
     with _start_server(received=received) as httpd:
         client = AudioAdapterClient(f"http://127.0.0.1:{httpd.server_port}")
@@ -265,6 +289,8 @@ def test_put_rules_posts_every_pattern_in_a_multi_pattern_rule() -> None:
                     "id": "mark_here",
                     "patterns": ["mark here", "mark this position"],
                     "category": "always",
+                    "mode": None,
+                    "channel": "ics",
                 }
             ],
         }
@@ -297,7 +323,7 @@ def test_put_rules_parses_accepted_and_rejected() -> None:
 
 
 def test_put_rules_parses_prompt_truncated() -> None:
-    """`[[BL-B130]]` -- the words whisper will still drop from its prompt."""
+    """The words whisper will still drop from its prompt."""
     with _start_server(
         put_rules_response={
             "version": "v1",

@@ -1,26 +1,18 @@
-"""M10: `road` features (already inserted this same build) -> `junction`
+"""`road` features (already inserted this same build) -> `junction`
 `feature` rows.
 
-Thin wrapper mirroring `ingest_terrain.py`'s shape -- pure ingest logic over
-an already-loaded `list[StoredFeature]` (no store I/O beyond producing
-`StoredFeature`s for the caller to insert), returning a small stats
-dataclass for the build report / research note. `build/pipeline.py` supplies
-`roads` via `store.reader.all_features(conn, ["road"])`, reading back what
-the roadnet stage just inserted in the same open connection -- the same
-read-back-what-was-just-written pattern M6's terrain stage already relies on
-for the probe grid it just inserted (see the plan's "Risks & Unknowns").
+Thin wrapper mirroring `ingest_terrain.py`'s shape -- pure ingest logic
+(no store I/O beyond producing `StoredFeature`s for the caller to insert),
+returning a small stats dataclass for the build report.
 
-**`ingest_junctions_streaming` (junctions-streaming-fix)**: `ingest_junctions`
-above bulk-loads the whole `road` layer via `all_features` before clustering
--- once M9's OSM ingest also emits `kind="road"`, a `syria-full`-scale
-combined DCS+OSM road layer made this the confirmed cause of a silent OOM
-kill right after roadnet ingest. `ingest_junctions_streaming` is the
-bounded-memory replacement: it walks `store.chunks`'s theatre-anchored chunk
-lattice and clusters one padded spatial tile at a time via
-`roadnet.junctions.extract_clusters`'s new `vertex_bbox` filter, instead of
-clustering the whole theatre's vertices in one pass. `ingest_junctions`
-itself is left completely unchanged -- still the right choice for any
-small-store caller that doesn't need chunking, and untouched by this fix.
+`ingest_junctions` bulk-loads a given `list[StoredFeature]` -- right for a
+small store. `ingest_junctions_streaming` is the bounded-memory path
+`build/pipeline.py` uses: loading a `syria-full`-scale road layer whole
+before clustering runs out of memory, so it walks `store.chunks`'s
+theatre-anchored chunk lattice and clusters one padded spatial tile at a
+time via `roadnet.junctions.extract_clusters`'s `vertex_bbox` filter,
+reading back what the roadnet stage just inserted in the same open
+connection.
 """
 
 import logging
@@ -45,11 +37,9 @@ from store.reader import count_features, feature_layer_bbox, features_in_bbox
 # vertices can only ever union if both lie within tolerance_m of each
 # other, so a halo of at least tolerance_m guarantees every possible union
 # for a vertex in the chunk's core is seen). 10x plus a floor is generous
-# headroom, not a measured number -- reasoned the same way the OSM
-# streaming fix's own `_INGEST_BATCH_ELEMENTS` was (see
-# `plans/junctions-streaming-fix/plan.md` "Risks & Unknowns"): costs nothing
-# at `CHUNK_SIZE_M = 5000` scale, and the user should expect to re-tune this
-# after watching a real `syria-full` run rather than treating it as final.
+# headroom, not a measured number: it costs nothing at `CHUNK_SIZE_M =
+# 5000` scale, and may need re-tuning after watching a real `syria-full`
+# run.
 _MIN_PADDING_M = 10.0
 _PADDING_MULTIPLE = 10.0
 
@@ -60,17 +50,15 @@ logger = logging.getLogger(__name__)
 # every-N-chunks because per-chunk cost varies by orders of magnitude
 # between empty desert and dense city chunks; a fixed chunk count would log
 # in bursts, then go silent for minutes -- which at `syria-full` scale is
-# indistinguishable from a hang. This was the first stage in the project to
-# adopt a time-based interval, before `progress.py` generalized the pattern
-# -- see `plans/osm-landcover-optimization/progress-logging.md`.
+# indistinguishable from a hang.
 _PROGRESS_LOG_INTERVAL_S = 30.0
 
 
 @dataclass
 class JunctionIngestStats:
     """Census of one `ingest_junctions`/`ingest_junctions_streaming` run,
-    for the research note and the "did anything actually get extracted"
-    sanity check the earlier ingest stages already do (`RoadnetIngestStats`,
+    for the "did anything actually get extracted" sanity check the other
+    ingest stages also do (`RoadnetIngestStats`,
     `TerrainIngestStats`, ...)."""
 
     roads_scanned: int
@@ -127,20 +115,15 @@ def ingest_junctions_streaming(
     writing anything.
 
     **Chunk coverage is derived from `store.reader.feature_layer_bbox`, not
-    from `region`'s own nominal rectangle -- a deliberate deviation from
-    this function's original plan, discovered while validating this fix
-    against the real `latakia-20km` store.** `build.ingest_roadnet`'s own
+    from `region`'s own nominal rectangle.** `build.ingest_roadnet`'s own
     docstring says a route with *any* point inside the built region's bbox
     is stored with its full, unclipped geometry -- confirmed against
     `latakia-20km`, where a real `road` feature's vertices reach tens of
     kilometres outside that store's own 20km-square region. Walking chunks
     over `region`'s bbox alone would silently skip real, store-resident
-    vertices (and the junctions they form) that lie outside it -- exactly
-    the kind of silent gap this fix exists to prevent, just relocated from
-    "whole layer in memory" to "whole layer never visited". `region` is
-    still accepted (kept for signature/call-site symmetry with
-    `ingest_junctions`-style stage functions and because a future caller may
-    want it for logging/validation) but is not used to derive chunk bounds.
+    vertices (and the junctions they form) that lie outside it -- a silent
+    gap. `region` is accepted (for signature/call-site symmetry with the
+    other stage functions) but is not used to derive chunk bounds.
 
     **Ownership-by-centroid** is what makes per-tile clustering equivalent
     to one whole-layer pass: a cluster whose vertices straddle two chunks'
@@ -160,8 +143,8 @@ def ingest_junctions_streaming(
     one chunk's padded region would otherwise be counted more than once even
     though it is one road.
 
-    **Known, accepted limitation** (not fixed here, not expected to matter
-    for real road data -- see the plan's "Risks & Unknowns"): the underlying
+    **Known, accepted limitation** (not expected to matter for real road
+    data): the underlying
     clustering is a transitive union-find, so a pathological chain of
     vertices each within `tolerance_m` of the next, strung out over a long
     physical path, could in principle produce a cluster whose spread exceeds

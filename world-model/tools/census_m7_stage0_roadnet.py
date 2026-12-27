@@ -2,13 +2,12 @@
 """M7 Stage 0: full-theatre `.routes` census against the new `syria-full`
 region.
 
-Not part of the pipeline -- a throwaway measurement script per
-`plans/m7-full-theatre-pipeline/plan.md` Stage 0 ("Run the existing
-`.routes` walk against the whole bbox ... and record real full-theatre
-road/route counts"). This is a **measurement only**: it walks
+Not part of the pipeline -- a throwaway measurement script: run the
+`.routes` walk against the whole bbox and record real full-theatre
+road/route counts. This is a **measurement only**: it walks
 `Syria.routes` and reports counts, it does not build or write a `.sqlite`
-store -- the plan's "Execution boundary" reserves the actual full-theatre
-build for the user, on their Windows DCS machine.
+store -- only the user runs the actual full-theatre build, on their
+Windows DCS machine.
 
 Reuses `build.ingest_roadnet.ingest_roadnet` unchanged against
 `build.region.REGIONS["syria-full"]`'s rectangular bbox -- the same

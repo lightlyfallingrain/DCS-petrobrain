@@ -1,26 +1,20 @@
-"""DCS-driven line-of-sight wire format -- `plans/dcs-driven-los/plan.md`
-(X-B29).
+"""DCS-driven line-of-sight wire format.
 
 `petrobrain-line-of-sight-hook.lua` polls, once a second, the same
 `net.dostring_in("scripting", ...)` bridge `petrobrain-mission-telemetry-
-hook.lua` already uses for unit velocity -- but unlike that feed, this one
-is **cone-scoped** (plan Second Revision, SS8-SS10): the snippet only
-computes a sightline for an object inside the currently-commanded look-
-direction wedge (`PB_LOOK_HOUR`/`PB_LOOK_FOV_DEG`, set by the inbound
-look-direction command channel, see `collector.command_sender.
-LookDirectionSender`), not for every object in the player bubble.
+hook.lua` uses for unit velocity -- but unlike that feed, this one is
+**cone-scoped**: the snippet only computes a sightline for an object
+inside the currently-commanded look-direction wedge (`PB_LOOK_HOUR`/
+`PB_LOOK_FOV_DEG`, set by the inbound look-direction command channel, see
+`collector.command_sender.LookDirectionSender`), not for every object in
+the player bubble.
 
-**The enumerated population is AI units *and* static objects** (`BL-11`
-Stage 4, 2026-10-06; evidence `aircraft-layer/research/2026-10-06-unit-id-
-join-results.md`). The Hook previously walked `coalition.getGroups()` ->
-`grp:getUnits()` only, so statics -- 278 of 404 objects, 68.8%, in the
-measured sortie's own mission, including eight `ZSU-23-4 Shilka` -- could
-never appear in a result and never received a verdict. A static is
+**The enumerated population is AI units *and* static objects**
+(`aircraft-layer/research/2026-10-06-unit-id-join-results.md`: statics
+were 68.8% of one mission's objects, including Shilkas). A static is
 **indistinguishable from a unit on this wire**: same entry shape, same
 `unit_name` join key, nothing here branches on it. The field names
-`units_in_bubble`/`units_in_wedge` are therefore now counts of *objects*
-(units + statics); they keep their names so the wire format and every
-existing consumer stay unchanged.
+`units_in_bubble`/`units_in_wedge` count *objects* (units + statics).
 
 Wire format (Hook -> collector), one JSON datagram per poll (matches
 `petrobrain-mission-telemetry-hook.lua`'s own envelope shape):
@@ -39,60 +33,54 @@ semicolon-separated, `01` meaning a literal `0`/`1` (never a bare Lua
 boolean, which has no stable string form across a `dostring_in` round
 trip). Empty population still returns a well-formed string (entries empty).
 
-`units_in_bubble`/`units_in_wedge`/`sightlines_computed` are the plan's
-own observability triad (SS1/SS10/SS12): `units_in_wedge` turns the plan's
-uniform-azimuth cone-population *estimates* into a measurement, and
-`sightlines_computed < units_in_wedge` would mean the `MAX_SIGHTLINES_PER_
-CALL` guard (a blow-up backstop, not a policy -- plan SS10) actually bit.
-**That comparison is the thing to watch after `BL-11` Stage 4**: adding
-statics roughly triples the candidate population, the pre-statics
-measurement was median 43 / max 71 per result, and whether the cap of 128
-now binds is unmeasured. The Hook also logs it directly (`cap_hit`, plus
-its own `LOS cap bit` line) so a sortie answers it by grep.
-`hour_used`/`fov_half_deg_used` are the wedge the snippet actually queried
-with this poll, independent of whatever body-layer most recently pushed --
-see `annotate_los`'s own docstring (`perception/detection_trace.py`) for why
-this is recorded per poll rather than assumed to track the push.
+`units_in_bubble`/`units_in_wedge`/`sightlines_computed` are the
+observability triad: `sightlines_computed < units_in_wedge` means the
+`MAX_SIGHTLINES_PER_CALL` guard (a blow-up backstop, not a policy) bit.
+Whether the cap of 128 binds with statics included is unmeasured; the
+Hook logs it directly (`cap_hit`, plus its own `LOS cap bit` line) so a
+sortie answers it by grep. `hour_used`/`fov_half_deg_used` are the wedge
+the snippet actually queried with this poll, independent of whatever
+body-layer most recently pushed -- see `annotate_los`'s own docstring
+(`perception/detection_trace.py`) for why this is recorded per poll
+rather than assumed to track the push.
 
-`building_clear`/`terrain_clear` are two independently-computed, separately
-published fields (`world.searchObjects`/`SEGMENT` and `land.isVisible`
-respectively, plan "REVISION (2026-09-29)") -- never pre-ANDed on the wire,
-so a misbehaviour after both are live stays attributable to one half. The
-join on the body-layer side (`naked_eye_source._resolve_los_by_unit_name`)
-is what combines them into one `live_los_clear` verdict.
+`building_clear`/`terrain_clear` are two independently-computed,
+separately published fields (`world.searchObjects`/`SEGMENT` and
+`land.isVisible` respectively) -- never pre-ANDed on the wire, so a
+misbehaviour stays attributable to one half. The join on the body-layer
+side (`naked_eye_source._resolve_los_by_unit_name`) combines them into
+one `live_los_clear` verdict.
 
 `samples` is keyed by `unit_name`, the same join key `unit_velocity.py`
-already established for the sibling feed (`LoGetWorldObjects`'s own
-`UnitName`) -- `LoGetWorldObjects` and the mission-scripting environment
-share no other identifier. A duplicate `unit_name` within one poll is
-resolved last-entry-wins at this parsing step, the same documented,
-accepted limitation `unit_velocity.py`'s own `from_wire` carries.
+uses for the sibling feed (`LoGetWorldObjects`'s own `UnitName`) --
+`LoGetWorldObjects` and the mission-scripting environment share no other
+identifier. A duplicate `unit_name` within one poll is resolved
+last-entry-wins at this parsing step, the same documented, accepted
+limitation `unit_velocity.py`'s own `from_wire` carries.
 
-`agl_m` (`plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 5) is a
-fourth, optional field on each entry: `"<unit_name>:<building_clear01>:
-<terrain_clear01>:<agl_m>"`. `None` when the field is absent entirely (an
-older deployed Hook script, pre-Stage-5) or present but empty (the
+`agl_m` is a fourth, optional field on each entry: `"<unit_name>:
+<building_clear01>:<terrain_clear01>:<agl_m>"`. `None` when the field is
+absent entirely (an older deployed Hook script) or present but empty (the
 Hook's own `land.getHeight` pcall failed that poll) -- never a guessed
 height, same tri-state discipline as `WorldObjectSample.is_ownship`.
-Helicopter-landed/hovering detection is the only consumer; every other
-LOS reader is unaffected by this field's presence or absence.
+Helicopter-landed/hovering detection is the only consumer.
 
-**Point probes (`plans/expected-area-look/plan.md`, `BL-B111`, Stage 1).**
-A second, independent query rides the same poll: up to `MAX_PROBE_POINTS`
-*terrain points* (not units), pushed by the collector's `probe_points`
-command, each answered `land.isVisible` terrain-clear-or-not, **fail
-closed** (unlike `terrain_clear` above, which fails `True` on error -- see
-the Hook's own module docstring for why a probe answer must never guess
-"clear"). The answer **rides in the JSON envelope as its own optional
-key, never as an eighth pipe-delimited field** (plan: "so an old collector
-with a new Hook, and the reverse, both keep working"):
+**Point probes.** A second, independent query rides the same poll: up to
+`MAX_PROBE_POINTS` *terrain points* (not units), pushed by the
+collector's `probe_points` command, each answered `land.isVisible`
+terrain-clear-or-not, **fail closed** (unlike `terrain_clear` above,
+which fails `True` on error -- see the Hook's own module docstring for
+why a probe answer must never guess "clear"). The answer **rides in the
+JSON envelope as its own optional key, never as an eighth pipe-delimited
+field**, so an old collector with a new Hook, and the reverse, both keep
+working:
 
     {"payload": "<...the seven pipe fields above...>",
      "bridge_call_ms": <float>,
      "probes": "<seq>|<i>:<0|1|>;..."}
 
 `probes` is omitted, or an empty string, whenever no check is open (`N ==
-0`) or the datagram came from a pre-Stage-1 Hook -- both read as "no probe
+0`) or the datagram came from an older Hook -- both read as "no probe
 answers this poll", via `ProbeAnswers.from_wire`'s own optional-field
 contract on `LineOfSightSnapshot.probes`. The timestamp is **not**
 repeated on this sub-wire -- a probe answer is computed inside the same
@@ -111,22 +99,20 @@ class LineOfSightParseError(ValueError):
     expected shape."""
 
 
-#: `plans/expected-area-look/plan.md` Stage 1 -- "two open checks x three
-#: points". The collector-side cap on an inbound `probe_points` command's
-#: own `points` list, matched by the Hook's own `_safeClampInt`-bounded
-#: `PB_PROBE_N` and by `SET_PROBES_TEMPLATE`'s fixed `2 + 2*6` `%d`
-#: conversions -- a protocol constant shared by both ends of the wire, not
-#: a behaviour-affecting tunable (root `CLAUDE.md`'s tuning policy: this
-#: bounds a fixed-shape template, it does not change what Petrovich does).
+#: "Two open checks x three points". The collector-side cap on an inbound
+#: `probe_points` command's own `points` list, matched by the Hook's own
+#: `_safeClampInt`-bounded `PB_PROBE_N` and by `SET_PROBES_TEMPLATE`'s
+#: fixed `2 + 2*6` `%d` conversions -- a protocol constant shared by both
+#: ends of the wire, not a behaviour-affecting tunable (it bounds a
+#: fixed-shape template, it does not change what Petrovich does).
 MAX_PROBE_POINTS = 6
 
-#: BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) -- the
-#: collector-side cap on an inbound `terrain_points` command's own
+#: The collector-side cap on an inbound `terrain_points` command's own
 #: `points` list, matched by the Hook's own `_safeClampInt`-bounded
 #: `PB_TERRAIN_N` and by `SET_TERRAIN_TEMPLATE`'s fixed `2 + 2*32` `%d`
 #: conversions -- same "protocol constant, not a behaviour tunable"
-#: status as `MAX_PROBE_POINTS` above. The M3 default grid (1 + 5*3 =
-#: 16 points) never reaches this cap; it exists so a wider
+#: status as `MAX_PROBE_POINTS` above. The default grid (1 + 5*3 = 16
+#: points) never reaches this cap; it exists so a wider
 #: `TERRAIN_LOOKAHEAD_M`/narrower `TERRAIN_STEP_M` override cannot
 #: overflow the fixed-shape Hook template.
 MAX_TERRAIN_POINTS = 32
@@ -137,11 +123,10 @@ class ProbeAnswer:
     """One queried point's own terrain-clear verdict -- `index` is its
     position in the `probe_points` command's own `points` list (0-based),
     `clear` is `True`/`False`/`None`. **`None` means "cannot look", never
-    "empty"** (plan E11/E5): the Hook's own `land.getHeight`/`land.
-    isVisible` pcall failed, or this index was never answered at all --
-    both collapse to the same fail-closed `None` on this side, since
-    nothing downstream may ever treat an unanswered probe as a clear
-    terrain point."""
+    "empty"**: the Hook's own `land.getHeight`/`land.isVisible` pcall
+    failed, or this index was never answered at all -- both collapse to
+    the same fail-closed `None` on this side, since nothing downstream may
+    ever treat an unanswered probe as a clear terrain point."""
 
     index: int
     clear: bool | None
@@ -152,8 +137,8 @@ class ProbeAnswers:
     """All probe answers from one poll, `seq`-matched against whichever
     `probe_points` command they answer -- `belief.expected_area`'s own
     caller is the one place that compares `seq` and `dcs_model_time_s`
-    against the open check's own look window (plan Stage 2's "matched by
-    seq" clause); this class only parses and carries the wire shape.
+    against the open check's own look window; this class only parses and
+    carries the wire shape.
 
     `clear` is a tuple indexed exactly like the wire's own `<i>` token,
     length `MAX_PROBE_POINTS`, `None` at every index the wire did not
@@ -217,8 +202,7 @@ class ProbeAnswers:
 
 @dataclass(frozen=True, slots=True)
 class TerrainAnswers:
-    """BL-16 M3 (`plans/flight-lift-vector/plan.md`, section E) --
-    `land.getHeight` answers for a `terrain_points` command, `seq`-
+    """`land.getHeight` answers for a `terrain_points` command, `seq`-
     matched against the composer's own sent points the same way
     `ProbeAnswers` is. Rides the envelope as its own `"terrain"` key,
     never folded into `payload` -- same reasoning as `probes` (module
@@ -300,9 +284,8 @@ class LineOfSightVerdict:
     unit_name: str
     building_clear: bool
     terrain_clear: bool
-    #: `None` when absent (legacy wire) or empty (the Hook's own pcall
-    #: failed that poll) -- see module docstring. Default `None` keeps
-    #: every pre-Stage-5 construction site compiling.
+    #: `None` when absent (older Hook) or empty (the Hook's own pcall
+    #: failed that poll) -- see module docstring.
     agl_m: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -330,14 +313,13 @@ class LineOfSightSnapshot:
     sightlines_computed: int
     bridge_call_ms: float
     verdicts: dict[str, LineOfSightVerdict]
-    #: `plans/expected-area-look/plan.md` Stage 1 -- `None` when the
-    #: envelope carried no `probes` key, or an empty one (no check open
-    #: this poll, or a pre-Stage-1 Hook). See module docstring's "Point
-    #: probes" section.
+    #: `None` when the envelope carried no `probes` key, or an empty one
+    #: (no check open this poll, or an older Hook). See module docstring's
+    #: "Point probes" section.
     probes: ProbeAnswers | None = None
-    #: BL-16 M3 -- `None` when the envelope carried no `terrain` key, or
-    #: an empty one (no terrain command sent yet, or a pre-M3 Hook). Same
-    #: optional-field contract as `probes` above.
+    #: `None` when the envelope carried no `terrain` key, or an empty one
+    #: (no terrain command sent yet, or an older Hook). Same optional-field
+    #: contract as `probes` above.
     terrain: TerrainAnswers | None = None
 
     @staticmethod
@@ -463,9 +445,9 @@ def _parse_int(raw: str, field: str) -> int:
 
 def _looks_like_agl_token(raw: str) -> bool:
     """`True` for an empty string (no verdict that poll) or anything
-    `float()` accepts -- the shape Stage 5's own Lua side always emits
-    for the fourth field, never for `building_clear01`/`terrain_clear01`
-    (always a literal `"0"`/`"1"`)."""
+    `float()` accepts -- the shape the Lua side emits for the fourth
+    field, never for `building_clear01`/`terrain_clear01` (always a
+    literal `"0"`/`"1"`)."""
     if raw == "":
         return True
     try:
@@ -481,17 +463,17 @@ def _parse_entry(entry: str) -> LineOfSightVerdict:
     # `unit_velocity.py`'s own `_parse_entry` takes toward untrusted
     # Hook-side strings.
     #
-    # `agl_m` (Stage 5) is a fourth, optional trailing field, so an entry
-    # may have either shape on the wire (an old, not-yet-redeployed Hook
-    # script still emits three fields). The two are told apart by content,
-    # not a version flag: the Stage-5 wire always emits `building_clear01`/
-    # `terrain_clear01` as a literal `"0"`/`"1"` and `agl_m` as a float-or-
-    # empty token, so a four-way split whose middle two fields are each
-    # `"0"`/`"1"` and whose last is empty-or-numeric is accepted as the
-    # new shape; anything else falls back to the three-field legacy split.
-    # This cannot perfectly disambiguate a colon-containing unit_name in
-    # every case -- the same documented, accepted limitation `unit_
-    # velocity.py`'s own `_parse_entry` already carries for that field.
+    # `agl_m` is a fourth, optional trailing field, so an entry may have
+    # either shape on the wire (an older deployed Hook emits three fields).
+    # The two are told apart by content, not a version flag: the current
+    # wire always emits `building_clear01`/`terrain_clear01` as a literal
+    # `"0"`/`"1"` and `agl_m` as a float-or-empty token, so a four-way split
+    # whose middle two fields are each `"0"`/`"1"` and whose last is
+    # empty-or-numeric is accepted as the four-field shape; anything else
+    # falls back to the three-field split. This cannot perfectly
+    # disambiguate a colon-containing unit_name in every case -- the same
+    # documented, accepted limitation `unit_velocity.py`'s own
+    # `_parse_entry` carries for that field.
     four_fields = entry.rsplit(":", 3)
     if (
         len(four_fields) == 4

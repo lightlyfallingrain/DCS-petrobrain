@@ -1,17 +1,13 @@
 """Microphone capture, gated by push-to-talk.
 
-`plans/inbound-speech/plan.md` Stage 4. The chain this sits in is
-mic -> gate -> LAN -> recognise -> command -> readback, and everything
-downstream of the gate already exists and is tested; this module is the
+`plans/inbound-speech/plan.md`. The chain this sits in is
+mic -> gate -> LAN -> recognise -> command -> readback; this module is the
 front of it.
 
-**sox, not ffmpeg.** The plan named `ffmpeg -f dshow`, and part of Stage
-4's stated job was proving the dshow device name for the user's headset.
-That work is already done in a different currency: `tools/record_corpus.py`
-recorded 252 corpus clips through this exact headset with `sox`, which
-means the input arguments, the driver name on Windows, the buffer size
-and the truncation repair are all *already* settled against the hardware
-that matters. Introducing a second audio binary to re-learn them would
+**sox, not ffmpeg.** `tools/record_corpus.py` recorded 252 corpus clips
+through the user's headset with `sox`, so the input arguments, the driver
+name on Windows, the buffer size and the truncation repair are all
+settled against the hardware that matters. A second audio binary would
 add a dependency and a discovery step to buy nothing. Everything below
 that looks like a detail -- the 1024-byte buffer, the flag ordering, the
 `--ignore-length` repair -- is a scar from that recording session and is
@@ -63,14 +59,14 @@ SOX_BUFFER_BYTES = 1024
 #: it by waiting 0.35 s before prompting the speaker, which a
 #: press-to-talk gate cannot do: the press *is* the prompt.
 #:
-#: Left uncorrected deliberately, for now. A player pressing a talk
+#: Left uncorrected deliberately. A player pressing a talk
 #: control and then speaking naturally leaves more than 0.14 s, and
 #: radio discipline teaches exactly that gesture. The alternative -- a
 #: permanently hot microphone with the pressed interval trimmed out of a
 #: rolling recording -- removes the latency completely but runs sox and
 #: writes ~32 kB/s continuously, needs file rotation, and would be built
-#: before any evidence that the gesture is actually a problem. If Stage 6
-#: shows first words being clipped in flight, that is the fix; the
+#: before any evidence that the gesture is actually a problem. If flights
+#: show first words being clipped, that is the fix; the
 #: measurement is here so the decision is not re-derived from scratch.
 FRONT_LATENCY_S = 0.14
 
@@ -93,8 +89,8 @@ DEFAULT_MIN_CLIP_S = 0.35
 #: value `tools/record_corpus.py` calibrated against real clips.
 DEFAULT_MIN_PEAK = 0.05
 
-#: Peak-normalization target (0-1), about -3 dBFS. **Measured reason**
-#: (2026-12-17): the user's 700 corpus clips peak at a median 0.13-0.16
+#: Peak-normalization target (0-1), about -3 dBFS. **Measured reason**:
+#: the user's 700 corpus clips peak at a median 0.13-0.16
 #: with speech RMS near -40 dBFS, about 20 dB quieter than normal speech,
 #: with the Windows mic level already at maximum -- and in flight the user
 #: speaks quieter still. Benching whisper small.en over the 252-clip raw

@@ -1,6 +1,6 @@
-"""The two new brain-facing tool functions -- plan Decision 5 --
-`recall_memory` and `remember_location`. This is the module that imports
-`belief` on this package's one allowed direction (Decision 1) so that
+"""The two brain-facing tool functions -- `recall_memory` and
+`remember_location`. This is the module that imports `belief` on this
+package's one allowed direction so that
 `belief/tool_api.py` -- the sole importer of `mission_memory` on the
 other side of that boundary -- can register these two as ordinary
 `ToolSpec` entries without any other module inside `belief/` gaining a
@@ -10,8 +10,7 @@ dependency on this package.
 new name wrapped around them -- it dispatches to whichever one `anchor`
 asks for.** The pilot's voice path reaches the two forms separately
 (`crew_console._handle_mark_here`/`_handle_mark_target`, each via its own
-injected closure, per `plans/bl8-mission-memory/implementation.md`'s point
-1); the brain names its target explicitly (`contact_id`) rather than
+injected closure); the brain names its target explicitly (`contact_id`) rather than
 relying on `crew_console`'s own "currently selected target" notion
 (`_active_attack_target_task`), since the brain has no such pilot-UI
 concept of a selection -- it already knows which contact it means."""
@@ -38,7 +37,7 @@ def recall_memory(
     radius_m: float | None = None,
     include_struck: bool = False,
 ) -> list[dict[str, object]]:
-    """The brain-facing `recall_memory` tool (Decision 5): the notepad
+    """The brain-facing `recall_memory` tool: the notepad
     read -- a thin pass-through to `query.recall_memory`, kept as its own
     function here (rather than registering `query.recall_memory` directly
     in `TOOL_SET`) so the brain-facing surface is this module and not a
@@ -65,7 +64,7 @@ def remember_location(
     enrichment: EnrichmentContext | None = None,
     label: str | None = None,
 ) -> dict[str, object] | None:
-    """The brain-facing `remember_location` tool (Decision 5): the same
+    """The brain-facing `remember_location` tool: the same
     commanded-mark path the pilot's voice command reaches, under one name
     with an `anchor` switch -- `anchor="ownship"` (the default) calls
     `marks.mark_here`; `anchor="target"` calls `marks.mark_target` against

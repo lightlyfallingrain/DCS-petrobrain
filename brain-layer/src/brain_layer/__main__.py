@@ -1,20 +1,20 @@
 """Run the `brain-layer` process: `POST /escalate` -> a `Decider` -> `GET
-/replies/poll` (`plans/brain-layer/plan.md` Stage 1/2).
+/replies/poll` (`plans/brain-layer/plan.md`).
 
-`--decider stub` (**still the default**, preserving `run-scripts/
-run-brain.sh`'s existing meaning unchanged -- switching the default
-silently out from under an existing run-script is exactly the kind of
-surprise this project's own "verify state, not the account of it" rule
-warns about) wires `StubDecider`, `--stub-delay-s` reproducing the
-plan's own worked scenario. `--decider ollama` wires `OllamaDecider`
-(Stage 2, D6): a real local model behind `--brain-model` (default
-`qwen3:4b-instruct-2507-q4_K_M`), with one throwaway warm-up generation
-at startup (D8's mitigation) so the first real escalation never pays the
-cold-load latency.
+`--decider stub` (the default, so `run-scripts/run-brain.sh` without the
+flag keeps its meaning) wires `StubDecider`, `--stub-delay-s` reproducing
+the plan's own worked scenario. `--decider tool_loop` wires
+`ToolLoopDecider` (`plans/brain-tool-calls/plan.md`), the decider
+body-layer's addressed turns need; `--decider ollama` wires
+`OllamaDecider`, the classify/discriminate decider for the unaddressed
+path. Both run a real local model behind `--brain-model` (default
+`qwen3:4b-instruct-2507-q4_K_M`), sharing one `--num-ctx` and keep-alive
+with the template picker. Nothing is loaded at startup: body-layer asks
+for the warm-up (`plans/brain-tool-calls/plan.md` D7).
 
 Usage: python -m brain_layer [--host HOST] [--port PORT]
-           [--decider stub|ollama] [--stub-delay-s SECONDS]
-           [--brain-model MODEL] [--ollama-url URL]
+           [--decider stub|ollama|tool_loop] [--stub-delay-s SECONDS]
+           [--brain-model MODEL] [--ollama-url URL] [--num-ctx TOKENS]
            [--decide-timeout-s SECONDS]
 """
 
@@ -23,8 +23,14 @@ from __future__ import annotations
 import argparse
 import logging
 
-from decider import Decider, OllamaDecider, StubDecider, ToolLoopDecider
-from ollama_client import OllamaClient, OllamaRequestError
+from decider import (
+    TOOL_LOOP_TIMEOUT_S,
+    Decider,
+    OllamaDecider,
+    StubDecider,
+    ToolLoopDecider,
+)
+from ollama_client import SHARED_KEEP_ALIVE, SHARED_NUM_CTX, OllamaClient
 from server import (
     DEFAULT_DECIDE_TIMEOUT_S,
     DEFAULT_HOST,
@@ -32,7 +38,6 @@ from server import (
     BrainLayerServer,
 )
 from template_pick import (
-    PICK_KEEP_ALIVE,
     PICK_TIMEOUT_S,
     StubTemplatePicker,
     TemplatePicker,
@@ -40,49 +45,48 @@ from template_pick import (
 
 logger = logging.getLogger(__name__)
 
-#: D6's default -- confirmed present in local ollama as of 2026-09-25.
-#: Never compiled into any decision logic, only this flag's own default
-#: (D6: "no model name is compiled into any logic").
+#: D6's default (confirmed present in local Ollama). Never compiled into
+#: any decision logic, only this flag's own default (D6: "no model name is
+#: compiled into any logic").
 DEFAULT_BRAIN_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
 
 
 def _build_decider(args: argparse.Namespace) -> Decider:
+    """No warm-up here (plan D7): on the ground the mission interpreter's
+    model may need the memory. Body-layer asks for one (`POST /warm_up`)
+    once airborne and the mission interpreter is done."""
     if args.decider == "stub":
         return StubDecider(delay_s=args.stub_delay_s)
-    ollama_client = OllamaClient(base_url=args.ollama_url)
-    decider: OllamaDecider | ToolLoopDecider
     if args.decider == "tool_loop":
-        decider = ToolLoopDecider(model=args.brain_model, ollama_client=ollama_client)
-    else:
-        decider = OllamaDecider(model=args.brain_model, ollama_client=ollama_client)
-    try:
-        ollama_client.warm_up(model=args.brain_model, num_ctx=decider.num_ctx)
-        logger.info("Ollama warm-up generation complete (model=%s)", args.brain_model)
-    except OllamaRequestError:
-        # D8: warm-up is a mitigation, not a precondition -- Ollama may
-        # simply not be up yet. The first real escalation pays whatever
-        # this call would have saved; it does not fail startup.
-        logger.warning(
-            "Ollama warm-up failed (model=%s, url=%s) -- continuing without it",
-            args.brain_model,
-            args.ollama_url,
-            exc_info=True,
+        return ToolLoopDecider(
+            model=args.brain_model,
+            ollama_client=OllamaClient(
+                base_url=args.ollama_url,
+                timeout_s=TOOL_LOOP_TIMEOUT_S,
+                keep_alive=SHARED_KEEP_ALIVE,
+            ),
+            num_ctx=args.num_ctx,
         )
-    return decider
+    return OllamaDecider(
+        model=args.brain_model,
+        ollama_client=OllamaClient(
+            base_url=args.ollama_url, keep_alive=SHARED_KEEP_ALIVE
+        ),
+        num_ctx=args.num_ctx,
+    )
 
 
 def _build_picker(args: argparse.Namespace) -> StubTemplatePicker | TemplatePicker:
-    """`[[BL-B174]]` step 4: the real picker whenever a real decider runs
-    (it shares the model and the daemon), the stub otherwise. No warm-up
-    here: body-layer asks for one at take-off (`POST /warm_up`), because
-    on the ground the larger mission-interpreter model may need the memory
-    and Ollama would swap the two (user, 2026-12-18)."""
+    """The real template picker whenever a real decider runs (it shares
+    the model, the daemon and the residency), the stub otherwise."""
     if args.decider == "stub":
         return StubTemplatePicker()
     client = OllamaClient(
-        base_url=args.ollama_url, timeout_s=PICK_TIMEOUT_S, keep_alive=PICK_KEEP_ALIVE
+        base_url=args.ollama_url, timeout_s=PICK_TIMEOUT_S, keep_alive=SHARED_KEEP_ALIVE
     )
-    return TemplatePicker(model=args.brain_model, ollama_client=client)
+    return TemplatePicker(
+        model=args.brain_model, ollama_client=client, num_ctx=args.num_ctx
+    )
 
 
 def main() -> None:
@@ -95,11 +99,9 @@ def main() -> None:
         default="stub",
         help=(
             "which Decider to run behind POST /escalate (default: stub). "
-            "'tool_loop' is `plans/brain-tool-calls/plan.md` BR-2 Stage 2's "
-            "ToolLoopDecider -- the one body-layer's addressed turns "
-            "actually need; 'ollama' is BR-1's own classify/discriminate "
-            "decider, kept for the unaddressed path per that plan's own "
-            "'keep StubDecider/OllamaDecider working' note."
+            "'tool_loop' is ToolLoopDecider (plans/brain-tool-calls/plan.md), "
+            "the one body-layer's addressed turns need; 'ollama' is the "
+            "classify/discriminate decider for the unaddressed path."
         ),
     )
     parser.add_argument(
@@ -120,6 +122,15 @@ def main() -> None:
         "--ollama-url",
         default="http://127.0.0.1:11434",
         help="base URL of the Ollama daemon (default: Ollama's own default)",
+    )
+    parser.add_argument(
+        "--num-ctx",
+        type=int,
+        default=SHARED_NUM_CTX,
+        help=(
+            "context length for every request to the shared model "
+            f"(default: {SHARED_NUM_CTX}; plans/brain-tool-calls/plan.md D7)"
+        ),
     )
     parser.add_argument(
         "--decide-timeout-s",
@@ -147,7 +158,7 @@ def main() -> None:
         port=args.port,
         decide_timeout_s=args.decide_timeout_s,
         picker=picker,
-        warm_up=picker.warm_up if isinstance(picker, TemplatePicker) else None,
+        warm_up=decider.warm_up if isinstance(decider, ToolLoopDecider) else None,
     )
     server.open()
     logger.info(

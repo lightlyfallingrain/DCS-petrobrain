@@ -1,7 +1,6 @@
-"""Lua-built effector tables in `belief.effector_engine` --
-`plans/lua-trigger-rules/plan.md` Stage 1: the serial table queue (U4),
-the `fired` record (alignment E1), and `make_effector_table`. Pure
-functions against a fake aircraft client, same posture as
+"""Lua-built effector tables in `belief.effector_engine`: the serial table
+queue, the `fired` record, and `make_effector_table`. Pure functions
+against a fake aircraft client, same posture as
 `test_effector_engine.py`."""
 
 from __future__ import annotations
@@ -13,7 +12,6 @@ import pytest
 
 from aircraft_client import AircraftLayerClient
 from belief.effector_engine import (
-    AIRCRAFT,
     EFFECTOR_SEQUENCE_STEP_DELAY_S,
     PETROVICH_ROLE,
     EffectorRunState,
@@ -23,6 +21,9 @@ from belief.effector_engine import (
     enqueue_table,
     fire_trigger,
 )
+
+#: The aircraft the shipped sequences are written for (BL-18).
+AIRCRAFT = "Mi-24P"
 from belief.effector_registry import EffectorDef
 from belief.effector_sequences import (
     Condition,
@@ -213,8 +214,8 @@ def test_empty_table_is_not_queued() -> None:
 
 
 def test_mission_reset_drops_the_queue() -> None:
-    # The reset replaces `EffectorRunState` wholesale (D11); a fresh one
-    # carries no queue and no unhandled firing.
+    # The reset replaces `EffectorRunState` wholesale; a fresh one carries
+    # no queue and no unhandled firing.
     queued = enqueue_table(EffectorRunState(), _table([_row("stops", "on")]), 0.0)
     assert queued.table_queue != ()
     fresh = EffectorRunState()

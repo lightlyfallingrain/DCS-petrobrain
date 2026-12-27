@@ -1,5 +1,4 @@
-"""`plans/same-optic-gate-indefinite/debug.md`'s second pass -- "measure
-first" applied to the gate's own calibration, not just its fold rate.
+"""Measure the association gate's own calibration, not just its fold rate.
 
 `tools/measure_same_group_fold.py` answers "how often does the same
 group, re-sighted through one optic, fold into one contact". This tool
@@ -40,31 +39,29 @@ the *real* simulated innovation -- and if not, where does it diverge.
   `perception.estimation._stable_fraction` draws at identical geometry,
   compared to the model's `effective_down_correlation`.
 
-**Findings this tool produced (second pass, 2026-11-09), so a later
-reader does not have to re-derive them from the numbers alone:**
+**Findings this tool produced (2026-11-09), so a later reader does not
+have to re-derive them from the numbers alone:**
 
 1. The field-based stable-term correlation model is exact at matched
    geometry (measured ~0.96 true vs ~1.0 model's stable-part-only
    correlation, which match once the independent `z_look` share the
-   model already excludes is accounted for) -- the leading hypothesis
-   ("the simulation draws a different correlation than `C` assumes") is
-   **not** the cause, for the field term.
-2. Before this pass's fix, `S` could land close enough to the exact PSD
-   boundary (the first pass's own cap) that `.inverse()`'s determinant
-   floor clamped it on ~4-6% of same-optic short-gap gate evaluations,
-   producing Mahalanobis values in the billions. `_MIN_S_DETERMINANT_
-   RATIO` (`position_belief.py`) fixes that -- confirmed 0% near-singular
-   after the fix. **This does not move the overall rejection rate**: the
-   same trials still clear the 9.0 threshold at a finite, merely-large
-   Mahalanobis value. It is numerical hygiene (and protects the fold's
-   own gain computation from the same fragile regime), not a calibration
-   fix.
+   model already excludes is accounted for) -- "the simulation draws a
+   different correlation than `C` assumes" is **not** the cause, for the
+   field term.
+2. `S` can land close enough to the exact PSD boundary that
+   `.inverse()`'s determinant floor clamps it (measured on ~4-6% of
+   same-optic short-gap gate evaluations without a guard), producing
+   Mahalanobis values in the billions. `_MIN_S_DETERMINANT_RATIO`
+   (`position_belief.py`) prevents that -- measured 0% near-singular with
+   it. **It does not move the overall rejection rate**: the same trials
+   still clear the 9.0 threshold at a finite, merely-large Mahalanobis
+   value. It is numerical hygiene (and protects the fold's own gain
+   computation from the same fragile regime), not a calibration fix.
 3. The true-axis probe **refutes** the orientation-mismatch theory:
    rebuilding `C`'s axis from the true bearing/range does not reduce the
    rejection rate (if anything, slightly worse for `u_u`, about the same
    for `b_b`). The root cause of the remaining ~7-11%-vs-~1.1% residual
-   over-rejection in well-conditioned cases was not identified in this
-   pass.
+   over-rejection in well-conditioned cases is not identified.
 
 This is a measurement tool, not a test (same posture as `measure_same_
 group_fold.py`: no committed fence depends on it, and it changes no

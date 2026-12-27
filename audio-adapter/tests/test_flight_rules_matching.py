@@ -15,7 +15,7 @@ from command_matcher import match_transcript
 from rule_patterns import (
     CompiledPattern,
     CompiledRule,
-    LegacyProbeResult,
+    RoutingProbeResult,
     compile_rules,
     parse_pattern,
     rule_words,
@@ -72,12 +72,12 @@ _FLIGHT_RULES: tuple[CompiledRule, ...] = tuple(
 )
 
 
-def _real_legacy_probe(text: str) -> LegacyProbeResult:
-    """Mirrors `server.py`'s own `_legacy_probe` exactly -- the real
+def _real_routing_probe(text: str) -> RoutingProbeResult:
+    """Mirrors `server.py`'s own `_routing_probe` exactly -- the real
     legacy matcher, no `rules=` argument, so it is unaffected by
     whatever candidate rule is being checked."""
     result = match_transcript(text)
-    return LegacyProbeResult(
+    return RoutingProbeResult(
         token=result.token,
         verb_anchored=result.verb_anchored,
         match_ratio=result.match_ratio,
@@ -134,7 +134,7 @@ def test_the_real_shipped_pattern_set_rejects_exactly_the_known_collisions() -> 
     absorbed by a looser assertion."""
     accepted, rejected = compile_rules(
         [(rid, (pattern,)) for rid, pattern in _FLIGHT_RULE_PATTERNS],
-        _real_legacy_probe,
+        _real_routing_probe,
         FREE_SPEECH_GUARD,
     )
     assert {r.id for r in rejected} == _EXPECTED_REJECTED_IDS
@@ -182,10 +182,9 @@ class TestTurnHeadingAbsolute:
         assert result.token is None
 
     def test_the_legacy_compass_point_form_is_dropped(self) -> None:
-        """`[[BL-17]]` Stage 4's own deliberate narrowing (D18): the
-        shipped `heading` slot type is three digits only, with no
-        compass-word alternative -- "heading north" used to resolve via
-        `parse_heading_deg`'s compass branch and no longer does."""
+        """Deliberate narrowing (D18): the shipped `heading` slot type is
+        three digits only, with no compass-word alternative -- "heading
+        north" does not resolve."""
         result = match_transcript("turn heading north", rules=_FLIGHT_RULES)
         assert result.token is None
 
@@ -230,11 +229,9 @@ class TestLevelFlight:
         measured when it tried adding "level off" as a second pattern to
         `level_off`: both rules resolve this wording at ratio 1.0, which
         is why that trial pattern was reverted rather than kept
-        (`plans/speech-rules/plan-multi-pattern.md`'s own U25 entry).
-        Corrected 2026-12-11 (`plans/speech-rules/review-multi-pattern.md`
-        Required Fix 3) -- this fixture used to read
-        `("level_off", "level off")`, which does not match the real file
-        and hid exactly this collision from this test module."""
+        (`plans/speech-rules/plan-multi-pattern.md`'s own U25 entry). The
+        fixture must match the real file, or it hides exactly this
+        collision from this test module."""
         result = match_transcript("level off", rules=_FLIGHT_RULES)
         assert result.token == "level_flight"
         assert result.slots == {"form": "off"}
@@ -258,9 +255,7 @@ class TestSetSpeed:
     def test_speed_up_resolves_to_speed_step_not_set_speed(self) -> None:
         """`speed_target`'s own grammar does not accept "up" (neither a
         number nor the literal "max"), so `set_speed` does not match at
-        all -- `speed_step` is the only rule left standing, the same
-        disambiguation the deleted `parse_speed_value`'s "immediate
-        token only" rule used to provide."""
+        all -- `speed_step` is the only rule left standing."""
         result = match_transcript("speed up", rules=_FLIGHT_RULES)
         assert result.token == "speed_step"
 
@@ -291,14 +286,12 @@ class TestSpeedStep:
 
 
 class TestSetAltitude:
-    """Differential pin against the deleted `parse_altitude_value`.
+    """`set_altitude`'s spoken forms.
 
-    **"alt" dropped (`[[BL-B129]]` D1)** -- `set_altitude`'s verb slot was
-    a `<verb:alt|altitude>` word-set; it is now the plain literal
-    "altitude", so `result.slots` no longer carries a `"verb"` key at
-    all. The former `test_alt_without_reference` pinned exactly the
-    wording this decision removes, so it is gone, not reworded -- "alt"
-    is no longer a legal way to say this command."""
+    **No "alt"** -- `set_altitude` opens with the
+    plain literal "altitude", not a word-set, so `result.slots` carries
+    no `"verb"` key at all, and "alt" is not a legal way to say this
+    command."""
 
     def test_altitude_without_reference(self) -> None:
         result = match_transcript("altitude three zero zero", rules=_FLIGHT_RULES)
@@ -323,24 +316,17 @@ class TestSetAltitude:
             "reference": "barometric",
         }
 
-    def test_alt_still_fuzzy_repairs_onto_the_literal(self) -> None:
-        """`[[BL-B129]]` D1 drops "alt" from the *grammar* (no longer a
-        `WordSetElement` alternative) -- measured here: `_char_ratio("alt",
-        "altitude") == 0.5454...`, clear of `LiteralElement`'s own
-        `_WORD_REPAIR_FLOOR` (0.5), so a heard "alt" still repairs onto
-        the literal "altitude" and the rule still matches. D1's actual
-        mechanism is upstream of matching, not here: dropping "alt" from
-        `rule_words()` (`RuleRegistry.anchor_words`/the whisper prompt
-        bias, see `test_rule_words_omits_alt`) stops whisper from being
-        biased toward hearing "alt" at all -- the bench problem was "hold
-        alt" misheard as "hold out" wholesale, not this grammar accepting
-        "alt" when correctly heard. This test exists so a future change
-        to `_WORD_REPAIR_FLOOR` does not silently flip this without
-        anyone noticing the repair, now pinned to the real character
-        ratio rather than assumed."""
+    def test_alt_is_offered_not_acted(self) -> None:
+        """The word "alt" is kept out of the grammar and the whisper prompt
+        (`test_rule_words_omits_alt`). By sound "alt" is only the opening of
+        "altitude" (`[[AA-B11]]`), too little to repair onto the literal, so
+        a heard "alt" offers "altitude 300" to the pick step instead of
+        acting."""
         result = match_transcript("alt three zero zero", rules=_FLIGHT_RULES)
-        assert result.token == "set_altitude"
-        assert result.slots == {"altitude_m": 300}
+        assert result.token is None
+        assert {"token": "set_altitude", "slots": {"altitude_m": 300}}.items() <= next(
+            c for c in result.pick_candidates if c["token"] == "set_altitude"
+        ).items()
 
     def test_no_anchor_word_does_not_match(self) -> None:
         result = match_transcript("three zero zero", rules=_FLIGHT_RULES)
@@ -352,10 +338,10 @@ class TestSetAltitude:
 
     def test_rule_words_omits_alt(self) -> None:
         """D1's actual mechanism (see `test_alt_still_fuzzy_repairs_onto_
-        the_literal`'s own docstring): "alt" is gone from `set_altitude`'s
-        pattern entirely, so `rule_words` -- what `server.py` feeds into
-        the whisper prompt bias (D10) -- no longer carries it, and
-        whisper is no longer biased toward hearing "alt" at all."""
+        the_literal`'s own docstring): "alt" is not in `set_altitude`'s
+        pattern at all, so `rule_words` -- what `server.py` feeds into the
+        whisper prompt bias (D10) -- does not carry it, and whisper is not
+        biased toward hearing "alt"."""
         set_altitude = next(r for r in _FLIGHT_RULES if r.id == "set_altitude")
         assert "alt" not in rule_words(set_altitude)
         assert "altitude" in rule_words(set_altitude)
@@ -411,9 +397,7 @@ class TestPlainPhrases:
         (`config/rules/flight.lua`); "level off" resolves to the
         *different* command `level_flight` instead
         (`TestLevelFlight.test_level_off_phrasing_resolves_to_level_
-        flight_not_level_off`). Corrected 2026-12-11
-        (`plans/speech-rules/review-multi-pattern.md` Required Fix 3) --
-        this fixture used to read `("level_off", "level off")`."""
+        flight_not_level_off`)."""
         result = match_transcript("stop turn", rules=_FLIGHT_RULES)
         assert result.token == "level_off"
 

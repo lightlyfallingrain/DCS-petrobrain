@@ -46,7 +46,7 @@ def test_synthetic_fixture_groups_and_routes(tmp_path: Path) -> None:
 
     blue = next(c for c in mission.coalitions if c.side == "blue")
     (country,) = blue.countries
-    assert len(country.groups) == 5  # all groups, hidden or not, at MI-1 stage
+    assert len(country.groups) == 5  # all groups, hidden or not, before filtering
 
     visible = next(g for g in country.groups if g.name == "Visible Group")
     assert visible.route is not None
@@ -143,10 +143,9 @@ def test_reads_real_sample_mission() -> None:
 def test_synthetic_fixture_with_no_map_resource_yields_empty_briefing_images(
     tmp_path: Path,
 ) -> None:
-    """`plans/mi-brief-prose/plan.md` Stage 1: a mission with no `l10n/
-    DEFAULT/mapResource` member (the default synthetic fixture, and real
-    missions that ship none at all) yields `()` for every side, not an
-    error."""
+    """A mission with no `l10n/DEFAULT/mapResource` member (the default
+    synthetic fixture, and real missions that ship none at all) yields
+    `()` for every side, not an error."""
     mission = read_miz(write_synthetic_miz(tmp_path / "synthetic.miz"))
 
     assert mission.briefing_images == {"R": (), "B": (), "N": ()}
@@ -189,10 +188,9 @@ def test_reads_real_csar_mission_briefing_images(tmp_path: Path) -> None:
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
 def test_finite_float_rejects_non_finite(value: float) -> None:
     """`_finite_float` is the boundary guard for every float parsed
-    directly from `.miz` content in this module (review required fix 2,
-    `plans/mi-briefing-reading/review-stages1-4.md`) -- a NaN/Inf source
-    value must degrade to `None`, the same "absent" outcome a missing
-    field already gets, never propagate."""
+    directly from `.miz` content in this module -- a NaN/Inf source value
+    must degrade to `None`, the same "absent" outcome a missing field
+    already gets, never propagate."""
     assert _finite_float(value) is None
 
 
@@ -245,8 +243,8 @@ def test_parse_group_keeps_finite_frequency() -> None:
     assert group.frequency == 127.5
 
 
-# -- [[MI-B2]]/[[MI-B5]]/[[MI-B6]] -- malformed/oversized `.miz` zip-
-# member reads must become `MizParseError`, never escape raw.
+# -- malformed/oversized `.miz` zip-member reads must become
+# `MizParseError`, never escape raw.
 
 
 def _write_miz_with_mission_lua(tmp_path: Path, mission_lua: str) -> Path:
@@ -262,10 +260,10 @@ def _write_miz_with_mission_lua(tmp_path: Path, mission_lua: str) -> Path:
 
 
 def test_deeply_nested_mission_table_raises_miz_parse_error(tmp_path: Path) -> None:
-    """[[MI-B2]] Finding 2: the vendored recursive-descent parser has no
-    depth limit -- a `mission` Lua text nested deep enough to exceed
-    Python's own recursion limit must surface as `MizParseError`, not an
-    unhandled `RecursionError`."""
+    """The vendored recursive-descent parser has no depth limit -- a
+    `mission` Lua text nested deep enough to exceed Python's own
+    recursion limit must surface as `MizParseError`, not an unhandled
+    `RecursionError`."""
     nested = "{}"
     for _ in range(2000):
         nested = '{ ["a"] = ' + nested + " }"
@@ -277,7 +275,7 @@ def test_deeply_nested_mission_table_raises_miz_parse_error(tmp_path: Path) -> N
 
 
 def test_mixed_key_table_raises_miz_parse_error(tmp_path: Path) -> None:
-    """[[MI-B2]] Finding 3: a Lua table with mixed `str`/`int` keys makes
+    """A Lua table with mixed `str`/`int` keys makes
     `_as_ordered_list`'s `sorted(value.keys())` raise `TypeError` --
     exercised here via `coalition.blue.country`, whose keys this parser
     sorts during the tree-build walk. Must surface as `MizParseError`."""
@@ -308,10 +306,9 @@ mission = {
 
 
 def test_oversized_mission_member_raises_miz_parse_error(tmp_path: Path) -> None:
-    """[[MI-B5]]: an honestly-declared, over-cap `mission` entry is
-    rejected by `read_capped_zip_member`'s cheap upfront `file_size`
-    check, through the full `read_miz` call chain -- never decompressed
-    at all."""
+    """An honestly-declared, over-cap `mission` entry is rejected by
+    `read_capped_zip_member`'s cheap upfront `file_size` check, through
+    the full `read_miz` call chain -- never decompressed at all."""
     oversized_mission_lua = "x" * (MAX_LUA_MEMBER_BYTES + 1)
     path = _write_miz_with_mission_lua(tmp_path, oversized_mission_lua)
 
@@ -354,11 +351,11 @@ def _patch_compression_method_to_unsupported(path: Path, member: str) -> None:
 def test_unsupported_compression_method_member_raises_miz_parse_error(
     tmp_path: Path,
 ) -> None:
-    """[[MI-B2]]/[[MI-B5]]/[[MI-B6]] debug pass: a `mission` entry whose
-    compression-method byte is patched to an unsupported value opens and
-    lists cleanly, and only raises `NotImplementedError` once
-    `ZipFile.open(...).read(...)` actually tries to decompress it --
-    `read_capped_zip_member` must fold that into `MizParseError`."""
+    """A `mission` entry whose compression-method byte is patched to an
+    unsupported value opens and lists cleanly, and only raises
+    `NotImplementedError` once `ZipFile.open(...).read(...)` actually
+    tries to decompress it -- `read_capped_zip_member` must fold that
+    into `MizParseError`."""
     path = write_synthetic_miz(tmp_path / "synthetic.miz")
     _patch_compression_method_to_unsupported(path, "mission")
 
@@ -408,11 +405,10 @@ def test_read_capped_zip_member_rejects_honestly_oversized_member(
 def test_read_capped_zip_member_bounds_memory_against_a_lying_header(
     tmp_path: Path,
 ) -> None:
-    """The live-confirmed finding this whole fix rests on
-    (`plans/miz-read-guards/implementation.md`'s "ZipExtFile" section):
-    a member whose *declared* `file_size` is small (passes the fast-path
-    check) but whose real decompressed content is much larger must still
-    be rejected, bounded, by the capped `ZipFile.open(...).read(cap + 1)`
+    """The live-confirmed behaviour the cap rests on: a member whose
+    *declared* `file_size` is small (passes the fast-path check) but
+    whose real decompressed content is much larger must still be
+    rejected, bounded, by the capped `ZipFile.open(...).read(cap + 1)`
     read -- not silently truncated and not fully decompressed into
     memory first."""
     payload = b"A" * (2 * 1024 * 1024)  # 2 MB -- enough to prove the point without

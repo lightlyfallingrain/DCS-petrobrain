@@ -1,34 +1,27 @@
 #!/bin/bash
 # Emit the knowledge graph's corpus: one repo-relative path per line.
 #
-# The corpus is a *selection*, not a directory — current-state design
-# documentation only. It was briefly implemented as a copied mirror under
-# graphify-corpus/, and that turned out to break two things at once:
+# The corpus is a *selection*, not a directory -- current-state design
+# documentation only -- and it is emitted as real repo-relative paths, never a
+# copied mirror:
 #
-#   1. **The extraction cache never hit.** Cache entries are keyed by the
-#      source_file recorded on each node, which extraction writes as a
-#      repo-relative path. Lookups made with mirror paths hash a different
-#      file and miss every time — a re-run reported 65 of 85 files "changed"
-#      when about ten had been touched, which makes an incremental update
-#      worthless and the whole per-merge design pointless.
-#   2. **Node ids inherited the mirror's name.** Files at the corpus root were
-#      keyed `graphify_corpus_*`, leaking a staging directory into the graph's
-#      own vocabulary.
-#
-# Emitting real paths fixes both, and removes a 1.2 MB duplicate of tracked
-# files that could silently drift from its originals.
+#   1. **The extraction cache keys on paths.** Cache entries are keyed by the
+#      source_file recorded on each node, a repo-relative path; mirror paths
+#      would miss every time and make an incremental update worthless.
+#   2. **Node ids inherit the path.** A staging directory's name would leak into
+#      the graph's own vocabulary.
 #
 # Deliberately excluded, each for its own reason:
-#   plans/archive/          superseded by definition — see its README
+#   plans/archive/          superseded by definition (excluded if present)
 #   plans/* (except active) intent rather than outcome; nothing marks which
 #                           parts the implementation later contradicted
 #   .claude/agent-memory/   recalled automatically; not reference material
 #   .claude/worktrees/      stale duplicate checkouts that would double nodes
 #   docs/status/*.html      generated
 #
-# graph-local-extract.txt files are NOT excluded (they were, as graph-corpus-exclude.txt,
-# until 2026-12-02): they are in the corpus, and a local model extracts them at night
-# instead of Claude. /graph-refresh subtracts them from what it sends to Claude.
+# graph-local-extract.txt files are NOT excluded: they are in the corpus, and a local model
+# extracts them at night instead of Claude. /graph-refresh subtracts them from what it sends
+# to Claude.
 
 set -uo pipefail
 
@@ -44,8 +37,8 @@ ACTIVE_PLAN="${GRAPH_ACTIVE_PLAN:-plans/inbound-speech}"
     done
 
     # Harvested insights: one file per topic plus the index. NOTES.md itself is
-    # a pointer since 2026-10-19 and is left out, as the split ROADMAP.md
-    # pointers are -- the insights moved, the redirect stub carries none.
+    # a pointer and is left out, as the split ROADMAP.md pointers are -- the
+    # redirect stub carries no content.
     find notes -name '*.md' 2>/dev/null
 
     # Concept and process documentation, excluding generated status pages
@@ -59,25 +52,18 @@ ACTIVE_PLAN="${GRAPH_ACTIVE_PLAN:-plans/inbound-speech}"
     # Every subproject's own contract, roadmap and backlog.
     #
     # BACKLOG.md is listed explicitly because it is not implied by the other
-    # two: body-layer's backlog was split out of its ROADMAP.md on 2026-09-27
-    # and, until this line existed, the split silently dropped 8,200 words of
-    # open items out of the corpus. A file moving out of the graph produces no
-    # error -- only an answer that no longer mentions it.
+    # two. A file moving out of the graph produces no error -- only an answer
+    # that no longer mentions it.
     # Scoped to real subprojects (the ones with a pyproject.toml, which is the
     # mechanical definition root CLAUDE.md uses) rather than a bare */ glob.
-    # On a case-insensitive filesystem -- macOS, i.e. this machine -- */BACKLOG.md
-    # also matches todo/backlog.md and lists it a second time under a spelling
-    # that does not exist on disk. Two corpus entries for one file is precisely
-    # the path-keyed cache mismatch the graphify-corpus/ mirror caused.
+    # On a case-insensitive filesystem (macOS) */BACKLOG.md also matches
+    # todo/backlog.md and lists it a second time under a spelling that does
+    # not exist on disk -- two corpus entries for one file, a path-keyed cache
+    # mismatch.
     # A subproject's own docs/ is included too, not just its three top-level
-    # files. Added 2026-09-27, the same day it would first have been needed:
-    # body-layer/CLAUDE.md's 901-line module reference moved to
-    # body-layer/docs/STRUCTURE.md (it was ~97KB, the largest always-loaded
-    # context item in the repo), and this loop's three fixed names would have
-    # dropped 84KB of design rationale out of the corpus silently -- exactly the
-    # failure the comment above describes. Splitting a document is a normal way
-    # to keep CLAUDE.md readable, so the corpus has to follow content rather than
-    # enumerate filenames.
+    # files: splitting a document (e.g. body-layer/docs/STRUCTURE.md out of
+    # body-layer/CLAUDE.md) is a normal way to keep CLAUDE.md readable, so the
+    # corpus has to follow content rather than enumerate filenames.
     for d in */pyproject.toml; do
         sub="${d%/pyproject.toml}"
         for f in ROADMAP CLAUDE BACKLOG; do
@@ -87,12 +73,12 @@ ACTIVE_PLAN="${GRAPH_ACTIVE_PLAN:-plans/inbound-speech}"
         # content from ROADMAP.md/BACKLOG.md into per-entry files under
         # ROADMAP/, leaving the top-level file a 4-line pointer. Follow the
         # directory, not just the filename, or the split silently drops the
-        # content out of the corpus exactly as the BACKLOG.md split once did.
+        # content out of the corpus.
         find "$sub/ROADMAP" -name '*.md' 2>/dev/null
         find "$sub/docs" -name '*.md' 2>/dev/null
     done 2>/dev/null
-    # A roadmap can exist before its code does (wingbrain, 2026-11-19: ROADMAP/
-    # and no pyproject.toml); the sentinel pointer marks it. Same rule as
+    # A roadmap can exist before its code does (ROADMAP/ and no
+    # pyproject.toml); the sentinel pointer marks it. Same rule as
     # roadmap-entry-consistency-gate.sh's discovery.
     for p in */ROADMAP.md; do
         sub="${p%/ROADMAP.md}"
@@ -113,19 +99,15 @@ ACTIVE_PLAN="${GRAPH_ACTIVE_PLAN:-plans/inbound-speech}"
   | sort -u \
   | while IFS= read -r f; do
         [ -f "$f" ] || continue
-        # Drop the split POINTERS (added 2026-10-09). The loops above deliberately
-        # list both a split document's old filename and its ROADMAP/ directory,
-        # because following the directory is what stopped the split dropping
-        # content out of the corpus. But the old filename is now a four-line
-        # redirect, and indexing it adds nothing except its own redirect text --
-        # so a query can return a pointer as a source, and "see ROADMAP/" leaks
-        # into the graph's vocabulary as if it were content. The entry files it
-        # points at are already in the corpus by the line above, so nothing is
-        # lost by excluding it. Eight pointers were being indexed; root ROADMAP.md
-        # is not a pointer and stays. Found by the 2026-10-09 integrity audit.
+        # Drop the split POINTERS. The loops above list both a split document's
+        # old filename and its ROADMAP/ directory, but the old filename is a
+        # four-line redirect: indexing it would let a query return a pointer as
+        # a source and leak "see ROADMAP/" into the graph's vocabulary. The
+        # entry files it points at are already in the corpus. Root ROADMAP.md
+        # is not a pointer and stays.
         #
-        # roadmap-source.sh is the authority rather than a list of eight names,
-        # for the same reason the commit gates defer to it: a ninth split document
+        # roadmap-source.sh is the authority rather than a list of names, for
+        # the same reason the commit gates defer to it: a new split document
         # needs no edit here. If the resolver is missing, the file is KEPT --
         # for a corpus, including something stale is the recoverable direction
         # and silently dropping content is the one this script exists to prevent.

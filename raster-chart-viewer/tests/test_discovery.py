@@ -53,7 +53,7 @@ def test_single_zip_layout_reads_real_bytes(tmp_path: Path) -> None:
 
 
 def test_no_scale_prefix_tiles_become_unscaled_tier(tmp_path: Path) -> None:
-    # U2: Mariana's 62 scale-less entries become their own "unscaled"
+    # Mariana's 62 scale-less entries become their own "unscaled"
     # tier, not dropped.
     entries = {
         tile_entry_name(None, "aa", -1, 0, 0): _placeholder(0, 0),
@@ -129,9 +129,9 @@ def test_missing_mods_terrains_dir_returns_empty(tmp_path: Path) -> None:
 def test_batch_tile_reader_opens_one_zip_once_across_many_entries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Performance review Finding 1 (RC-1, 2026-11-16): `read_tile_bytes`
-    opening a fresh `ZipFile` per entry measured 4.1x slower than reusing
-    one handle across a batch from the same zip. This proves the fix by
+    """`read_tile_bytes` opening a fresh `ZipFile` per entry measured
+    4.1x slower than reusing one handle across a batch from the same zip.
+    This proves batch reuse by
     watching the real `zipfile.ZipFile` construction count, not by
     trusting `BatchZipReader`'s own book-keeping -- a deliberately bad
     variant (no monkeypatch, i.e. calling `read_tile_bytes` once per

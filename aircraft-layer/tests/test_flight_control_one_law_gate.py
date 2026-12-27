@@ -29,9 +29,8 @@ def _lua_path(name: str) -> str:
     return str(_PETROBRAIN_DIR / name).replace("\\", "/")
 
 
-#: Recorded at `e167bb94` (Stage 8's base, before any Stage 8 change), with today's law still
-#: in the file and the one law chosen by the flag patch and `min_take_ias_kmh` 0; from the flip
-#: (commit 4) on, with neither.
+#: Recorded at `e167bb94` with the one law chosen by a flag patch, and unchanged since the one
+#: law became the only law.
 _ONE_LAW_DIGEST = "c6235e592ddeb75c7e487466bcc1bafaff959d5815bc7359c44516b8d24ba2c7"
 
 #: The modules loaded the way `Export.lua` loads them, the whole shipped profile, and the DCS

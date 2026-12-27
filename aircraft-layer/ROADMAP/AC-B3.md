@@ -1,6 +1,7 @@
 # AC-B3 — Split the export throttle
 
-- [ ] **AC-B3 — Split the export throttle** #status/open so `LoGetWorldObjects`/HelperAI can poll slower than self-data.
+- [x] **AC-B3 — Split the export throttle** #status/done · Closed 2026-12-23 by user direction: folded
+  into `[[AC-B4]]`, its fix the action if that measurement shows a cost. Was: so `LoGetWorldObjects`/HelperAI can poll slower than self-data.
   `Export.lua`'s `EXPORT_INTERVAL_S = 0.2` (5 Hz) is one shared throttle gating all three feeds
   together. Ground units don't need 5 Hz; self-data (and any future threat-reaction signal) may
   want to stay fast. Fix: two independent interval constants. Not urgent — no measured FPS cost yet

@@ -8,16 +8,16 @@ This tool never writes a tag into docs/TAGS.md and never writes a block into any
 emit it. The only file this writes is docs/TAGS.proposals.md, a disposable candidate list the user
 edits down and then promotes by hand.
 
-Two counts per candidate, and the distinction is load-bearing (task spec, and
-plan-document-graph.md Sec.2/Sec.8):
+Two counts per candidate, and the distinction is load-bearing (plan-document-graph.md
+Sec.2/Sec.8):
 
   - repo-wide reach: measured over EVERY document unit of the four in-scope kinds (converted
     roadmap entries, research notes, acceptance cards, plan directories) across the whole repo.
     This is what decides the 3-25 admission band -- hub size is a property of the corpus, not of
     whichever slice is being tagged today.
-  - in-scope reach: measured over Stage A's own 35 units (the 22 audio-adapter/ROADMAP/AA-*.md
-    entries + the 13 documents that already carry a doc-provenance block). This decides whether a
-    tag is worth emitting NOW, independent of whether it is admissible repo-wide.
+  - in-scope reach: measured over Stage A's units (the audio-adapter/ROADMAP/AA-*.md entries +
+    the documents that already carry a doc-provenance block). This decides whether a tag is
+    worth emitting NOW, independent of whether it is admissible repo-wide.
 
 Usage:
     doc_tags.py propose          -- print the ranked table, write docs/TAGS.proposals.md
@@ -40,9 +40,8 @@ ENTRY_ID_RE = re.compile(r"^[A-Z]+-[A-Za-z0-9.]+$")
 BAND_MIN = 3
 BAND_MAX = 25
 
-# How many in-band candidates to show expanded, ranked by in-scope reach -- the task's own
-# "8-12 strong candidates" instruction, and the plan's "the user will not grind through 200
-# proposals" reasoning for Sec.2(b).
+# How many in-band candidates to show expanded, ranked by in-scope reach -- a human-sized
+# batch, not a list nobody will grind through.
 BATCH_SIZE = 12
 
 KIND_LABELS = {
@@ -53,8 +52,8 @@ KIND_LABELS = {
 }
 
 # ID-like prefixes (root CLAUDE.md's "Backlog Management", plus PB -- body-layer's retired
-# pre-rename milestone numbering, e.g. "PB-1.5", still mentioned in older prose) whose matches
-# are roadmap/milestone references, not topic candidates (TAGS.md rule 1: "tag only what the
+# milestone numbering, e.g. "PB-1.5", still present in prose) whose matches are
+# roadmap/milestone references, not topic candidates (TAGS.md rule 1: "tag only what the
 # entry's path and ID do not already say").
 _KNOWN_ID_PREFIXES = {"AA", "BL", "WM", "AC", "MI", "BR", "M", "X", "PB"}
 
@@ -196,15 +195,9 @@ def _subproject_dirs(root: Path) -> list[str]:
 
 def _split_entry_dirs(root: Path) -> list[Path]:
     """Every split entry directory: a */ROADMAP/ beside a pyproject.toml, plus the two under
-    todo/, which has no pyproject.toml and so is invisible to the glob.
-
-    The two todo/ directories were missing here for the same reason they were missing from
-    doc_provenance.find_entries (review round 4, RF4-9): the discovery loop was written when only
-    subproject roadmaps were split, and todo/backlog.md and todo/todo.md were converted later.
-    Their 58 entries were silently outside every unit this module builds. The shell gates
-    (roadmap-entry-consistency-gate.sh, roadmap-tag-vocabulary-gate.sh) already name them
-    explicitly, so this brings the Python half level with the shell half rather than introducing a
-    new rule.
+    todo/, which has no pyproject.toml and so is invisible to the glob. Matches the shell gates
+    (roadmap-entry-consistency-gate.sh, roadmap-tag-vocabulary-gate.sh), which name them
+    explicitly.
     """
     dirs = [root / sub / "ROADMAP" for sub in _subproject_dirs(root)]
     dirs += [root / "todo" / "backlog", root / "todo" / "todo"]
@@ -267,9 +260,8 @@ def plan_units(root: Path) -> list[DocUnit]:
 
 
 def all_units(root: Path) -> list[DocUnit]:
-    """Repo-wide document units of the four in-scope kinds -- plan-document-graph.md Sec.8's
-    243-unit count (23 converted roadmap + 96 research + 32 acceptance + 92 plan, measured
-    2026-10-07; this function re-measures live rather than trusting that figure to still hold)."""
+    """Repo-wide document units of the four in-scope kinds (converted roadmap entries, research
+    notes, acceptance cards, plan directories), measured live."""
     return entry_units(root) + research_units(root) + acceptance_units(root) + plan_units(root)
 
 
@@ -287,8 +279,8 @@ def has_provenance_block(root: Path, unit: DocUnit) -> bool:
 
 
 def in_scope_units(root: Path, units: list[DocUnit]) -> list[DocUnit]:
-    """Stage A's own 35: all 22 converted audio-adapter entries + the 13 documents that already
-    carry a doc-provenance block (task scope, and implementation.md's Stage A0 "Files Changed")."""
+    """Stage A's units: the converted audio-adapter entries + the documents that already carry
+    a doc-provenance block."""
     return [
         u
         for u in units
@@ -409,12 +401,10 @@ def candidate_inner_pattern(candidate: str) -> str:
     own example `Matches:` value uses (`SPU-?8`, not `\\bSPU-?8\\b`); `load_approved_tags` and
     doc_provenance.py's matching both add the `\\b...\\b` wrapping themselves, so this is what a
     promoted proposal row should carry. Each hyphen/space-separated part is escaped on its own
-    and then rejoined with the tolerant separator -- escaping the whole string first and
-    substituting afterwards (an earlier version of this function did that) corrupts the escape:
-    re.escape("SPU-8") produces the literal two characters "\\-", and a substitution looking for
-    a bare "-" afterwards matches only the second character, leaving a dangling backslash in the
-    compiled pattern (found by reading the generated docs/TAGS.proposals.md output, not by
-    inspection -- it compiled and ran without error, it just matched the wrong, broken text)."""
+    and then rejoined with the tolerant separator. Escaping the whole string first and
+    substituting afterwards would corrupt the escape: re.escape("SPU-8") produces "\\-", and a
+    substitution looking for a bare "-" afterwards matches only the second character, leaving a
+    dangling backslash -- a pattern that compiles and runs but matches the wrong text."""
     parts = [p for p in re.split(r"[-\s]+", candidate.strip()) if p]
     return r"[- ]?".join(re.escape(p) for p in parts)
 
@@ -517,9 +507,8 @@ def by_kind_str(by_kind: dict[str, int]) -> str:
 def _strip_fenced_code(text: str) -> str:
     """Removes fenced code blocks before scanning for `### #tag` sections -- docs/TAGS.md's own
     "Format" section demonstrates the section shape inside a fence (its `#SPU-8` example), which
-    a naive scan reads as a real approved tag (found live, running doc_provenance.py's own
-    `plan` mode against the committed tree -- see that module's identical helper for the full
-    story). Mirrors roadmap-tag-vocabulary-gate.sh's fence handling, odd-count included."""
+    a naive scan reads as a real approved tag. Mirrors roadmap-tag-vocabulary-gate.sh's fence
+    handling, odd-count included."""
     lines = text.split("\n")
     if sum(1 for line in lines if re.match(r"^\s*```", line)) % 2 != 0:
         return text  # malformed; load_approved_tags' caller treats an empty result as "none yet"
@@ -535,8 +524,7 @@ def _strip_fenced_code(text: str) -> str:
 
 
 def load_approved_tags(root: Path) -> dict[str, re.Pattern[str]]:
-    """Every approved `### \\`#tag\\`` section in docs/TAGS.md with its own `**Matches:**` line.
-    Empty today -- Stage A ends at a candidate list, nothing is approved yet."""
+    """Every approved `### \\`#tag\\`` section in docs/TAGS.md with its own `**Matches:**` line."""
     tags_path = root / "docs" / "TAGS.md"
     text = _strip_fenced_code(_read(tags_path))
     approved: dict[str, re.Pattern[str]] = {}
@@ -581,7 +569,7 @@ def propose(root: Path) -> int:
 
     print(
         f"doc-tags-propose: {len(units)} document units measured repo-wide "
-        f"({len(in_scope_paths)} in Stage A's scope)"
+        f"({len(in_scope_paths)} in the tagging scope)"
     )
     print(f"doc-tags-propose: {len(occurrences)} candidate(s) harvested, {len(in_band)} in band\n")
 
@@ -655,7 +643,7 @@ def write_proposals_file(root: Path, batch: list[Measurement]) -> None:
         lines.append(f"- **Matches:** `{m.pattern}`")
         lines.append(
             f"- **Measured:** {m.repo_total} units, repo-wide ({by_kind_str(m.repo_by_kind)}); "
-            f"{m.in_scope_total} in Stage A's scope"
+            f"{m.in_scope_total} in the tagging scope"
         )
         lines.append("- (one-line description of what this topic covers -- fill in by hand)")
         lines.append("")

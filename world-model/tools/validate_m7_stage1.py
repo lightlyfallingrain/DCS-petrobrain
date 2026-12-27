@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """M7 Stage 1: validate a real `syria-full.sqlite` full-theatre build.
 
-Not part of the pipeline -- a throwaway analysis script per
-`plans/m7-full-theatre-pipeline/plan.md` Stage 1 ("Validate: row counts
-sane relative to Stage 0's census; `describe_position` returns correct
-nearest-road/nearest-settlement at a handful of scattered control points").
+Not part of the pipeline -- a throwaway analysis script: row counts sane
+relative to Stage 0's census; `describe_position` returns correct
+nearest-road/nearest-settlement at a handful of scattered control points.
 Reuses `build.validate` (`check_road_count`, `spot_check_positions`),
 already unit-tested against small fixtures in
 `tests/test_build_validate.py` -- this script is the one thing those tests
 cannot cover, running the same logic against a real full-theatre store.
 
-Per the plan's "Execution boundary", nobody but the user builds
+Nobody but the user builds
 `syria-full.sqlite` -- this script does not build anything, it only reads
 an already-built store. See `world-model/docs/M7_RUN_INSTRUCTIONS.md` for
 how to build it first.

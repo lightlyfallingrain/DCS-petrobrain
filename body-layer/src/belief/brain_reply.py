@@ -1,19 +1,17 @@
-"""D10's validator (`plans/brain-layer/plan.md`) -- the deterministic,
-body-side, pure-function check every `belief.escalation.BrainReply`
+"""The brain-reply validator -- the deterministic, body-side,
+pure-function check every `belief.escalation.BrainReply`
 passes before `belief.crew_console.CrewConsole` acts on it or speaks it.
 No I/O: takes the escalated `belief.utterance.PartialParse` (for the
 candidate list `find_contact` already assembled) and the original
 transcript (for the `BECAUSE` verbatim-quote check), and returns either
 `reply` unchanged or a degraded replacement -- **never raises**.
 
-This is the safety net Measurements 3/4 (`plans/brain-layer/plan.md`)
-exist to justify: a small model that silently picks on a genuinely
-ambiguous reference is exactly the failure D10 is built to catch. The
-plan's own worked example is this module's single required test: a wrong
+This is the safety net against a small model that silently picks on a
+genuinely ambiguous reference. The worked example: a wrong
 `PICK CONTACT_7 BECAUSE "tank"` (both candidates are T-72s, so "tank"
 does not discriminate) must be converted to `ASK`.
 
-**D10, in full, and where each rule is implemented:**
+**The rules, and where each is implemented:**
 
 1. The reply is one of the four allowed forms, or it is rejected. Already
    enforced upstream -- `belief.brain_client._reply_from_dict` never
@@ -38,24 +36,17 @@ does not discriminate) must be converted to `ASK`.
 4. `CONFIRM <token>` -- `<token>` must be in `OFFERED_CONFIRM_VOCABULARY`
    (what the classify prompt actually offered the model, see that
    constant's own docstring) **and** in `dispatched_command_tokens`
-   (`_validate_confirm`). **Revised 2026-09-25** (security deep analysis,
-   `plans/brain-layer/security-review.md`'s Stage 2 section): this used
-   to check only `dispatched_command_tokens` -- body's *entire*
-   dispatchable set, ~30 tokens including slot-taking ones
+   (`_validate_confirm`). Checking only `dispatched_command_tokens` --
+   body's *entire* dispatchable set, ~30 tokens including slot-taking ones
    (`scan_bearing_deg`, `report_bearing_deg`, `follow`) the classify
-   prompt never offers -- so a hallucinated `CONFIRM` naming one of those
-   validated even though the model was never given it as an option. This
-   is the same asymmetry `_validate_pick` never had: that check was
-   always against the candidate list *this payload offered*, never
-   "any contact that exists." The prior gap failed safe (an odd confirm
-   prompt via `_describe_token_for_confirm`'s slots=None fallback, then a
-   "say again" degrade in `handle_command` if the pilot affirmed --
-   `crew_console.py`'s own documented behaviour) rather than
-   misdispatching, so this is defense-in-depth consistency, not a fix for
-   a live hole -- and that graceful degradation is untouched by this
-   revision, only reached less often now that the validator itself
-   catches more.
-5. `UNABLE <reason>` -- `<reason>` must be one of D11's three tokens
+   prompt never offers -- would validate a hallucinated `CONFIRM` the
+   model was never given as an option; the offered-set check mirrors
+   `_validate_pick`'s check against the candidate list *this payload
+   offered*. Defense in depth: a token that slips through still fails
+   safe (an odd confirm prompt via `_describe_token_for_confirm`'s
+   slots=None fallback, then a "say again" degrade in `handle_command` if
+   the pilot affirmed).
+5. `UNABLE <reason>` -- `<reason>` must be one of the three decider tokens
    (`_validate_unable`).
 6. Any rejection degrades to `ASK` if the payload offered candidates,
    else to `UNABLE NO_MATCH` (`_degrade`) -- never silence, never a
@@ -63,12 +54,14 @@ does not discriminate) must be converted to `ASK`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from belief.brain_commands import BrainRuleCommand, command_slots
 from belief.escalation import BrainReply
 from belief.tool_api import (
-    BRAIN_COMMANDS_BY_NAME,
     BRAIN_TOOLS_BY_NAME,
     BrainTool,
     ParamSpec,
@@ -78,12 +71,12 @@ from belief.utterance import PartialParse
 if TYPE_CHECKING:
     from belief.crew_console import BrainTurn
 
-#: D11's closed set of `UNABLE` reasons a *decider* may emit. Structural
+#: The closed set of `UNABLE` reasons a *decider* may emit. Structural
 #: reasons (`decider.structural_unable_reason`'s `NO_SUCH_COMMAND`/
 #: `NO_MATCH`, `brain-layer/src/decider.py`) never reach a model call in
 #: the first place, so in practice only `NO_LINE_OF_SIGHT` is a genuine
-#: model judgement -- but this set is D11's own three-reason vocabulary,
-#: not merely "whatever `decider.py` happens to emit today," so an
+#: model judgement -- but this set is the three-reason vocabulary, not
+#: merely "whatever `decider.py` happens to emit", so an
 #: `UNABLE` naming any of the three validates regardless of which path
 #: produced it.
 VALID_UNABLE_REASONS: frozenset[str] = frozenset(
@@ -95,11 +88,10 @@ VALID_UNABLE_REASONS: frozenset[str] = frozenset(
 #: no-slot tokens), duplicated here for the same module-independence
 #: reason brain-layer duplicates body's `DISPATCHED_COMMAND_TOKENS` in
 #: the first place -- this process never imports `brain-layer/` code, so
-#: there is no import to share instead. This is what closes the CONFIRM
-#: validator's asymmetry with `PICK`'s own candidate-membership check
-#: (`_validate_pick` already only accepts an id *this payload offered*,
-#: never "any contact that exists somewhere"): `_validate_confirm` used
-#: to accept any of body's ~30 dispatchable tokens, including
+#: there is no import to share instead. This gives the CONFIRM validator
+#: the same offered-set check `PICK` has (`_validate_pick` only accepts an
+#: id *this payload offered*, never "any contact that exists somewhere"),
+#: rather than accepting any of body's ~30 dispatchable tokens, including
 #: slot-taking ones (`scan_bearing_deg`, `report_bearing_deg`, `follow`)
 #: the classify prompt never shows the model at all.
 #:
@@ -113,10 +105,8 @@ VALID_UNABLE_REASONS: frozenset[str] = frozenset(
 #: manually in sync (there is no cross-import to enforce it, and no
 #: assertion in either test suite compares the two literals against each
 #: other, since module independence forbids the import that would let one
-#: side check the other directly), is the proportionate fix at this
-#: stage. **Drift is unsafe in one of its two directions, and the
-#: earlier wording here claimed otherwise** (found by the review of
-#: `d51a25b`, 2026-09-25):
+#: side check the other directly), is the proportionate choice. **Drift
+#: is unsafe in one of its two directions:**
 #:
 #: - *Brain widens, body lags* -- a token added to
 #:   `CLASSIFY_COMMAND_VOCABULARY` but not here. Fails safe: a legitimate
@@ -128,8 +118,7 @@ VALID_UNABLE_REASONS: frozenset[str] = frozenset(
 #:   the model is *offered* does not retire the command itself, so it
 #:   stays in `dispatched_command_tokens` and `_validate_confirm`'s
 #:   and-of-both-checks still passes it. That reopens exactly the
-#:   asymmetry this constant was added to close, scoped to the removed
-#:   token.
+#:   asymmetry this constant closes, scoped to the removed token.
 #:
 #: So the sync is not left to this comment:
 #: `brain-layer/tests/test_prompts.py::test_offered_confirm_vocabulary_matches_body_layers_mirror`
@@ -158,7 +147,7 @@ def validate_brain_reply(
 ) -> BrainReply:
     """The one entry point `belief.crew_console.CrewConsole._handle_brain_
     reply` calls before dispatching a reply -- see module docstring for
-    D10's rules and where each lives."""
+    the rules and where each lives."""
     if reply.kind == "pick":
         return _validate_pick(reply, parse, transcript)
     if reply.kind == "confirm":
@@ -169,7 +158,7 @@ def validate_brain_reply(
 
 
 def _degrade(reply: BrainReply, parse: PartialParse) -> BrainReply:
-    """D10 point 6."""
+    """Rule 6 (module docstring)."""
     if parse.referenced_contact_candidates:
         return BrainReply(
             utterance_id=reply.utterance_id, kind="ask", t_sim=reply.t_sim
@@ -185,15 +174,13 @@ def _degrade(reply: BrainReply, parse: PartialParse) -> BrainReply:
 def _evidence_passes(
     because: str | None, transcript: str, chosen_text: str, other_texts: list[str]
 ) -> bool:
-    """D10 rule 3's substring evidence test, factored out so BR-2's
-    ambiguity-evidence rule (D3) can reuse it against a differently-shaped
+    """Rule 3's substring evidence test, shared with the tool loop's
+    ambiguity-evidence rule, which applies it to a differently-shaped
     candidate set (handle -> short text, from a tool observation) instead
-    of only `ReferenceCandidate.why` -- `plans/brain-tool-calls/plan.md`'s
-    own words, "those words must pass `_validate_pick`'s existing evidence
-    test." `because` must be non-empty, appear in the transcript, appear
+    of only `ReferenceCandidate.why`. `because` must be non-empty, appear in the transcript, appear
     in the chosen candidate's own text, and appear in **no** other
-    candidate's text -- the same four checks `_validate_pick` always ran,
-    now shared rather than duplicated."""
+    candidate's text -- the same four checks `_validate_pick` runs,
+    shared rather than duplicated."""
     if because is None or not because.strip():
         return False
     words = because.strip().lower()
@@ -240,15 +227,14 @@ def _validate_unable(reply: BrainReply, parse: PartialParse) -> BrainReply:
     return reply
 
 
-#: `plans/brain-tool-calls/plan.md` D7's `unable` reasons for a tool-loop
-#: *final* reply -- a distinct, smaller set from `VALID_UNABLE_REASONS`
-#: above (D11's three BR-1-decider reasons; `NO_MATCH`/`NO_SUCH_COMMAND`/
-#: `NO_LINE_OF_SIGHT` are never produced by `ToolLoopDecider`).
-#: **`NO_BRAIN` is included even though D4's own table first speaks it
-#: client-side** (the instant `BrainClient.available()` is false, before
-#: any escalation is posted, for a *down* brain-layer process): D4 also
-#: names the other half -- "If brain-layer is up but Ollama is not,
-#: brain-layer replies `unable NO_BRAIN`" -- and that reply crosses the
+#: The `unable` reasons for a tool-loop *final* reply -- a distinct,
+#: smaller set from `VALID_UNABLE_REASONS` above (the unaddressed
+#: decider's reasons; `NO_MATCH`/`NO_SUCH_COMMAND`/`NO_LINE_OF_SIGHT` are
+#: never produced by `ToolLoopDecider`). **`NO_BRAIN` is included even
+#: though body first speaks it client-side** (the instant
+#: `BrainClient.available()` is false, for a *down* brain-layer process):
+#: if brain-layer is up but Ollama is not, brain-layer replies
+#: `unable NO_BRAIN` itself, and that reply crosses the
 #: wire as an ordinary `ToolLoopDecider` reason (`decider.py`'s own
 #: `OllamaRequestError` branch), not a model judgement, so it belongs in
 #: this validated set rather than being rejected as unrecognised.
@@ -256,16 +242,38 @@ VALID_TURN_UNABLE_REASONS: frozenset[str] = frozenset(
     {"NO_ANSWER", "NO_PLACE", "CANNOT_ANSWER", "FIXED_COMMAND_ONLY", "NO_BRAIN"}
 )
 
-#: D7's closed answer-form set.
+#: The closed answer-form set.
 ANSWER_FORMS: frozenset[str] = frozenset(
     {"our_position", "memory", "contacts", "nothing_seen"}
 )
 
-#: D7's own cap on how many contacts one `answer(contacts, refs)` may name
-#: -- "For telling targets apart," not for enumerating every contact
+#: The cap on how many contacts one `answer(contacts, refs)` may name --
+#: for telling targets apart, not for enumerating every contact
 #: offered this turn (that is what `list_contacts`/`find_contact`'s own
 #: `ToolObservation` already did, inside the turn, never spoken verbatim).
 ANSWER_CONTACTS_MAX_REFS = 3
+
+#: Plan D8, Q6: a `say` names at most four listed things, plus the one
+#: they are listed against ("between us and [WP_3]: ...").
+SAY_MAX_REFS = 5
+#: Bounds one `say` line from the wire; well above four rendered refs'
+#: worth of glue.
+SAY_MAX_CHARS = 300
+#: One `[REF]` marker in a `say`.
+SAY_REF_RE = re.compile(r"\[([A-Za-z]+_[A-Za-z0-9_]+)\]")
+#: Words only code may speak (plan D8): numbers, clock, range, bearing and
+#: side -- left/right and friend/foe, which only IFF or the brief page may
+#: give (alignment E13). A `[REF]` renders its own position and side. A
+#: digit inside a type name ("T-72", "ZSU-23-4") is not a number.
+_SAY_FORBIDDEN_RE = re.compile(
+    r"(?<![\w-])\d|\b(?:o'?clock|clock|kms?|kilomet(?:er|re)s?|met(?:er|re)s?|miles?"
+    r"|range|bearing|heading|degrees?|left|right|north\w*|south\w*|east\w*"
+    r"|west\w*|ahead|behind|close|closer|closest|near|nearer|nearest|far"
+    r"|farther|farthest|further|distance|medium"
+    r"|enem(?:y|ies)|hostiles?|friendl(?:y|ies)|friends?|foes?|bandits?"
+    r"|neutrals?|allie[sd]|ally|ours|blue|red)\b",
+    re.IGNORECASE,
+)
 
 
 def _canonical_args(args: Mapping[str, object]) -> tuple[tuple[str, object], ...]:
@@ -275,22 +283,20 @@ def _canonical_args(args: Mapping[str, object]) -> tuple[tuple[str, object], ...
 def validate_tool_call(
     tool_name: str, args: Mapping[str, object], turn: BrainTurn
 ) -> dict[str, object] | str:
-    """D3's tool-call validator: name must be a `belief.tool_api.
+    """The tool-call validator: name must be a `belief.tool_api.
     BRAIN_TOOLS` entry, unknown args are rejected, every argument is
     checked against its own `ParamSpec` (type/enum/range/length, and --
     for a `*_ref` kind -- offered-this-turn membership against
     `turn.offered`), and a `(tool, args)` pair already present in
-    `turn.steps` this turn is rejected outright (the research note's
-    design input: Stage 0 run 2 burned its whole round budget on one
-    model repeating an identical `find_place` call with the observation
-    sitting right there).
+    `turn.steps` this turn is rejected outright (a model can otherwise
+    burn its whole round budget repeating an identical `find_place` call
+    with the observation sitting right there).
 
     Returns the validated args dict on success, or a short string naming
     *why* it failed on rejection -- `belief.crew_console`'s caller turns
-    that string into the `invalid: <why>` observation D3 calls for, so
-    the string's own wording is the model's one chance to recover inside
-    the round budget (the research note's "the invalid-call observation
-    must name the fix")."""
+    that string into an `invalid: <why>` observation, so the string's
+    own wording is the model's one chance to recover inside the round
+    budget -- it must name the fix."""
     tool: BrainTool | None = BRAIN_TOOLS_BY_NAME.get(tool_name)
     if tool is None:
         return f"no such tool {tool_name!r}"
@@ -342,7 +348,7 @@ def _check_param(param: ParamSpec, value: object, turn: BrainTurn) -> str | None
         if value not in param.choices:
             return f"must be one of {', '.join(param.choices)}"
         return None
-    # contact_ref / place_ref / memory_ref
+    # contact_ref / place_ref / memory_ref / ref
     if not isinstance(value, str):
         return "must be a handle"
     if param.allow_ownship and value == "ownship":
@@ -362,7 +368,7 @@ def _candidate_set_for_ref(
     turn: BrainTurn, ref: str
 ) -> tuple[tuple[str, str], ...] | None:
     """The most recent `turn.candidate_sets` entry containing `ref`, if
-    any -- D3's ambiguity-evidence rule only applies when the picked ref
+    any -- the ambiguity-evidence rule only applies when the picked ref
     actually came from a multi-candidate `find_*` result this turn, never
     to a ref the brain picked some other way (e.g. `describe_contact`'s
     single handle)."""
@@ -373,7 +379,7 @@ def _candidate_set_for_ref(
 
 
 def _turn_degrade(turn: BrainTurn) -> BrainReply:
-    """BR-2's own `_degrade` (D3 rule 6, same shape as the BR-1 one
+    """The tool loop's own `_degrade` (rule 6, same shape as the one
     above): any rejection becomes `ask` over the most recent candidate
     set this turn actually offered, else `unable CANNOT_ANSWER` -- never
     silence, never a guess."""
@@ -386,9 +392,12 @@ def _turn_degrade(turn: BrainTurn) -> BrainReply:
 
 
 def validate_turn_final(
-    reply: BrainReply, turn: BrainTurn, transcript: str
+    reply: BrainReply,
+    turn: BrainTurn,
+    transcript: str,
+    commands: Mapping[str, BrainRuleCommand],
 ) -> BrainReply:
-    """D3's validator for a tool-loop turn's *final* reply (`answer`/
+    """The validator for a tool-loop turn's *final* reply (`answer`/
     `command`/`ask`/`unable`) -- the counterpart to `validate_tool_call`
     above for a round that does not call a tool. Preserves `reply`'s own
     `utterance_id`/`t_sim` on every degrade, unlike `_turn_degrade`'s bare
@@ -402,7 +411,9 @@ def validate_turn_final(
     if reply.kind == "answer":
         return _validate_turn_answer(reply, turn, transcript)
     if reply.kind == "command":
-        return _validate_turn_command(reply, turn, transcript)
+        return _validate_turn_command(reply, turn, transcript, commands)
+    if reply.kind == "say":
+        return _validate_turn_say(reply, turn)
     # Anything else reaching here (a stray `tool_call`/`pick`/`confirm`
     # the caller did not already special-case) is not a legal final.
     return _carry_ids(reply, _turn_degrade(turn))
@@ -415,7 +426,92 @@ def _carry_ids(reply: BrainReply, degraded: BrainReply) -> BrainReply:
         t_sim=reply.t_sim,
         refs=degraded.refs,
         reason=degraded.reason,
+        text=degraded.text,
     )
+
+
+def _list_say(shown: tuple[str, ...]) -> BrainReply:
+    """Plan D9's template rendering of a code-ordered list: every shown
+    item, in code order."""
+    return BrainReply(
+        utterance_id="", kind="say", text="; ".join(f"[{ref}]" for ref in shown)
+    )
+
+
+def _validate_turn_say(reply: BrainReply, turn: BrainTurn) -> BrainReply:
+    """Plan D8, D9. The model owns the glue and the order; code owns every
+    position (only `[REF]`s carry one) and every code-ordered list: a
+    `say` naming any item of one must name all it showed, in order, or
+    code speaks that list itself."""
+    text = reply.text
+    if not isinstance(text, str) or not text.strip() or len(text) > SAY_MAX_CHARS:
+        return _carry_ids(reply, _turn_degrade(turn))
+    refs = SAY_REF_RE.findall(text)
+    glue = SAY_REF_RE.sub(" ", text)
+    if "[" in glue or "]" in glue or _SAY_FORBIDDEN_RE.search(glue):
+        return _carry_ids(reply, _turn_degrade(turn))
+    if len(refs) > SAY_MAX_REFS or any(ref not in turn.offered for ref in refs):
+        return _carry_ids(reply, _turn_degrade(turn))
+    # D3: naming one of several candidates is a pick, and a `say` carries
+    # no evidence for one -- "which one?" instead.
+    for candidate_set in reversed(turn.candidate_sets):
+        ids = tuple(cid for cid, _ in candidate_set)
+        if len(ids) >= 2 and len([ref for ref in set(refs) if ref in ids]) == 1:
+            return BrainReply(
+                utterance_id=reply.utterance_id, kind="ask", t_sim=reply.t_sim, refs=ids
+            )
+    # A ref may sit in several lists (a contact both a threat and between
+    # us and the target): a list the say names whole and in order answers
+    # for its items, so only a ref outside every such list forces a list.
+    whole = _wholly_named(refs, turn.complete_lists)
+    covered = {ref for shown in whole for ref in shown}
+    for shown, _ in reversed(turn.complete_lists):
+        named = [ref for ref in refs if ref in shown]
+        if named and named != list(shown) and not set(named) <= covered:
+            return _carry_ids(reply, _list_say(shown))
+    return reply
+
+
+def _wholly_named(
+    refs: Sequence[str], complete_lists: Sequence[tuple[tuple[str, ...], int]]
+) -> list[tuple[str, ...]]:
+    """The code-ordered lists `refs` names whole and in order (plan D9)."""
+    return [
+        shown
+        for shown, _ in complete_lists
+        if [ref for ref in refs if ref in shown] == list(shown)
+    ]
+
+
+def say_more(text: str, complete_lists: Sequence[tuple[tuple[str, ...], int]]) -> int:
+    """How many items the code-ordered lists a validated `say` names left
+    out -- code speaks "and N more" (plan D9; the model writes no digit)."""
+    whole = _wholly_named(SAY_REF_RE.findall(text), complete_lists)
+    return sum(more for shown, more in complete_lists if shown in whole)
+
+
+def split_say(text: str) -> list[str]:
+    """A `say` in speaking parts (plan D12): each `[REF]` with the words
+    before it; words after the last ref join the last part. A part is the
+    unit an interruption resumes from."""
+    parts: list[str] = []
+    start = 0
+    for match in SAY_REF_RE.finditer(text):
+        parts.append(text[start : match.end()])
+        start = match.end()
+    tail = text[start:]
+    if parts:
+        parts[-1] += tail
+    elif tail.strip():
+        parts.append(tail)
+    return parts
+
+
+#: The handles each ref-carrying answer form speaks.
+_FORM_PREFIXES: dict[str | None, tuple[str, ...]] = {
+    "contacts": ("CONTACT_",),
+    "memory": ("MARK_", "MEM_"),
+}
 
 
 def _validate_turn_answer(
@@ -429,6 +525,11 @@ def _validate_turn_answer(
         return reply
     if not refs or any(ref not in turn.offered for ref in refs):
         return _carry_ids(reply, _turn_degrade(turn))
+    if any(not ref.startswith(_FORM_PREFIXES[form]) for ref in refs):
+        # Something outside the form (an area in a contacts answer): spoken
+        # as a `say` of those refs, under the same checks.
+        text = "; ".join(f"[{ref}]" for ref in refs)
+        return _validate_turn_say(replace(reply, kind="say", text=text), turn)
     if form == "contacts":
         if len(refs) > ANSWER_CONTACTS_MAX_REFS:
             return _carry_ids(reply, _turn_degrade(turn))
@@ -457,44 +558,36 @@ def _reply_with_reason(reply: BrainReply, reason: str) -> BrainReply:
 
 
 def _validate_turn_command(
-    reply: BrainReply, turn: BrainTurn, transcript: str
+    reply: BrainReply,
+    turn: BrainTurn,
+    transcript: str,
+    commands: Mapping[str, BrainRuleCommand],
 ) -> BrainReply:
-    """D5/Stage 3's command dispatcher-facing validator. `belief.tool_api.
-    BRAIN_COMMANDS` is the explicit, opt-in allowlist -- a token not in
-    it (whether genuinely excluded by U2's policy, a flight token, or
-    simply not a real command) is indistinguishable at this layer and
-    gets `unable FIXED_COMMAND_ONLY` either way (D5's own instruction:
-    "a token not in the allowlist -> unable FIXED_COMMAND_ONLY" -- there
-    is no second reason to invent for "not a command at all").
+    """The command validator. `commands` is the brain catalogue in force
+    (`belief.brain_commands`): a rule id not in it -- fixed-phrase only,
+    a flight rule, or no rule at all -- is `unable FIXED_COMMAND_ONLY`.
+    Parameters the rule does not take, values outside body's own
+    domains, or a missing required one are `unable NO_ANSWER`. On success
+    the returned reply's `slots` are exactly what `handle_command` gets.
 
-    A legal-shaped `target` is the same offered-ref rule every other
-    `*_ref` gets; a command that does not `takes_target` but was handed
-    one anyway is a malformed final (the model does not get to invent a
-    slot its own command schema never offered it), degraded the same
-    way D3's other shape checks already degrade. Non-empty `slots`
-    (anything the model tried to fill beyond `target`/`because`, which
-    `brain-layer`'s own grammar parser already pulls out of the raw JSON
-    before this ever sees it) is the same kind of malformed shape --
-    Stage 3 exposes no command with an extra slot yet.
-
-    **D3's ambiguity-evidence rule, extended to a command's own
-    `target`** (plan D3: "a target drawn from a >=2-candidate set in
-    this turn needs because evidence... else degrade to 'which one?'"):
-    reuses `_evidence_passes` against whichever `turn.candidate_sets`
-    entry this `target` actually came from, the identical check
-    `_validate_turn_answer` already runs for an `answer(contacts, refs)`
-    final naming one ref out of a multi-candidate set."""
+    A `target` must be offered this turn, and the rule must take one.
+    **The ambiguity-evidence rule, extended to a command's own `target`**
+    (a target drawn from a >=2-candidate set in this turn needs because
+    evidence, else degrade to "which one?"): reuses `_evidence_passes`
+    against whichever `turn.candidate_sets` entry this `target` came
+    from, the identical check `_validate_turn_answer` runs for an
+    `answer(contacts, refs)` final naming one ref out of several."""
     token = reply.token
-    command = BRAIN_COMMANDS_BY_NAME.get(token) if isinstance(token, str) else None
+    command = commands.get(token) if isinstance(token, str) else None
     if command is None:
         return _reply_with_reason(reply, "FIXED_COMMAND_ONLY")
-    if reply.slots:
-        return _carry_ids(reply, _turn_degrade(turn))
     target = reply.target
+    slots = command_slots(command, reply.slots or {}, has_target=target is not None)
+    if isinstance(slots, str):
+        return _reply_with_reason(reply, "NO_ANSWER")
+    validated = replace(reply, slots=dict(slots))
     if target is None:
-        return reply
-    if not command.takes_target:
-        return _carry_ids(reply, _turn_degrade(turn))
+        return validated
     if target not in turn.offered:
         return _carry_ids(reply, _turn_degrade(turn))
     candidate_set = _candidate_set_for_ref(turn, target)
@@ -509,7 +602,7 @@ def _validate_turn_command(
                 t_sim=reply.t_sim,
                 refs=tuple(texts),
             )
-    return reply
+    return validated
 
 
 __all__ = [

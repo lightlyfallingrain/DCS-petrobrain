@@ -31,11 +31,8 @@ from .container import (
 
 _CLASS_NAME = "landscape4::lRoutesFile"
 
-# How often the walk below logs progress, in seconds -- migrated onto
-# `progress.py`'s shared helper and its standard 30s interval (this module
-# was ahead of the rest of the project at a 5s interval before that helper
-# existed; unified for consistency, see
-# `plans/osm-landcover-optimization/progress-logging.md`).
+# How often the walk below logs progress, in seconds -- `progress.py`'s
+# shared helper and its standard 30s interval.
 _PROGRESS_LOG_INTERVAL_S = 30.0
 
 logger = logging.getLogger(__name__)

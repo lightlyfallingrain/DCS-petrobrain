@@ -1,19 +1,15 @@
 """WGS84 lat/lon <-> MGRS grid reference, the form the DCS F10 map shows,
 plus the UTM pair the chart-fit tool needs.
 
-User, 2026-12-07: a place name alone does not say where a map area is;
-"Add lat,lon (or even better MGRS) location". UTM easting/northing comes
-from pyproj (already this library's coordinate dependency), the 100 km
-square letters from the standard MGRS lettering scheme (AA scheme, WGS84).
-No new dependency.
+UTM easting/northing comes from pyproj, the 100 km square letters from the
+standard MGRS lettering scheme (AA scheme, WGS84).
 
 Scope: the UTM latitude range (80°S to 84°N), which every DCS theatre is
 in; outside it (polar UPS) this raises `ValueError` rather than inventing
 a reference.
 
-`mgrs_to_wgs84`, `wgs84_to_utm` and `utm_to_wgs84` (`plans/hq-chart-layers/
-plan.md` Stage 1) were added once the chart-fit tool needed to go the other
-way: `fit_chart.py`'s `predict` reads a printed graticule/UTM crossing's
+`mgrs_to_wgs84`, `wgs84_to_utm` and `utm_to_wgs84` serve the chart-fit
+tool's reverse direction: `fit_chart.py`'s `predict` reads a printed graticule/UTM crossing's
 label and needs the DCS x/z it corresponds to. `wgs84_to_utm`/`utm_to_wgs84`
 take an explicit `zone`, because Syria's 32m chart prints both zone 36 and
 zone 37 grids near the boundary -- the natural zone `_utm_zone` would pick

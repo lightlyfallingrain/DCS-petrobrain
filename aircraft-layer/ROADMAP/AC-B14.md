@@ -1,6 +1,6 @@
 # AC-B14 — `handle_ai_pilot_goal_command` skips the Lua-side enum/bound check its siblings have
 
-- [ ] **AC-B14 — Give `ai_pilot_goal`'s Lua dispatch the same closed-vocabulary/bound check `sight_target`/`petrovich_search` already have.** #status/open
+- [x] **AC-B14 — Give `ai_pilot_goal`'s Lua dispatch the same closed-vocabulary/bound check `sight_target`/`petrovich_search` already have.** #status/done · Closed 2026-12-23: merged into experiment/codex (`feature/voice-command-fixes`, self-review only by user direction); not yet flown in DCS.
 
 `aircraft-layer/dcs-export/Petrobrain/ai_pilot_wheel.lua`'s `handle_ai_pilot_goal_command`
 (BL-16 Stage P2a/P2b, `plans/flight-control/plan.md`) extracts `param`, `altitude_target_ref`,

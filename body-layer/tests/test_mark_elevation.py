@@ -1,8 +1,7 @@
-"""Mark elevation (user direction, 2026-12-13): a mark is written as
-before, then DCS's own ground height (`land.getHeight`, asked through the
-flight law's terrain-points channel) is added to it when the answer
-arrives -- as a replacement mark that keeps the index and strikes the
-original."""
+"""Mark elevation (user's rule): a mark is written as usual, then DCS's own
+ground height (`land.getHeight`, asked through the flight law's
+terrain-points channel) is added to it when the answer arrives -- as a
+replacement mark that keeps the index and strikes the original."""
 
 from __future__ import annotations
 

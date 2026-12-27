@@ -2,8 +2,7 @@
 """M5 Stage 0: derive the `latakia-20km` envelope and run one widened Overpass
 census fetch to gate the region choice before any store code is built.
 
-Not part of the pipeline -- a throwaway census script per
-`plans/m5-first-persistent-model/checklist.md` Stage 0. Reuses
+Not part of the pipeline -- a throwaway census script. Reuses
 `osm.overpass.fetch_bbox`'s cache-first/single-network-call/User-Agent
 discipline (see `world-model/research/2026-09-03-m3-osm-overlay.md`) with a
 widened query (`landuse`, `natural=water`, `place` way/relation added to
@@ -34,8 +33,7 @@ from dcs_coords import dcs_to_wgs84
 from osm.overpass import BBox, fetch_bbox
 
 _THEATRE = "Syria"
-# Centre: wgs84_to_dcs("Syria", 35.40109, 35.94868) -- the published OSLK ARP,
-# `plans/m5-first-persistent-model/plan.md` "Region" section.
+# Centre: wgs84_to_dcs("Syria", 35.40109, 35.94868) -- the published OSLK ARP.
 _CENTRE_X = 41934.892
 _CENTRE_Z = 5685.076
 _HALF_EXTENT_M = 10_000.0

@@ -1,5 +1,4 @@
-"""Detection trace types -- `plans/bl9-debug-visualization/plan.md` ("BL-9,
-the detection trace").
+"""Detection trace types.
 
 `visibility.check_visibility` already evaluates, in order, cockpit mask ->
 angular-size/range-cap -> terrain LOS, and returns `None` on the first
@@ -35,41 +34,31 @@ class GateOutcome(str, Enum):
     so `.value` serializes directly to JSON without a custom encoder."""
 
     #: `perception.gaze.within_gaze` rejected it -- the first gate
-    #: `check_visibility` evaluates, ahead of `COCKPIT_MASK`
-    #: (`plans/detection-cones-slice2/plan.md`'s 2B, hard part 3: attention
+    #: `check_visibility` evaluates, ahead of `COCKPIT_MASK` (attention
     #: direction *is* the optimisation, so it has to be the cheapest,
-    #: most-selective test and run first). **This reorders what
-    #: `COCKPIT_MASK`'s own trace count means once a real gaze restriction
+    #: most-selective test and run first). **This changes what
+    #: `COCKPIT_MASK`'s own trace count means while a real gaze restriction
     #: is active**: a rear-hemisphere candidate that both a narrow gaze and
-    #: the cockpit mask would reject now records `GAZE`, not
+    #: the cockpit mask would reject records `GAZE`, not
     #: `COCKPIT_MASK` -- the mask's own rejection rate stops being directly
     #: observable from a live trace at that point. Deliberate, not a defect
     #: to "fix" by reordering back: the mask is a static, already-measured
     #: envelope (`cockpit_mask.py`) that can be characterised offline,
-    #: while the gaze rejection count is the number 2C's scan loop will
-    #: actually be tuned against. 2B's own default gaze (`None`, no
-    #: restriction -- `perception.gaze`'s module docstring) never fires
-    #: this outcome, so the attribution shift only becomes observable once
-    #: a real gaze restriction lands (a commanded scan sector here, the
-    #: free-scan loop in 2C).
+    #: while the gaze rejection count is the number the scan loop is tuned
+    #: against. The default gaze (`None`, no restriction --
+    #: `perception.gaze`'s module docstring) never fires this outcome.
     GAZE = "gaze"
     COCKPIT_MASK = "cockpit_mask"
     #: The optic's own field of view rejected it -- a narrower cone on top
-    #: of the cockpit mask (`perception.optics`, cones slice 1). **Could
-    #: never fire for `UNAIDED_OPTIC` until `BL-B64`** (direction §14 gave
-    #: it a real 90-degree half-angle in place of `None`) -- added at the
-    #: BL-9/cones merge so that the gate cannot silently return without a
-    #: trace entry once a non-default optic is selectable (still not the
-    #: case for `BINOCULAR_OPTIC`/the sight optics as of this entry).
+    #: of the cockpit mask (`perception.optics`). Every shipped optic,
+    #: `UNAIDED_OPTIC` included, has a real half-angle, so the gate never
+    #: returns without a trace entry.
     OPTIC_FOV = "optic_fov"
     RANGE_OR_SIZE = "range_or_size"
     TERRAIN_LOS = "terrain_los"
     #: `perception.forest.ForestOcclusion.occluded` rejected it -- gate 5,
-    #: last in `check_visibility`'s chain (`plans/forest-occlusion/
-    #: plan.md` Stage 1). Never fires when `forest is None` (the default,
-    #: and the only value any caller passes until Stage 2 wires one in) --
-    #: a true no-op, same posture as `OPTIC_FOV` before cones slice 2
-    #: wired a non-default optic in.
+    #: last in `check_visibility`'s chain. Never fires when `forest is
+    #: None` (the default) -- a true no-op.
     FOREST = "forest"
     ADMITTED = "admitted"
     #: Dropped by the player bubble (`perception.association.
@@ -96,8 +85,7 @@ class DetectionTrace:
     `NAKED_EYE_RANGE_CAP_M` is the binding term of the `min()` in
     `visibility.py`, `"group_resolution"` when the size-curve term bound
     instead *and* the relaxed group-salience threshold
-    (`RESOLUTION_ANGULAR_RADIUS_RAD`, `plans/group-detectability/plan.md`)
-    was the one applied, else `"size_curve"` (the ordinary,
+    (`RESOLUTION_ANGULAR_RADIUS_RAD`) was the one applied, else `"size_curve"` (the ordinary,
     salience-threshold admission) -- the angular-size and range-cap
     checks are one arithmetic expression there, not two separable gates,
     so this field recovers the distinct *reasons* ("outside the range
@@ -129,16 +117,16 @@ class DetectionTrace:
     threshold_bound: str
     outcome: GateOutcome
     #: World-horizon-relative elevation, degrees, positive up
-    #: (`perception.geometry.elevation_deg`) -- `None` default so no
-    #: existing test-constructed row breaks (`plans/pov-view/plan.md`,
-    #: `BL-B99`); both construction sites (`visibility.py`'s `_record`,
-    #: `naked_eye_source.py`'s `PLAYER_BUBBLE` row) now set it.
+    #: (`perception.geometry.elevation_deg`) -- `None` default for
+    #: test-constructed rows; both production construction sites
+    #: (`visibility.py`'s `_record`, `naked_eye_source.py`'s
+    #: `PLAYER_BUBBLE` row) set it.
     true_elevation_deg: float | None = None
     achieved_tier: str | None = None
     cluster_member_object_ids: tuple[int, ...] | None = None
     observation_id: str | None = None
-    #: The movement gate's own inputs/verdict (`perception.motion`, `plans/
-    #: movement-detection/plan.md`), annotated by `NakedEyePerceptionSource.
+    #: The movement gate's own inputs/verdict (`perception.motion`),
+    #: annotated by `NakedEyePerceptionSource.
     #: poll` via `annotate_motion` below, independently of
     #: `annotate_admission` -- the motion gate runs (or doesn't, when
     #: `velocity is None`) for every admitted candidate regardless of
@@ -160,7 +148,7 @@ class DetectionTrace:
     motion_skew_s: float | None = None
     apparent_motion: bool | None = None
 
-    #: DCS-driven LOS (`plans/dcs-driven-los/plan.md`, X-B29), annotated by
+    #: DCS-driven LOS, annotated by
     #: `NakedEyePerceptionSource.poll` via `annotate_los` below, mirroring
     #: `annotate_motion`'s own call-site shape and timing (same poll step).
     #: `building_clear`/`terrain_clear` are the two independently-computed
@@ -171,7 +159,7 @@ class DetectionTrace:
     #: `motion_skew_s`. `hour_used`/`fov_half_deg_used` are the query wedge
     #: the Hook script actually used that poll -- recording them lets a
     #: debrief tell "outside the queried wedge" from "queried and no
-    #: verdict" (plan SS12). All `None` when no live LOS feed was joined
+    #: verdict". All `None` when no live LOS feed was joined
     #: this poll (feed absent, unit outside the queried wedge, too stale,
     #: or the trace sink never got the chance to see it) -- never a
     #: guessed boolean, same tri-state discipline as every other joined
@@ -183,8 +171,8 @@ class DetectionTrace:
     hour_used: int | None = None
     fov_half_deg_used: int | None = None
 
-    #: The instrument this candidate was evaluated through (`plans/
-    #: binocular-optic/plan.md` Stage 1) -- `optics.Optic.name`.
+    #: The instrument this candidate was evaluated through --
+    #: `optics.Optic.name`.
     #:
     #: Recorded per row rather than per poll even though the optic is a
     #: property of the *look*, because a debrief's question is always about
@@ -198,20 +186,16 @@ class DetectionTrace:
     optic: str = "unaided"
 
     #: Whether the emitted `Observation`'s own `relative_direction` field
-    #: was populated for this candidate's cluster (`plans/attack-run/
-    #: plan.md` Decision 16, Stage 2) -- `False` by default (unset, or no
+    #: was populated for this candidate's cluster -- `False` by default (unset, or no
     #: trace sink in the loop at all), `True` only on an `ADMITTED` row
     #: whose cluster's `live_los_clear` verdict was `True` this poll. See
     #: `DetectionTraceCollector.annotate_admission`'s own docstring.
     relative_direction_set: bool = False
 
     #: The `perception.emitters.EmitterKind` value whose bypass actually
-    #: admitted this candidate (`plans/emitter-visibility/plan.md`,
-    #: `BL-B72` Stage A), mirroring `visibility.VisibilityResult.
-    #: emitter_kind` -- `None` on every row where no emitter bypass fired,
-    #: which is every row until Stage A ships and every row afterwards
-    #: where the candidate was admitted (or rejected) by the ordinary gate
-    #: chain. `threshold_bound` is `"emitter_bypass"` on the `ADMITTED` row
+    #: admitted this candidate, mirroring `visibility.VisibilityResult.
+    #: emitter_kind` -- `None` on every row where no emitter bypass fired
+    #: (the candidate was admitted or rejected by the ordinary gate chain). `threshold_bound` is `"emitter_bypass"` on the `ADMITTED` row
     #: whenever this is set, so a live sortie's detection trace can show
     #: *why* a candidate past the ordinary range/forest threshold was
     #: still seen.
@@ -252,14 +236,12 @@ class DetectionTraceCollector:
         wasn't `ADMITTED` (defensive; every real caller only calls this for
         an object it just admitted and clustered).
 
-        `relative_direction_set` (`plans/attack-run/plan.md` Decision 16,
-        Stage 2) is whether the emitted `Observation`'s own
+        `relative_direction_set` is whether the emitted `Observation`'s own
         `relative_direction` field was populated for this candidate's
         cluster -- answers "was this look good enough for attack-run
         guidance" from a detection trace without needing to join against
-        belief, the stage's own stated acceptance alongside the test
-        suite. Defaults `False` so every pre-existing call site (test
-        fixtures included) keeps compiling and behaves exactly as before."""
+        belief. Defaults `False` for callers (test fixtures included) that
+        do not set it."""
         entry = self._last_by_object_id.get(object_id)
         if entry is None or entry.outcome is not GateOutcome.ADMITTED:
             return
@@ -279,8 +261,8 @@ class DetectionTraceCollector:
         apparent_motion: bool | None,
     ) -> None:
         """Fill in the movement gate's inputs/verdict on `object_id`'s most
-        recently recorded entry (`perception.motion`, `plans/
-        movement-detection/plan.md`) -- a no-op if that entry doesn't exist.
+        recently recorded entry (`perception.motion`) -- a no-op if that
+        entry doesn't exist.
         Unlike `annotate_admission`, not restricted to `ADMITTED` entries:
         the movement gate only ever runs on already-admitted (`visible`)
         candidates in `NakedEyePerceptionSource.poll`, so the outcome is
@@ -308,8 +290,7 @@ class DetectionTraceCollector:
         fov_half_deg_used: int | None,
     ) -> None:
         """Fill in the DCS-driven LOS fields on `object_id`'s most recently
-        recorded entry (`plans/dcs-driven-los/plan.md`, X-B29) -- mirrors
-        `annotate_motion`'s own shape exactly: a no-op if that entry
+        recorded entry -- mirrors `annotate_motion`'s own shape exactly: a no-op if that entry
         doesn't exist, not restricted to `ADMITTED` entries (the join
         happens upstream of the gate chain, in `naked_eye_source.py`'s
         candidate construction, so it is meaningful for a candidate at any

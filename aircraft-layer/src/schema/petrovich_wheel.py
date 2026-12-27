@@ -1,5 +1,4 @@
-"""Petrovich AI-Wheel indication (`list_indication(10)`) wire format schema
--- BL-6 (`plans/bl6-commands-inspect-adapt/plan.md`).
+"""Petrovich AI-Wheel indication (`list_indication(10)`) wire format schema.
 
 `Export.lua` polls `list_indication(10)` on the same loopback socket and
 throttle as the ownship telemetry, world-objects, and HelperAI-indication
@@ -9,18 +8,17 @@ poll's own `t`/timestamp plus the raw `list_indication(10)` return string
 verbatim, under the key `wheel`.
 
 Wire format of the `wheel` string itself: the **same recursive tree shape**
-`schema.petrovich_indication` already confirmed live for
+`schema.petrovich_indication` confirmed live for
 `list_indication(HELPERAI_DEVICE_ID)` (device 6) --
 `aircraft-layer/research/2026-09-11-SUMMARY-petrovich-control.md` confirms
 `list_indication(10)`'s own state (`OBSERV. OFF` -> `WAITING` ->
 `SEARCHING` -> `TRACKING`) is readable the same way, just under different
 top-level field names within the tree. `parse_indication_text` (imported
-from `.petrovich_indication`) is reused as-is rather than re-implemented --
-the tree grammar (`-----...-----\n<name>\n<value-if-any>\nchildren are
-{...}`) is identical, only which named controllers appear differs, and
-`parse_indication_text` already flattens whichever controllers are present
-into a `{name: value}` record without needing to know their names in
-advance."""
+from `.petrovich_indication`) is reused as-is -- the tree grammar
+(`-----...-----\n<name>\n<value-if-any>\nchildren are {...}`) is
+identical, only which named controllers appear differs, and
+`parse_indication_text` flattens whichever controllers are present into a
+`{name: value}` record without needing to know their names in advance."""
 
 from __future__ import annotations
 

@@ -30,16 +30,15 @@ primary-source read -- see that finding for the caveats):
 
 `object_id` is the numeric key from Lua `pairs()` iteration over
 `LoGetWorldObjects()`'s returned table. **Whether this key is stable across
-polls for the same object is unconfirmed** (an open question in the same
-research doc, resolvable only by a live probe) -- treat it as a
+polls for the same object is unconfirmed** (resolvable only by a live
+probe) -- treat it as a
 within-one-poll identifier only until verified live.
 
-`unit_name` (`plans/movement-detection/plan.md` Decision 1) is
-`LoGetWorldObjects`'s own `UnitName` field, passed through unconverted.
-Added as the **join key** between this feed and the unit-velocity feed
+`unit_name` is `LoGetWorldObjects`'s own `UnitName` field, passed through
+unconverted -- the **join key** between this feed and the unit-velocity feed
 (`unit_velocity.py`): the two environments (`LoGetWorldObjects` and
 mission-scripting) share no other identifier -- this object's own `pairs()`
-key is an export-side index whose cross-poll stability is still unconfirmed
+key is an export-side index whose cross-poll stability is unconfirmed
 (see `object_id`'s own docstring below), while mission scripting keys units
 by `Unit:getName()`, which returns the same string as `UnitName`. `None`
 when the object carries no `UnitName` (scenery/statics may not) -- never
@@ -47,11 +46,10 @@ coerced to `""`, same tri-state discipline as `is_ownship`.
 
 `is_ownship` identifies the player's own aircraft among `LoGetWorldObjects`'s
 unfiltered/global entries -- that table includes ownship itself (confirmed,
-see finding 10's forum evidence above), and prior to this field the only way
-to exclude it was a 50 m proximity heuristic in body-layer
-(`perception.association.exclude_ownship`, since removed) that had a
-false-negative window for any genuine object within 50 m of the aircraft
-(troop insertion/extraction, close formation). `Export.lua` sets it by
+see finding 10's forum evidence above). An identity flag, not a proximity
+heuristic, so a genuine object within 50 m of the aircraft (troop
+insertion/extraction, close formation) is never mistaken for ownship.
+`Export.lua` sets it by
 comparing the object's `pairs()` key against `LoGetPlayerPlaneId()`'s result
 for the same poll. **Tri-state, not boolean**: `true`/`false` when
 `LoGetPlayerPlaneId()` succeeded that poll, `None` when it didn't (a pcall
@@ -60,18 +58,16 @@ never be treated as `False`, since that would silently fabricate "not
 ownship" for an object whose ownship status is genuinely unknown this poll,
 the same reasoning `TelemetrySample.altitude_radar_m` (`schema/__init__.py`)
 already applies to a field that can be legitimately absent. The object is
-still included in the snapshot regardless -- flag, never omit (backlog
-decision, `todo/todo.md`).
+still included in the snapshot regardless -- flag, never omit.
 
-`category`/`subcategory` (BL-B104 Stage 1, `plans/bl-b104-ground-contacts-on-ground/plan.md`)
-are `LoGetWorldObjects`'s own `Type.level1`/`Type.level2`, passed through
+`category`/`subcategory` are `LoGetWorldObjects`'s own `Type.level1`/`Type.level2`, passed through
 unconverted -- the wsType enumeration body-layer's `perception.domain` reads
 to tell a ground unit from an air one. `None` on both when the object
 carries no `Type` table at all (an older deployed `Export.lua`, or an object
 type that never had one) -- never fabricated or defaulted to a guessed
 value, same tri-state discipline as `is_ownship`/`unit_name` above. An
-older-than-`EXPORT_SCRIPT_VERSION`-bump `Export.lua` simply omits both keys
-from the wire line, which `from_dict` treats identically to an explicit
+older `Export.lua` simply omits both keys from the wire line, which
+`from_dict` treats identically to an explicit
 JSON `null` (see `_optional_int`).
 """
 
@@ -119,8 +115,7 @@ class WorldObjectSample:
     #: at/after `EXPORT_SCRIPT_VERSION`'s movement-detection bump actually
     #: supplies a real value (module docstring).
     unit_name: str | None = None
-    #: `Type.level1`/`Type.level2` (BL-B104 Stage 1). Default `None` so
-    #: every pre-existing call site keeps compiling; see module docstring.
+    #: `Type.level1`/`Type.level2`; see module docstring.
     category: int | None = None
     subcategory: int | None = None
 
@@ -288,8 +283,8 @@ def _require_number(data: dict[str, Any], field: str) -> float:
 
 def _optional_int(data: dict[str, Any], field: str) -> int | None:
     """`None` when `field` is absent, JSON `null`, or a non-finite number
-    (NaN/Infinity -- `int()` raises `ValueError`/`OverflowError` on those,
-    security review finding 1) -- never coerced to 0, same tri-state
+    (NaN/Infinity -- `int()` raises `ValueError`/`OverflowError` on those)
+    -- never coerced to 0, same tri-state
     discipline as `is_ownship`/`unit_name` (module docstring)."""
     raw = data.get(field)
     if raw is None:

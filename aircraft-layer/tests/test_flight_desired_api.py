@@ -114,7 +114,24 @@ class TestFlightDesiredState:
             "fd_epoch": None,
             "fd_last_seq": None,
             "fd_acks": None,
+            "fd_hover_h": None,
+            "fd_hover_v": None,
+            "fd_hover_end": None,
+            "fd_hover_end_n": None,
         }
+
+    def test_the_hover_part_parses_when_present(self) -> None:
+        """BL-B144: the hover fields ride the same line."""
+        line = _LINE.rstrip("}") + (
+            ',"fd_hover_h":"left","fd_hover_v":"down","fd_hover_end":"floor","fd_hover_end_n":2}'
+        )
+        state = FlightDesiredState.from_json_line(line, received_wall_clock_s=1.0)
+        assert (state.hover_h, state.hover_v, state.hover_end, state.hover_end_n) == (
+            "left",
+            "down",
+            "floor",
+            2,
+        )
 
 
 class TestFlightDesiredCache:

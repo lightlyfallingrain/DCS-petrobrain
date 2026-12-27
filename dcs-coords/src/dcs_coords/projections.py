@@ -4,7 +4,7 @@ DCS represents each theatre's terrain in a local x/z metric grid, projected from
 WGS84 via a theatre-specific Transverse Mercator (`+proj=tmerc`) definition. These
 parameters are not exposed by any ED-documented file; they must be sourced (and
 their provenance/confidence tracked) per theatre. See `world-model/research/` for
-the dated findings behind each registry entry.
+the findings behind each registry entry.
 """
 
 from dataclasses import dataclass

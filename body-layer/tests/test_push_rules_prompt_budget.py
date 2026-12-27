@@ -1,5 +1,5 @@
-"""`body._push_rules` and the whisper prompt budget (`[[BL-B130]]`): when the
-adapter answers that whisper will still drop words from its prompt, body-layer
+"""`body._push_rules` and the whisper prompt budget: when the adapter
+answers that whisper will still drop words from its prompt, body-layer
 prints a banner and queues the spoken action-file error -- the same loud
 posture as a rejected rule -- and stays quiet when nothing is dropped."""
 

@@ -6,14 +6,13 @@ Uses a fake `AircraftLayerClient`-shaped object (duck-typed, matching
 `test_hybrid_source.py`'s fake-client pattern. `association.wgs84_to_dcs`
 is monkeypatched to an identity mapping (lat/lon pass straight through as
 x/z) so candidate positions are plain numbers. Gate 4 of `visibility.
-check_visibility` is fail-closed as of `plans/bl11-stage4-fail-closed/
-plan.md` (`BL-11` Stage 4) -- world-model's offline `line_of_sight_clear`
-primitive is never consulted from the live path any more, so `FakeAircraft
-Client.get_line_of_sight_latest` below synthesizes a real live-LOS join
-(every object gets a `unit_name`; every present one resolves "clear" by
-default) instead, which is what used to need no real world-model `.sqlite`.
-The real `visibility.check_visibility` still runs, so these tests exercise
-the whole poll() pipeline (visibility filtering + quantisation + debounce +
+check_visibility` is fail-closed -- world-model's offline
+`line_of_sight_clear` primitive is never consulted from the live path, so
+`FakeAircraftClient.get_line_of_sight_latest` below synthesizes a real
+live-LOS join (every object gets a `unit_name`; every present one resolves
+"clear" by default), so no real world-model `.sqlite` is needed. The real
+`visibility.check_visibility` still runs, so these tests exercise the
+whole poll() pipeline (visibility filtering + quantisation + debounce +
 cap) with a genuine, un-mocked detectability decision underneath.
 """
 
@@ -48,52 +47,38 @@ _FAKE_CONN = sqlite3.connect(":memory:")
 
 #: Ranges/cross-offsets for the cap/debounce tests below -- 5 candidates,
 #: each carrying its own small `lon_deg` (cross-range) offset so no two are
-#: exactly collinear with ownship (Stage 3b-i rev.2, `plans/
-#: group-contact-model/plan.md`: two candidates on the *exact* same bearing
-#: at the same altitude as ownship have zero angular separation and always
-#: merge, whatever their down-range gap -- a pure down-range spread, this
-#: fixture's pre-rev.2 shape, is now a degenerate case, not a safe one).
-#: Every pair's true 3D angular separation was checked against
-#: `perception.clustering.angular_separation_rad`/`angular_size_rad` to
-#: exceed the merge threshold at every range here (Infantry, 1.8 m) --
-#: computed, not guessed -- so this fixture still exercises the cap/
-#: debounce mechanism in isolation from clustering, which is what it is
-#: actually testing. The cross-offsets stay well inside the co-pilot
-#: mask's forward allowance (`perception.cockpit_mask`'s 22 deg out to
-#: 60 deg azimuth) at every one of these ranges.
+#: exactly collinear with ownship (two candidates on the *exact* same
+#: bearing at the same altitude as ownship have zero angular separation and
+#: always merge, whatever their down-range gap -- a pure down-range spread
+#: is a degenerate case, not a safe one). Every pair's true 3D angular
+#: separation was checked against `perception.clustering.
+#: angular_separation_rad`/`angular_size_rad` to exceed the merge threshold
+#: at every range here (Infantry, 1.8 m) -- computed, not guessed -- so this
+#: fixture exercises the cap/debounce mechanism in isolation from
+#: clustering, which is what it is actually testing. The cross-offsets stay
+#: well inside the co-pilot mask's forward allowance
+#: (`perception.cockpit_mask`'s 22 deg out to 60 deg azimuth) at every one
+#: of these ranges.
 #:
-#: **Rescaled 2026-09-20** (`plans/detection-cones-slice1/plan.md`, final
-#: scope change: `check_visibility`'s default optic moved to
-#: `UNAIDED_OPTIC`, M=1.0). The naked-eye default's own `lowres` threshold
-#: for Infantry is now only 600 m (`1.8 / 0.003 * 1.0`), well under the
-#: old spread's 950 m top range -- every value below was rescaled to fit
-#: under that ceiling and the pairwise separation re-verified (not just
-#: assumed to scale): shrinking range alone *increases* each candidate's
-#: apparent angular size (`size_m / range_m`), so the old cross-offsets
-#: could not simply be scaled down by the same factor without risking a
-#: spurious merge -- offsets were grown relative to range to compensate.
+#: Every range sits under the naked-eye default's (`UNAIDED_OPTIC`, M=1.0)
+#: `lowres` threshold for Infantry, 600 m (`1.8 / 0.003 * 1.0`). Shrinking
+#: range alone *increases* each candidate's apparent angular size
+#: (`size_m / range_m`), so offsets were grown relative to range to keep
+#: pairs separable.
 #:
-#: **Rescaled again, 2C** (`plans/detection-cones-slice2/plan.md`): the
-#: naked-eye channel now gazes through a +/-15 deg o'clock cone by default
-#: (`perception.gaze.FOCUS_CONE_HALF_WIDTH_DEG`) rather than seeing the
-#: whole cockpit envelope, so every candidate's own azimuth from boresight
-#: -- not just its pairwise angular separation from its neighbours -- is
-#: now a live constraint. The pre-2C offsets put candidate 2 (150 m range,
-#: 40 m offset) at 14.93 deg azimuth, 0.07 deg inside the +/-15 deg gate --
-#: correct, but not a margin any later retune of the gate or the fixture
-#: should have to respect exactly. **Offsets were not simply scaled down**
-#: (verified, not assumed): shrinking every offset by the same factor pulls
-#: the whole spread toward candidate 1's own zero-offset boresight position,
-#: which is exactly the degenerate same-bearing case this fixture's own
-#: 2026-09-20 rescale exists to avoid -- at a 0.5x scale the nearest pair
-#: (candidates 1-2) already fails to separate. `0.85x` was chosen instead
-#: (computed against `perception.clustering.angular_separation_rad`/
-#: `angular_size_rad`, not guessed): every candidate's azimuth drops to
-#: 12.77 deg at most (2.23 deg of margin against the +/-15 deg gate) while
-#: the tightest pairwise separation margin only narrows from 0.37 deg to
-#: 0.30 deg -- both properties this fixture needs (inside the gate, no
-#: spurious merge) hold with real margin, not a coincidence of the old
-#: numbers.
+#: Every candidate's own azimuth from boresight is a live constraint too:
+#: the naked-eye channel gazes through a +/-15 deg o'clock cone by default
+#: (`perception.gaze.FOCUS_CONE_HALF_WIDTH_DEG`). **Offsets were not simply
+#: scaled down** (verified, not assumed): shrinking every offset by the same
+#: factor pulls the whole spread toward candidate 1's own zero-offset
+#: boresight position, the degenerate same-bearing case -- at a 0.5x scale
+#: the nearest pair (candidates 1-2) already fails to separate. `0.85x` of
+#: the full-envelope offsets (computed against
+#: `perception.clustering.angular_separation_rad`/`angular_size_rad`, not
+#: guessed) puts every candidate's azimuth at 12.77 deg at most (2.23 deg of
+#: margin against the +/-15 deg gate) with the tightest pairwise separation
+#: margin at 0.30 deg -- both properties this fixture needs (inside the
+#: gate, no spurious merge) hold with real margin.
 _CAP_TEST_RANGES_M: Final[tuple[float, ...]] = (60.0, 150.0, 260.0, 390.0, 540.0)
 _CAP_TEST_CROSS_OFFSETS_M: Final[tuple[float, ...]] = (0.0, 34.0, 55.0, 72.0, 89.0)
 
@@ -105,9 +90,8 @@ def _ownship() -> OwnshipState:
 #: Sentinel distinguishing "not passed" from "explicitly passed `None`" for
 #: `_world_object`'s `unit_name` keyword below -- `None` is itself a
 #: meaningful value (omit the key entirely, simulating an object the live
-#: LOS feed has no verdict for; `plans/bl11-stage4-fail-closed/plan.md`
-#: step 4's "omit one to simulate no verdict for this object"), so it
-#: cannot also mean "use the auto-derived default."
+#: LOS feed has no verdict for), so it cannot also mean "use the
+#: auto-derived default."
 _AUTO_UNIT_NAME: Final[object] = object()
 
 
@@ -123,14 +107,13 @@ def _world_object(
     subcategory: int | None = None,
     altitude_m: float = 500.0,
 ) -> dict[str, Any]:
-    # `unit_name` (`plans/bl11-stage4-fail-closed/plan.md` step 4, `BL-11`
-    # Stage 4): the live-LOS join key (`naked_eye_source._resolve_los_by_
+    # `unit_name`: the live-LOS join key (`naked_eye_source._resolve_los_by_
     # unit_name`). Every object gets one by default (`f"unit_{object_id}"`)
     # so `FakeAircraftClient.get_line_of_sight_latest` below can mark it
-    # clear and the fail-closed gate admits it, same as before this plan
-    # -- pass `unit_name=None` to omit the key and simulate "no live
-    # verdict for this object," or an explicit string to name it for
-    # `FakeAircraftClient`'s `blocked_unit_names` override.
+    # clear and the fail-closed gate admits it -- pass `unit_name=None` to
+    # omit the key and simulate "no live verdict for this object," or an
+    # explicit string to name it for `FakeAircraftClient`'s
+    # `blocked_unit_names` override.
     resolved_name = f"unit_{object_id}" if unit_name is _AUTO_UNIT_NAME else unit_name
     obj: dict[str, Any] = {
         "object_id": object_id,
@@ -150,10 +133,8 @@ def _world_object(
 
 
 class FakeAircraftClient:
-    """`plans/bl11-stage4-fail-closed/plan.md` step 4 (`BL-11` Stage 4):
-    synthesizes a working live-LOS join by default, rather than always
-    returning no verdict (`get_line_of_sight_latest` used to always return
-    `None`) -- fail-closed rejects a candidate with no live verdict, so a
+    """Synthesizes a working live-LOS join by default rather than returning
+    no verdict -- fail-closed rejects a candidate with no live verdict, so a
     double that never supplies one would silently reject every candidate
     every test in this file constructs, not just the ones a test means to
     exercise the LOS gate with.
@@ -171,8 +152,7 @@ class FakeAircraftClient:
     instead of the default "clear." Combined with `_world_object`'s own
     `unit_name=None` escape hatch (no live verdict at all for that object),
     these two optional parameters cover all three live-LOS states a test
-    might need without reviving the old, now-vacuous `clear_line_of_sight`
-    autouse fixture."""
+    might need."""
 
     def __init__(
         self,
@@ -187,9 +167,8 @@ class FakeAircraftClient:
         self._unit_velocity = unit_velocity
         self._blocked_unit_names = blocked_unit_names
         self._firing = firing
-        #: `plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 5 --
-        #: per-test override for the LOS hook's `agl_m` field. `None`
-        #: (default) omits it entirely, matching a pre-Stage-5 Hook.
+        #: Per-test override for the LOS hook's `agl_m` field. `None`
+        #: (default) omits it entirely, matching a Hook that sends none.
         self._agl_by_unit_name = agl_by_unit_name or {}
         self.world_objects_calls = 0
 
@@ -229,13 +208,13 @@ class FakeAircraftClient:
         }
 
     def get_firing_latest(self) -> dict[str, Any]:
-        """`plans/emitter-visibility/plan.md` Stage B -- defaults to a
-        well-formed, empty-but-fresh snapshot (same `dcs_model_time_s` as
-        `get_world_objects_latest`'s own, so `_resolve_firing_active`'s
-        skew check always passes), same "synthesize a working default
-        rather than always degrading" reasoning `get_line_of_sight_latest`
-        already follows. `firing=` at construction overrides it wholesale
-        for tests that need a specific `"active"` map."""
+        """Defaults to a well-formed, empty-but-fresh snapshot (same
+        `dcs_model_time_s` as `get_world_objects_latest`'s own, so
+        `_resolve_firing_active`'s skew check always passes), same
+        "synthesize a working default rather than always degrading"
+        reasoning `get_line_of_sight_latest` follows. `firing=` at
+        construction overrides it wholesale for tests that need a specific
+        `"active"` map."""
         if self._firing is not None:
             return self._firing
         t_sim = (
@@ -303,10 +282,9 @@ def test_ownship_echo_in_world_objects_is_not_emitted() -> None:
 
 def test_ownship_echo_does_not_suppress_a_real_nearby_target() -> None:
     # Infantry at 100 m: within the naked-eye default's (UNAIDED_OPTIC,
-    # M=1.0, `plans/detection-cones-slice1/plan.md` final scope change)
-    # medres threshold (128.57 m), so it still resolves to the class-level
-    # "OP_INFANTRY" this test asserts -- 500 m (the pre-2026-09-20 value)
-    # now only reaches `lowres`, a different label.
+    # M=1.0) medres threshold (128.57 m), so it resolves to the class-level
+    # "OP_INFANTRY" this test asserts -- 500 m only reaches `lowres`, a
+    # different label.
     world_objects = {
         "objects": [
             _world_object(
@@ -323,8 +301,7 @@ def test_ownship_echo_does_not_suppress_a_real_nearby_target() -> None:
     assert observations[0].classification_raw == "OP_INFANTRY"
 
 
-# -- LiveLosCoverage (plans/bl11-stage4-fail-closed/plan.md step 4,
-# `BL-11` Stage 4) -----------------------------------------------------------
+# -- LiveLosCoverage ------------------------------------------------------------
 
 
 def test_live_los_coverage_counts_only_gate_4_reaching_candidates() -> None:
@@ -377,19 +354,17 @@ def test_live_los_coverage_no_verdict_excludes_gaze_rejected_candidates() -> Non
     assert source.live_los_coverage.no_verdict == 1
 
 
-# -- Gaze filtering (slice 2B; 2C's o'clock scan loop replaces the plain
-# Gaze default -- plans/detection-cones-slice2/plan.md) -------------------
+# -- Gaze filtering (the o'clock scan loop) -------------------------------------
 
 
 def test_default_scan_plan_narrows_to_whichever_cone_is_active() -> None:
-    # 2C: the default is no longer "no restriction" (`None`, 2B) -- it is
-    # `perception.gaze.FREE_SCAN_PLAN`, the o'clock scan loop, and a source
-    # constructed with no `scan_plan` override gets it. At t_sim=0.0
-    # (`SCAN_PLAN`'s index 0, clock 12 -- `perception.gaze.gaze_at`) the
-    # active gaze is a +/-15 deg dead-ahead cone: a dead-ahead candidate
-    # (lat_deg=100, azimuth 0) is admitted, an abeam one (lon_deg=100,
-    # azimuth 90 relative to heading 0) is not -- well outside +/-15 deg
-    # either way.
+    # The default is `perception.gaze.FREE_SCAN_PLAN`, the o'clock scan
+    # loop, and a source constructed with no `scan_plan` override gets it.
+    # At t_sim=0.0 (`SCAN_PLAN`'s index 0, clock 12 --
+    # `perception.gaze.gaze_at`) the active gaze is a +/-15 deg dead-ahead
+    # cone: a dead-ahead candidate (lat_deg=100, azimuth 0) is admitted, an
+    # abeam one (lon_deg=100, azimuth 90 relative to heading 0) is not --
+    # well outside +/-15 deg either way.
     ahead_world_objects = {
         "objects": [_world_object(1, "Infantry", lat_deg=100.0, lon_deg=0.0)]
     }
@@ -404,15 +379,14 @@ def test_default_scan_plan_narrows_to_whichever_cone_is_active() -> None:
 
 
 def test_naked_eye_source_only_sees_a_flank_contact_when_its_cone_is_gazed() -> None:
-    # The scan-loop integration case item 15 of the plan's Implementation
-    # Plan asks for: a contact at a fixed bearing is detected on the cycles
-    # when its o'clock is gazed and not on the others. A contact at 9
-    # o'clock (lon_deg=-100, azimuth -90 relative to heading 0) sits inside
-    # `SCAN_PLAN`'s active cone only during the "9" leg -- index 3, elapsed
-    # in [6, 8) s of the 16 s cycle (`SCAN_PLAN = (12, 11, 10, 9, 12, 1, 2,
-    # 3)` at `FOCUS_DWELL_S = 2.0` s/cone). Nothing about the contact
-    # changes between the two polls -- only `now_sim`, and therefore which
-    # cone `gaze_at` returns.
+    # The scan-loop integration case: a contact at a fixed bearing is
+    # detected on the cycles when its o'clock is gazed and not on the
+    # others. A contact at 9 o'clock (lon_deg=-100, azimuth -90 relative to
+    # heading 0) sits inside `SCAN_PLAN`'s active cone only during the "9"
+    # leg -- index 3, elapsed in [6, 8) s of the 16 s cycle (`SCAN_PLAN =
+    # (12, 11, 10, 9, 12, 1, 2, 3)` at `FOCUS_DWELL_S = 2.0` s/cone).
+    # Nothing about the contact changes between the two polls -- only
+    # `now_sim`, and therefore which cone `gaze_at` returns.
     world_objects = {
         "objects": [_world_object(1, "Infantry", lat_deg=0.0, lon_deg=-100.0)]
     }
@@ -426,9 +400,9 @@ def test_naked_eye_source_only_sees_a_flank_contact_when_its_cone_is_gazed() -> 
 
 
 def test_suppressed_until_sim_yields_no_observations() -> None:
-    """`BL-B64` Stage 2, direction §6's 1 s hand movement -- `poll()`
-    returns `[]` immediately while `now_sim` is still under `suppressed_
-    until_sim`, for a candidate that would otherwise be admitted."""
+    """User's rule: the 1 s hand movement -- `poll()` returns `[]`
+    immediately while `now_sim` is still under `suppressed_until_sim`, for
+    a candidate that would otherwise be admitted."""
     world_objects = {
         "objects": [_world_object(1, "Infantry", lat_deg=100.0, lon_deg=0.0)]
     }
@@ -466,11 +440,10 @@ def test_suppression_does_not_touch_dedup_state() -> None:
 
 
 def test_sight_cone_admits_a_candidate_beyond_the_player_bubble() -> None:
-    """`BL-B64` Stage 2, direction §7 -- threaded through from `self.
-    sight_cone` into `association.filter_player_bubble`, with the
-    optic-aware range cap (`Optic.range_cap_m`) letting it survive
-    `visibility.check_visibility`'s own gate too (plan §12a: neither
-    change is sufficient alone)."""
+    """Threaded through from `self.sight_cone` into
+    `association.filter_player_bubble`, with the optic-aware range cap
+    (`Optic.range_cap_m`) letting it survive `visibility.check_visibility`'s
+    own gate too (neither change is sufficient alone)."""
     # T-72B, size 7 m: SIGHT_NARROW_OPTIC's own size-curve threshold is
     # 7 / 0.003 * 5.81 = 13556.67 m -- 13000 m sits inside it and inside
     # the optic's own 20 km range_cap_m, but beyond PLAYER_BUBBLE_RADIUS_M
@@ -502,14 +475,14 @@ def test_sight_cone_none_is_unaffected_by_a_beyond_bubble_candidate() -> None:
 
 
 def test_replaying_the_same_stream_twice_yields_identical_observations() -> None:
-    # Determinism (plan item 15, hard part 9): `gaze_at` is a pure function
-    # of sim time, so replaying the identical frame sequence through two
-    # independent, freshly-constructed sources must yield byte-identical
-    # Observations -- nothing here is wall-clock- or instance-order-
-    # dependent. A fixed 9 o'clock contact (lon_deg=-100) is only ever
-    # admitted during the free-scan cycle's "9" leg (t in [6, 8) mod 16 s),
-    # so this also exercises the scan loop actually varying poll to poll,
-    # not just a trivially-static gaze.
+    # Determinism: `gaze_at` is a pure function of sim time, so replaying
+    # the identical frame sequence through two independent,
+    # freshly-constructed sources must yield byte-identical Observations --
+    # nothing here is wall-clock- or instance-order-dependent. A fixed 9
+    # o'clock contact (lon_deg=-100) is only ever admitted during the
+    # free-scan cycle's "9" leg (t in [6, 8) mod 16 s), so this also
+    # exercises the scan loop actually varying poll to poll, not just a
+    # trivially-static gaze.
     world_objects = {
         "objects": [_world_object(1, "Infantry", lat_deg=0.0, lon_deg=-100.0)]
     }
@@ -562,9 +535,8 @@ def test_peripheral_stimulus_bypasses_the_active_gaze() -> None:
 
 def test_hires_range_candidate_with_a_known_reporting_name_reaches_type_level() -> None:
     # T-72B: size 7 m, hires threshold at the naked-eye default
-    # (UNAIDED_OPTIC, M=1.0, `plans/detection-cones-slice1/plan.md` final
-    # scope change) = 7 / 0.028 * 1.0 = 250 m. "T-72B" is an exact entry
-    # in the reporting-name table, so this resolves to level 3.
+    # (UNAIDED_OPTIC, M=1.0) = 7 / 0.028 * 1.0 = 250 m. "T-72B" is an exact
+    # entry in the reporting-name table, so this resolves to level 3.
     world_objects = {"objects": [_world_object(1, "T-72B", lat_deg=200.0, lon_deg=0.0)]}
     source, _client = _source(world_objects)
 
@@ -578,13 +550,8 @@ def test_hires_range_candidate_with_a_known_reporting_name_reaches_type_level() 
 
 def test_medres_range_candidate_stays_at_class_level() -> None:
     # T-72B (size 7 m) at 400 m: beyond the hires threshold (250 m), still
-    # inside the medres threshold (500 m) -- resolves to class.
-    # **RECOMPUTED FOR THE DEFAULT-OPTIC CHANGE (2026-09-20, final scope
-    # change)**: the default optic is now UNAIDED_OPTIC (M=1.0), not
-    # BINOCULAR_OPTIC -- this test's range went 3000 m (binocular M=4.0
-    # baseline) -> a same-session M=8.0 excursion -> 400 m now, tracking
-    # the default's own magnification. Formula and angular-radius constants
-    # unchanged throughout.
+    # inside the medres threshold (500 m) at the naked-eye default
+    # (UNAIDED_OPTIC, M=1.0) -- resolves to class.
     world_objects = {"objects": [_world_object(1, "T-72B", lat_deg=400.0, lon_deg=0.0)]}
     source, _client = _source(world_objects)
 
@@ -618,21 +585,19 @@ def test_hires_range_candidate_with_no_reporting_name_falls_back_to_class() -> N
 
 
 def test_lowres_range_candidate_reaches_presence_level() -> None:
-    # `plans/classification-refinement/plan.md` Stage 7: the gate moved to
-    # `lowres`, making the presence tier reachable for the first time.
+    # The gate is at `lowres`, so the presence tier is reachable.
     #
-    # **Switched from Infantry to a Ural truck, slice 2A (`plans/
-    # detection-cones-slice2/plan.md` decision 3).** Infantry now carries
+    # **A Ural truck, not Infantry.** Infantry carries
     # `distinctiveness=5.0`, which clamps its class threshold to its own
-    # presence threshold at every optic -- infantry can no longer produce
-    # a genuine presence-only observation, by design (this is exactly the
-    # fix: "Infantry classifies at exactly its detection range"). A Ural
-    # truck (`OP_TRUCK`, distinctiveness 1.0, "ordinary") is the object
-    # this test actually needs. Ural at the naked-eye default
-    # (UNAIDED_OPTIC): class threshold 6 / 0.014 * 1.0 * 1.0 = 428.57 m,
-    # presence threshold 6 / 0.003 * 1.0 = 2000 m. At 1000 m the target
-    # clears the gate but only achieves `lowres` -- "something is there,"
-    # ED's only catch-all class, not a fabricated class guess.
+    # presence threshold at every optic -- infantry cannot produce a
+    # genuine presence-only observation, by design ("Infantry classifies at
+    # exactly its detection range"). A Ural truck (`OP_TRUCK`,
+    # distinctiveness 1.0, "ordinary") is the object this test needs. Ural
+    # at the naked-eye default (UNAIDED_OPTIC): class threshold 6 / 0.014 *
+    # 1.0 * 1.0 = 428.57 m, presence threshold 6 / 0.003 * 1.0 = 2000 m. At
+    # 1000 m the target clears the gate but only achieves `lowres` --
+    # "something is there," ED's only catch-all class, not a fabricated
+    # class guess.
     world_objects = {
         "objects": [_world_object(1, "Ural-4320", lat_deg=1000.0, lon_deg=0.0)]
     }
@@ -647,14 +612,9 @@ def test_lowres_range_candidate_reaches_presence_level() -> None:
 
 
 def test_no_visible_candidates_returns_empty() -> None:
-    # **STALE-FIGURE UPDATE (2026-09-20)**: at the old M=4.0 a 6 m truck's
-    # lowres threshold was 8000 m, so 8500 m gated it out. At the new
-    # M=8.0 that same threshold computes 16000 m, capped by
-    # `NAKED_EYE_RANGE_CAP_M` (10000 m) -- 8500 m is now comfortably
-    # inside it (see `test_ural_truck_gate_is_now_bound_by_the_range_cap_
-    # again` in `test_visibility.py` for the same finding at the gate
-    # level). 10500 m clears the hard range cap regardless of object size
-    # or magnification, so it stays a reliable "gates out" candidate.
+    # 10500 m is past `NAKED_EYE_RANGE_CAP_M` (10000 m), which rejects
+    # regardless of object size or magnification, so it is a reliable
+    # "gates out" candidate.
     world_objects = {
         "objects": [_world_object(1, "Ural-4320", lat_deg=10_500.0, lon_deg=0.0)]
     }
@@ -664,10 +624,9 @@ def test_no_visible_candidates_returns_empty() -> None:
 
 
 def test_a_newly_visible_candidate_emits_one_observation() -> None:
-    # 100 m -- within the naked-eye default's (UNAIDED_OPTIC, M=1.0,
-    # `plans/detection-cones-slice1/plan.md` final scope change) medres
-    # threshold (128.57 m), so this still resolves to "OP_INFANTRY"; 500 m
-    # (the pre-2026-09-20 value) now only reaches `lowres`.
+    # 100 m -- within the naked-eye default's (UNAIDED_OPTIC, M=1.0) medres
+    # threshold (128.57 m), so this resolves to "OP_INFANTRY"; 500 m only
+    # reaches `lowres`.
     world_objects = {
         "objects": [_world_object(1, "Infantry", lat_deg=100.0, lon_deg=0.0)]
     }
@@ -685,7 +644,7 @@ def test_a_newly_visible_candidate_emits_one_observation() -> None:
     assert obs.derived_world_position.z == 0.0
 
 
-# --- `[[BL-B67]]` Stage 5: own-weapon exclusion ------------------------
+# --- own-weapon exclusion ------------------------------------------------------
 
 
 def test_own_weapon_object_name_is_excluded_from_candidates() -> None:
@@ -731,12 +690,11 @@ def test_empty_own_weapon_object_names_is_a_true_no_op() -> None:
 
 
 def test_admitted_candidate_with_clear_live_los_carries_a_relative_direction() -> None:
-    """`plans/attack-run/plan.md` Decision 16, Stage 2 -- an admitted
-    cluster whose live LOS resolves clear gets the ownship-relative
-    observation populated, yaw-removed at the observing poll's own
-    (here, zero) heading. Ownship sits at `(0, 0, 500)` facing north;
-    the candidate sits 100 m north (`x=100`) at the same altitude, so
-    `forward_m` is the full 100 m, `right_m`/`up_m` are both ~0."""
+    """An admitted cluster whose live LOS resolves clear gets the
+    ownship-relative observation populated, yaw-removed at the observing
+    poll's own (here, zero) heading. Ownship sits at `(0, 0, 500)` facing
+    north; the candidate sits 100 m north (`x=100`) at the same altitude,
+    so `forward_m` is the full 100 m, `right_m`/`up_m` are both ~0."""
     world_objects = {
         "objects": [_world_object(1, "Infantry", lat_deg=100.0, lon_deg=0.0)]
     }
@@ -754,9 +712,8 @@ def test_admitted_candidate_with_clear_live_los_carries_a_relative_direction() -
 
 
 def test_detection_trace_records_relative_direction_set_on_admission() -> None:
-    """Stage 2's own stated acceptance alongside the test suite -- one
-    detection-trace field, `DetectionTrace.relative_direction_set`,
-    answering "was this look good enough for attack-run guidance" without
+    """One detection-trace field, `DetectionTrace.relative_direction_set`,
+    answers "was this look good enough for attack-run guidance" without
     joining against belief."""
     world_objects = {
         "objects": [_world_object(1, "Infantry", lat_deg=100.0, lon_deg=0.0)]
@@ -783,13 +740,13 @@ def test_detection_trace_records_relative_direction_set_on_admission() -> None:
 
 
 def test_aim_unit_direction_picks_the_member_nearest_the_gaze_centre() -> None:
-    """`[[BL-B67]]` Stage 2, "Single unit, never a cluster" -- a two-member
-    cluster (5 m lateral separation at 100 m range, well inside the
-    merge boundary -- confirmed by `perception.clustering.
-    cluster_candidates` directly) aims the one-member direction at
-    whichever member sits nearer this poll's gaze centre, not at the
-    cluster centroid, under a sight-tier optic with the gaze centre set
-    (the same per-poll fields `_apply_active_gaze` assigns)."""
+    """Rule "single unit, never a cluster": a two-member cluster (5 m lateral
+    separation at 100 m range, well inside the merge boundary -- confirmed
+    by `perception.clustering.cluster_candidates` directly) aims the
+    one-member direction at whichever member sits nearer this poll's gaze
+    centre, not at the cluster centroid, under a sight-tier optic with the
+    gaze centre set (the same per-poll fields `_apply_active_gaze`
+    assigns)."""
     world_objects = {
         "objects": [
             _world_object(1, "T-72B", lat_deg=100.0, lon_deg=0.0),
@@ -885,10 +842,10 @@ def test_aim_unit_direction_none_without_a_sight_tier_optic() -> None:
 
 def test_a_candidate_whose_live_los_is_blocked_never_reaches_emission() -> None:
     """The bound, restated at the field level (`perception.source.
-    RelativeDirection`'s own docstring): gate 4 is fail-closed (`BL-11`
-    Stage 4), so a candidate whose live LOS is not confirmed clear is
-    rejected before clustering ever runs -- there is no reachable
-    "admitted but unclear" case for `relative_direction` to guess at."""
+    RelativeDirection`'s own docstring): gate 4 is fail-closed, so a
+    candidate whose live LOS is not confirmed clear is rejected before
+    clustering ever runs -- there is no reachable "admitted but unclear"
+    case for `relative_direction` to guess at."""
     world_objects = {
         "objects": [_world_object(1, "Infantry", lat_deg=100.0, lon_deg=0.0)]
     }
@@ -911,23 +868,20 @@ def test_still_visible_candidate_is_not_re_emitted_on_the_next_poll() -> None:
 
 
 def test_candidate_leaving_and_re_entering_the_visible_set_re_emits() -> None:
-    # 2C: acquisition state is time-based, not poll-indexed (module
-    # docstring point 4a) -- an object stays "known" for
+    # Acquisition state is time-based, not poll-indexed (module docstring
+    # point 4a) -- an object stays "known" for
     # `_ACQUISITION_RETENTION_WINDOW_S` (== `perception.gaze.
-    # WORST_REVISIT_S`, 32.0 s -- **moved from `SCAN_CYCLE_PERIOD_S`,
-    # `plans/expected-area-check/plan.md` Stage 1**) after it was last
-    # actually seen, not just the one poll it was last visible on. A
-    # brief absence (under one *busy* revisit) is exactly what the fix is
-    # *for* -- a cone sweeping off a sector and back, possibly with
-    # binoculars up elsewhere in between, must not read as "gone" -- so
-    # re-emission on reappearance now needs a gap wider than the worst
-    # revisit to be a genuine re-emission rather than the tolerated-
-    # brief-gap case. Poll 2 sits 32.1 s after poll 1 (> `WORST_REVISIT_
-    # S`, evicting the object), and poll 3, 0.2 s later, still lands in
-    # the same "12 o'clock" free-scan leg as poll 1 (32.1 % `SCAN_CYCLE_
-    # PERIOD_S` (16.0) == 0.1, inside `SCAN_PLAN`'s index-0 dwell -- that
-    # modulo is unchanged by this stage) so the gaze gate is not itself
-    # the reason for re-emission.
+    # WORST_REVISIT_S`, 32.0 s) after it was last actually seen, not just
+    # the one poll it was last visible on. A brief absence (under one
+    # *busy* revisit) is exactly what this is *for* -- a cone sweeping off a
+    # sector and back, possibly with binoculars up elsewhere in between,
+    # must not read as "gone" -- so re-emission on reappearance needs a gap
+    # wider than the worst revisit to be a genuine re-emission rather than
+    # the tolerated-brief-gap case. Poll 2 sits 32.1 s after poll 1 (>
+    # `WORST_REVISIT_S`, evicting the object), and poll 3, 0.2 s later,
+    # still lands in the same "12 o'clock" free-scan leg as poll 1 (32.1 %
+    # `SCAN_CYCLE_PERIOD_S` (16.0) == 0.1, inside `SCAN_PLAN`'s index-0
+    # dwell) so the gaze gate is not itself the reason for re-emission.
     visible = {"objects": [_world_object(1, "Infantry", lat_deg=500.0, lon_deg=0.0)]}
     empty: dict[str, Any] = {"objects": []}
     client = FakeAircraftClient(visible)
@@ -973,13 +927,12 @@ def test_missing_snapshot_resets_visible_set_state() -> None:
 def test_continuity_resolves_across_a_multi_poll_gap_including_a_missing_snapshot() -> (
     None
 ):
-    """`plans/contact-duplication-ambiguity-runaway/plan.md`'s object-
-    permanence mechanism: the same `object_id`, re-emitted after several
+    """Object permanence: the same `object_id`, re-emitted after several
     polls of *not* being in the visible set at all -- including a poll with
     no `world_objects` snapshot whatsoever -- must still resolve
     `continues_observation_id` to the last observation emitted before the
-    gap, not `None`. This is what distinguishes the persistent map from the
-    zero-gap design the plan explicitly superseded."""
+    gap, not `None`. This is what distinguishes the persistent map from a
+    zero-gap design."""
     visible = {"objects": [_world_object(1, "Infantry", lat_deg=500.0, lon_deg=0.0)]}
     empty: dict[str, Any] = {"objects": []}
     client = FakeAircraftClient(visible)
@@ -1011,24 +964,16 @@ def test_continuity_never_cross_tags_two_different_objects() -> None:
     """Two distinct, simultaneously-visible objects must never have their
     `continues_observation_id`s cross -- each `object_id`'s map entry is
     independent."""
-    # **Rescaled 2026-09-20** (`plans/detection-cones-slice1/plan.md`,
-    # final scope change): both candidates need to resolve to a real
-    # class-level label (not the shared presence-level default) for the
-    # `classification_raw == "OP_INFANTRY"` lookups below to disambiguate
-    # them at all -- 100 m keeps Infantry inside its medres threshold
-    # (128.57 m at the naked-eye default, M=1.0); Ural-4320 at (90, 90)
-    # (range ~127.3 m) stays inside its own hires threshold (214.29 m for
-    # a 6 m object). Confirmed by actually running this scenario, not
-    # assumed.
-    #
-    # **Rescaled again, 2C** (`plans/detection-cones-slice2/plan.md`): the
-    # original 90-deg cross-offset put the Ural dead abeam, well outside
-    # the default +/-15 deg gaze cone this slice adds -- moved to (125, 22)
-    # (range 126.9 m, azimuth 9.98 deg, comfortably inside the gate and
-    # still inside the 214.29 m hires threshold) while confirming (not
-    # assuming) the two candidates stay angularly separable at the new,
-    # tighter geometry (`perception.clustering.angular_separation_rad`
-    # margin 9.98 deg against a 1.87 deg merge threshold).
+    # Both candidates need to resolve to a real class-level label (not the
+    # shared presence-level default) for the `classification_raw ==
+    # "OP_INFANTRY"` lookups below to disambiguate them at all -- 100 m
+    # keeps Infantry inside its medres threshold (128.57 m at the naked-eye
+    # default, M=1.0). The Ural-4320 at (125, 22) (range 126.9 m, azimuth
+    # 9.98 deg) sits inside the default +/-15 deg gaze cone and inside its
+    # own 214.29 m hires threshold (a 6 m object), and the two candidates
+    # stay angularly separable (`perception.clustering.
+    # angular_separation_rad` margin 9.98 deg against a 1.87 deg merge
+    # threshold). Confirmed by actually running this scenario, not assumed.
     world_objects = {
         "objects": [
             _world_object(1, "Infantry", lat_deg=100.0, lon_deg=0.0),
@@ -1048,14 +993,13 @@ def test_continuity_never_cross_tags_two_different_objects() -> None:
     assert all(obs.continues_observation_id is None for obs in first)
 
     # Force both back through the debounce cycle (leave, then re-enter).
-    # 2C: acquisition is time-based (`_ACQUISITION_RETENTION_WINDOW_S` ==
-    # `perception.gaze.WORST_REVISIT_S`, 32.0 s -- **moved from
-    # `SCAN_CYCLE_PERIOD_S`, `plans/expected-area-check/plan.md` Stage
-    # 1**), so the gap has to exceed the worst revisit for a genuine
-    # re-emission -- see `test_candidate_leaving_and_re_entering_the_
-    # visible_set_re_emits`'s own docstring for the same derivation.
-    # 32.1/32.3 both still land in the same "12 o'clock" free-scan leg as
-    # t=0.0 (32.1 % `SCAN_CYCLE_PERIOD_S` (16.0) == 0.1).
+    # Acquisition is time-based (`_ACQUISITION_RETENTION_WINDOW_S` ==
+    # `perception.gaze.WORST_REVISIT_S`, 32.0 s), so the gap has to exceed
+    # the worst revisit for a genuine re-emission -- see
+    # `test_candidate_leaving_and_re_entering_the_visible_set_re_emits`'s
+    # own comment for the same derivation. 32.1/32.3 both still land in
+    # the same "12 o'clock" free-scan leg as t=0.0 (32.1 %
+    # `SCAN_CYCLE_PERIOD_S` (16.0) == 0.1).
     client._world_objects = empty
     assert source.poll(32.1, _ownship()) == []
     client._world_objects = world_objects
@@ -1087,10 +1031,9 @@ def test_more_new_candidates_than_the_cap_emits_only_the_cap_nearest_first() -> 
     # only the 3 nearest are emitted this poll. Spacing (`_CAP_TEST_RANGES_M`)
     # is wide enough in true angular separation that no two of these
     # candidates merge under `perception.clustering`'s predicate -- computed,
-    # not guessed (see `_CAP_TEST_RANGES_M`'s own docstring) -- so this test
-    # still exercises the cap/debounce mechanism in isolation from Stage 2's
-    # clustering (`plans/group-contact-model/plan.md`), which is what it is
-    # actually testing.
+    # not guessed (see `_CAP_TEST_RANGES_M`'s own comment) -- so this test
+    # exercises the cap/debounce mechanism in isolation from clustering,
+    # which is what it is actually testing.
     world_objects = {
         "objects": [
             _world_object(i, "Infantry", lat_deg=lat_deg, lon_deg=lon_deg)
@@ -1110,21 +1053,17 @@ def test_more_new_candidates_than_the_cap_emits_only_the_cap_nearest_first() -> 
 
 
 def test_a_capped_out_group_is_retried_and_the_backlog_drains_over_polls() -> None:
-    # REPLACES test_candidates_dropped_by_the_cap_are_not_retried_next_poll
-    # (2026-09-21, `plans/detection-cones-slice2/plan.md`'s 2A.5, user-
-    # approved rewrite -- "Behaviour changes, test needs to reflect that").
-    # The old test pinned a defect: a candidate that lost a simultaneous-
-    # admission cap roll was marked "already seen" and silently never
-    # retried, permanently under-reporting a scene the pilot never actually
-    # stopped being able to see. 2A.5 fixes this at group granularity --
-    # a capped-out cluster's members are deliberately kept OUT of
-    # `_previously_visible_ids` (`_acquire_on_change`'s new steady_ids/
-    # admitted_ids split), so they are still "new" on the next poll and
-    # compete for a cap slot again.
+    # A candidate that loses a simultaneous-admission cap roll must not be
+    # marked "already seen" and silently never retried -- that would
+    # permanently under-report a scene the pilot never actually stopped
+    # being able to see. A capped-out cluster's members are deliberately
+    # kept OUT of `_previously_visible_ids` (`_acquire_on_change`'s
+    # steady_ids/admitted_ids split), so they are still "new" on the next
+    # poll and compete for a cap slot again.
     #
     # Derivation of the expected counts (not observed and back-fit): 5
     # candidates, no two of which merge into a shared cluster (see
-    # `_CAP_TEST_RANGES_M`'s own docstring), so each is its own singleton
+    # `_CAP_TEST_RANGES_M`'s own comment), so each is its own singleton
     # group -- 5 eligible groups, cap = NAKED_EYE_MAX_NEW_GROUPS_PER_POLL =
     # 3. Poll 1: all 5 groups are eligible (nothing previously visible
     # yet); the 3 nearest are admitted and their members become previously
@@ -1156,10 +1095,9 @@ def test_a_capped_out_group_is_retried_and_the_backlog_drains_over_polls() -> No
 
 
 def test_every_poll_mode_re_emits_a_continuously_visible_candidate() -> None:
-    # Stage 3 (plans/pb2-contact-memory/plan.md Interface confirmation gap
-    # 2): under emit_mode="every_poll", a continuously-visible object must
-    # keep emitting an Observation on every poll instead of being debounced
-    # away after acquisition.
+    # Under emit_mode="every_poll", a continuously-visible object must keep
+    # emitting an Observation on every poll instead of being debounced away
+    # after acquisition.
     world_objects = {
         "objects": [_world_object(1, "Infantry", lat_deg=500.0, lon_deg=0.0)]
     }
@@ -1256,11 +1194,10 @@ def test_every_poll_mode_progressively_acquires_capped_overflow() -> None:
 
 
 def test_a_dense_group_larger_than_the_cap_admits_whole_in_one_poll() -> None:
-    # The headline 2A.5 case (`plans/detection-cones-slice2/plan.md`): ten
-    # co-located vehicles must produce one Observation of ten, not three
-    # observations growing over three polls -- because the cap now counts
-    # *groups*, and admitting a group admits every one of its members at
-    # once, however many that is.
+    # The headline case: ten co-located vehicles must produce one
+    # Observation of ten, not three observations growing over three polls
+    # -- because the cap counts *groups*, and admitting a group admits every
+    # one of its members at once, however many that is.
     #
     # Ten Infantry, 10 m apart down-range (well inside the down-range
     # merge distance `test_two_close_candidates_emit_one_clustered_
@@ -1303,16 +1240,15 @@ def test_a_dense_group_larger_than_the_cap_admits_whole_in_one_poll() -> None:
         assert record.observation_id == observations[0].id
 
 
-# Bearing/range quantisation (`_quantise_bearing`/`_quantise_range_m`) was
-# deleted from this channel's emission path by `plans/
-# precise-position-belief/plan.md` Stage 2, replaced by `perception.
-# estimation`'s error model + perturbation -- see `test_estimation.py` for
-# that module's own coverage, and the tests below for this source's use of
-# it (`test_emitted_bearing_range_are_perturbed_not_quantised`,
+# This channel's emission path has no bearing/range quantisation; it uses
+# `perception.estimation`'s error model + perturbation -- see
+# `test_estimation.py` for that module's own coverage, and the tests below
+# for this source's use of it
+# (`test_emitted_bearing_range_are_perturbed_not_quantised`,
 # `test_position_uncertainty_is_declared_on_every_observation`).
 
 
-# --- Stage 2 clustering (plans/group-contact-model/plan.md) -----------------
+# --- clustering ---------------------------------------------------------------
 
 
 def test_two_close_candidates_emit_one_clustered_observation() -> None:
@@ -1350,8 +1286,8 @@ def test_mixed_domain_candidates_never_share_a_cluster() -> None:
     # A ground vehicle and a helicopter at the same angular position --
     # close enough to merge under ordinary (same-domain) clustering --
     # must still end up as two separate Observations, never one mixed
-    # cluster, because `plans/bl-b104-ground-contacts-on-ground/plan.md`
-    # Stage 1 clusters each domain separately and concatenates.
+    # cluster, because each domain is clustered separately and
+    # concatenated.
     world_objects = {
         "objects": [
             _world_object(
@@ -1432,8 +1368,7 @@ def test_surface_cluster_range_uses_the_fused_two_cue_estimator() -> None:
 
 
 def test_helicopter_below_agl_threshold_is_treated_as_surface() -> None:
-    # `plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 5 -- a
-    # helicopter whose LOS-hook AGL is at or below HELI_SURFACE_AGL_MAX_M
+    # A helicopter whose LOS-hook AGL is at or below HELI_SURFACE_AGL_MAX_M
     # (10 m default) follows the ground rule.
     world_objects = {
         "objects": [
@@ -1503,9 +1438,9 @@ def test_helicopter_with_no_live_agl_verdict_stays_air() -> None:
 
 
 def test_air_cluster_still_uses_perturbed_bearing_range_unchanged() -> None:
-    # No category at all (today's un-redeployed Export.lua shape) -- must
-    # still use the plain cue-A-only formula, never the fused estimator
-    # (Decision 4: air contacts unchanged).
+    # No category at all (an Export.lua that sends none) -- must still use
+    # the plain cue-A-only formula, never the fused estimator (air contacts
+    # unchanged).
     world_objects = {"objects": [_world_object(1, "Mi-8", lat_deg=1000.0, lon_deg=0.0)]}
     source, _client = _source(world_objects)
 
@@ -1537,8 +1472,8 @@ _GROUP_SALIENCE_SPACING_M: Final[float] = 18.18
 def test_group_salience_wiring_admits_beyond_lowres_via_the_full_poll_pipeline() -> (
     None
 ):
-    """`plans/group-detectability/plan.md` Stage 2's wiring, exercised
-    through the real `poll()` pipeline (not `visibility.py` directly, as
+    """`group_salient_ids` wiring, exercised through the real `poll()`
+    pipeline (not `visibility.py` directly, as
     `test_vision_calibration.py`'s own group-detectability tests do) --
     `NakedEyePerceptionSource.poll` resolves `group_salient_ids` once per
     poll and threads it into every `check_visibility` call. None of these
@@ -1595,18 +1530,13 @@ def _high_ownship() -> OwnshipState:
     continuity` below, where a down-range-only split must actually
     separate two candidates angularly: at the same altitude as its
     targets, ownship's own line of sight to any two same-bearing
-    candidates is collinear regardless of their down-range gap (Stage
-    3b-i rev.2), so the split in that test needs a real depression-angle
-    axis to work at all.
+    candidates is collinear regardless of their down-range gap, so the
+    split in that test needs a real depression-angle axis to work at all.
 
-    **Rescaled 2026-09-20** (`plans/detection-cones-slice1/plan.md`, final
-    scope change -- see `_CAP_TEST_RANGES_M`'s own note): was 200 m AGL
-    (`plans/group-contact-model/plan.md`'s own worked case) against a
-    1300+ m range spread that no longer fits under the naked-eye default's
-    600 m threshold. The AGL offset was rescaled down with the range
-    spread it accompanies, by the same factor, so the depression-angle
-    relationship the sibling test depends on is preserved rather than
-    guessed -- confirmed by actually running the scenario, not assumed."""
+    The AGL offset is scaled with the range spread it accompanies (which
+    must fit under the naked-eye default's 600 m Infantry threshold), so
+    the depression-angle relationship the sibling test depends on holds
+    -- confirmed by actually running the scenario, not assumed."""
     return OwnshipState(t_sim=100.0, x=0.0, z=0.0, alt_m=585.0, heading_true_deg=0.0)
 
 
@@ -1615,35 +1545,29 @@ def test_a_cluster_splitting_gives_the_majority_child_continuity() -> None:
     # enough apart to split once ownship has closed in -- the majority
     # child (more of the parent cluster's own members) must inherit
     # `continues_observation_id`; the minority child must get `None` and be
-    # offered fresh to the belief-layer gate (`plans/group-contact-model/
-    # plan.md`'s Splitting section -- "the id follows the majority").
+    # offered fresh to the belief-layer gate ("the id follows the
+    # majority").
     #
-    # **Rescaled 2026-09-20** (`plans/detection-cones-slice1/plan.md`,
-    # final scope change: `check_visibility`'s default optic moved to
-    # `UNAIDED_OPTIC`, M=1.0). The naked-eye default's own gate for
-    # Infantry now tops out at 600 m, well under this fixture's original
-    # 1300+ m spread -- every range/offset/altitude value below was
-    # rescaled down by the same factor (~2.4x) and the whole scenario
-    # re-run against the real pipeline to confirm the merge/split counts
-    # still hold (not assumed to survive scaling: apparent angular size
-    # grows as range shrinks, which could have collapsed the split this
-    # test depends on -- see `_high_ownship`'s own docstring for why its
-    # AGL offset was rescaled too, not left at its old value).
+    # Every range/offset/altitude value below fits under the naked-eye
+    # default's 600 m Infantry gate, and the whole scenario was run against
+    # the real pipeline to confirm the merge/split counts hold (apparent
+    # angular size grows as range shrinks, which could collapse the split
+    # this test depends on -- see `_high_ownship`'s own docstring for why
+    # its AGL offset is scaled too).
     #
     # object_id=1 stays at lat 540, lon 0 -- close enough (down-range) to
     # the other three to merge with them on the first poll. object_id=2, 3,
     # 4 (three of them, so they form the cluster's own majority once it
-    # splits) sit at lat 545, spread in *lon* (cross-range) instead of lat
-    # this time: 0.0/0.4/0.75, chaining together single-link under Stage
-    # 3b-i rev.2's angular predicate the same way `test_clustering.
-    # test_chained_cluster_reports_a_plural_count` demonstrates in
-    # isolation. On the second poll object_id=1 alone moves to lat 250 --
-    # from `_high_ownship()`'s 85 m AGL, that down-range move genuinely
-    # separates it angularly from the group (confirmed by running this
-    # test, not assumed -- a down-range-only move at ownship's own altitude
-    # would not separate anything at all, see `_high_ownship`'s docstring).
-    # It splits off on its own -- a 1-vs-3 split, the 3-strong group the
-    # majority child.
+    # splits) sit at lat 545, spread in *lon* (cross-range): 0.0/0.4/0.75,
+    # chaining together single-link under the angular predicate the same
+    # way `test_clustering.test_chained_cluster_reports_a_plural_count`
+    # demonstrates in isolation. On the second poll object_id=1 alone
+    # moves to lat 250 -- from `_high_ownship()`'s 85 m AGL, that
+    # down-range move genuinely separates it angularly from the group
+    # (confirmed by running this test, not assumed -- a down-range-only
+    # move at ownship's own altitude would not separate anything at all,
+    # see `_high_ownship`'s docstring). It splits off on its own -- a
+    # 1-vs-3 split, the 3-strong group the majority child.
     merged = {
         "objects": [
             _world_object(1, "Infantry", lat_deg=540.0, lon_deg=0.0),
@@ -1682,9 +1606,9 @@ def test_a_cluster_splitting_gives_the_majority_child_continuity() -> None:
     assert len(second) == 2
     # Identified by position, not `count_bucket` -- both the majority
     # (3-member) and minority (1-member) clusters land on `OP_1UNIT` here
-    # (confirmed by running this test), so the count no longer distinguishes
-    # them the way it did before Stage 3b-i rev.2. The minority child is the
-    # one that moved to lat 250; the majority child is still near lat 545.
+    # (confirmed by running this test), so the count does not distinguish
+    # them. The minority child is the one that moved to lat 250; the
+    # majority child is still near lat 545.
     majority = next(
         obs
         for obs in second
@@ -1756,23 +1680,22 @@ def test_merging_previously_separate_contacts_abandons_the_minority_identities()
 ):
     # Reproduces the mechanism behind a real sortie's "near constant stream
     # of contact reports... many of those reports were about the same
-    # units" complaint (`plans/contact-report-flood/debug.md`), traced from
-    # a live `--detection-trace`/`--belief-truth-log` capture: a tight
-    # scatter of T-55s at ~4.4 km repeatedly re-clustered as the o'clock
-    # scan cone swept across it, and at t_sim=751.247 a 4-member supercluster
-    # formed from 3 *already separately tracked* clusters (2+1+1 members)
-    # inherited only the 2-member one's identity -- the other two (1 member
-    # each) got no vote at all in the result and simply stopped being
-    # updated, left to decay in `ContactStore` while their real objects kept
-    # being seen under the surviving id.
+    # units" complaint, traced from a live `--detection-trace`/
+    # `--belief-truth-log` capture: a tight scatter of T-55s at ~4.4 km
+    # repeatedly re-clustered as the o'clock scan cone swept across it, and
+    # at t_sim=751.247 a 4-member supercluster formed from 3 *already
+    # separately tracked* clusters (2+1+1 members) inherited only the
+    # 2-member one's identity -- the other two (1 member each) got no vote
+    # at all in the result and simply stopped being updated, left to decay
+    # in `ContactStore` while their real objects kept being seen under the
+    # surviving id.
     #
     # Three already-independent clusters are established over two polls
     # (objects 1+2 paired at lon 0.0/3.0 -- gap 3, confirmed merging; object
     # 3 alone at lon 12.0 -- gap 9 from object 2, confirmed separate; object
-    # 4 alone at lon 24.0 -- gap 12 from object 3, confirmed separate; see
-    # this module's own empirical sweep in `plans/contact-report-flood/
-    # debug.md` for where the merge/no-merge boundary actually sits for this
-    # object type/range, 7-8 m of lon at 600 m). A third poll then adds two
+    # 4 alone at lon 24.0 -- gap 12 from object 3, confirmed separate; the
+    # merge/no-merge boundary for this object type/range was swept
+    # empirically at 7-8 m of lon at 600 m). A third poll then adds two
     # new objects (5, 6) at the midpoints (lon 7.5, 18.0) that single-link
     # chain the whole scatter into one six-member cluster -- exactly what a
     # scan sweep admitting one more real vehicle into view does, with no
@@ -1786,24 +1709,18 @@ def test_merging_previously_separate_contacts_abandons_the_minority_identities()
     # contacts the instant their members get folded into one supercluster
     # is the documented behaviour (`_build_observations`'s own docstring:
     # "a minority split... founds fresh instead" -- merging is the same
-    # code path as splitting, and the plan this rule came from
-    # (`plans/group-contact-model/plan.md`'s Splitting section) only ever
-    # analysed splitting a single parent, not several independent parents
-    # colliding). The two abandoned contacts receive no further
-    # observations and no signal that their object is still present; they
-    # simply decay toward `lost` while the surviving contact (and,
-    # eventually, a freshly-founded one for any object a later re-split
-    # does not reunite with it) keeps the conversation going as if this
-    # were new ground.
+    # code path as splitting, and the rule was designed for splitting a
+    # single parent, not several independent parents colliding). The two
+    # abandoned contacts receive no further observations and no signal
+    # that their object is still present; they simply decay toward `lost`
+    # while the surviving contact (and, eventually, a freshly-founded one
+    # for any object a later re-split does not reunite with it) keeps the
+    # conversation going as if this were new ground.
     #
-    # **Not fixed here.** Changing which identity should survive a merge
-    # (or whether the belief layer should be told about the discarded ones
-    # at all) is the same class of decision `plans/
-    # contact-duplication-ambiguity-runaway/debug.md` and `plans/
-    # contact-fragmentation-at-range/debug.md` already escalated to the
-    # Architect rather than patching `ContactStore`'s/`naked_eye_source`'s
-    # continuity policy directly -- see `plans/contact-report-flood/
-    # debug.md`.
+    # **A known limitation, pinned as current behaviour.** Which identity
+    # should survive a merge (or whether the belief layer should be told
+    # about the discarded ones at all) is an open continuity-policy design
+    # decision for `ContactStore`/`naked_eye_source`, not a local patch.
     rng = 600.0
     client = FakeAircraftClient({"objects": []})
     trace = DetectionTraceCollector()
@@ -1877,7 +1794,7 @@ def test_merging_previously_separate_contacts_abandons_the_minority_identities()
     assert merged_observation.continues_observation_id not in minority_ids
 
 
-# -- Emitter visibility (plans/emitter-visibility/plan.md, BL-B72 Stage A) --
+# -- Emitter visibility ----------------------------------------------------------
 
 
 def test_a_burning_unit_beyond_naked_eye_range_becomes_visible() -> None:
@@ -1950,31 +1867,27 @@ def test_a_burning_unit_behind_terrain_stays_invisible() -> None:
 
 
 def test_emitter_does_not_widen_group_salience_for_a_non_emitting_neighbour() -> None:
-    """The plan's own pin (Implementation Plan step 11, Risks &
-    Unknowns): `group_salient_ids` runs on the whole candidate pool
-    *before* visibility is resolved and has no `emitter` parameter at
-    all, so an emitter bypass structurally cannot widen it for a
-    neighbour.
+    """`group_salient_ids` runs on the whole candidate pool *before*
+    visibility is resolved and has no `emitter` parameter at all, so an
+    emitter bypass structurally cannot widen it for a neighbour.
 
-    **Range chosen to make that claim falsifiable** (review of this plan,
-    `BL-B72` Stage A, 2026-10-15): the original fixture placed both T-72Bs
-    at 9 km, beyond even `group_salience.py`'s relaxed `RESOLUTION_
-    ANGULAR_RADIUS_RAD` threshold (5468.75 m for a 7 m vehicle under
-    `UNAIDED_OPTIC`), so group-salience membership could not have changed
-    either candidate's outcome whether or not the leak this test exists to
-    catch were present -- mutation testing confirmed the old fixture
-    passed unchanged under both shapes of that leak. The healthy
-    neighbour here instead sits at 4 km: beyond `LOWRES_ANGULAR_RADIUS_
-    RAD`'s own lone-presence threshold (2333.33 m, so a correctly-
-    unflagged candidate is rejected) but inside the relaxed `RESOLUTION_
-    ANGULAR_RADIUS_RAD` one (5468.75 m, so a candidate *wrongly* marked
-    `group_salient` -- the plan's own "one AAA gun makes a whole convoy
-    visible" risk -- would be admitted instead). The burning unit stays
-    at 9 km, still beyond the relaxed threshold either way, so its own
-    visibility still comes entirely from the emitter bypass, unaffected
-    by this change; only 2 candidates total, still well under `GROUP_
-    MIN_MEMBERS` (3), so there is no legitimate group-salience mechanism
-    for the neighbour to ride on regardless."""
+    **Range chosen to make that claim falsifiable**: with both T-72Bs at
+    9 km, beyond even `group_salience.py`'s relaxed `RESOLUTION_ANGULAR_
+    RADIUS_RAD` threshold (5468.75 m for a 7 m vehicle under
+    `UNAIDED_OPTIC`), group-salience membership could not change either
+    candidate's outcome whether or not the leak this test exists to catch
+    were present -- mutation testing confirmed such a fixture passes under
+    both shapes of that leak. The healthy neighbour here instead sits at
+    4 km: beyond `LOWRES_ANGULAR_RADIUS_RAD`'s own lone-presence threshold
+    (2333.33 m, so a correctly-unflagged candidate is rejected) but inside
+    the relaxed `RESOLUTION_ANGULAR_RADIUS_RAD` one (5468.75 m, so a
+    candidate *wrongly* marked `group_salient` -- the "one AAA gun makes a
+    whole convoy visible" risk -- would be admitted instead). The burning
+    unit stays at 9 km, beyond the relaxed threshold either way, so its
+    own visibility comes entirely from the emitter bypass; only 2
+    candidates total, well under `GROUP_MIN_MEMBERS` (3), so there is no
+    legitimate group-salience mechanism for the neighbour to ride on
+    regardless."""
     world_objects = {
         "objects": [
             _world_object(1, "T-72B", lat_deg=9000.0, lon_deg=0.0),
@@ -2022,7 +1935,7 @@ def test_emitter_present_but_cleared_unaided_keeps_ordinary_provenance() -> None
     assert observations[0].provenance == PROVENANCE_VISIBILITY_FILTER_ONLY
 
 
-# -- Emitter visibility, Stage B (plans/emitter-visibility/plan.md, BL-B73) --
+# -- Emitter visibility: firing ----------------------------------------------------
 
 
 def _firing_active_map(
@@ -2042,7 +1955,7 @@ def _firing_active_map(
 
 
 def test_a_unit_firing_beyond_naked_eye_range_becomes_visible() -> None:
-    """End-to-end demonstration, `BL-B73`'s own version of the Stage A
+    """End-to-end demonstration, the firing version of the burning
     regression gate above: a T-72B at 9 km, not burning, firing -- only
     the emitter bypass can admit it."""
     world_objects = {
@@ -2110,18 +2023,16 @@ def test_a_unit_firing_at_ownship_sets_the_targets_ownship_provenance() -> None:
 
 
 def test_a_visible_unit_firing_at_ownship_sets_the_targets_ownship_provenance() -> None:
-    """`docs/acceptance/2026-10-20-sortie-feedback.md` F6 follow-up: a
-    shooter at 1,073 m (well inside the naked-eye `T-72B` hires threshold
-    of 250 m used by `test_a_unit_at_hires_threshold...` above, so no
-    bypass is needed at all) must still produce the `targets_ownship`
-    provenance once it is admitted and the collector says it targets
-    ownship -- the defect was that `targets_ownship_by_object_id` only
-    ever looked at `VisibilityResult.emitter_kind`, which stays `None` for
-    an ordinary, unaided admission. `classification_raw` is asserted at
-    its exact hires value (`"T-72B"`, not `object_model.DEFAULT_OP_CLASS`)
-    to prove the tier clamp the emitter *bypass* applies (`visibility.py`'s
-    "Emitter bypass" section) was correctly never reached -- this fix must
-    not raise or lower classification, only the provenance bit."""
+    """`docs/acceptance/2026-10-20-sortie-feedback.md` F6: a shooter at
+    1,073 m must still produce the `targets_ownship` provenance once it is
+    admitted and the collector says it targets ownship --
+    `targets_ownship_by_object_id` must not look only at
+    `VisibilityResult.emitter_kind`, which stays `None` for an ordinary,
+    unaided admission. `classification_raw` is asserted at its exact hires
+    value (`"T-72B"`, not `object_model.DEFAULT_OP_CLASS`) to prove the
+    tier clamp the emitter *bypass* applies (`visibility.py`'s "Emitter
+    bypass" section) was correctly never reached -- this must not raise
+    or lower classification, only the provenance bit."""
     world_objects = {"objects": [_world_object(1, "T-72B", lat_deg=200.0, lon_deg=0.0)]}
     source, _client = _source(
         world_objects,
@@ -2136,18 +2047,13 @@ def test_a_visible_unit_firing_at_ownship_sets_the_targets_ownship_provenance() 
 
 
 def test_a_visible_unit_firing_at_others_gets_the_firing_visible_provenance() -> None:
-    """**Changed by `plans/taking-fire-visible-shooter/debug.md`'s second
-    half** (F6 follow-up "visible unit firing at others", `docs/acceptance/
-    2026-10-20-sortie-feedback.md`): this test used to pin the opposite
-    behaviour (ordinary provenance, no firing report at all for a visible
-    shooter aimed at anything but ownship) as the deliberate scope boundary
-    of the targets-ownship fix above. The user's own words settled it the
-    other way: *"someone shooting is important, especially if they are
-    close -> report"*. A visible (no-bypass-needed) unit firing at
-    something *other* than ownship now gets `PROVENANCE_EMITTER_FIRING_
-    VISIBLE`, not the bypass-needed `PROVENANCE_EMITTER_FIRING` ("something
-    firing... far" stays reserved for a unit that would otherwise have been
-    invisible) and not the ordinary `PROVENANCE_VISIBILITY_FILTER_ONLY`.
+    """User's rule (`docs/acceptance/2026-10-20-sortie-feedback.md` F6):
+    *"someone shooting is important, especially if they are close ->
+    report"*. A visible (no-bypass-needed) unit firing at something
+    *other* than ownship gets `PROVENANCE_EMITTER_FIRING_VISIBLE`, not the
+    bypass-needed `PROVENANCE_EMITTER_FIRING` ("something firing... far"
+    stays reserved for a unit that would otherwise have been invisible)
+    and not the ordinary `PROVENANCE_VISIBILITY_FILTER_ONLY`.
     `classification_raw` is still asserted at its exact hires value
     (`"T-72B"`) -- the emitter fact must never raise *or* lower
     classification, only add the firing report."""
@@ -2186,8 +2092,8 @@ def test_a_visible_burning_unit_keeps_ordinary_provenance() -> None:
 
 
 def test_firing_wins_over_burning_for_the_same_unit() -> None:
-    """The plan's "Co-moving Fields" precedence, exercised end to end:
-    a unit both burning and firing resolves to the `FIRING` provenance."""
+    """Precedence, exercised end to end: a unit both burning and firing
+    resolves to the `FIRING` provenance."""
     world_objects = {
         "objects": [
             _world_object(1, "T-72B", lat_deg=9000.0, lon_deg=0.0),
@@ -2225,11 +2131,11 @@ def _launch_flash_active_map(unit_name: str) -> dict[str, Any]:
 
 
 def test_a_launch_flash_unit_beyond_naked_eye_range_becomes_visible() -> None:
-    """`BL-B124` Stage 5's own end-to-end sibling of `test_a_burning_
-    unit_beyond_naked_eye_range_becomes_visible` -- a missile/rocket
-    launch's own light source bypasses the ordinary range gate the same
-    way, presence only (`classification_raw` stays the default, never
-    raised by the light source itself)."""
+    """The end-to-end sibling of `test_a_burning_unit_beyond_naked_eye_
+    range_becomes_visible` for a launch: a missile/rocket launch's own
+    light source bypasses the ordinary range gate the same way, presence
+    only (`classification_raw` stays the default, never raised by the
+    light source itself)."""
     world_objects = {
         "objects": [
             _world_object(1, "T-72B", lat_deg=9000.0, lon_deg=0.0),
@@ -2291,16 +2197,16 @@ def test_launch_flash_wins_over_burning_for_the_same_unit() -> None:
 
 
 def test_at_full_dark_only_the_light_source_is_visible() -> None:
-    """`BL-B124`'s own central claim (plan's "two independent mechanisms"
-    diagram): the ambient light factor and the emitter bypass are
-    structurally separate, so at full dark (`light_factor` forced to
-    `(0.0, 0.0, 0.0)`, same as `body._resolve_sun_elevation_deg` would
-    hand `NakedEyePerceptionSource` once a mission's clock is unreadable
-    or the sun is below `SIGHT_FULL_DARK_SUN_ELEV_DEG`) an ordinary T-72B
-    at 500 m -- comfortably inside its own 2333.33 m clear-day `lowres`
-    presence threshold (`test_visibility.py`'s own derivation) -- is
-    invisible, while a second T-72B at 9 km with a `LAUNCH_FLASH` entry
-    still comes through, presence only, exactly as it would in daylight."""
+    """Two independent mechanisms: the ambient light factor and the
+    emitter bypass are structurally separate, so at full dark
+    (`light_factor` forced to `(0.0, 0.0, 0.0)`, same as
+    `body._resolve_sun_elevation_deg` would hand `NakedEyePerceptionSource`
+    once a mission's clock is unreadable or the sun is below
+    `SIGHT_FULL_DARK_SUN_ELEV_DEG`) an ordinary T-72B at 500 m --
+    comfortably inside its own 2333.33 m clear-day `lowres` presence
+    threshold (`test_visibility.py`'s own derivation) -- is invisible,
+    while a second T-72B at 9 km with a `LAUNCH_FLASH` entry still comes
+    through, presence only, exactly as it would in daylight."""
     world_objects = {
         "objects": [
             _world_object(1, "T-72B", lat_deg=500.0, lon_deg=0.0),
@@ -2316,11 +2222,10 @@ def test_at_full_dark_only_the_light_source_is_visible() -> None:
     assert observations[0].provenance == PROVENANCE_EMITTER_LAUNCH_FLASH
 
 
-# -- Cluster-level fold, genuine multi-member clusters (`plans/
-# taking-fire-visible-shooter/debug.md` review: every fold test above --
-# `member_emitter_kinds` and `member_targets_ownship` alike -- used a
-# single-member cluster, which only trivially satisfies `len({x}) == 1`
-# unanimity. These use the same down-range clustering recipe as
+# -- Cluster-level fold, genuine multi-member clusters: a single-member
+# cluster only trivially satisfies `len({x}) == 1` unanimity for
+# `member_emitter_kinds`/`member_targets_ownship`. These use the same
+# down-range clustering recipe as
 # `test_two_close_candidates_emit_one_clustered_observation` above (two
 # candidates 20 m apart along the line of sight at ~500 m range, well
 # inside the down-range merge radius there) to exercise the real,
@@ -2373,9 +2278,7 @@ def test_two_clustered_visible_units_both_firing_at_others_get_the_firing_visibl
 def test_a_mixed_firing_cluster_degrades_to_ordinary_provenance() -> None:
     """The "disagreement degrades" half: one clustered member firing at
     others (visible, no bypass needed) alongside one member not firing at
-    all must not inherit the firing-visible provenance -- the exact gap
-    the plan review flagged (every existing fold test, firing or burning,
-    only ever used a single-member cluster)."""
+    all must not inherit the firing-visible provenance."""
     world_objects = {
         "objects": [
             _world_object(1, "T-72B", lat_deg=500.0, lon_deg=0.0),
@@ -2446,14 +2349,12 @@ def test_a_stale_firing_snapshot_is_discarded() -> None:
 
 
 def test_reset_for_new_mission_clears_dedup_and_counter_state() -> None:
-    """`BL-15` Stage 1 (`plans/bl15-mission-start/plan.md`) -- pokes the
-    private dedup/acquisition/counter attributes directly rather than
-    driving a real `poll()` through the visibility pipeline, which is
-    already covered by every other test in this file; this test is only
-    about the reset mechanism itself. `live_los_coverage` (Stage 1
-    Decision 5) is poked the same way, since `check_visibility` is the
-    only other writer and this test deliberately avoids driving the real
-    pipeline."""
+    """Pokes the private dedup/acquisition/counter attributes directly
+    rather than driving a real `poll()` through the visibility pipeline,
+    which is already covered by every other test in this file; this test
+    is only about the reset mechanism itself. `live_los_coverage` is poked
+    the same way, since `check_visibility` is the only other writer and
+    this test deliberately avoids driving the real pipeline."""
     source, _client = _source(None)
     source._previously_seen_at[7] = 10.0
     source._acquired_at[7] = 10.0
@@ -2485,10 +2386,9 @@ _PRESERVED_FIELDS: frozenset[str] = frozenset(
         "forest",
         "emit_mode",
         "trace_sink",
-        # `[[BL-B67]]` Stage 5 -- construction-time aircraft data
-        # (`atgm.toml`'s own exclusion set), never reassigned per-poll
-        # and never cleared on a mission reset, same shape as
-        # `forest`/`trace_sink` above.
+        # Construction-time aircraft data (`atgm.toml`'s own exclusion set),
+        # never reassigned per-poll and never cleared on a mission reset,
+        # same shape as `forest`/`trace_sink` above.
         "own_weapon_object_names",
     }
 )

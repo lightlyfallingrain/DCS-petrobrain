@@ -1,9 +1,5 @@
-"""Tests for `belief.association_over_time` -- the percept->contact gate
-(`plans/pb2-contact-memory/plan.md` Stage 1; made anisotropic by Stage 3b-i
-of `plans/group-contact-model/plan.md`, then reverted to an isotropic,
-quantisation-derived form by Stage 3b-i rev.2, then promoted to a 2D
-covariance gate by `plans/precise-position-belief/plan.md` Stage 3 -- see
-that module's docstring for the full history)."""
+"""Tests for `belief.association_over_time` -- the percept->contact gate, a
+2D covariance gate (see that module's docstring)."""
 
 from __future__ import annotations
 
@@ -80,8 +76,8 @@ def test_scope_channel_uses_its_declared_uncertainty() -> None:
 
 
 def test_naked_eye_uncertainty_reads_the_declared_ellipse() -> None:
-    """`uncertainty_radius_m` no longer derives anything itself -- it is a
-    plain `hypot` of whatever `position_uncertainty` the percept already
+    """`uncertainty_radius_m` derives nothing itself -- it is a plain
+    `hypot` of whatever `position_uncertainty` the percept already
     carries, regardless of source."""
     percept = _percept(
         source=SOURCE_NAKED_EYE_VISUAL_FILTERED,
@@ -127,8 +123,7 @@ def test_implied_position_matches_bearing_range_from_observer() -> None:
 
 
 def test_implied_position_uses_surface_alt_m_when_set() -> None:
-    """`plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 2 -- a
-    surface percept's implied position must use its own real ground
+    """A surface percept's implied position must use its own real ground
     height, not the flat-projection observer altitude."""
     percept = _percept(
         bearing_deg=0.0,
@@ -145,8 +140,8 @@ def test_implied_position_uses_surface_alt_m_when_set() -> None:
 
 
 def test_implied_position_stays_flat_for_air_percept() -> None:
-    """Decision 4: air contacts unchanged -- the observer-altitude flat
-    projection is still used when `surface_alt_m` is `None`."""
+    """Air contacts: the observer-altitude flat projection is used when
+    `surface_alt_m` is `None`."""
     percept = _percept(
         bearing_deg=0.0,
         range_m=1000.0,
@@ -268,22 +263,21 @@ def test_gate_radius_grows_with_elapsed_time() -> None:
 
 
 def test_gate_is_tighter_across_the_line_of_sight_than_along_it() -> None:
-    """`plans/precise-position-belief/plan.md` Stage 3's own named risk: "a
-    contact observed from two crossing bearings still gates correctly (the
-    case a scalar radius handles worst)". A highly elongated look ellipse
-    (declared `sigma_cross_m=50`, `sigma_down_m=500` -- a 10:1 ratio, the
-    same shape the real naked-eye error model produces, just exaggerated for
-    a clean assertion) at `bearing_deg=0.0` is elongated along world x (the
-    down-range axis at that bearing) and tight along world z (cross-range).
-    Both re-observations below share that same `bearing_deg=0.0` (the same
-    look direction, so the same ellipse orientation) and differ only in
-    which world axis their offset from the contact falls on -- a
-    same-magnitude offset (1200m) must therefore pass when it lies along x
-    (down-range, where both the percept's own ellipse and the founding
-    contact's isotropic proxy are wide) but fail when it lies along z
-    (cross-range, where only the isotropic proxy contributes width). A
-    scalar radius could not distinguish these two offsets at all, since it
-    collapses the ellipse's orientation away entirely."""
+    """A contact observed from two crossing bearings still gates correctly
+    (the case a scalar radius handles worst). A highly elongated look
+    ellipse (declared `sigma_cross_m=50`, `sigma_down_m=500` -- a 10:1
+    ratio, the same shape the real naked-eye error model produces, just
+    exaggerated for a clean assertion) at `bearing_deg=0.0` is elongated
+    along world x (the down-range axis at that bearing) and tight along
+    world z (cross-range). Both re-observations below share that same
+    `bearing_deg=0.0` (the same look direction, so the same ellipse
+    orientation) and differ only in which world axis their offset from the
+    contact falls on -- a same-magnitude offset (1200m) must therefore pass
+    when it lies along x (down-range, where both the percept's own ellipse
+    and the founding contact's isotropic proxy are wide) but fail when it
+    lies along z (cross-range, where only the isotropic proxy contributes
+    width). A scalar radius could not distinguish these two offsets at
+    all, since it collapses the ellipse's orientation away entirely."""
     elongated_uncertainty = PositionUncertainty(sigma_cross_m=50.0, sigma_down_m=500.0)
     founding = _percept(
         bearing_deg=0.0,
@@ -317,7 +311,7 @@ def test_gate_is_tighter_across_the_line_of_sight_than_along_it() -> None:
     assert not passes_gate(cross_range_offset, contact, now_sim=0.0)
 
 
-# --- contacts_plausibly_same (plans/contact-report-flood/plan.md Stage 1) --
+# --- contacts_plausibly_same -----------------------------------------------
 
 
 def test_contacts_plausibly_same_at_zero_elapsed_time_mirrors_passes_gate() -> None:
@@ -427,11 +421,11 @@ def test_contacts_plausibly_same_grows_with_elapsed_time() -> None:
 
 
 def test_contact_growth_rate_mps_surface_contact_unobserved_motion_is_tiny() -> None:
-    """BL-B104 Stage 8 -- a surface contact (`on_surface`) whose motion has
-    never been seen moving (`motion=None`, "never observed") or was last
-    observed stopped (`motion=MotionBelief(state="stopped", ...)`) both
-    get the tiny, class-independent rate, not the class's plausible speed
-    ("Ural truck" -> `OP_TRUCK`, 15.0 m/s pre-Stage-8)."""
+    """A surface contact (`on_surface`) whose motion has never been seen
+    moving (`motion=None`, "never observed") or was last observed stopped
+    (`motion=MotionBelief(state="stopped", ...)`) both get the tiny,
+    class-independent rate, not the class's plausible speed ("Ural truck"
+    -> `OP_TRUCK`, 15.0 m/s)."""
     unobserved = _contact_from(
         _percept(classification_raw="Ural truck", surface_alt_m=0.0)
     )
@@ -458,11 +452,10 @@ def test_contact_growth_rate_mps_surface_contact_moving_uses_class_rate() -> Non
 
 
 def test_contact_growth_rate_mps_air_contact_stays_bit_identical() -> None:
-    """BL-B104 Stage 8's own bit-identical guarantee: an air contact
-    (`on_surface` is `False`, including the "category unknown, treated as
-    air" fallback) takes the unconditional class-rate branch regardless of
-    its own `Contact.motion` -- `None`, `"stopped"`, or `"moving"` must all
-    resolve the same way, exactly as before this stage."""
+    """An air contact (`on_surface` is `False`, including the "category
+    unknown, treated as air" fallback) takes the unconditional class-rate
+    branch regardless of its own `Contact.motion` -- `None`, `"stopped"`,
+    or `"moving"` must all resolve the same way."""
     air = _contact_from(_percept(classification_raw="Ural truck", surface_alt_m=None))
     assert air.on_surface is False
     assert contact_growth_rate_mps(air) == 15.0

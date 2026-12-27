@@ -1,6 +1,5 @@
-"""Tests for `terrain.geomorphons.geomorphons` -- Stage A acceptance
-(`plans/landform-geomorphons/plan.md`): synthetic DEM profiles with a
-known crest/valley shape, no SRTM needed."""
+"""Tests for `terrain.geomorphons.geomorphons`: synthetic DEM profiles
+with a known crest/valley shape, no SRTM needed."""
 
 import numpy as np
 

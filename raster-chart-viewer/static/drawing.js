@@ -1,10 +1,9 @@
 "use strict";
 
-// RC-2: freehand marker drawing over the 32m chart tier. Video game add-on context -- this is a
+// Freehand marker drawing over the 32m chart tier. Video game add-on context -- this is a
 // browser drawing layer over DCS World's own RasterCharts, nothing here touches real hardware.
 //
-// Two layers in one file (plans/rc2-chart-drawing/plan.md; RC-3 next stage, snap-spec.md, adds
-// marker-snap-to-ruler-edge without changing this split):
+// Two layers in one file:
 //   - a pure core (stroke list, undo/clear, point thinning, screen-width maths, JSON
 //     serialize/parse, and the marker-snap geometry/state machine) with no DOM, exported for
 //     `node --test`;
@@ -14,22 +13,20 @@
 (function () {
   "use strict";
 
-  // The three pens the user picks from (plan U2). Also the allow-list a parsed stroke's colour
+  // The three pens the user picks from. Also the allow-list a parsed stroke's colour
   // is checked against, so a malformed/foreign sessionStorage value can never reach
   // ctx.strokeStyle with an arbitrary string.
   var ALLOWED_COLORS = ["red", "blue", "black"];
 
-  // U3 -- fixed width in *chart* pixels, so a stroke looks thicker zoomed in and thinner zoomed
-  // out, like a real marker on paper. First cut, chosen by eye and still to be tuned ("width
-  // TBD", user 2026-12-08): 16 chart px is about 0.5 km at the 32 m/px tier, about 1 mm on a
-  // 1:500k paper chart.
+  // Fixed width in *chart* pixels, so a stroke looks thicker zoomed in and thinner zoomed out, like
+  // a real marker on paper. First cut, chosen by eye and still to be tuned: 16 chart px is about
+  // 0.5 km at the 32 m/px tier, about 1 mm on a 1:500k paper chart.
   var MARKER_WIDTH_CHART_PX = 16;
 
-  // RC-3 eraser (eraser-spec.md E1-E4): a mode beside the pens. An eraser stroke is stored in the
-  // active layer like a pen stroke, with its own width, and drawn with "destination-out" so it
-  // clears that layer's lines under it to transparent. Width in chart px, from
-  // tools-config.json `eraser.width_km` (E7, user 2026-12-09: "default eraser size to 10*pen size" -- 5.12 km), bounded so a stored
-  // or configured value stays sane.
+  // The eraser: a mode beside the pens. An eraser stroke is stored in the active layer like a pen
+  // stroke, with its own width, and drawn with "destination-out" so it clears that layer's lines
+  // under it to transparent. Width in chart px, from tools-config.json `eraser.width_km`
+  // (default 10x the pen size, 5.12 km), bounded so a stored or configured value stays sane.
   var ERASER = "eraser";
   var CHART_PX_PER_KM = 1000 / 32; // the 32m tier, ruler.js's measured CHART_M_PER_PX
   var DEFAULT_ERASER_WIDTH_KM = 10 * (MARKER_WIDTH_CHART_PX / CHART_PX_PER_KM); // 160 chart px, 5.12 km
@@ -70,13 +67,12 @@
     return isFiniteNumber(widthPx) && widthPx >= ERASER_WIDTH_MIN_PX && widthPx <= ERASER_WIDTH_MAX_PX;
   }
 
-  // The eraser width (chart px) from a parsed tools-config.json object's optional `eraser`.
-  // Returns {widthPx, error}; invalid -> the default with the reason (same posture as the tools).
-  // L9 (user, 2026-12-09: "an animation for layer on/off ... like a sheet of transparent film
-  // being rolled onto/off the map" -- "yes, do it, use recommendations"): how long a roll takes,
-  // from tools-config.json `layers.roll_seconds`. 0 switches the animation off. Returns
-  // {seconds, error}; invalid -> the default with the reason.
-  var DEFAULT_ROLL_SECONDS = 1.2; // user, 2026-12-09: "roll time: 1.2 s"
+  // The eraser width (chart px) from a parsed tools-config.json object's optional `eraser`. Returns
+  // {widthPx, error}; invalid -> the default with the reason (same posture as the tools). Switching
+  // a layer on/off is animated like a sheet of transparent film being rolled onto/off the map: how
+  // long a roll takes, from tools-config.json `layers.roll_seconds`. 0 switches the animation off.
+  // Returns {seconds, error}; invalid -> the default with the reason.
+  var DEFAULT_ROLL_SECONDS = 1.2; // user's choice
   var ROLL_SECONDS_MAX = 3;
   function rollSecondsFromConfig(config) {
     if (!config || typeof config !== "object" || config.layers === undefined) {
@@ -93,9 +89,8 @@
     return { seconds: s, error: null };
   }
 
-  // L10 (user, 2026-12-09, on "If you want the sheet to stay faintly visible while the layer is
-  // on, that's a small addition": "do this"): each layer that is on lays a faint film tint over
-  // the map, under its lines. `layers.film_opacity` in tools-config.json; 0 = no tint.
+  // Each layer that is on lays a faint film tint over the map, under its lines.
+  // `layers.film_opacity` in tools-config.json; 0 = no tint.
   var DEFAULT_FILM_OPACITY = 0.06;
   var FILM_OPACITY_MAX = 0.5;
   function filmOpacityFromConfig(config) {
@@ -110,7 +105,7 @@
     return { opacity: o, error: null };
   }
 
-  // L9: how far across the map (0..1, from the left) a layer's film covers, `t` seconds into a
+  // How far across the map (0..1, from the left) a layer's film covers, `t` seconds into a
   // roll of `seconds`, rolling "on" (left to right) or "off" (back to the left). Eased in and
   // out. A finished (or zero-length) roll gives 1 for on and 0 for off.
   function rollCoverage(direction, t, seconds) {
@@ -142,7 +137,7 @@
   // this project's own ID convention elsewhere); see nextLayerId below.
   var FIRST_LAYER_ID = "L1";
 
-  // `hq` (plan Stage 4, [[RC-4]]) is `null` for an ordinary, player-made layer, or
+  // `hq` is `null` for an ordinary, player-made layer, or
   // `{sheetId, marks}` for one that arrived from an HQ sheet (hq-sheets.js's own `mergeSheets`,
   // which calls this directly to build the layer it inserts -- see that module for why it reuses
   // this rather than its own id-minting).
@@ -150,11 +145,11 @@
     return { id: id, name: name, visible: true, strokes: [], hq: hq || null };
   }
 
-  // U24: a store is a list of layers plus which one is active (new strokes, Undo and Clear all
-  // act on the active layer only -- "drawing to top most active layer only", user 2026-12-08). A
-  // fresh store always has exactly one layer, so beginStroke/undoStroke/clearStrokes never need to
-  // special-case "no layer yet". `hqSeen` (plan Stage 4) is every HQ sheet id ever merged into this
-  // store, so a bin never lets the same sheet reappear in this tab (E7/U4).
+  // A store is a list of layers plus which one is active (new strokes, Undo and Clear all act on
+  // the active layer only -- the top-most active layer). A fresh store always has exactly one
+  // layer, so beginStroke/undoStroke/clearStrokes never need to special-case "no layer yet".
+  // `hqSeen` is every HQ sheet id ever merged into this store, so a bin never lets the same sheet
+  // reappear in this tab.
   function createStore() {
     var layer = makeLayer(FIRST_LAYER_ID, "Layer 1");
     return { layers: [layer], activeLayerId: layer.id, hqSeen: [] };
@@ -169,9 +164,8 @@
     return null;
   }
 
-  // The next unused "L<n>" id in `store` -- ids are never reused within a store, even across a
-  // layer that no longer exists (this stage has no delete, but addLayer alone must still never
-  // collide if layers are added repeatedly).
+  // The next unused "L<n>" id in `store` -- addLayer must never collide if layers are added
+  // repeatedly (deleteLayer's own comment covers a deleted layer's id).
   function nextLayerId(store) {
     var maxN = 0;
     store.layers.forEach(function (layer) {
@@ -184,8 +178,8 @@
   }
 
   // The next unused "S<n>" id on `layer` -- same algorithm as nextLayerId above, scoped to one
-  // layer's own strokes rather than the whole store (plan Stage 1, [[RC-5]]: a stroke id only
-  // has to be unique within the layer it lives on, mirroring `mission_layers.py`'s own
+  // layer's own strokes rather than the whole store (a stroke id only has to be unique within the
+  // layer it lives on, mirroring `mission_layers.py`'s own
   // per-layer duplicate check). Never reused, even across a deleted stroke.
   function nextStrokeId(layer) {
     var maxN = 0;
@@ -221,12 +215,11 @@
     return false;
   }
 
-  // L3 (user, 2026-12-09: "each layer tab gets a small trash can icon at bottom. Clicking on it
-  // deletes layer."): removes `layerId` and its lines. If it was the active layer, the one before
-  // it (else the one after) becomes active. Deleting the only layer leaves a fresh empty
-  // "Layer 1" in its place, so a store always has one layer. Returns whether a layer was removed.
-  // (nextLayerId may then hand out a deleted layer's id again; ids are internal, nothing outside
-  // the store refers to a deleted one.)
+  // Each layer tab's trash-can icon: removes `layerId` and its lines. If it was the active layer,
+  // the one before it (else the one after) becomes active. Deleting the only layer leaves a fresh
+  // empty "Layer 1" in its place, so a store always has one layer. Returns whether a layer was
+  // removed. (nextLayerId may then hand out a deleted layer's id again; ids are internal, nothing
+  // outside the store refers to a deleted one.)
   function deleteLayer(store, layerId) {
     var index = -1;
     for (var i = 0; i < store.layers.length; i++) {
@@ -248,7 +241,7 @@
     return true;
   }
 
-  // L11 (user, 2026-12-10: "double clip on layer name -> rename"): sets a layer's name, trimmed
+  // Double-click on a layer name renames it: sets a layer's name, trimmed
   // and cut to LAYER_NAME_MAX characters. An empty name is refused (the layer keeps its own).
   // Returns whether the name changed.
   var LAYER_NAME_MAX = 40;
@@ -270,8 +263,8 @@
     return false;
   }
 
-  // L6 (user, 2026-12-09: "layers can be reordered by dragging on the tab. layer order defines
-  // drawing order, bottom layer first, then in order upwards"): moves `layerId` to array index
+  // Layers are reordered by dragging a tab; layer order is drawing order, bottom layer first:
+  // moves `layerId` to array index
   // `toIndex` (counted after taking it out, clamped). Array order is paint order, first = bottom.
   // Returns whether the order changed.
   function moveLayer(store, layerId, toIndex) {
@@ -290,9 +283,8 @@
     return to !== from;
   }
 
-  // L4 (user, 2026-12-09: "remove layer checkbox - click on tab enables/disables. gray out
-  // inactive tabs." ... "top-most only. reordering will come next. Treat layer that is on top in
-  // tab order as active."): the layer drawn on is the top-most one that is switched on. Layers
+  // A click on a tab switches the layer on/off (off tabs greyed out); the layer drawn on is the
+  // top-most one that is switched on. Layers
   // paint in array order, so the top-most is the *last* visible one (the page lists the tabs
   // last-first). With every layer off there is none (activeLayerId null), and nothing is drawn.
   // Returns the new active id.
@@ -319,8 +311,8 @@
 
   // Read-only layer summaries for the toolbar UI (id/name/visible/whether it is the active one) --
   // never the layers themselves, so a caller cannot mutate `strokes` by holding this. `hqSheetId`
-  // (plan Stage 4, [[RC-4]]) is the sheet id when this layer arrived from an HQ sheet, else
-  // `null` -- the page's own bin handler uses it to tell the server a sheet was binned (U4)
+  // is the sheet id when this layer arrived from an HQ sheet, else `null` -- the page's own bin
+  // handler uses it to tell the server a sheet was binned
   // without needing to reach into the store itself.
   function listLayers(store) {
     return store.layers.map(function (layer) {
@@ -334,10 +326,10 @@
     });
   }
 
-  // Starts a new stroke with its first point and appends it to the *active* layer (U24). Returns
+  // Starts a new stroke with its first point and appends it to the *active* layer. Returns
   // the stroke (so the caller can keep appending to it while the pointer is down), or null if
   // there is no active layer, or the colour or point is not sane. `color` may be ERASER, with
-  // `eraserWidthPx` (chart px) the width it keeps (E4); a pen stroke ignores it.
+  // `eraserWidthPx` (chart px) the width it keeps; a pen stroke ignores it.
   function beginStroke(store, color, point, eraserWidthPx) {
     var layer = activeLayer(store);
     var isEraser = color === ERASER;
@@ -347,7 +339,7 @@
     if (isEraser && !isSaneEraserWidth(eraserWidthPx)) {
       return null;
     }
-    // Stable id (plan Stage 1, [[RC-5]]): mission mode names a stroke by id in its own
+    // Stable id: mission mode names a stroke by id in its own
     // add_stroke/delete_stroke ops, so every stroke needs one from the moment it exists, not
     // only once (if ever) it is sent over the wire.
     var stroke = { id: nextStrokeId(layer), color: color, points: [[point[0], point[1]]] };
@@ -378,15 +370,15 @@
     return true;
   }
 
-  // RC-3 next stage (snap-spec.md): projects `point` ([x, y]) onto the segment from `segZero` to
-  // `segEnd` (each {x, y}, the shape chart-tools.js's own `findNearestSnapEdge` hands back), clamped
-  // to the segment's own ends. `clamped` is true when the point's *unclamped* nearest position on
-  // the segment's line falls beyond one of the ends -- used to tell "between the ends" (S2) apart
-  // from "off either end" (S4). Duplicated from chart-tools.js's own `projectPointOnSegment` rather
-  // than required cross-module (each pure-core module in this project stays self-contained in the
-  // browser -- see ruler.js's own `normalizeAngleDeg` comment for the same convention); the one
-  // difference is this module's `[x, y]` point convention vs. chart-tools.js's `{x, y}`. Returns
-  // null for non-finite input or a zero-length segment (sane values).
+  // Marker snap: projects `point` ([x, y]) onto the segment from `segZero` to `segEnd` (each {x,
+  // y}, the shape chart-tools.js's own `findNearestSnapEdge` hands back), clamped to the segment's
+  // own ends. `clamped` is true when the point's *unclamped* nearest position on the segment's line
+  // falls beyond one of the ends -- used to tell "between the ends" apart from "off either end".
+  // Duplicated from chart-tools.js's own `projectPointOnSegment` rather than required cross-module
+  // (each pure-core module in this project stays self-contained in the browser -- see ruler.js's
+  // own `normalizeAngleDeg` comment for the same convention); the one difference is this module's
+  // `[x, y]` point convention vs. chart-tools.js's `{x, y}`. Returns null for non-finite input or a
+  // zero-length segment (sane values).
   function projectPointOnSegment(point, segZero, segEnd) {
     if (
       !isFinitePoint(point) ||
@@ -418,10 +410,10 @@
     return isFiniteNumber(dist) ? dist : null;
   }
 
-  // RC-3 next stage: the initial snap state for a new stroke, from the {edge, leaveDistancePx}
+  // The initial snap state for a new stroke, from the {edge, leaveDistancePx}
   // candidate chart-tools.js's `findNearestSnapEdge` returned (or null, no nearby edge). Returns
   // {snapped: false} for a missing/malformed candidate (sane values) -- the stroke then starts
-  // freehand, exactly as before this stage.
+  // freehand.
   function snapStateFromCandidate(candidate) {
     if (!candidate || !candidate.edge || !isFiniteNumber(candidate.leaveDistancePx)) {
       return { snapped: false };
@@ -429,13 +421,12 @@
     return { snapped: true, edge: candidate.edge, leaveDistancePx: candidate.leaveDistancePx };
   }
 
-  // The marker-snap state machine for one stroke (snap-spec.md S2-S4): "snapped" while the stroke
-  // follows a ruler's ticked edge, "freehand" once it leaves -- and it never re-snaps within the
-  // same stroke (S4: "It does not snap again... first cut, to confirm live" -- an already-freehand
-  // state is a pass-through, never transitions back). `point` is the raw pointer position ([x, y],
-  // chart px); returns {state, point} -- the point to actually record is the edge projection while
-  // still snapped, or the raw point once freehand (S4: "the stroke continues freehand from that
-  // point, joined to the snapped segment").
+  // The marker-snap state machine for one stroke: "snapped" while the stroke follows a ruler's
+  // ticked edge, "freehand" once it leaves -- and it never re-snaps within the same stroke (a first
+  // cut, to confirm live -- an already-freehand state is a pass-through, never transitions back).
+  // `point` is the raw pointer position ([x, y], chart px); returns {state, point} -- the point to
+  // actually record is the edge projection while still snapped, or the raw point once freehand
+  // (the stroke continues freehand from that point, joined to the snapped segment).
   function advanceSnap(state, point) {
     if (!state || !state.snapped || !isFinitePoint(point)) {
       return { state: { snapped: false }, point: point };
@@ -451,7 +442,7 @@
     return { state: state, point: proj.point };
   }
 
-  // While a stroke is snapped to an edge (S3), the stroke is always exactly the straight segment
+  // While a stroke is snapped to an edge, the stroke is always exactly the straight segment
   // from the start point's projection to the current point's projection: the first move after the
   // press appends the second point, every later move while still snapped replaces it (the stroke
   // never grows past two points while snapped) -- so the rendered line always matches "from the
@@ -487,7 +478,7 @@
     return true;
   }
 
-  // Removes the last stroke on the *active* layer only (U24) -- committed or still in progress
+  // Removes the last stroke on the *active* layer only -- committed or still in progress
   // (the caller is responsible for dropping its own reference to an in-progress stroke
   // afterwards). Returns the removed stroke, or null if there was none.
   function undoStroke(store) {
@@ -498,7 +489,7 @@
     return layer.strokes.pop();
   }
 
-  // Removes one stroke by id from `layerId` (plan Stage 1, [[RC-5]]) -- the id-based counterpart
+  // Removes one stroke by id from `layerId` -- the id-based counterpart
   // to undoStroke's positional pop. Mission mode needs this: a delete_stroke op names a stroke by
   // id, not by position (there is no positional "undo" op in `mission_layers.py`'s own
   // vocabulary), so "Undo" becomes "find the active layer's last stroke, then delete it by id"
@@ -521,8 +512,7 @@
     return false;
   }
 
-  // Empties the *active* layer only (U24: "Undo and Clear act on the selected layer only, not on
-  // every layer") -- other layers, and the layer list itself, are untouched.
+  // Empties the *active* layer only -- other layers, and the layer list itself, are untouched.
   function clearStrokes(store) {
     var layer = activeLayer(store);
     if (layer) {
@@ -544,19 +534,19 @@
     return width < minScreenWidthPx ? minScreenWidthPx : width;
   }
 
-  // HQ chart layers (plan Stage 3/4, [[RC-4]]): the three mark kinds a layer's `hq.marks` can
+  // HQ chart layers: the three mark kinds a layer's `hq.marks` can
   // hold once a sheet is merged in (hq-sheets.js's own `mergeSheets`), and what `parseStore`
   // below re-validates on a sessionStorage round-trip. hq-sheets.js validates the server's own
   // `marks_px` JSON with its own copy of the same rules (a second trust boundary, network rather
   // than local storage) -- see that module's comment for why this is duplicated rather than
   // required cross-module, matching chart-tools.js's own geometry duplication.
   var HQ_MARK_KINDS = ["circle", "polyline", "text"];
-  // Named fills under a closed polyline (MI-B12, 2026-12-16: "dark grey transparent bg to those
-  // boxes so that they are easier to read"); mirrors `sheets.ALLOWED_FILLS`. An unknown name
+  // Named fills under a closed polyline (a translucent backdrop behind a label box, for
+  // readability); mirrors `sheets.ALLOWED_FILLS`. An unknown name
   // drops the whole mark, like an unknown colour.
   var HQ_FILLS = ["backdrop"];
-  // The "backdrop" fill: white, translucent, so the chart still shows through (user, 2026-12-16:
-  // "replace grey with white", after a dark grey first cut). Opacity a first cut.
+  // The "backdrop" fill: white, translucent, so the chart still shows through (user's choice).
+  // Opacity a first cut.
   var HQ_BACKDROP_FILL = "rgba(255, 255, 255, 0.55)";
 
   function isPositiveFinite(value) {
@@ -631,8 +621,7 @@
   // Paints HQ marks (chart px, converted server-side) into `targetCtx`. `scale` is screen px per
   // chart px and `toScreen` maps a chart point to the screen; both are arguments, so this can be
   // run in a test. drawLayer calls it *before* the layer's own strokes: the eraser and Undo must
-  // treat HQ ink exactly like pen ink. Until 2026-12-14 it read a `scale` that was not in scope
-  // and threw on the first mark, so no HQ sheet ever drew; no test ran it.
+  // treat HQ ink exactly like pen ink.
   function paintHqMarks(targetCtx, marks, scale, toScreen, fontFor) {
     (marks || []).forEach(function (mark) {
       targetCtx.strokeStyle = mark.color;
@@ -671,10 +660,10 @@
     });
   }
 
-  // The co-moving-fields table (plan Stage 3/4): "a layer whose hq fails to parse keeps its
-  // strokes and loses only the bad marks" -- a malformed `hq` (not an object, or no `sheetId`)
-  // becomes `null` (an ordinary layer, strokes untouched); a well-formed `hq` with some bad marks
-  // keeps `sheetId` and only drops those marks (parseHqMarks already does that per-mark).
+  // A layer whose hq fails to parse keeps its strokes and loses only the bad marks -- a malformed
+  // `hq` (not an object, or no `sheetId`) becomes `null` (an ordinary layer, strokes untouched); a
+  // well-formed `hq` with some bad marks keeps `sheetId` and only drops those marks (parseHqMarks
+  // already does that per-mark).
   function parseHqField(raw) {
     if (!raw || typeof raw !== "object" || typeof raw.sheetId !== "string" || raw.sheetId === "") {
       return null;
@@ -703,9 +692,9 @@
   // throws -- each bad stroke or point is dropped and parsing continues with whatever is left. A
   // stroke left with zero points is dropped entirely.
   //
-  // Stroke id (plan Stage 1, [[RC-5]]): a missing, non-string, empty, or duplicate id is backfilled
-  // with a freshly minted one rather than dropping the stroke -- a value written before this stage
-  // (or any other malformed source) must not lose strokes just for lacking an id, and mission mode
+  // Stroke id: a missing, non-string, empty, or duplicate id is backfilled with a freshly minted
+  // one rather than dropping the stroke -- a legacy or malformed value must not lose strokes just
+  // for lacking an id, and mission mode
   // needs every stroke to have exactly one id, never two sharing one.
   function parseStrokeList(data) {
     if (!Array.isArray(data)) {
@@ -754,14 +743,14 @@
   }
 
   // Parses a persisted value back into a store, defensively (standalone mode's localStorage, or a
-  // mission's server-held document, [[RC-5]]): absent, malformed JSON, the wrong shape, an unknown
+  // mission's server-held document): absent, malformed JSON, the wrong shape, an unknown
   // layer id, or a non-finite point never throws -- each bad layer/stroke/point is dropped and
   // parsing continues with whatever is left; a value that ends up with no layers at all falls
   // back to a fresh store (createStore), never an empty layer list.
   //
   // Migration: a value that parses as a bare array is the *pre-layers* format (one flat stroke
   // list) -- it is wrapped into one default layer, "Layer 1", id L1, the same shape createStore
-  // would build fresh, so a session recorded before U24 is never silently dropped.
+  // would build fresh, so a pre-layers session is never silently dropped.
   function parseStore(json) {
     var data;
     try {
@@ -805,14 +794,14 @@
     return { layers: layers, activeLayerId: activeLayerId, hqSeen: hqSeen };
   }
 
-  // --- Kneeboard sync (plan Stage 3, [[RC-5]]): mission-mode ops ---------------------------------
+  // --- Kneeboard sync: mission-mode ops ----------------------------------------------------------
   // Mirrors `mission_layers.py`'s own op vocabulary (add_layer/delete_layer/rename_layer/
   // move_layer/set_layer_visible/add_stroke/delete_stroke) field-for-field, so the exact op object
   // this device sends over the wire is also how it is applied locally: once for the optimistic
-  // apply at the moment of the user's own action, and again (the main-loop amendment, 2026-12-15)
-  // to replay a not-yet-confirmed op on top of a newer snapshot, so this device's own pending edit
-  // is never made to vanish by a poll that raced ahead of the POST response confirming it.
-  // Returns true on success, false on a malformed or conflicting op (sane values: never throws).
+  // apply at the moment of the user's own action, and again to replay a not-yet-confirmed op on top
+  // of a newer snapshot, so this device's own pending edit is never made to vanish by a poll that
+  // raced ahead of the POST response confirming it. Returns true on success, false on a malformed
+  // or conflicting op (sane values: never throws).
   function findLayerById(store, layerId) {
     for (var i = 0; i < store.layers.length; i++) {
       if (store.layers[i].id === layerId) {
@@ -887,35 +876,32 @@
     }
   }
 
-  // Replaces `store`'s player-drawn layers with the server's whole-document snapshot ("reads are
-  // a whole-document snapshot", plan Stage 2 Decisions) -- keeping every HQ-sheet layer currently
-  // merged into this tab (`layer.hq !== null`) untouched: an HQ layer is never part of this
-  // document (`mission_layers.py`'s own `Layer` has no `hq` field -- a merge is client-local,
-  // hq-sheets.js's own mechanism, untouched by this sync), so replacing only the non-HQ layers is
-  // what "replace the live store wholesale" has to mean for a tab that has one merged in. HQ
-  // layers are kept at the bottom of paint order, the same convention mergeSheets itself uses.
-  // `activeLayerId`/`hqSeen` (per-device, never on the wire, plan Decisions) are left exactly as
-  // they were, except activeLayerId falls back to the top layer if the one it named no longer
-  // exists. Malformed input (no `layers` array) is a no-op, not a throw.
+  // Replaces `store`'s player-drawn layers with the server's whole-document snapshot -- keeping
+  // every HQ-sheet layer currently merged into this tab (`layer.hq !== null`) untouched: an HQ
+  // layer is never part of this document (`mission_layers.py`'s own `Layer` has no `hq` field -- a
+  // merge is client-local, hq-sheets.js's own mechanism, untouched by this sync), so replacing only
+  // the non-HQ layers is what "replace the live store wholesale" has to mean for a tab that has one
+  // merged in. HQ layers are kept at the bottom of paint order, the same convention mergeSheets
+  // itself uses. `activeLayerId`/`hqSeen` (per-device, never on the wire) are left exactly as they
+  // were, except activeLayerId falls back to the top layer if the one it named no longer exists.
+  // Malformed input (no `layers` array) is a no-op, not a throw.
   //
-  // Known narrow limitation, accepted rather than solved (no merge machinery is this sync's own
-  // premise, plan Decisions: "last-writer-wins... sequential use in practice"): an HQ layer's id
-  // and a same-numbered ops layer independently minted by a *different* device could collide,
-  // since each device's own nextLayerId only sees its own store. Two devices editing the same
-  // mission at once is already the edge this project licenses rather than arbitrates.
-  // A tiny FIFO promise queue: `enqueue(task)` never *starts* `task` until every previously
-  // enqueued task's own promise has settled (resolved or rejected) -- a later task's fetch is
-  // never even issued while an earlier one is still in flight. Used by sendMissionOps
-  // (createController, DOM-gated below) to keep a device's own ops batches arriving at the
-  // server in the order they were sent (Reviewer required fix, RC-5 review round 1): the server
-  // applies and persists each ops batch synchronously before responding
-  // (server.py's `_handle_post_mission_ops`), so waiting for one response before sending the next
-  // is enough to guarantee *arrival* order, not merely send order -- closing the race where an
-  // undo immediately followed by a redraw that reuses the freed id could otherwise have the add
-  // land at the server before the delete. A rejecting task never stalls or is skipped for the
-  // next one: the queue's own chain always continues regardless of outcome, and each task is
-  // responsible for handling its own failure (sendMissionOps's `.catch` below does). Exposed on
-  // `core` so the ordering guarantee itself is testable without fetch/DOM.
+  // Known narrow limitation, accepted rather than solved (no merge machinery: last-writer-wins,
+  // sequential use in practice): an HQ layer's id and a same-numbered ops layer independently
+  // minted by a *different* device could collide, since each device's own nextLayerId only sees its
+  // own store. Two devices editing the same mission at once is already the edge this project
+  // licenses rather than arbitrates. A tiny FIFO promise queue: `enqueue(task)` never *starts*
+  // `task` until every previously enqueued task's own promise has settled (resolved or rejected) --
+  // a later task's fetch is never even issued while an earlier one is still in flight. Used by
+  // sendMissionOps (createController, DOM-gated below) to keep a device's own ops batches arriving
+  // at the server in the order they were sent: the server applies and persists each ops batch
+  // synchronously before responding (server.py's `_handle_post_mission_ops`), so waiting for one
+  // response before sending the next is enough to guarantee *arrival* order, not merely send order
+  // -- closing the race where an undo immediately followed by a redraw that reuses the freed id
+  // could otherwise have the add land at the server before the delete. A rejecting task never
+  // stalls or is skipped for the next one: the queue's own chain always continues regardless of
+  // outcome, and each task is responsible for handling its own failure (sendMissionOps's `.catch`
+  // below does). Exposed on `core` so the ordering guarantee itself is testable without fetch/DOM.
   function makeSequentialQueue() {
     var tail = Promise.resolve();
     function enqueue(task) {
@@ -931,10 +917,10 @@
 
   // Bounds one `fetchImpl(url, options)` call's lifetime to `timeoutMs`: if nothing has settled
   // it by then, the returned promise rejects (abort()-ing the request via AbortController, best
-  // effort for a real fetch) instead of staying open forever. Required fix, RC-5 review round 2:
-  // once makeSequentialQueue (above) made every later batch from a device wait on the current
-  // one's own fetch, an unbounded fetch became an unbounded head-of-line block -- a hung request
-  // (no response, no error) stalled every subsequent edit, not just the one in flight. `fetchImpl`
+  // effort for a real fetch) instead of staying open forever. makeSequentialQueue (above) makes
+  // every later batch from a device wait on the current one's own fetch, so an unbounded fetch
+  // would be an unbounded head-of-line block -- a hung request (no response, no error) would stall
+  // every subsequent edit, not just the one in flight. `fetchImpl`
   // is injected (sendMissionOps below passes the real `fetch`) so this is testable with a
   // never-resolving fake and a short timeout, without DOM or a real network. `AbortController` is
   // used when available (every real runtime this ships to has it; its absence just means a timed-
@@ -980,15 +966,15 @@
   // A few seconds is ample for a small JSON ops batch on a LAN -- matching RC-B9's own
   // recommended fix for the server's read timeout (raster-chart-viewer/ROADMAP/RC-B9.md,
   // "a few seconds is ample for every route here"), stated here as a first cut since RC-B9 itself
-  // is not yet implemented server-side. Outside body-layer there is no tuning-constant loader
-  // (root CLAUDE.md, "Behaviour-affecting constants"); this is a plain literal with its source
-  // named, and would want that mechanism if raster-chart-viewer grows one.
+  // is not yet implemented server-side. Outside body-layer there is no tuning-constant loader;
+  // this is a plain literal with its source named, and would want that mechanism if
+  // raster-chart-viewer grows one.
   var MISSION_OPS_FETCH_TIMEOUT_MS = 5000;
 
   // Pure core of onMissionSnapshot (createController, DOM-gated below): decides what to do with
   // an incoming poll snapshot, given this device's last-known revision and whether a stroke/
-  // eraser gesture is currently in progress -- the two main-loop amendment rules, 2026-12-15, as
-  // a decision table rather than inline branching, so each is testable without fetch/DOM:
+  // eraser gesture is currently in progress -- two rules, as a decision table rather than inline
+  // branching, so each is testable without fetch/DOM:
   //   "ignore"       -- malformed, or doc.revision < lastRevision (sane values: never regress)
   //   "revisionOnly" -- valid, but doc.layers is absent (unchanged since last poll) -- advance
   //                     the revision only, nothing to apply
@@ -1011,8 +997,8 @@
   // Pure core of applyMissionSnapshotNow (createController, DOM-gated below): replaces `store`'s
   // player-drawn layers from `doc` (applyMissionSnapshot), then replays every batch in
   // `pendingBatches` (send order) on top, so a pending op this device sent but not yet reflected
-  // in `doc` is never made to vanish -- the main-loop amendment, 2026-12-15: "a poll must not
-  // undo this device's own just-sent edit". Exposed on `core` so the pending-replay order is
+  // in `doc` is never made to vanish (a poll must not undo this device's own just-sent edit).
+  // Exposed on `core` so the pending-replay order is
   // testable without fetch/DOM/redraw.
   function applyMissionSnapshotAndReplay(store, doc, pendingBatches) {
     applyMissionSnapshot(store, doc);
@@ -1057,10 +1043,9 @@
     return true;
   }
 
-  // U33 (user, 2026-12-09: "keypress: '1' -> select red pen, '2' -> select blue pen, '3' ->
-  // select black pen -- into config file"): tools-config.json's optional `keys` object maps a pen
-  // colour to the one key that selects it. Left out, these defaults apply.
-  // The eraser (E3, user: "key '0' for eraser") is configured the same way.
+  // Keys '1'/'2'/'3' select the red/blue/black pen: tools-config.json's optional `keys` object maps
+  // a pen colour to the one key that selects it. Left out, these defaults apply.
+  // The eraser (key '0') is configured the same way.
   var DEFAULT_COLOR_KEYS = { red: "1", blue: "2", black: "3", eraser: "0" };
   var KEYED_MODES = ALLOWED_COLORS.concat([ERASER]);
 
@@ -1173,10 +1158,9 @@
     //                       buttons.
     //   canvas           -- the <canvas> overlay, already positioned over viewerElement by CSS.
     //   onModeChange     -- optional `(mode) => void`, called whenever a colour or hand mode is
-    //                       selected (harppi H22: its pen shows the selected colour at once).
+    //                       selected (the harppi's pen shows the selected colour at once).
     //   findNearestSnapEdge -- optional: chart-tools.js's own `(chartPoint) => candidate | null`
-    //                       (RC-3 next stage, snap-spec.md S2). Omitted entirely, every stroke is
-    //                       freehand, exactly as before this stage.
+    //                       Omitted entirely, every stroke is freehand.
     // Returns a controller with `onTierOpened(terrainKey, tier)`, for the caller to invoke on
     // every terrain/tier switch, plus `isMarkerActive()`/`selectedMarkerColor()` (read-only
     // queries used by chart-tools.js's own priority check and by harppi.js's own marker tip) and
@@ -1187,15 +1171,13 @@
       var viewer = options.viewer;
       var viewerElement = options.viewerElement;
       var toolbarContainer = options.toolbarContainer;
-      var penContainer = options.penContainer || null; // T13
-      // T14 (user, 2026-12-09: "eraser and hand between pens and ruler"): where the Hand and
-      // Eraser buttons go, if not the toolbar.
+      var penContainer = options.penContainer || null;
+      // Where the Hand and Eraser buttons go (between the pens and the ruler), if not the toolbar.
       var modeContainer = options.modeContainer || null;
       var canvas = options.canvas;
       var ctx = canvas.getContext("2d");
-      // T29 (user, 2026-12-10: "draw cursor hand on top of harppi"): the pen, eraser or hand at
-      // the pointer is drawn on its own canvas above the tools' canvas when the page gives one,
-      // so no ruler, harppi or rose covers it.
+      // The pen, eraser or hand at the pointer is drawn on its own canvas above the tools' canvas
+      // when the page gives one, so no ruler, harppi or rose covers it.
       var pointerCanvas = options.pointerCanvas || null;
       var pointerCtx = pointerCanvas ? pointerCanvas.getContext("2d") : null;
 
@@ -1206,13 +1188,13 @@
         }
       }
 
-      // L9: layers rolling on or off: {layerId: {direction, start (ms), layer}}. `layer` is the
+      // Layers rolling on or off: {layerId: {direction, start (ms), layer}}. `layer` is the
       // layer itself, so one that was just deleted can still roll off.
       var rolls = {};
       var rollSeconds = DEFAULT_ROLL_SECONDS;
       var rollFrame = null;
-      var filmOpacity = DEFAULT_FILM_OPACITY; // L10
-      var SHEET_SHADOW_PX = 10; // L17: the soft shadow beyond a sliding sheet's edge
+      var filmOpacity = DEFAULT_FILM_OPACITY;
+      var SHEET_SHADOW_PX = 10; // the soft shadow beyond a sliding sheet's edge
 
       function startRoll(layer, direction) {
         if (!(rollSeconds > 0) || !layer) {
@@ -1271,10 +1253,8 @@
 
       // The rolled tube at `x` (CSS px) down the whole overlay, with the film's faint tint
       // trailing to its left.
-      // L15 (user, 2026-12-10: "the layer film. Add faint weathering effect. 70's soviet plastic
-      // feel."): the film is old acetate, faintly yellowed.
-      // L16 (user, 2026-12-10: "change the layer weathering effect. current causes moire, remove
-      // current. light random scrathes instead."): no repeating texture -- each layer's sheet
+      // The film is old acetate (a 70s Soviet plastic feel), faintly yellowed, weathered by light
+      // random scratches rather than a repeating texture (which causes moire) -- each layer's sheet
       // has its own scattered light scratches, seeded from the layer id and placed in chart
       // px, so they lie on the map and pan/zoom with it, drawn as thin hairlines (a fixed screen
       // width) so nothing aliases into moire at any zoom.
@@ -1313,7 +1293,7 @@
           return;
         }
         var o = toScreen([0, 0]);
-        var k = computeScale(); // screen px per chart px; the viewport never rotates (U12)
+        var k = computeScale(); // screen px per chart px; the viewport never rotates
         if (!isFiniteNumber(o[0]) || !isFiniteNumber(o[1]) || !isFiniteNumber(k) || k <= 0) {
           return;
         }
@@ -1370,9 +1350,9 @@
         ctx.restore();
       }
 
-      // L17: the leading edge of a sliding sheet at `x` -- a thin bright film edge and a soft
+      // The leading edge of a sliding sheet at `x` -- a thin bright film edge and a soft
       // shadow it casts on the map just beyond it.
-      var SHEET_TILT_MAX_DEG = 7; // L18: the turn when the sheet is all but off
+      var SHEET_TILT_MAX_DEG = 7; // the turn when the sheet is all but off
       var SHEET_TILT_EXPONENT = 2; // the turn grows late, "nearing off edge"
       var SHEET_DROP_FRACTION = 0.06; // and the sheet drops this share of the view height
       function drawSheetEdge(x, heightPx) {
@@ -1388,55 +1368,53 @@
       var state = {
         enabled: false,
         mode: "hand", // "hand" | one of ALLOWED_COLORS | ERASER
-        eraserWidthPx: DEFAULT_ERASER_WIDTH_KM * CHART_PX_PER_KM, // E4; replaced by setConfig
-        // E5: the pointer's position over the chart (CSS px, relative to viewerElement) for the
+        eraserWidthPx: DEFAULT_ERASER_WIDTH_KM * CHART_PX_PER_KM, // replaced by setConfig
+        // The pointer's position over the chart (CSS px, relative to viewerElement) for the
         // dashed eraser outline, or null when it is off the chart.
         hoverPoint: null,
-        // E6: Shift is held. With a pen selected, the eraser is what acts (effectiveMode).
+        // Shift is held. With a pen selected, the eraser is what acts (effectiveMode).
         shiftHeld: false,
-        rightErase: null, // U47: the pointerId of a right-button eraser drag in progress
-        // Tool cursor P4: a press at the pointer would grab a ruler/harppi/rose, so neither the
+        rightErase: null, // the pointerId of a right-button eraser drag in progress
+        // A press at the pointer would grab a ruler/harppi/rose, so neither the
         // pen nor the eraser is shown there.
         hoverOverTool: false,
         // The open stroke is the harppi's (beginExternalStroke): the harppi shows its own pen, so
-        // no pointer tool is drawn, and Shift never turns it into the eraser (H25).
+        // no pointer tool is drawn, and Shift never turns it into the eraser.
         externalStroke: false,
         spaceHeld: false,
         terrainKey: null,
         store: createStore(),
         activeStroke: null,
         lastScreenPoint: null,
-        // RC-3 next stage (snap-spec.md): the current stroke's own snap state ({snapped: false}
+        // The current stroke's own snap state ({snapped: false}
         // when not snapping, or {snapped: true, edge, leaveDistancePx} -- see advanceSnap above).
         // Reset on every press and whenever the active stroke is dropped.
         snap: { snapped: false },
         // Touch pointers currently down on the viewer, by pointerId, and whether the current
         // gesture has ever had two or more of them. A gesture that has is a pan/zoom, never a
-        // drawing (user, 2026-12-08: "two finger tap, for zoom and pan, also leaves a drawing
-        // dot -> should not").
+        // drawing (no stray dot from a two-finger tap).
         touchIds: {},
         multiTouch: false,
-        // Kneeboard sync (plan Stage 3, [[RC-5]]): `options.missionKey`, or null in standalone
-        // mode (unchanged localStorage behaviour below) -- read once at construction, never
-        // re-read (plan Decisions: "?mission= read once"). `missionRevision` is this device's
-        // own last-known server revision; `missionPending` holds every ops batch POSTed but not
-        // yet confirmed (replayed on top of a snapshot that predates it, the main-loop amendment);
+        // Kneeboard sync: `options.missionKey`, or null in standalone mode (localStorage
+        // behaviour below) -- read once at construction, never re-read. `missionRevision` is this
+        // device's own last-known server revision; `missionPending` holds every ops batch POSTed
+        // but not yet confirmed (replayed on top of a snapshot that predates it);
         // `missionDeferredSnapshot` holds a poll snapshot that arrived mid-stroke, applied once
-        // the gesture ends (the same amendment's other half).
+        // the gesture ends.
         missionKey: typeof options.missionKey === "string" && options.missionKey !== "" ? options.missionKey : null,
         missionRevision: 0,
         missionPending: [],
         missionDeferredSnapshot: null
       };
 
-      // Click-to-zoom must be off while a marker is selected (U2), else a tap both places a mark
+      // Click-to-zoom must be off while a marker is selected, else a tap both places a mark
       // and zooms in. Restored to whatever it was (OpenSeadragon's own default is true) on
       // leaving draw mode, rather than hard-coding true back.
       //
       // Flick must be off too, for every pointer type: OpenSeadragon runs its flick (momentum pan)
       // on canvas-drag-end, separately from the drag itself, so cancelling the drag does not stop
-      // it. Touch has it on by default, so a fast or long stroke on a tablet flung the map (user,
-      // 2026-12-08: "drawing a long line *also pans the map* -> drawing must not pan map").
+      // it. Touch has it on by default, so a fast or long stroke on a tablet would fling the map
+      // (drawing must not pan the map).
       // Pen gets the same treatment as mouse and touch, since a stylus draws too.
       //
       // Double-tap zoom as well: touch has it on by default, and it runs on its own
@@ -1468,11 +1446,11 @@
         return "petrobrain-rc2-drawing:" + terrainKey;
       }
 
-      // Standalone mode's persistence (plan Stage 1, [[RC-5]]): `localStorage`, not
-      // `sessionStorage` -- a drawing survives closing the tab/browser, not only a reload within
-      // the same session, same key scheme as before. Unused in mission mode (bootstrapMission/
-      // the ops POSTs below are that store's persistence instead; loadStrokes/saveStrokes are
-      // never called at all once state.missionKey is set, see onTierOpened).
+      // Standalone mode's persistence: `localStorage`, not `sessionStorage` -- a drawing survives
+      // closing the tab/browser, not only a reload within the same session. Unused in mission mode
+      // (bootstrapMission/ the ops POSTs below are that store's persistence instead;
+      // loadStrokes/saveStrokes are never called at all once state.missionKey is set, see
+      // onTierOpened).
       function loadStrokes(terrainKey) {
         var raw = null;
         try {
@@ -1481,7 +1459,7 @@
           raw = null;
         }
         state.store = raw ? parseStore(raw) : createStore();
-        activateTopVisible(state.store); // L4
+        activateTopVisible(state.store);
       }
 
       function saveStrokes() {
@@ -1492,15 +1470,14 @@
           window.localStorage.setItem(storageKey(state.terrainKey), serializeStore(state.store));
         } catch (e) {
           // localStorage unavailable (disabled) or full: strokes stay in memory for this tab
-          // only, which is a quiet degradation of U4, not a thrown error.
+          // only, which is a quiet degradation of persistence, not a thrown error.
         }
       }
 
-      // --- Kneeboard sync (plan Stage 3, [[RC-5]]): mission mode -------------------------------
+      // --- Kneeboard sync: mission mode --------------------------------------------------------
       // First cut, by eye, same reasoning as hq-sheets.js's own POLL_INTERVAL_MS: a chart mark is
       // not time-critical the way a pointer gesture is. Plain literal (this subproject has no
-      // tuning mechanism, root CLAUDE.md "Behaviour-affecting constants"); plan Stage 3: "every
-      // ~1.5s".
+      // tuning mechanism).
       var MISSION_POLL_INTERVAL_MS = 1500;
 
       function missionLayersUrl(since) {
@@ -1517,7 +1494,7 @@
         return (options.apiBaseUrl || "") + "/api/v1/missions/" + encodeURIComponent(state.missionKey) + "/ops";
       }
 
-      // Required fix, RC-5 review round 1: every one of this device's own batches goes through
+      // Every one of this device's own batches goes through
       // the same sequential queue (makeSequentialQueue, pure core above), so a batch's own fetch
       // is never even sent until the previous one has a response -- closing the race where an
       // undo (`delete_stroke` on the highest-numbered, about-to-be-reused id) and an immediate
@@ -1528,15 +1505,15 @@
 
       // Sends one ops batch, optimistically already applied to state.store by the caller. Kept in
       // state.missionPending for the whole round trip, so a poll snapshot that lands before the
-      // response confirms it can still replay it on top (applyMissionSnapshotNow below) -- the
-      // main-loop amendment, 2026-12-15: "a poll must not undo this device's own just-sent edit".
+      // response confirms it can still replay it on top (applyMissionSnapshotNow below) -- a poll
+      // must not undo this device's own just-sent edit.
       // A failed POST (network error, a request that timed out per fetchWithTimeout below without
       // ever getting a response, or the server rejecting the batch -- e.g. a stale layer id after
       // another device deleted it) is simply dropped from pending, not retried or rolled back: the
       // next poll's snapshot reconciles this device's view with the server's either way (no merge
-      // machinery, "sequential use in practice" licenses this, plan Decisions). A
-      // console warning marks this -- the user's own stroke is not silently lost without a trace,
-      // even though nothing in the UI itself surfaces it (required fix, RC-5 review round 1).
+      // machinery; sequential use in practice). A console warning marks this -- the user's own
+      // stroke is not silently lost without a trace, even though nothing in the UI itself
+      // surfaces it.
       function sendMissionOps(ops) {
         if (!state.missionKey || !ops || !ops.length) {
           return;
@@ -1653,7 +1630,7 @@
           });
       }
 
-      // One-time bootstrap (plan Stage 3: "bootstrap mission mode via GET .../layers?since=0"):
+      // One-time bootstrap via GET .../layers?since=0:
       // `since=0` always returns the whole document on a device's first fetch -- either no store
       // exists yet server-side (a lazily-created store always answers with the fresh document
       // regardless of `since`) or one does, and its revision is always >= 1 by the time it exists
@@ -1720,7 +1697,7 @@
       }
 
       // A second canvas, the overlay's size, for composing a layer that holds eraser strokes on
-      // its own (E2): "destination-out" there clears only that layer's lines.
+      // its own: "destination-out" there clears only that layer's lines.
       var layerCanvas = document.createElement("canvas");
       var layerCtx = layerCanvas.getContext("2d");
 
@@ -1751,13 +1728,11 @@
         ctx.stroke();
       }
 
-      // E5 (user, 2026-12-09: "draw black narrow circle outline for the affected area, make it
-      // dashed line"): in eraser mode, a dashed circle at the pointer, the eraser's width across.
+      // In eraser mode, a narrow black dashed circle at the pointer, the eraser's width across.
       var ERASER_OUTLINE_LINE_PX = 1;
       var ERASER_OUTLINE_DASH_PX = [4, 3];
 
-      // E6 (user, 2026-12-09: "in pen tool mode, while shift is pressed -> eraser tool is
-      // active"): the mode a press on the chart acts in -- the eraser while Shift is held with a pen.
+      // The mode a press on the chart acts in -- the eraser while Shift is held with a pen.
       function effectiveMode() {
         return isAllowedColor(state.mode) && (state.shiftHeld || state.rightErase) ? ERASER : state.mode;
       }
@@ -1773,9 +1748,8 @@
         }
       }
 
-      // Tool cursor (tool-cursor-spec.md P1-P4, user 2026-12-09: "take the pen that the harppi
-      // -tool draws ... Tip of pen follows mouse cursor. Pen color = draw color. When eraser is
-      // active, visualize an eraser respectively."). Fixed screen size, leaning up-right like a
+      // Tool cursor: the harppi's pen, its tip following the mouse cursor, in the draw colour; an
+      // eraser picture when the eraser is active. Fixed screen size, leaning up-right like a
       // pen in a right hand; the tip (or the eraser's working end) sits on the pointer.
       var POINTER_TOOL_DIR = { x: Math.SQRT1_2, y: -Math.SQRT1_2 };
       var PEN_LENGTH_PX = 64;
@@ -1785,7 +1759,7 @@
       var OUTLINE = "rgba(30, 30, 30, 0.8)";
 
       // Shapes along a direction `dir` (a unit vector) from `tip`: the pointer tool leans
-      // POINTER_TOOL_DIR, the toolbox pens (T13) lie flat.
+      // POINTER_TOOL_DIR, the toolbox pens lie flat.
       function along(tip, f, length, dir) {
         dir = dir || POINTER_TOOL_DIR;
         return { x: tip.x + dir.x * f * length, y: tip.y + dir.y * f * length };
@@ -1822,18 +1796,17 @@
         }
       }
 
-      // P1: the harppi's pen -- a body in the drawing colour, a wooden cone, a coloured tip --
-      // with a dark cap at the back. `c`, `L`, `W` and `dir` default to the pointer pen's.
-      // T25 (user, 2026-12-10: "pens, eraser, trashcan - them too, same stylishing"): a used
-      // Soviet hexagonal pencil -- lacquered body in the drawing colour with a facet highlight,
-      // chipped and scratched; a hand-sharpened wooden cone; the cut end a darker band.
+      // The harppi's pen -- a body in the drawing colour, a wooden cone, a coloured tip -- with a
+      // dark cap at the back. `c`, `L`, `W` and `dir` default to the pointer pen's. Pens, eraser
+      // and trashcan share one style: a used Soviet hexagonal pencil -- lacquered body in the
+      // drawing colour with a facet highlight, chipped and scratched; a hand-sharpened wooden cone;
+      // the cut end a darker band.
       function drawPenAt(tip, color, c, L, W, dir) {
         L = L || PEN_LENGTH_PX;
         W = W || PEN_WIDTH_PX;
         dir = dir || POINTER_TOOL_DIR;
-        // U45 (user, 2026-12-10: the pen at the pointer -> "use the textures"): the harppi's pen
-        // picture of that colour, tip on `tip`, running `L` along `dir`; the drawn pencil until it
-        // has loaded.
+        // The harppi's pen picture of that colour, tip on `tip`, running `L` along `dir`; the drawn
+        // pencil until it has loaded.
         var picture = penPictures[color];
         if (picture && picture.width > 0) {
           var g = c || ctx;
@@ -1864,10 +1837,10 @@
         fillQuad(quad(tip, along(tip, 0.09, L, dir), 0, W * 0.4, dir), color, null, c);
       }
 
-      // T25: old lacquer, yellowed and dulled; laid over the pencil body only, never the line.
+      // Old lacquer, yellowed and dulled; laid over the pencil body only, never the line.
       var PENCIL_AGEING = "rgba(120, 95, 55, 0.3)";
 
-      // T25: the shared wear (wear.js) on the current path, fixed to a frame at `origin` running
+      // The shared wear (wear.js) on the current path, fixed to a frame at `origin` running
       // along `dir`, one texture tile about `lengthPx` long.
       function wearOn(c, kind, origin, dir, lengthPx, strength) {
         var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
@@ -1876,12 +1849,12 @@
         }
       }
 
-      // P2: a rubber block, pink at the working end, in a blue sleeve.
+      // A rubber block, pink at the working end, in a blue sleeve.
       function drawEraserAt(end, c, L, W, dir) {
         L = L || ERASER_LENGTH_PX;
         W = W || ERASER_WIDTH_PX;
         dir = dir || POINTER_TOOL_DIR;
-        // T25: a well-used rubber -- greyed pink, grimy and darkest at the rubbing end -- in a
+        // A well-used rubber -- greyed pink, grimy and darkest at the rubbing end -- in a
         // faded, scuffed blue paper sleeve.
         var sleeve = along(end, 0.38, L, dir);
         fillQuad(quad(end, sleeve, W, W, dir), "rgba(214, 150, 150, 0.97)", OUTLINE, c);
@@ -1891,9 +1864,8 @@
         wearOn(c, "plastic", sleeve, dir, L, 1);
       }
 
-      // T15: the pan tool's picture, `size` px across, centred on (cx, cy). U46 (user, 2026-12-10:
-      // "four directional arrow icon is often used to indicate pan tool. Change the hand to that,
-      // tool box and map."): a four-way arrow, cream with a dark outline so it reads on any chart
+      // The pan tool's picture, `size` px across, centred on (cx, cy): the usual four-way arrow
+      // (tool box and map), cream with a dark outline so it reads on any chart
       // colour and on the box's wood.
       function drawHandAt(c, cx, cy, size) {
         var h = size / 2; // centre to arrow tip
@@ -1938,7 +1910,7 @@
         c.restore();
       }
 
-      // E5: the dashed circle the eraser clears.
+      // The dashed circle the eraser clears.
       function drawEraserOutline(p, scale) {
         var radius = screenLineWidth(scale, state.eraserWidthPx, MIN_SCREEN_WIDTH_PX) / 2;
         ctx.save();
@@ -1951,15 +1923,15 @@
         ctx.restore();
       }
 
-      // What the pointer shows now: "hand" (T16), "pen", "eraser" or null (P4 over a tool, off the
+      // What the pointer shows now: "hand", "pen", "eraser" or null (over a tool, off the
       // chart). A stroke in progress keeps its tool shown even over a tool.
       function pointerTool() {
         var p = state.hoverPoint;
         if (!state.enabled || !p || !isFiniteNumber(p.x) || !isFiniteNumber(p.y)) {
           return null;
         }
-        // T16 (user, 2026-12-09: "in hand mode, draw hand at cursor when on map"): over tools
-        // too, since in hand mode a press there grabs the tool.
+        // In hand mode, the hand is drawn at the cursor on the map -- over tools too, since in
+        // hand mode a press there grabs the tool.
         if (state.mode === "hand") {
           return "hand";
         }
@@ -1991,7 +1963,7 @@
           return;
         }
         if (pointerCanvas) {
-          ctx = pointerCtx; // T29: the drawing helpers below paint on `ctx`
+          ctx = pointerCtx; // the drawing helpers below paint on `ctx`
         }
         try {
           drawPointerAt(which, scale);
@@ -2015,8 +1987,8 @@
         ctx.restore();
       }
 
-      // T16: the hand pointer's height on screen (user: "50% smaller" than 28). U46: 20 for the
-      // four-way arrow, whose thin shafts do not read at 14.
+      // The hand pointer's height on screen: 20 for the four-way arrow, whose thin shafts do not
+      // read at 14.
       var HAND_POINTER_PX = 20;
 
       function onHoverMove(e) {
@@ -2052,21 +2024,21 @@
         // later update-viewport/animation/resize call catches it up.
         if (!state.enabled || !viewer.viewport) {
           clearPointerCanvas();
-          viewerElement.style.cursor = ""; // tool cursor P3: no pen or eraser off the 32m tier
+          viewerElement.style.cursor = ""; // no pen or eraser off the 32m tier
           return;
         }
         ctx.save();
         ctx.scale(dpr, dpr);
         var scale = computeScale();
         var widthPx = screenLineWidth(scale, MARKER_WIDTH_CHART_PX, MIN_SCREEN_WIDTH_PX);
-        // U24: every visible layer draws, in layer order; a hidden layer's strokes are skipped
+        // Every visible layer draws, in layer order; a hidden layer's strokes are skipped
         // entirely, not just dimmed. A layer with no eraser stroke draws straight onto the
-        // overlay as before; one with eraser strokes is composed on layerCanvas first, erasing
-        // with "destination-out", then copied over (E1/E2).
+        // overlay; one with eraser strokes is composed on layerCanvas first, erasing with
+        // "destination-out", then copied over.
         var now = performance.now();
         var viewW = canvas.width / dpr;
         var viewH = canvas.height / dpr;
-        // L9: a layer in the store, plus any just-deleted layer still rolling off (on top).
+        // A layer in the store, plus any just-deleted layer still rolling off (on top).
         var drawList = state.store.layers.slice();
         Object.keys(rolls).forEach(function (id) {
           if (drawList.indexOf(rolls[id].layer) < 0) {
@@ -2078,18 +2050,16 @@
           if (coverage === null && (!layer.visible || state.store.layers.indexOf(layer) < 0)) {
             return;
           }
-          // L17 (user, 2026-12-10: "instead of rolling open/closed, can we have the (visible only)
-          // layer translated sideways as if pulled off/slid on as a whole sheet, not rolled"): a
-          // moving layer -- film, scratches and lines together -- is shifted left by the part of
-          // the view it has not yet covered, so the whole sheet slides in from / out to the left.
+          // A layer switched on/off slides sideways as a whole sheet, not rolled: a moving layer --
+          // film, scratches and lines together -- is shifted left by the part of the view it has
+          // not yet covered, so the whole sheet slides in from / out to the left.
           if (coverage !== null) {
             if (coverage <= 0) {
               return;
             }
             ctx.save();
             ctx.translate((coverage - 1) * viewW, 0);
-            // L18 (user, 2026-12-10: "nearing off edge, rotate layer a bit counterclockwise for
-            // effect of pulling it left and down"): as the sheet nears the left edge it turns
+            // As the sheet nears the left edge it turns
             // counterclockwise about its centre and drops a little, like a sheet pulled off
             // towards the lower left.
             var pull = Math.pow(1 - coverage, SHEET_TILT_EXPONENT);
@@ -2104,7 +2074,7 @@
             ctx.clip();
           }
           if (filmOpacity > 0) {
-            // L10: the film itself, under the layer's lines (moving with the sheet, if sliding).
+            // The film itself, under the layer's lines (moving with the sheet, if sliding).
             ctx.fillStyle = "rgba(" + FILM_RGB + ", " + filmOpacity + ")";
             ctx.fillRect(0, 0, viewW, viewH);
             drawFilmWear(layer);
@@ -2149,7 +2119,7 @@
             drawStroke(layerCtx, eraser ? screenLineWidth(scale, stroke.widthPx, MIN_SCREEN_WIDTH_PX) : widthPx, stroke);
           });
           layerCtx.globalCompositeOperation = "source-over";
-          // In the context's own transform (CSS px), so a sliding, turning sheet (L17/L18) takes
+          // In the context's own transform (CSS px), so a sliding, turning sheet takes
           // this layer with it.
           ctx.drawImage(layerCanvas, 0, 0, layerCanvas.width / dpr, layerCanvas.height / dpr);
         }
@@ -2162,11 +2132,10 @@
         return wear ? wear.font(fontPx) : fontPx.toFixed(1) + "px sans-serif";
       }
 
-      // T13: the toolbox pens, lying flat, tip to the left, at their container's width.
+      // The toolbox pens, lying flat, tip to the left, at their container's width.
       var PEN_PICK_HEIGHT_PX = 20;
       var PEN_PICK_WIDTH_PX = 12;
-      // U44 (user, 2026-12-10: "use the harppi pen images for the pens in the toolbox. Resize for
-      // toolbox as necessary"): the toolbox pens are the harppi's pen pictures, lying tip-left;
+      // The toolbox pens are the harppi's pen pictures, resized, lying tip-left;
       // the drawn pencil until they load (or if one fails).
       var PEN_PICTURES = { red: "textures/harppi/pen_red.png", blue: "textures/harppi/pen_blue.png", black: "textures/harppi/pen_black.png" };
       var penPictures = {};
@@ -2176,7 +2145,7 @@
           img.onload = function () {
             penPictures[color] = img;
             drawPenPickers();
-            redraw(); // U45: the pen at the pointer too
+            redraw(); // the pen at the pointer too
           };
           img.src = PEN_PICTURES[color];
         });
@@ -2213,12 +2182,12 @@
           c.clearRect(0, 0, w, h);
           var pad = 3;
           if (penPictures[pen.dataset.color]) {
-            drawPenPicture(c, penPictures[pen.dataset.color], w, h, pad); // U44
+            drawPenPicture(c, penPictures[pen.dataset.color], w, h, pad);
             return;
           }
           drawPenAt({ x: pad, y: h / 2 }, pen.dataset.color, c, w - 2 * pad, PEN_PICK_WIDTH_PX, { x: 1, y: 0 });
         });
-        // T15: the Hand and Eraser pictures, side by side.
+        // The Hand and Eraser pictures, side by side.
         if (modeContainer) {
           Array.prototype.forEach.call(modeContainer.children, function (pick) {
             var w = pick.clientWidth;
@@ -2262,7 +2231,7 @@
             (btn.dataset.tool === ERASER && effectiveMode() === ERASER);
           btn.classList.toggle("active", Boolean(isActive));
           btn.disabled = !state.enabled;
-          btn.classList.toggle("disabled", !state.enabled); // T15 pictures
+          btn.classList.toggle("disabled", !state.enabled); // the pictures
         });
         toolbarContainer.classList.toggle("disabled", !state.enabled);
       }
@@ -2272,12 +2241,11 @@
         if (mode === "hand") {
           state.hoverPoint = null;
         }
-        redraw(); // E5: the outline shows or goes with the eraser
+        redraw(); // the outline shows or goes with the eraser
         applyDrawModeGestures(mode !== "hand");
         setButtonStates();
-        // Harppi H22 (user, 2026-12-09: "when drawing color is selected from tool bar,
-        // immediately change harppi pen color to match"): tell the page, so tools that show the
-        // selected colour repaint now rather than on their next move.
+        // Tell the page, so tools that show the selected colour (the harppi's pen) repaint now
+        // rather than on their next move.
         if (typeof options.onModeChange === "function") {
           options.onModeChange(mode);
         }
@@ -2288,18 +2256,15 @@
           return false;
         }
         // Text entry only. A <select> is not one: the page's terrain picker keeps focus after a
-        // choice (clicks on the chart do not take it), and counting it here silently disabled
-        // the pen keys and Space-to-pan for the rest of the session (U33, user 2026-12-09:
-        // "nothing happens on 1,2,3 keypress").
+        // choice (clicks on the chart do not take it), and counting it here would silently
+        // disable the pen keys and Space-to-pan for the rest of the session.
         var tag = element.tagName;
         return tag === "INPUT" || tag === "TEXTAREA" || element.isContentEditable;
       }
 
-      // The Undo button and Cmd-Z / Ctrl-Z (user, 2026-12-09: "Cmd-Z / Ctrl-Z act as undo"):
-      // removes the active layer's last stroke. Goes through deleteStroke (by id) rather than
-      // undoStroke's positional pop (plan Stage 1, [[RC-5]]: "Undo becomes delete my own
-      // most-recent stroke by id") -- in mission mode the removal is a delete_stroke op, which
-      // names a stroke by id; there is no positional "undo" op to send instead.
+      // Cmd-Z / Ctrl-Z: removes the active layer's last stroke. Goes through deleteStroke (by id)
+      // rather than undoStroke's positional pop -- in mission mode the removal is a delete_stroke
+      // op, which names a stroke by id; there is no positional "undo" op to send instead.
       function undoLastStroke() {
         if (!state.enabled) {
           return;
@@ -2317,14 +2282,14 @@
         redraw();
       }
 
-      var colorKeyMap = colorKeysFromConfig(null).map; // U33; replaced by setConfig
+      var colorKeyMap = colorKeysFromConfig(null).map; // replaced by setConfig
 
       function onKeyDown(e) {
         if (e.key === "Shift") {
-          setShiftHeld(true); // E6
+          setShiftHeld(true);
           return;
         }
-        // U33: a configured key selects its pen colour, like the toolbar swatch. Not with a
+        // A configured key selects its pen colour, like the toolbar swatch. Not with a
         // modifier held (Cmd/Ctrl/Alt shortcuts stay the browser's), not while typing, and not
         // mid-stroke (the stroke keeps the colour it started with).
         if (!e.metaKey && !e.ctrlKey && !e.altKey && typeof e.key === "string" && e.key.length === 1) {
@@ -2357,7 +2322,7 @@
           return;
         }
         state.spaceHeld = true;
-        // Hold Space to pan (U2): stop the page itself from scrolling, without eating Space from
+        // Hold Space to pan: stop the page itself from scrolling, without eating Space from
         // an actual form control (guarded above).
         e.preventDefault();
       }
@@ -2414,8 +2379,8 @@
         }
       }
 
-      // U25: a non-primary mouse button never places a mark through OpenSeadragon's press events.
-      // U47/U48: the right button erases through its own pointer events (onRightDown below); the
+      // A non-primary mouse button never places a mark through OpenSeadragon's press events.
+      // The right button erases through its own pointer events (onRightDown below); the
       // middle-button click switches to the hand (index.html). Touch and pen are unaffected.
       function isNonPrimaryMouseButton(e) {
         return (
@@ -2433,7 +2398,7 @@
           return;
         }
         if (e.originalEvent && typeof e.originalEvent.shiftKey === "boolean") {
-          setShiftHeld(e.originalEvent.shiftKey); // E6: Shift at the press decides the stroke
+          setShiftHeld(e.originalEvent.shiftKey); // Shift at the press decides the stroke
         }
         var mode = effectiveMode();
         var imagePoint = viewer.viewport.viewerElementToImageCoordinates(e.position);
@@ -2441,13 +2406,13 @@
         if (!isFinitePoint(point)) {
           return;
         }
-        // RC-3 next stage (snap-spec.md S2): a marker press within half a ticked edge's width,
+        // A marker press within half a ticked edge's width,
         // between its ends, starts the stroke snapped to that edge instead of at the raw point --
         // chart-tools.js's findNearestSnapEdge already resolved "nearest edge wins" across every
         // tool instance. advanceSnap, reused here for the very first point too, both confirms the
-        // candidate still qualifies and supplies the start point's own projection (S3).
+        // candidate still qualifies and supplies the start point's own projection.
         state.snap = { snapped: false };
-        // The eraser never snaps (E3).
+        // The eraser never snaps.
         if (typeof options.findNearestSnapEdge === "function" && mode !== ERASER) {
           var candidate = options.findNearestSnapEdge(imagePoint);
           var initial = advanceSnap(snapStateFromCandidate(candidate), point);
@@ -2472,14 +2437,14 @@
         var imagePoint = viewer.viewport.viewerElementToImageCoordinates(e.position);
         var point = [imagePoint.x, imagePoint.y];
         var newScreen = [e.position.x, e.position.y];
-        // RC-3 next stage (snap-spec.md S3/S4): while still snapped, the stroke is always exactly
+        // While still snapped, the stroke is always exactly
         // the straight segment from the start projection to the current one (setSnappedEndpoint
         // replaces, never grows past two points) -- no point-thinning, since there is no polyline
         // to thin. advanceSnap's own "snapped -> freehand, never back" transition, including the
         // one move that leaves, is also handled through this same call (the point it hands back on
         // that move is the raw pointer position, joining the freehand continuation to the snapped
-        // segment, S4); once freehand, state.snap.snapped is false and every later move falls
-        // through to the plain appendPoint path below, unchanged from before this stage.
+        // segment); once freehand, state.snap.snapped is false and every later move falls
+        // through to the plain appendPoint path below.
         if (state.snap.snapped) {
           var advanced = advanceSnap(state.snap, point);
           state.snap = advanced.state;
@@ -2494,8 +2459,8 @@
         }
       }
 
-      // U47 (user, 2026-12-10: right-button drag "same behaviour as shift+left button drag";
-      // on the map with a pen: "eraser, yes"): OpenSeadragon starts no drag for a non-primary
+      // A right-button drag behaves like a Shift+left drag (on the map with a pen: the eraser).
+      // OpenSeadragon starts no drag for a non-primary
       // button, so the right button's own pointer events drive the same stroke code as onPress /
       // onDrag / onRelease, as an eraser stroke. A press on a tool never gets here
       // (chart-tools.js takes it first, as a Shift drag of the tool).
@@ -2549,8 +2514,8 @@
           state.snap = { snapped: false };
           saveStrokes();
           if (state.missionKey && finishedLayer) {
-            // A whole, completed stroke is one add_stroke op (plan Decisions: "writes are
-            // operations... reads are a whole-document snapshot") -- there is no incremental
+            // A whole, completed stroke is one add_stroke op (writes are operations, reads are a
+            // whole-document snapshot) -- there is no incremental
             // "append point" op, so nothing is sent while the stroke is still being drawn.
             sendMissionOps([strokeAddOp(finishedLayer.id, finishedStroke)]);
           }
@@ -2561,9 +2526,8 @@
 
       function buildToolbar() {
         toolbarContainer.innerHTML = "";
-        // T13 (user, 2026-12-09: "above ruler, 3 pens for the 3 colors. Remove the buttons."):
-        // with a `penContainer`, each colour is a pen picture there (pressed to select it);
-        // without one, the earlier swatch buttons in the toolbar.
+        // With a `penContainer` (above the ruler), each colour is a pen picture there (pressed to
+        // select it); without one, swatch buttons in the toolbar.
         if (penContainer) {
           penContainer.innerHTML = "";
           ALLOWED_COLORS.forEach(function (color) {
@@ -2576,8 +2540,7 @@
                 setMode(color);
               }
             });
-            // T26 (user, 2026-12-10: "pen can be clicked to active as is now. add: dragging pen
-            // from tool box activates it"): the press itself selects the pen, so a drag that
+            // The press itself selects the pen, so a drag that
             // starts on it and leaves the box arrives on the map with that pen in hand.
             pen.addEventListener("pointerdown", function (e) {
               if (state.enabled && (e.pointerType !== "mouse" || e.button === 0)) {
@@ -2605,8 +2568,8 @@
           toolbarContainer.appendChild(btn);
         });
 
-        // T15 (user, 2026-12-09: "replace hand and eraser buttons with images, as with the other
-        // tools"): with a `modeContainer`, Hand and Eraser are pictures (canvas.mode-pick) there.
+        // With a `modeContainer`, Hand and Eraser are pictures (canvas.mode-pick) there, as with
+        // the other tools.
         var handBtn = document.createElement(modeContainer ? "canvas" : "button");
         if (!modeContainer) {
           handBtn.type = "button";
@@ -2622,7 +2585,7 @@
             setMode("hand");
           }
         });
-        (modeContainer || toolbarContainer).appendChild(handBtn); // T14
+        (modeContainer || toolbarContainer).appendChild(handBtn);
 
         var eraserBtn = document.createElement(modeContainer ? "canvas" : "button");
         if (!modeContainer) {
@@ -2639,40 +2602,38 @@
             setMode(ERASER);
           }
         });
-        // T27 (user, 2026-12-10: "eraser too"): as T26 for the pens, the press selects the
-        // eraser, so dragging it out of the box brings it onto the map.
+        // As for the pens, the press selects the eraser, so dragging it out of the box brings it
+        // onto the map.
         eraserBtn.addEventListener("pointerdown", function (e) {
           if (state.enabled && (e.pointerType !== "mouse" || e.button === 0)) {
             setMode(ERASER);
             e.preventDefault();
           }
         });
-        (modeContainer || toolbarContainer).appendChild(eraserBtn); // T14
+        (modeContainer || toolbarContainer).appendChild(eraserBtn);
 
-        // T17 (user, 2026-12-09: "remove undo button, nothing replaces it"): Ctrl/Cmd+Z still
-        // undoes the last stroke.
+        // No Undo button; Ctrl/Cmd+Z undoes the last stroke.
 
-        // L5 (user, 2026-12-09: "remove clear button - deleting layer does it's function"): no
-        // Clear button; a layer's bin (L3) removes it with its lines.
+        // No Clear button; a layer's bin removes it with its lines.
       }
 
       buildToolbar();
       setButtonStates();
-      bootstrapMission(); // plan Stage 3: a no-op in standalone mode (state.missionKey is null)
+      bootstrapMission(); // a no-op in standalone mode (state.missionKey is null)
 
       viewer.addHandler("canvas-press", onPress);
       viewer.addHandler("canvas-drag", onDrag);
       viewer.addHandler("canvas-release", onRelease);
       // update-viewport fires on every draw tick, and OpenSeadragon raises "animation"
       // immediately after it on the same tick whenever that tick is animating (confirmed against
-      // the vendored source, RC-B4) -- so update-viewport alone already covers every frame
-      // "animation" would have, and registering both doubled the redraw cost of every pan/zoom
-      // frame for no visible benefit.
+      // the vendored source) -- so update-viewport alone already covers every frame
+      // "animation" would have, and registering both would double the redraw cost of every
+      // pan/zoom frame for no visible benefit.
       viewer.addHandler("update-viewport", redraw);
       viewer.addHandler("resize", redraw);
       viewerElement.addEventListener("pointerdown", onTouchPointerDown, true);
       viewerElement.addEventListener("pointermove", onHoverMove, true);
-      // U47: capture phase, so OpenSeadragon's own handlers inside cannot hide them.
+      // Capture phase, so OpenSeadragon's own handlers inside cannot hide them.
       viewerElement.addEventListener("pointerdown", onRightDown, true);
       viewerElement.addEventListener("pointermove", onRightMove, true);
       viewerElement.addEventListener("pointerup", onRightUp, true);
@@ -2687,9 +2648,9 @@
       });
 
       return {
-        // U33: apply a parsed tools-config.json object (its optional `keys`). An invalid `keys`
+        // Apply a parsed tools-config.json object (its optional `keys`). An invalid `keys`
         // keeps the defaults, with the reason in the console.
-        // T13: redraw the toolbox pens at their current width (the page calls this when the
+        // Redraw the toolbox pens at their current width (the page calls this when the
         // toolbox is laid out).
         drawPenPickers: drawPenPickers,
         setConfig: function (config) {
@@ -2698,28 +2659,28 @@
             console.warn("tools-config.json: " + result.error + "; using the default keys 1/2/3, eraser 0");
           }
           colorKeyMap = result.map;
-          var eraser = eraserWidthFromConfig(config); // E4
+          var eraser = eraserWidthFromConfig(config);
           if (eraser.error) {
             console.warn("tools-config.json: " + eraser.error + "; using the built-in 5 km eraser");
           }
           state.eraserWidthPx = eraser.widthPx;
-          var roll = rollSecondsFromConfig(config); // L9
+          var roll = rollSecondsFromConfig(config);
           if (roll.error) {
             console.warn("tools-config.json: " + roll.error + "; using " + DEFAULT_ROLL_SECONDS + " s");
           }
           rollSeconds = roll.seconds;
-          var film = filmOpacityFromConfig(config); // L10
+          var film = filmOpacityFromConfig(config);
           if (film.error) {
             console.warn("tools-config.json: " + film.error + "; using " + DEFAULT_FILM_OPACITY);
           }
           filmOpacity = film.opacity;
           redraw();
         },
-        // Call on every terrain/tier open (U1): switches the localStorage bucket when the
+        // Call on every terrain/tier open: switches the localStorage bucket when the
         // terrain changed, and enables/disables the whole tool group depending on whether `tier`
         // is the 32m tier. In mission mode (state.missionKey) the store is never terrain-scoped
         // localStorage -- bootstrapMission already loaded it once, from the mission's own server
-        // document, so loadStrokes is never called at all (plan Stage 3, [[RC-5]]).
+        // document, so loadStrokes is never called at all.
         onTierOpened: function (terrainKey, tier) {
           if (!state.missionKey && state.terrainKey !== terrainKey) {
             state.terrainKey = terrainKey;
@@ -2734,7 +2695,7 @@
           setButtonStates();
           redraw();
         },
-        // U25: switches to the hand tool regardless of what was active or what is under the
+        // Switches to the hand tool regardless of what was active or what is under the
         // pointer -- called by the page's own "contextmenu" listener on a right-click anywhere on
         // the chart. A no-op while the tool group itself is disabled (tier != 32m), where "hand" is
         // already the mode (onTierOpened above).
@@ -2743,22 +2704,22 @@
             setMode("hand");
           }
         },
-        // RC-3 next stage (snap-spec.md): true while a marker colour is selected (not "hand"
+        // True while a marker colour is selected (not "hand"
         // mode) and the tool group is enabled -- chart-tools.js's own `onPointerDownCapture` reads
         // this to resolve the one case where a marker press and a ruler-body-move press compete
         // for the same point (see that module's comment).
         // A pen colour only: in eraser mode tool bodies grab as in hand mode and the harppi pen
-        // does not draw (E3).
+        // does not draw.
         isMarkerActive: function () {
           return state.enabled && isAllowedColor(state.mode);
         },
         // The currently selected marker colour, or null in hand mode / while disabled -- the
         // harppi's own narrow query (harppi.js's module comment) for drawing its marker tip in
-        // the selected toolbar colour (harppi-spec.md H4).
+        // the selected toolbar colour.
         selectedMarkerColor: function () {
           return state.enabled && isAllowedColor(state.mode) ? state.mode : null;
         },
-        // RC-4 Stage 2.3: true only in "hand" mode (not a pen, not the eraser) while the tool
+        // True only in "hand" mode (not a pen, not the eraser) while the tool
         // group is enabled -- calibration.js's own narrow query, so its tap capture never
         // competes with a pen stroke or the eraser for the same press (onPress above already
         // bails out of its own handling in hand mode; this is the other module's mirror of that
@@ -2772,16 +2733,16 @@
         isEnabled: function () {
           return state.enabled;
         },
-        // HQ chart layers (plan Stage 4, [[RC-4]]): the one narrow door onto the live store for
+        // HQ chart layers: the one narrow door onto the live store for
         // hq-sheets.js's own pure `mergeSheets(store, serverList)` -- every other caller only
         // gets read-only summaries (listLayers) or a guarded action (addLayer, ...); this is the
-        // deliberate exception, because the plan's own pure-core signature takes the store
-        // directly and mutates it in place. `null` while the tool group is disabled (tier != 32m,
+        // deliberate exception, because that pure-core signature takes the store directly and
+        // mutates it in place. `null` while the tool group is disabled (tier != 32m,
         // or no terrain opened yet), so a merge never lands in a store nobody is looking at.
         hqMergeTarget: function () {
           return state.enabled ? state.store : null;
         },
-        // Finishes a merge made through hqMergeTarget(): starts the slide-on roll (L9, U2) for
+        // Finishes a merge made through hqMergeTarget(): starts the slide-on roll for
         // each newly arrived layer id, then persists and redraws once. A no-op when nothing was
         // added, so a poll that found no new sheets never forces a redraw.
         finishHqMerge: function (addedLayerIds) {
@@ -2803,7 +2764,7 @@
           redraw();
         },
         // Whether a stroke is currently in progress on this tab -- hq-sheets.js defers a merge
-        // while true (plan Stage 4), so a new layer is never inserted mid-draw.
+        // while true, so a new layer is never inserted mid-draw.
         hasActiveStroke: function () {
           return Boolean(state.activeStroke);
         },
@@ -2853,16 +2814,15 @@
             maybeApplyDeferredMissionSnapshot();
           }
         },
-        // U24 layer actions, each a thin, guarded pass-through to the pure core above -- a no-op
+        // Layer actions, each a thin, guarded pass-through to the pure core above -- a no-op
         // while the tool group is disabled, matching every other action this controller exposes.
         addLayer: function (name) {
           if (!state.enabled) {
             return null;
           }
           var layer = addLayer(state.store, name);
-          activateTopVisible(state.store); // L4: a new layer is on top, so it is the one drawn on
-          // L19 (user, 2026-12-10: "creatign new layer: sheet on effect for new layer"): a new
-          // sheet slides on like any layer switched on.
+          activateTopVisible(state.store); // a new layer is on top, so it is the one drawn on
+          // A new sheet slides on like any layer switched on.
           startRoll(layer, "on");
           saveStrokes();
           if (state.missionKey) {
@@ -2872,8 +2832,8 @@
           }
           return layer;
         },
-        // Active-layer selection is per-device and never synced (plan Decisions: "where does
-        // *this* device's next stroke go" is a local UI cursor) -- no op is ever sent for it.
+        // Active-layer selection is per-device and never synced (where *this* device's next
+        // stroke goes is a local UI cursor) -- no op is ever sent for it.
         selectLayer: function (layerId) {
           if (!state.enabled) {
             return false;
@@ -2884,7 +2844,7 @@
           }
           return changed;
         },
-        // L11: rename a layer.
+        // Rename a layer.
         renameLayer: function (layerId, name) {
           if (!state.enabled) {
             return false;
@@ -2901,14 +2861,14 @@
           }
           return changed;
         },
-        // L6: move a layer in the paint order (array index, first = bottom).
+        // Move a layer in the paint order (array index, first = bottom).
         moveLayer: function (layerId, toIndex) {
           if (!state.enabled || state.activeStroke) {
             return false;
           }
           var changed = moveLayer(state.store, layerId, toIndex);
           if (changed) {
-            activateTopVisible(state.store); // L4: the top-most on may have changed
+            activateTopVisible(state.store); // the top-most on may have changed
             saveStrokes();
             if (state.missionKey) {
               sendMissionOps([{ op: "move_layer", layerId: layerId, toIndex: toIndex }]);
@@ -2917,7 +2877,7 @@
           }
           return changed;
         },
-        // L3: delete a layer and its lines.
+        // Delete a layer and its lines.
         deleteLayer: function (layerId) {
           if (!state.enabled || state.activeStroke) {
             return false;
@@ -2930,8 +2890,8 @@
           });
           var changed = deleteLayer(state.store, layerId);
           if (changed) {
-            startRoll(doomed, "off"); // L9: a deleted layer rolls off too
-            activateTopVisible(state.store); // L4
+            startRoll(doomed, "off"); // a deleted layer rolls off too
+            activateTopVisible(state.store);
             saveStrokes();
             if (state.missionKey) {
               sendMissionOps([{ op: "delete_layer", layerId: layerId }]);
@@ -2957,7 +2917,7 @@
           if (changed && before !== Boolean(visible)) {
             state.store.layers.forEach(function (l) {
               if (l.id === layerId) {
-                startRoll(l, visible ? "on" : "off"); // L9
+                startRoll(l, visible ? "on" : "off");
               }
             });
           }
@@ -2965,7 +2925,7 @@
             sendMissionOps([{ op: "set_layer_visible", layerId: layerId, visible: Boolean(visible) }]);
           }
           if (changed) {
-            activateTopVisible(state.store); // L4
+            activateTopVisible(state.store);
             saveStrokes();
             redraw();
           }

@@ -1,10 +1,8 @@
 """Cockpit radio numbering shared by the console brief renderer
 (`service.briefing_text`) and the LAN pilot-brief page
-(`schema.pilot_brief_page`) -- `plans/mi-brief-prose/plan.md`'s
-review-stages4-6.md required fix: the page's `comms` channel numbers
-must come from the mission file (`BriefingFacts.radio_presets`), not be
-trusted as the model's prose claims them ("file over prose" -- explore
-notes, 2026-12-07).
+(`schema.pilot_brief_page`): the page's `comms` channel numbers must
+come from the mission file (`BriefingFacts.radio_presets`), not be
+trusted as the model's prose claims them ("file over prose").
 
 Lives in `miz`, not `service` or `schema`, so both modules can import
 it without crossing this project's layering direction (`schema` must
@@ -18,9 +16,9 @@ from collections.abc import Mapping
 from typing import Any
 
 #: Radios whose cockpit channel selector counts from 0 while the mission
-#: file lists presets from 1 (user, 2026-12-07: "R-828 and R-863 behave
-#: the same in all aircraft that have them", both from 0; a CSAR
-#: mission's author text gives "119.700 MHz CHANNEL 9" for the file's
+#: file lists presets from 1 (user-confirmed: R-828 and R-863 behave the
+#: same in all aircraft that have them, both from 0; a CSAR mission's
+#: author text gives "119.700 MHz CHANNEL 9" for the file's
 #: 10th R-863 preset).
 ZERO_BASED_RADIOS: frozenset[str] = frozenset({"R-863", "R-828"})
 
@@ -76,8 +74,8 @@ def channels_for_frequency(
     CSAR mission's own R-863 holds 119.7 MHz on both file channel 1
     (cockpit ch0) and file channel 10 (cockpit ch9). Nothing in the
     mission file says which of the two the author's prose meant, and
-    picking one would be a guess this module has no evidence for
-    ("sane values, always" -- root `CLAUDE.md`), so every match is
+    picking one would be a guess this module has no evidence for, so
+    every match is
     returned and the caller shows all of them."""
     if not isinstance(radio_presets, Mapping):
         return []

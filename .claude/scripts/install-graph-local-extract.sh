@@ -3,8 +3,8 @@
 #
 # Petrobrain is a hobby add-on for the DCS World flight-simulation video game. The job extracts
 # the knowledge-graph files Claude's safety filter refuses (graph-local-extract.txt) with a local
-# Ollama model, inside the 02:00-09:00 window (X-B45; user, 2026-12-02: "use 02:00-09:00 window,
-# it'll be free then"). If the Mac sleeps through 02:00, launchd starts the job on wake; the
+# Ollama model, inside the 02:00-09:00 window (user: "use 02:00-09:00 window, it'll be free
+# then"). If the Mac sleeps through 02:00, launchd starts the job on wake; the
 # script itself exits at once outside the window, and exits without touching Ollama when no
 # listed file has changed.
 #

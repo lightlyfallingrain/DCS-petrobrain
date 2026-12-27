@@ -1,5 +1,5 @@
-"""Pipeline integration tests for the OSM classified-feature cache
-(`plans/osm-classified-cache/plan.md` Steps 3-5): the cache-miss path still
+"""Pipeline integration tests for the OSM classified-feature cache: the
+cache-miss path still
 populates the base store correctly and also writes a cache; a cache-hit
 build reads from that cache and produces byte-for-byte-equal rows; and each
 invalidation-key mismatch (content hash, classifier version, region bbox)
@@ -280,9 +280,7 @@ class TestCacheMissThenHitParity:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """With the throttle interval forced to zero, the cache-hit read
-        loop logs a progress line through `progress.ThrottledProgress` --
-        this loop previously had no progress reporting at all (see
-        `plans/osm-landcover-optimization/progress-logging.md`'s audit)."""
+        loop logs a progress line through `progress.ThrottledProgress`."""
         pbf_path = tmp_path / "fixture.osm.pbf"
         _write_fixture_osm_pbf(pbf_path)
         # Same `out_path` both times -- the cache file is `out_path`'s own

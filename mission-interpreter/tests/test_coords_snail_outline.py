@@ -1,5 +1,5 @@
 """`coords.snail_cell_outline` against the shared library's own centre
-(BL-B12; DCS World video game add-on)."""
+(DCS World video game add-on)."""
 
 from __future__ import annotations
 

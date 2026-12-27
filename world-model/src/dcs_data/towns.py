@@ -2,8 +2,7 @@
 gazetteer.
 
 Format (confirmed exhaustively against the full Syria dump, see
-`world-model/research/2026-09-03-m5-nodes-lua-probe.txt` and
-`plans/m5-first-persistent-model/plan.md` Finding A): a single global
+`world-model/research/2026-09-03-m5-nodes-lua-probe.txt`): a single global
 `towns = { ... }` table, one line per entry, closed by a bare `}`:
 
     ["Aleppo"] = { latitude = 36.219471, longitude = 37.142091, display_name = _("Aleppo")},
@@ -15,14 +14,12 @@ real, distinct places), so a dict keyed by name would silently discard 31
 real places. This is a deliberate scope guard, not an oversight -- see
 `test_towns_lua.py`'s duplicate-name test.
 
-`EXPECTED_TOWN_COUNT` is keyed per theatre (multi-theatre-afghanistan plan,
-Stage 1) -- it was a bare `int` (Syria's count) until a second theatre
-(Afghanistan) needed this parser too; see
+`EXPECTED_TOWN_COUNT` is keyed per theatre; see
 `world-model/research/2026-10-04-multi-theatre-afghanistan-caucasus-recon.md`
 Q3 for the counts. `parse_towns_lua` takes an explicit `theatre` argument
 and raises `ValueError` (not `KeyError`) naming the theatre if it has no
-entry yet -- the project's "fail loudly on a count change" intent, now
-scoped per theatre instead of globally.
+entry yet -- the project's "fail loudly on a count change" intent, scoped
+per theatre.
 """
 
 import re

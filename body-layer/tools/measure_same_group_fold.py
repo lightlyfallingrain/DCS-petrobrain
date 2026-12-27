@@ -1,26 +1,17 @@
-"""`BL-B110`/`BL-B108` -- "measure first" (user direction, 2026-11-09,
-`plans/expected-area-check/explore-notes.md`, "Same-optic fold finding:
-measure first"): how often does the **same** group, re-sighted, fold back
-into one contact once the harness resamples **every** noise draw per trial
--- not just `perception.estimation._FIELD_REALISATION_SALT` (the field),
-but also the look-to-look draw `z_look` (keyed by `(optic, poll_key=t_sim)`)
-and the per-look bearing draw (keyed by `observation_id`). Those two terms
-are what `test_relative_distance_sweep.py`'s Stage 1b implementer pass
-(`plans/expected-area-check/plan.md`, "Stage 1b implementer pass, STOPPED
-2026-11-09") found frozen to one draw per cell in the cross-time helpers --
-`.claude/agent-memory/architect/feedback_noise_field_sweeps_need_an_ensemble.md`
-and `.claude/agent-memory/implementer/
-feedback_harness_resampling_fix_can_falsify_an_existing_guarantee.md` both
-name the mechanism this script resamples around.
+"""Measure first: how often does the **same** group, re-sighted, fold
+back into one contact once the harness resamples **every** noise draw per
+trial -- not just `perception.estimation._FIELD_REALISATION_SALT` (the
+field), but also the look-to-look draw `z_look` (keyed by `(optic,
+poll_key=t_sim)`) and the per-look bearing draw (keyed by
+`observation_id`). Freezing those two terms to one draw per cell makes a
+cross-time sweep measure one sample, not the ensemble.
 
 **This is a measurement tool, not a test.** It changes no production code
-and no committed test fence (per the Stage 1b stop's own gate: "if any
-BL-B108 fence or assertion moves, stop and report both outputs; do not edit
-the fence" -- this script does not touch
+and no committed test fence (it does not touch
 `tests/test_relative_distance_sweep.py` or `tests/
 test_expected_area_trigger.py` at all). It lives in `tools/` rather than
 `tests/` because this project has no `slow`/`skip`-by-default pytest marker
-infrastructure (checked: no `[tool.pytest.ini_options.markers]` entry, no
+infrastructure (no `[tool.pytest.ini_options.markers]` entry, no
 `conftest.py`) to keep an `n=300`-per-cell sweep (several minutes) out of
 the ordinary `pytest -q` run -- `tools/summarize_detection_trace.py` and
 its siblings are the existing precedent for a dev-facing script that is not
@@ -30,23 +21,22 @@ part of the committed suite.
 handful of surface cells): the *honest* fold rate -- found through
 `first_optic` at `t0`, re-seen through `second_optic` at `t0 + gap_s`, same
 true position both times (a genuine reacquisition, not the different-
-groups memory-only defect `BL-B110`'s own trigger work targets) -- via the
-real `belief.contacts.ContactStore.ingest`/`tick`, the same path production
+groups memory-only case) -- via the real
+`belief.contacts.ContactStore.ingest`/`tick`, the same path production
 code runs. For every trial that does *not* fold, it also classifies
 whether the second look's own reported range read nearer or farther than
 the hypothesis range (observer -> the first look's believed position) --
-the same direction signal Stage 1b's adopted one-sided trigger reads
-(`plans/expected-area-check/plan.md`, Decision 12). For `u_u` (naked-eye
-twice) specifically, it dumps a handful of individual non-fold trials'
-gate arithmetic, decomposed into an approximate down-range/cross-range
-split (rotating `dx`/`dz` and the gate's own covariance sum into the
-look's bearing frame, then reading each axis's own diagonal term in
-isolation -- an approximation, since the true 2D Mahalanobis test does not
-decompose additively when the off-diagonal term is non-zero, but good
-enough to say which axis a failing trial's offset mostly lies along) plus
-the elapsed-time growth term, so a reader can see *which* gate term is
-doing the rejecting on an actual failing draw rather than guessing from the
-aggregate rate alone.
+the same direction signal the one-sided expected-area trigger reads. For
+`u_u` (naked-eye twice) specifically, it dumps a handful of individual
+non-fold trials' gate arithmetic, decomposed into an approximate
+down-range/cross-range split (rotating `dx`/`dz` and the gate's own
+covariance sum into the look's bearing frame, then reading each axis's
+own diagonal term in isolation -- an approximation, since the true 2D
+Mahalanobis test does not decompose additively when the off-diagonal term
+is non-zero, but good enough to say which axis a failing trial's offset
+mostly lies along) plus the elapsed-time growth term, so a reader can see
+*which* gate term is doing the rejecting on an actual failing draw rather
+than guessing from the aggregate rate alone.
 
 Usage (from `body-layer/`, same interpreter/`PYTHONPATH` requirement as
 every other tool here -- the world-model seam pulls in `pyproj`):
@@ -258,7 +248,7 @@ def _gate_direction_and_diagnostics(
     rather than importing a private function: this needs the intermediate
     numbers the real function does not return) to answer two things for
     one trial: did the hypothesis-range direction read nearer or farther
-    (`percept_b.range_m < hypothesis_range_m`, Stage 1b's own Decision 12
+    (`percept_b.range_m < hypothesis_range_m`, the expected-area trigger's
     direction clause), and -- only when `want_diagnostics` -- the gate's
     own covariance decomposition for the mechanism dump.
 
@@ -367,9 +357,7 @@ def _run_cell(
     """One grid cell -- `n` trials, **every** noise draw resampled per
     trial: the field salt (existing seam), the observation ids
     (`f"first-{trial}"`/`f"second-{trial}"`), and the time base
-    (`t0 = trial * 1e-3`, second look at `t0 + gap_s`) -- the Stage 1b
-    harness fix's own recipe, applied here to the honest fold rate itself
-    rather than to the not-yet-built trigger.
+    (`t0 = trial * 1e-3`, second look at `t0 + gap_s`).
 
     Exactly one of `air_alt_m`/`surface_agl_m` is set; the other is
     `None`. `diagnostics_label` gates the mechanism dump (only meaningful

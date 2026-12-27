@@ -1,0 +1,12 @@
+{"transcript": "heading one two zero", "lines": ["turn heading 120", "fly heading 120", "altitude 120", "speed 120"], "expected": ["turn heading 120", "fly heading 120"]}
+{"transcript": "go heading two seven zero", "lines": ["turn heading 270", "fly heading 270", "fly to mark 70", "fly to waypoint 70"], "expected": ["turn heading 270", "fly heading 270"]}
+{"transcript": "go to waypoint three", "lines": ["scan waypoint 3", "fly to waypoint 3"], "expected": ["fly to waypoint 3"]}
+{"transcript": "go to mark two", "lines": ["scan mark 2", "fly to mark 2", "mark here", "mark target"], "expected": ["fly to mark 2"]}
+{"transcript": "go to speed one hundred", "lines": ["speed 100"], "expected": ["speed 100"]}
+{"transcript": "go to altitude six hundred", "lines": ["altitude 600"], "expected": ["altitude 600"]}
+{"transcript": "fly at heading one two zero", "lines": ["turn heading 120", "fly heading 120", "fly to mark 120", "fly to waypoint 120"], "expected": ["fly heading 120", "turn heading 120"]}
+{"transcript": "go heading zero nine zero", "lines": ["turn heading 90", "fly heading 90"], "expected": ["fly heading 90", "turn heading 90"]}
+{"transcript": "tell me a joke", "lines": ["be quiet", "radio check"], "expected": ["NONE"]}
+{"transcript": "hold my coffee", "lines": ["hold altitude"], "expected": ["NONE"]}
+{"transcript": "I see the road", "lines": ["move right", "scan right"], "expected": ["NONE"]}
+{"transcript": "please call me", "lines": ["be quiet"], "expected": ["NONE"]}

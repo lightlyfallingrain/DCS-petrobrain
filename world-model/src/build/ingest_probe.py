@@ -1,4 +1,4 @@
-"""M5 Stage 3: the DCS terrain probe (`land.getHeight` + `land.getSurfaceType`)
+"""The DCS terrain probe (`land.getHeight` + `land.getSurfaceType`)
 -> `ElevationGrid` / `SurfaceGrid`.
 
 Grid shape is caller-supplied (`origin_x`/`origin_z`/`spacing_m`/`n_rows`/
@@ -6,9 +6,9 @@ Grid shape is caller-supplied (`origin_x`/`origin_z`/`spacing_m`/`n_rows`/
 from a `RegionDefinition` and this module stays region-agnostic -- see
 `pipeline.probe_grid_for_region`.
 
-**Incremental ladder, not all-at-once.** M5's checklist reaches the full
-41x41 (1,681-point) grid via a 100-200pt smoke test, then ~500, then the
-full grid -- never jumped to. Each rung's probe output is a JSON-lines file
+**Incremental ladder, not all-at-once.** A full 41x41 (1,681-point) grid is
+reached via a 100-200pt smoke test, then ~500, then the full grid -- never
+jumped to. Each rung's probe output is a JSON-lines file
 whose point *names* encode `r{row}c{col}` into this same coordinate system
 (see `tools/dcs-mission-probe/terrain_probe_{smoke,500,full}.lua`), so
 `ingest_probe` accepts a **partial** grid: any `(row, col)` not present in
@@ -17,11 +17,10 @@ whose point *names* encode `r{row}c{col}` into this same coordinate system
 a row for them (see `writer.insert_grid`). A smoke-test-only run therefore
 produces a real, queryable (if sparse) grid, not a placeholder.
 
-**SRTM delta is metadata stats only -- never stored samples**, per the M5
-checklist ("SRTM delta as metadata stats only (not stored samples)"). This
-module never creates SRTM-sourced `grid`/`grid_sample` rows; it only folds
+**SRTM delta is metadata stats only -- never stored samples.** This module
+never creates SRTM-sourced `grid`/`grid_sample` rows; it only folds
 summary statistics (mean/median/stddev/min/max delta, points compared vs.
-skipped) into `ElevationGrid.stats`, reusing `elevation.dem.SrtmTile` (M4)
+skipped) into `ElevationGrid.stats`, reusing `elevation.dem.SrtmTile`
 for the external comparison and `dcs_coords.dcs_to_wgs84` for the point
 transform. A point is skipped from the SRTM comparison (counted, not
 silently dropped) if it falls outside the supplied tile's coverage or lands
@@ -45,9 +44,9 @@ _NAME_RE = re.compile(r"^r(\d+)c(\d+)$")
 
 # `store.models.ElevationGrid`/`SurfaceGrid.provenance` tag for grids built
 # from this module's live-mission `land.getHeight`/`land.getSurfaceType`
-# probe -- distinct from `build.ingest_srtm.GRID_PROVENANCE_SRTM` (M7 Stage
-# 2's primary full-theatre elevation source). See `store/schema.py`'s
-# version-3 note.
+# probe -- distinct from `build.ingest_srtm.GRID_PROVENANCE_SRTM` (the
+# primary full-theatre elevation source). See `store/schema.py`'s module
+# docstring.
 GRID_PROVENANCE_DCS_PROBE = "dcs_probe"
 
 _SURFACE_TYPE_LABELS: dict[int, str] = {
@@ -61,9 +60,8 @@ _SURFACE_TYPE_LABELS: dict[int, str] = {
 
 @dataclass
 class ProbeIngestStats:
-    """Census of one `ingest_probe` run, for the research note and the
-    "did the grid actually get populated" sanity check the earlier ingest
-    stages already do (`BeaconIngestStats`, `OsmIngestStats`,
+    """Census of one `ingest_probe` run, for the "did the grid actually get
+    populated" sanity check the other ingest stages also do (`BeaconIngestStats`, `OsmIngestStats`,
     `RoadnetIngestStats`)."""
 
     points_expected: int
@@ -215,7 +213,7 @@ def ingest_probe(
 
 @dataclass
 class ChunkProbeIngestStats:
-    """Census of one `ingest_probe_chunk` run -- the M8 chunk-scoped sibling
+    """Census of one `ingest_probe_chunk` run -- the chunk-scoped sibling
     of `ProbeIngestStats`, for `build.pipeline.add_probe_chunk`'s report."""
 
     chunk_ix: int

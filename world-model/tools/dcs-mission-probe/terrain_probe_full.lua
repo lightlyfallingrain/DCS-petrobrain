@@ -15,8 +15,7 @@ docstring on the incremental-ladder / partial-grid design.
 
 **land.getSurfaceType has never been called against this install before**
 this probe -- treated with the same caution M4 gave land.getHeight before
-its Stage 1 smoke test (see plans/m5-first-persistent-model/plan.md
-Finding C). Documented enum (Hoggit): LAND=1, SHALLOW_WATER=2, WATER=3,
+its first smoke test. Documented enum (Hoggit): LAND=1, SHALLOW_WATER=2, WATER=3,
 ROAD=4, RUNWAY=5. Both calls are pcall-wrapped -- a failed call for a
 point writes JSON null for that field rather than aborting the whole run;
 ingest_probe.py raises loudly on any null it finds, so a partial failure

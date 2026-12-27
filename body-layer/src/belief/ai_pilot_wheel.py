@@ -1,37 +1,32 @@
-"""BL-16 mode 2 -- Petrovich drives ED's own AI pilot through the
-HELPER_AI wheel while the stick is parked (`plans/flight-control/plan.md`,
-"Revised 2026-11-15"/"Revised 2026-11-16"/"Revised 2026-11-16 -- Stage P2
-ready to build"). `ParkedFlightState` carries the activation/overlay-
-readback fields Stage P1 reads and writes, the takeover revision's own
-diagnostic mirrors (`raw_arg_852`/`raw_arg_952`/`takeover_stage`/
-`correction_path`, additive -- see `advance_parked_flight_state`), and
-`goal` (Stage P2's own `AiPilotWheelGoal`, below). Grepping
-`ParkedFlightState(` finds exactly the one construction site this
+"""Mode 2 -- Petrovich drives ED's own AI pilot through the HELPER_AI wheel
+while the stick is parked. `ParkedFlightState` carries the activation/
+overlay-readback fields, the takeover diagnostic mirrors (`raw_arg_852`/
+`raw_arg_952`/`takeover_stage`/`correction_path` -- see
+`advance_parked_flight_state`), and `goal` (`AiPilotWheelGoal`, below).
+Grepping `ParkedFlightState(` finds exactly the one construction site this
 module's own `advance_parked_flight_state` uses (`replace()` never
 constructs fresh), the same single-construction-site shape
-`belief.sight_effector.GuidanceUnitState` already uses.
+`belief.sight_effector.GuidanceUnitState` uses.
 
-**Stage P2a/P2b** add the goal channel: `AiPilotWheelGoal` (the
-co-moving state one parameter -- heading/altitude/speed -- or an HVRT
-translate direction is pursued through), the three goal-setting actions
-(`set_parked_heading`/`set_parked_altitude`/`set_parked_speed`), and the
-rotation mechanism (`decide_ai_pilot_wheel`) that promotes/demotes/
-preempts across more than one outstanding goal and holds off promoting
-anything while a takeover correction (Stage P1) is still running. Root
-`CLAUDE.md`, "Behaviour as actions and params": actions take explicit
-params and never decide *when*; `decide_ai_pilot_wheel` is the one "when"
-function, apart from the actions, per the plan's own framing.
+**The goal channel**: `AiPilotWheelGoal` (the co-moving state one
+parameter -- heading/altitude/speed -- or an HVRT translate direction is
+pursued through), the three goal-setting actions (`set_parked_heading`/
+`set_parked_altitude`/`set_parked_speed`), and the rotation mechanism
+(`decide_ai_pilot_wheel`) that promotes/demotes/preempts across more than
+one outstanding goal and holds off promoting anything while a takeover
+correction is still running. Root `CLAUDE.md`, "Behaviour as actions and
+params": actions take explicit params and never decide *when*;
+`decide_ai_pilot_wheel` is the one "when" function, apart from the
+actions.
 
-**Stage P3+P4** (`plans/flight-control/plan.md`, "Revised 2026-11-18 --
-Stages P3+P4 ready to build") add CBTM align/align-for-launch/break/
-break-away: `AlignPhase`/`FlightSnapshot` (the typed replacements for
-what used to be stub fields), the four `cbtm_*` action bodies
-(`cbtm_apply_align`/`cbtm_apply_align_for_launch` here; the two breaks
-are a one-shot CBTM-channel send with no state of their own to apply --
-see `CrewConsole.cbtm_break`/`cbtm_break_away`), `payload_count_dropped`
-(launch detection), and `decide_ai_pilot_wheel`'s own three new steps
-(break-wins, the recovery triggers, recovery's end condition) -- see
-that function's own docstring for the exact ordering."""
+**CBTM align/align-for-launch/break/break-away**: `AlignPhase`/
+`FlightSnapshot`, the `cbtm_*` action bodies (`cbtm_apply_align`/
+`cbtm_apply_align_for_launch` here; the two breaks are a one-shot
+CBTM-channel send with no state of their own to apply -- see
+`CrewConsole.cbtm_break`/`cbtm_break_away`), `payload_count_dropped`
+(launch detection), and `decide_ai_pilot_wheel`'s own break-wins,
+recovery-trigger and recovery-end steps -- see that function's own
+docstring for the exact ordering."""
 
 from __future__ import annotations
 
@@ -45,25 +40,16 @@ from aircraft_client import AircraftLayerClient, AircraftLayerError
 #: "Good enough" tolerance this module declares to mirror the
 #: *takeover-correction* loop's own closed-loop release point ("the read
 #: current altitude equals the AI's held altitude") -- a plain Lua local
-#: (`AI_PILOT_ALT_TOLERANCE_M`, `Export.lua`, renamed from
-#: `AI_PILOT_NUDGE_EPSILON_M` by the "Revised 2026-11-16" takeover
-#: revision) -- because the Architecture decision keeps all per-frame
-#: press timing in Lua. **Has no code consumer on this side** (confirmed
-#: by grep: nothing in `body-layer/src/` reads this tunable); it exists
-#: only so the number is documented and bounded here too, duplicated
-#: rather than read from one source. **Not** the altitude *goal*'s own
-#: stop condition, despite this docstring's own earlier claim that Stage
-#: P2's `set_parked_altitude` would use it: fix, 2026-11-20 (`docs/
-#: acceptance/2026-11-20-sortie-feedback.md`, "Desired value must be
-#: exact; flying may be imprecise") -- a voice-commanded "altitude 100
-#: radar" left the overlay reading 116 (a 16 m error, inside this 20 m
-#: band) because the goal tick was using this same wide band as its own
-#: stop condition. `Export.lua`'s `ai_pilot_wheel.lua` now gives the
-#: goal tick its own, much tighter `AI_PILOT_GOAL_ALT_EXACT_TOLERANCE_M`
-#: (no body-layer equivalent -- this subproject's tuning mechanism
-#: governs numbers body-layer code actually reads, which this new
-#: Lua-only constant is not; root `CLAUDE.md`, "Outside body-layer the
-#: loader does not exist").
+#: (`AI_PILOT_ALT_TOLERANCE_M`, `Export.lua`) -- all per-frame press
+#: timing lives in Lua. **Has no code consumer on this side** (nothing in
+#: `body-layer/src/` reads this tunable); it exists only so the number is
+#: documented and bounded here too, duplicated rather than read from one
+#: source. **Not** the altitude *goal*'s own stop condition (user's rule:
+#: "Desired value must be exact; flying may be imprecise" -- a 20 m band
+#: would leave "altitude 100 radar" reading 116): `Export.lua`'s
+#: `ai_pilot_wheel.lua` gives the goal tick its own, much tighter
+#: `AI_PILOT_GOAL_ALT_EXACT_TOLERANCE_M` (no body-layer equivalent -- the
+#: tuning mechanism governs numbers body-layer code actually reads).
 AI_PILOT_ALTITUDE_TOLERANCE_M: Final[float] = tuning.real(
     "belief.ai_pilot_wheel.AI_PILOT_ALTITUDE_TOLERANCE_M",
     20.0,
@@ -76,14 +62,12 @@ AiPilotWheelParam = Literal["heading", "altitude", "speed"]
 AiPilotAltitudeRef = Literal["radar", "barometric"]
 AiPilotHvrtDirection = Literal["left", "right", "forward", "back"]
 
-#: The rotation fairness budget (plan, "AiPilotWheelGoal -- the new
-#: co-moving state, and the rotation rule"): when more than one of
+#: The rotation fairness budget: when more than one of
 #: heading/altitude/speed is outstanding, `decide_ai_pilot_wheel` demotes
 #: the active parameter and promotes the next one after this many seconds,
 #: so every outstanding goal starts moving early rather than waiting for
-#: strict FIFO-to-completion. Architect's own mechanism (U4), answered by
-#: the pilot 2026-11-16: "can rotate between goals... queued or
-#: interleaved" -- the slice/rotation design, confirmed as recommended.
+#: strict FIFO-to-completion (user's rule: "can rotate between goals...
+#: queued or interleaved").
 AI_PILOT_GOAL_SLICE_S: Final[float] = tuning.real(
     "belief.ai_pilot_wheel.AI_PILOT_GOAL_SLICE_S",
     3.0,
@@ -92,15 +76,13 @@ AI_PILOT_GOAL_SLICE_S: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: Declared to mirror the same judgement call as mode 1's own D-c
-#: default (`plans/flight-control/plan.md`, "Series -- unparked mode"),
-#: not re-litigated here. **Has no code consumer on this side**
-#: (confirmed by grep) -- the heading goal's actual stop condition lives
-#: entirely in `Export.lua`'s own `AI_PILOT_HEADING_TOLERANCE_DEG` Lua
-#: local, and that one was tightened from 5.0 to 0.5 by a fix (2026-11-20,
-#: "Desired value must be exact; flying may be imprecise") that this
-#: tunable's own default does not follow, since nothing here reads it;
-#: it no longer describes what the Lua side actually does.
+#: Declared to mirror the same judgement call as mode 1's own heading
+#: band default. **Has no code consumer on this side** -- the heading
+#: goal's actual stop condition lives entirely in `Export.lua`'s own
+#: `AI_PILOT_HEADING_TOLERANCE_DEG` Lua local (0.5, "Desired value must be
+#: exact; flying may be imprecise"), which this tunable's default does not
+#: follow, since nothing here reads it: it does not describe what the Lua
+#: side does.
 AI_PILOT_HEADING_TOLERANCE_DEG: Final[float] = tuning.real(
     "belief.ai_pilot_wheel.AI_PILOT_HEADING_TOLERANCE_DEG",
     5.0,
@@ -109,11 +91,9 @@ AI_PILOT_HEADING_TOLERANCE_DEG: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: The wheel's own discrete speed steps, km/h IAS -- corrected from the
-#: original table's `(0, 60, 120, 160, 200, 250)`: Stage P0's re-fly
-#: measured `120 -> 150 -> 200 -> 250 -> MAX`, not 160. The low end
-#: (0/60) stays the user's own unmeasured figures (flagged in the plan's
-#: Risks section). "MAX" itself is not a member of this tuple -- see
+#: The wheel's own discrete speed steps, km/h IAS -- measured
+#: `120 -> 150 -> 200 -> 250 -> MAX`. The low end (0/60) is the user's
+#: own unmeasured figures. "MAX" itself is not a member of this tuple -- see
 #: `AI_PILOT_SPEED_MAX_SENTINEL_KMH` below for how a spoken "speed max"
 #: is represented on the wire.
 AI_PILOT_SPEED_STEPS_KMH: Final[tuple[int, ...]] = tuning.sequence(
@@ -125,10 +105,10 @@ AI_PILOT_SPEED_STEPS_KMH: Final[tuple[int, ...]] = tuning.sequence(
 #: Above this AGL-equivalent altitude, radar reference cannot hold the
 #: target at all -- a request above it always ends up barometric instead,
 #: whatever was asked for. Duplicated from `Export.lua`'s own
-#: `AI_PILOT_QUICK_PATH_MAX_AGL_M` (pilot's own measurement, explore round
-#: 3): needed here too because `resolve_altitude_reference` below decides
-#: the *readback* reference at acceptance time (E-P3: "the readback names
-#: what the AI will actually hold"), before any live AGL read could ever
+#: `AI_PILOT_QUICK_PATH_MAX_AGL_M` (the user's own measurement): needed
+#: here too because `resolve_altitude_reference` below decides the
+#: *readback* reference at acceptance time (the readback names what the
+#: AI will actually hold), before any live AGL read could ever
 #: come back from Export.lua. A **third** duplication point for the same
 #: physical limit (the other two: Lua's own constant, and the altitude-
 #: tolerance tunable's own docstring already flags a duplication of its
@@ -154,11 +134,9 @@ AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M: Final[float] = tuning.real(
 #: as a JSON number token.
 AI_PILOT_SPEED_MAX_SENTINEL_KMH: Final[float] = 1_000_000.0
 
-#: `plans/flight-control/plan.md`, "Revised 2026-11-18 -- Stages P3+P4
-#: ready to build", "F-P9 / Q-P3-2 -- the AGL floor, answered": the
-#: user's own original 40 m figure, now read as a *drop* below the AGL
-#: recorded at the moment "align for launch" was spoken, not an
-#: absolute floor -- a shot started at 30 m AGL is legal; recovery
+#: The user's 40 m figure, read as a *drop* below the AGL recorded at the
+#: moment "align for launch" was spoken, not an absolute floor -- a shot
+#: started at 30 m AGL is legal; recovery
 #: fires once the aircraft has sunk this far below *that* starting
 #: height.
 AI_PILOT_RECOVER_AGL_DROP_M: Final[float] = tuning.real(
@@ -169,10 +147,8 @@ AI_PILOT_RECOVER_AGL_DROP_M: Final[float] = tuning.real(
     status="agreed-guess",
 )
 
-#: Same plan section, Q5 -- an absolute IAS ceiling (there is no
-#: "starting IAS" to measure a drop against; an overspeed is an
-#: overspeed wherever the dive started), unchanged from the original
-#: plan's own figure.
+#: An absolute IAS ceiling (there is no "starting IAS" to measure a drop
+#: against; an overspeed is an overspeed wherever the dive started).
 AI_PILOT_RECOVER_IAS_CEILING_KMH: Final[float] = tuning.real(
     "belief.ai_pilot_wheel.AI_PILOT_RECOVER_IAS_CEILING_KMH",
     280.0,
@@ -181,20 +157,18 @@ AI_PILOT_RECOVER_IAS_CEILING_KMH: Final[float] = tuning.real(
     status="agreed-guess",
 )
 
-#: Stage P3+P4's own `align_phase` states (plan, "`AlignPhase` and
-#: `FlightSnapshot` -- the typed replacements for the stub fields").
+#: The `align_phase` states.
 AlignPhase = Literal["none", "aligning", "launch_aligned", "recovering"]
 
-#: The CBTM one-shot wire channel's own closed vocabulary (plan, "The
-#: CBTM one-shot wire channel") -- the same five values `Export.lua`'s
+#: The CBTM one-shot wire channel's own closed vocabulary -- the same five values `Export.lua`'s
 #: `cbtm_action` field and `CommandSender.send_ai_pilot_goal` accept.
 CbtmAction = Literal[
     "align", "align_for_launch", "break_left", "break_right", "break_away"
 ]
 
-#: The three break kinds -- the subset of `CbtmAction` F-P7's break-wins
-#: rule (and its 2026-11-20 "latest wins" rework, see `decide_ai_pilot_
-#: wheel`'s own docstring) applies to. `align`/`align_for_launch` are not
+#: The three break kinds -- the subset of `CbtmAction` the break-wins /
+#: "latest wins" rule (see `decide_ai_pilot_wheel`'s own docstring)
+#: applies to. `align`/`align_for_launch` are not
 #: breaks and never gate the heading-drop/align-clear logic below.
 CBTM_BREAK_ACTIONS: tuple[CbtmAction, ...] = ("break_left", "break_right", "break_away")
 
@@ -202,9 +176,9 @@ CBTM_BREAK_ACTIONS: tuple[CbtmAction, ...] = ("break_left", "break_right", "brea
 @dataclass(frozen=True, slots=True)
 class FlightSnapshot:
     """The pre-align snapshot "align for launch" captures and recovery
-    restores from (plan, "`AlignPhase` and `FlightSnapshot`"). `agl_m`
-    is the AGL reading at the moment of capture, for the Q-P3-2
-    relative floor -- not a goal field, never sent to `Export.lua`."""
+    restores from. `agl_m` is the AGL reading at the moment of capture,
+    for the relative AGL floor -- not a goal field, never sent to
+    `Export.lua`."""
 
     heading_deg: float
     altitude_m: float
@@ -215,21 +189,18 @@ class FlightSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class AiPilotWheelGoal:
-    """Stage P2's own co-moving state (plan, "`AiPilotWheelGoal` -- the
-    new co-moving state, and the rotation rule"): one parameter --
+    """The goal channel's co-moving state: one parameter --
     heading, altitude or speed -- is "active" (Lua is pressing toward it)
     at a time, with the rest queued in `pending_order`, FIFO by speaking
-    order. `hvrt_direction` (Stage P2b) travels in the same message
+    order. `hvrt_direction` travels in the same message
     rather than a separate op -- it is written by voice exactly like the
     other three fields and belongs to the same goal.
 
     **`active_param` and `hvrt_direction` can be simultaneously set on
-    this dataclass** -- the plan's original "mode-exclusive by
-    construction" claim (a wheel cannot be in `HVRT` and `FLT`/`HVR` at
-    once) does not hold: `HVR` is accepted by both `ai_pilot_goal_mode_
-    ready` (the FLT/HVR goal channel) and `_ai_pilot_hvrt_ready` (HVRT),
-    so both are reachable from one aircraft mode (review fix, BL-16
-    Stage P2). `active_param` keeps its value while `hvrt_direction` is
+    this dataclass** -- they are not mode-exclusive: `HVR` is accepted by
+    both `ai_pilot_goal_mode_ready` (the FLT/HVR goal channel) and
+    `_ai_pilot_hvrt_ready` (HVRT), so both are reachable from one
+    aircraft mode. `active_param` keeps its value while `hvrt_direction` is
     outstanding -- paused, not dropped, per the main loop's own
     arbitration rule -- and `goal_param_for_wire` is the one place that
     decides what gets sent to Lua, never these two fields directly.
@@ -240,15 +211,13 @@ class AiPilotWheelGoal:
     targets the already-active parameter) -- never by a voice handler
     directly. The four target fields are written by voice (`set_parked_
     heading`/`altitude`/`speed`, each via `request_goal`); `hvrt_direction`
-    is written and cleared by voice directly (Stage P2b's own handlers),
+    is written and cleared by voice directly (its own handlers),
     with no queueing -- HVRT has no "outstanding, not yet active" state.
 
-    `heading_requested_order` (2026-11-20 rework, `docs/acceptance/
-    2026-11-20-sortie-feedback.md`, "Mode 2 root cause and the 'latest
-    wins' direction") is the body-side monotonic command-order stamp
+    `heading_requested_order` is the body-side monotonic command-order stamp
     `set_parked_heading` writes every time it is called (queued or
     active, regardless of whether `goal_seq` itself bumps) -- the value
-    `decide_ai_pilot_wheel`'s F-P7 rule compares against `ParkedFlight
+    `decide_ai_pilot_wheel`'s break-wins rule compares against `ParkedFlight
     State.cbtm_action_order` to tell "this heading was commanded before
     the current break" from "commanded during or after it," by command
     order rather than `Export.lua`'s own running/done status. `None`
@@ -290,7 +259,7 @@ class ParkedFlightState:
     parked. Replaced wholesale each poll via `replace()`/`advance_parked_
     flight_state`, never mutated -- same posture as `GuidanceUnitState`.
 
-    Stage P1 fields: `parked_active` (the park signal's own state, E-P1),
+    Activation/readback fields: `parked_active` (the park signal's own state),
     `ai_mode` (mirrors `Export.lua`'s parsed `mode_text`, `None` until the
     first read or while unparked), `held_heading`/`held_altitude`/
     `held_altitude_ref`/`held_speed` (the AI's own current values, parsed
@@ -298,21 +267,19 @@ class ParkedFlightState:
     only, never written directly), `last_press` (`Export.lua`'s own
     description of the last press it issued).
 
-    "Revised 2026-11-16" diagnostic mirrors, additive: `raw_arg_852`/
-    `raw_arg_952` (the raw park-signal args, so a recurrence of "The P1
-    telemetry mystery" -- plan's own name for it -- is directly visible
-    from belief state, not only from the wire), `takeover_stage`
+    Takeover diagnostic mirrors: `raw_arg_852`/`raw_arg_952` (the raw
+    park-signal args, so a park-signal telemetry anomaly is directly
+    visible from belief state, not only from the wire), `takeover_stage`
     (`Export.lua`'s own takeover sub-state, `None` once resolved or while
     unparked), `correction_path` (which correction path the last takeover
-    used -- `"quick"`/`"hold"`/`"none"`/`None`). Read-only mirrors, same
-    posture as the Stage P1 fields above; nothing in this stage decides
-    from them.
+    used -- `"quick"`/`"hold"`/`"none"`/`None`). Read-only mirrors;
+    nothing decides from them.
 
-    `goal` (Stage P2a/P2b) is `AiPilotWheelGoal | None` -- `None` while no
+    `goal` is `AiPilotWheelGoal | None` -- `None` while no
     heading/altitude/speed/HVRT-translate goal has ever been set this
     activation (never reset to `None` by `advance_parked_flight_state`
-    itself, same "carried through unchanged" posture every later-stage
-    field here has; only `decide_ai_pilot_wheel`/`request_goal`/unpark
+    itself, same "carried through unchanged" posture as the CBTM fields
+    below; only `decide_ai_pilot_wheel`/`request_goal`/unpark
     write it). `lua_goal_progress`/`lua_goal_seq` are read-only mirrors of
     `Export.lua`'s own goal-tick report (`apw_goal_progress`/`apw_goal_
     seq` on the wire) -- same posture as `takeover_stage`/`correction_
@@ -320,27 +287,23 @@ class ParkedFlightState:
     ai_pilot_wheel`'s `settled_param`/`hvrt_released_timeout` arguments,
     never decided from here.
 
-    Stage P3+P4's own fields (plan, "Revised 2026-11-18 -- Stages P3+P4
-    ready to build", "`AlignPhase` and `FlightSnapshot`"): `align_phase`/
-    `pre_align_snapshot` are the typed replacements for what used to be
-    described here as "later-stage" stub fields. `lua_cbtm_status`/
+    CBTM fields: `align_phase`/`pre_align_snapshot` are the align state.
+    `lua_cbtm_status`/
     `lua_cbtm_seq` are read-only mirrors of `Export.lua`'s own CBTM
     report (`apw_cbtm_status`/`apw_cbtm_seq`), same posture as `lua_
     goal_progress`/`lua_goal_seq`. `cbtm_action_sent` is **not** a Lua
     mirror -- it is this side's own record of which `CbtmAction` the
     last `_apply_ai_pilot_wheel_goal` send carried (`body.py`), carried
     through unchanged by this function exactly like `goal` is:
-    `decide_ai_pilot_wheel`'s F-P7 break-wins check reads it to tell a
+    `decide_ai_pilot_wheel`'s break-wins check reads it to tell a
     break apart from an align/align-for-launch without a second status
     round-trip. `payload_station_counts_last_seen` mirrors `GET
     /payload/latest`'s `stations` list as `{index: count}`, `None` only
     before the first payload line has arrived this session, never on an
     empty (no-ATGM) loadout.
 
-    `command_order_seq`/`cbtm_action_order` (2026-11-20 rework, docs/
-    acceptance/2026-11-20-sortie-feedback.md) are the body-side ordering
-    this activation's F-P7 rule now runs on, replacing the original
-    Lua-status-timing gate (`lua_cbtm_status != "done"`): `command_
+    `command_order_seq`/`cbtm_action_order` are the body-side ordering
+    the break-wins rule runs on (not `Export.lua`'s CBTM status): `command_
     order_seq` is a monotonic counter `body._apply_ai_pilot_wheel_goal`
     bumps once per heading request or break send, in the order it
     processes them each poll; `cbtm_action_order` is the stamp taken at
@@ -349,12 +312,12 @@ class ParkedFlightState:
     Comparing it against `AiPilotWheelGoal.heading_requested_order`
     tells "heading commanded before this break" from "commanded during
     or after it" by command order, not by whether `Export.lua` has
-    reported the break `"done"` yet -- the user's own rule is "latest
-    player command always wins," not "wins once the break finishes."
-    Both reset on unpark, same posture as `cbtm_action_sent`.
+    reported the break `"done"` yet -- the user's rule is "latest player
+    command always wins," not "wins once the break finishes." Both reset
+    on unpark, same posture as `cbtm_action_sent`.
 
-    `lua_reset_epoch` (same sortie's own reset-on-start work) mirrors
-    `Export.lua`'s `apw_reset_epoch` echo -- see its own field docstring."""
+    `lua_reset_epoch` mirrors `Export.lua`'s `apw_reset_epoch` echo --
+    see its own field docstring."""
 
     parked_active: bool = False
     ai_mode: str | None = None
@@ -379,8 +342,7 @@ class ParkedFlightState:
     lua_cbtm_status: str | None = None
     lua_cbtm_seq: int | None = None
     cbtm_action_sent: CbtmAction | None = None
-    #: Mode-1 batch, Decision 32 (`plans/flight-control/plan.md`,
-    #: main-loop amendment 2026-11-19) -- the held heading (`held_
+    #: The held heading (`held_
     #: heading`) at the instant `cbtm_action_sent` was last set to a
     #: break kind, captured by `body._apply_ai_pilot_wheel_goal`
     #: alongside `cbtm_action_sent` itself, for `cbtm_break_target_
@@ -391,9 +353,7 @@ class ParkedFlightState:
     payload_station_counts_last_seen: Mapping[int, int] | None = None
     command_order_seq: int = 0
     cbtm_action_order: int | None = None
-    #: BL-16 sortie 2026-11-20 (`docs/acceptance/
-    #: 2026-11-20-sortie-feedback.md`) -- mirrors `Export.lua`'s own
-    #: `apw_reset_epoch` echo, same shape and purpose as `belief.
+    #: Mirrors `Export.lua`'s own `apw_reset_epoch` echo, same shape and purpose as `belief.
     #: flight_control.FlightControlState.lua_reset_epoch`. Read-only
     #: mirror; `body.py`'s poll loop decides from it, nothing here does.
     lua_reset_epoch: int | None = None
@@ -413,9 +373,8 @@ def _parse_held_speed(value: object) -> float | None:
     string `"MAX"` -- the latter maps to `AI_PILOT_SPEED_MAX_SENTINEL_KMH`,
     the same value a spoken "speed max" is represented by, so a held MAX
     is a known step (one rung above the top finite step), not an unknown
-    reading. 2026-11-28 sortie: "speed up" from 250 reached MAX, and the
-    following "slow down" read `None` here and failed as "Action file
-    error." (`docs/acceptance/2026-11-28-sortie-feedback.md`)."""
+    reading -- otherwise "slow down" from MAX would read `None` and fail
+    as "Action file error."."""
     if value == "MAX":
         return AI_PILOT_SPEED_MAX_SENTINEL_KMH
     return _parse_float(value)
@@ -502,9 +461,8 @@ def advance_parked_flight_state(
     decided value" posture every other `*_observed` field in this layer
     takes.
 
-    Stage P3+P4's own addition: also mirrors `GET /payload/latest`
-    (plan, "Launch detection -- implemented, reusing only the payload
-    feed") -- a *second* aircraft-layer read, in the same poll as the
+    Also mirrors `GET /payload/latest` (launch detection reuses only the
+    payload feed) -- a *second* aircraft-layer read, in the same poll as the
     ai-pilot-wheel one, since both are "mirrored each poll" read-only
     fields on this one state. A missing/malformed payload sample leaves
     `payload_station_counts_last_seen` at whatever it already was
@@ -514,8 +472,8 @@ def advance_parked_flight_state(
     function** -- caught separately from the ai-pilot-wheel read above,
     so a transient failure on this second, independent call never loses
     an otherwise-successful ai-pilot-wheel refresh for the poll (the
-    same reasoning `body.py`'s own call site already applies one level
-    up, to the ai-pilot-wheel read itself, extended to this one)."""
+    same reasoning `body.py`'s own call site applies one level up, to the
+    ai-pilot-wheel read itself)."""
     sample = client.get_ai_pilot_wheel_latest()
     if sample is None:
         return state
@@ -569,8 +527,8 @@ def _target_field(param: AiPilotWheelParam) -> str:
 
 
 def _has_target(goal: AiPilotWheelGoal, param: AiPilotWheelParam) -> bool:
-    """Whether `param` already carries a target value -- the plan's own
-    distinction between "queue at the back" (no target yet) and "replace
+    """Whether `param` already carries a target value -- the distinction
+    between "queue at the back" (no target yet) and "replace
     in place" (already has one, including the active one)."""
     return getattr(goal, _target_field(param)) is not None
 
@@ -610,9 +568,8 @@ def request_goal(
     altitude_target_ref: AiPilotAltitudeRef | None = None,
     speed_target_kmh: float | None = None,
 ) -> AiPilotWheelGoal:
-    """The voice-driven half of the rotation rule (plan, "`AiPilotWheelGoal`
-    -- the new co-moving state, and the rotation rule"): sets `param`'s
-    target field(s) ("latest wins", E-P4, regardless of whether `param`
+    """The voice-driven half of the rotation rule: sets `param`'s
+    target field(s) ("latest wins", regardless of whether `param`
     is queued, active, or new) and then:
 
     - **no target yet**: queues `param` at the back of `pending_order`
@@ -636,11 +593,11 @@ def request_goal(
     wheel` is the one place that happens, so the two never duplicate the
     same decision.
 
-    **Review fix (BL-16 Stage P2): clears an outstanding HVRT translate
-    direction, if any.** "Speaking any new heading/altitude/speed goal
-    clears an outstanding translate direction... then the goal proceeds
-    normally" (main loop's own arbitration rule, see `goal_param_for_
-    wire`'s docstring for the companion half) -- "latest wins, nothing
+    **Clears an outstanding HVRT translate direction, if any.** "Speaking
+    any new heading/altitude/speed goal clears an outstanding translate
+    direction... then the goal proceeds normally" (the arbitration rule,
+    see `goal_param_for_wire`'s docstring for the companion half) --
+    "latest wins, nothing
     lost" means a spoken flight goal always takes the wheel back from an
     HVRT translate, never the other way around. All three actions
     (`set_parked_heading`/`_altitude`/`_speed`) route through this one
@@ -675,7 +632,7 @@ def set_parked_heading(
     delta" before calling this -- this action only ever takes the final
     degree value, per root `CLAUDE.md`'s "explicit params" rule).
 
-    **`order`** (2026-11-20 rework) is the caller's (`body._apply_ai_
+    **`order`** is the caller's (`body._apply_ai_
     pilot_wheel_goal`) own monotonic `command_order_seq` stamp for this
     call, written unconditionally onto `AiPilotWheelGoal.heading_
     requested_order` -- `heading_target_deg` is the only field this
@@ -694,9 +651,9 @@ def nearest_speed_step(value: float) -> float:
     KMH` itself, never to the highest *finite* step; `speed_step`'s own
     "+1 step" caller is what walks the finite ladder one rung at a time,
     this helper only ever answers "what single step is `value` closest
-    to.\"" -- exactly the top step is that step, not MAX (BL-B140: "speed
-    2 5 0" read back as "speed max" while the overlay has a 250 step;
-    `ai_pilot_wheel.lua`'s own MAX test was already `>`)."""
+    to.\"" -- exactly the top step is that step, not MAX ("speed 2 5 0"
+    must not read back as "speed max" while the overlay has a 250 step;
+    `ai_pilot_wheel.lua`'s own MAX test is `>`)."""
     if value > AI_PILOT_SPEED_STEPS_KMH[-1]:
         return AI_PILOT_SPEED_MAX_SENTINEL_KMH
     return float(min(AI_PILOT_SPEED_STEPS_KMH, key=lambda step: abs(step - value)))
@@ -707,7 +664,7 @@ def set_parked_speed(
 ) -> tuple[AiPilotWheelGoal, float]:
     """Action: request a speed goal, snapped to the nearest wheel step
     (or the MAX sentinel for a literal `"max"`) -- the readback must name
-    "the step actually set" (plan, Readbacks), not the raw spoken number,
+    "the step actually set", not the raw spoken number,
     so the resolved value is handed back to the caller rather than left
     for it to re-derive."""
     snapped = (
@@ -721,7 +678,7 @@ def set_parked_speed(
 def step_speed(
     current_kmh: float | None, direction: Literal["up", "down"]
 ) -> float | None:
-    """`speed_step`'s own "one step up/down" (plan vocabulary table) --
+    """`speed_step`'s own "one step up/down" --
     walks `AI_PILOT_SPEED_STEPS_KMH` (plus the MAX sentinel as one more
     rung at the top) one position from `current_kmh`'s own nearest step,
     never jumping further. `current_kmh` is the AI's own *held* value
@@ -766,10 +723,9 @@ def resolve_altitude_reference(
     requested: AiPilotAltitudeRef | None,
     current: AiPilotAltitudeRef | None,
 ) -> AiPilotAltitudeRef:
-    """The 700 m radar-reference cap (plan, "The 700 m radar cap -- the
-    defined answer for a request above it"), decided here because the
-    readback must name the reference actually about to be pursued, not
-    the one the player said (Decision 9/E-P3) -- and this is decidable at
+    """The 700 m radar-reference cap, decided here because the readback
+    must name the reference actually about to be pursued, not the one the
+    player said -- and this is decidable at
     acceptance time, with no live AGL read needed: a radar-referenced
     target *is* an AGL value, so a target at or above `AI_PILOT_ALTITUDE_
     RADAR_CAP_AGL_M` cannot be held on radar regardless of where the
@@ -781,8 +737,8 @@ def resolve_altitude_reference(
     - Below the cap, an explicit `requested` reference is honoured.
     - Below the cap with no reference spoken, the current reference is
       kept (no gratuitous toggle); barometric if even that is unknown
-      (the project's own "no reading yet" default, same posture Stage
-      P1's own "assume barometric" carries over)."""
+      (the "no reading yet" default, same "assume barometric" posture as
+      the takeover)."""
     if m >= AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M:
         return "barometric"
     if requested is not None:
@@ -801,7 +757,7 @@ def set_parked_altitude(
 ) -> tuple[AiPilotWheelGoal, AiPilotAltitudeRef]:
     """Action: request an altitude goal. Returns the *achieved* reference
     (`resolve_altitude_reference`) alongside the updated goal, for the
-    caller's readback -- never the raw requested reference, per E-P3."""
+    caller's readback -- never the raw requested reference."""
     achieved = resolve_altitude_reference(m, reference, current_reference)
     new_goal = request_goal(
         goal,
@@ -816,17 +772,17 @@ def set_parked_altitude(
 def set_hvrt_direction(
     goal: AiPilotWheelGoal, direction: AiPilotHvrtDirection
 ) -> AiPilotWheelGoal:
-    """Action: open (or redirect) an HVRT translate press -- Stage P2b.
-    Not routed through `request_goal`: HVRT has no queueing/active-param
-    state of its own (the plan's own note -- `hvrt_direction` travels in
-    the same message as a FLT/HVR goal's fields but is mode-exclusive
-    with them by construction, never arbitrated against `active_param`).
+    """Action: open (or redirect) an HVRT translate press. Not routed
+    through `request_goal`: HVRT has no queueing/active-param state of its
+    own (`hvrt_direction` travels in the same message as a FLT/HVR goal's
+    fields but is never arbitrated against `active_param` --
+    `goal_param_for_wire` decides what is sent).
     Dispatched only while `ai_mode in ("HVR", "HVRT")` -- the hover
     precondition is the caller's gate (`crew_console`'s own "unable, not
     ready" check), not this action's.
 
-    **Bumps `goal_seq` on an actual change** (review fix, same reasoning
-    as `request_goal`'s own preempt case): this is a sticky field, not a
+    **Bumps `goal_seq` on an actual change** (same reasoning as
+    `request_goal`'s own preempt case): this is a sticky field, not a
     one-shot trigger like `hvrt_step`, so Lua only ever learns of a new
     or redirected translate direction by a fresh message arriving --
     without the bump, `body.py`'s own "send on `goal_seq` change" posture
@@ -845,7 +801,7 @@ def clear_hvrt_direction(goal: AiPilotWheelGoal) -> AiPilotWheelGoal:
     own safety-timeout release, so body-layer's copy never outlives the
     press Lua already let go of; and what `request_goal` applies when a
     new heading/altitude/speed goal preempts an outstanding translate
-    (review fix, see that function's own docstring).
+    (see that function's own docstring).
 
     **Bumps `goal_seq` on an actual change**, same reasoning as `set_
     hvrt_direction` above: "Hold" (or a preempting goal) must reach Lua
@@ -862,21 +818,20 @@ def clear_hvrt_direction(goal: AiPilotWheelGoal) -> AiPilotWheelGoal:
 def goal_param_for_wire(goal: AiPilotWheelGoal) -> AiPilotWheelParam | None:
     """The `param` value actually sent to `Export.lua` on the wire --
     `None` whenever an HVRT translate direction is outstanding, even if
-    `active_param` itself is still set internally. Review fix (BL-16
-    Stage P2): the plan's "mode-exclusive by construction" reasoning for
-    `active_param`/`hvrt_direction` coexisting on one message was wrong
-    -- `HVR` is a mode both `ai_pilot_goal_mode_ready` (FLT/HVR channel)
-    and `_ai_pilot_hvrt_ready` (HVRT channel) accept, so without this,
-    a message could carry both fields non-`None` at once, and `Export.
+    `active_param` itself is still set internally. `active_param`/
+    `hvrt_direction` are not mode-exclusive -- `HVR` is a mode both
+    `ai_pilot_goal_mode_ready` (FLT/HVR channel) and
+    `_ai_pilot_hvrt_ready` (HVRT channel) accept, so without this, a
+    message could carry both fields non-`None` at once, and `Export.
     lua`'s two per-tick loops would press against the same physical
     button codes in the same tick (`AI_WHEEL_LEFT`/3003 is both the
     mode-cycle press and the HVRT-left translate hold).
 
     **This is the one function that decides what Lua is told to press**
     -- it never touches `active_param`/`pending_order` themselves, which
-    keep their values untouched while paused (the main loop's own
-    arbitration rule: "queued and active goals keep their targets and
-    queue positions"), only what a given wire message's own `param`
+    keep their values untouched while paused (the arbitration rule:
+    "queued and active goals keep their targets and queue positions"),
+    only what a given wire message's own `param`
     field says. `body.py`'s `_apply_ai_pilot_wheel_goal` is this
     function's one call site (both the main send and the `hvrt_step`
     send), so the wire's own invariant -- `param` and `hvrt_direction`
@@ -890,8 +845,7 @@ def goal_param_for_wire(goal: AiPilotWheelGoal) -> AiPilotWheelParam | None:
 def payload_count_dropped(
     previous: Mapping[int, int] | None, current: Mapping[int, int]
 ) -> bool:
-    """Stage P3+P4's own launch-detection helper (plan, "Launch
-    detection -- implemented, reusing only the payload feed"): any
+    """Launch detection, from the payload feed alone: any
     station's count lower than it was last poll. `previous is None`
     (the first read this activation -- `ParkedFlightState.payload_
     station_counts_last_seen` was `None`) is never a drop, since there
@@ -910,10 +864,9 @@ def payload_count_dropped(
 def capture_flight_snapshot(
     state: ParkedFlightState, goal: AiPilotWheelGoal, agl_m: float | None
 ) -> FlightSnapshot | None:
-    """ "Align for launch"'s own pre-align snapshot (plan, "`pre_align_
-    snapshot`... captured from the current goal if one is outstanding,
-    else the current held values -- 'a goal already in flight is what's
-    restored'"). `None` only if some parameter has neither a goal target
+    """ "Align for launch"'s own pre-align snapshot: captured from the
+    current goal if one is outstanding, else the current held values (a
+    goal already in flight is what's restored). `None` only if some parameter has neither a goal target
     nor a held reading yet (never happened this activation), or `agl_m`
     is not yet known -- the caller's job to decide what to do then."""
     heading = (
@@ -952,19 +905,17 @@ def capture_flight_snapshot(
 
 
 def cbtm_apply_align(state: ParkedFlightState) -> ParkedFlightState:
-    """Action: voice "align" (plan, "Mode-2 action bodies"). Always
-    (re)starts a plain alignment -- there is no recovery path for
-    `"aligning"` at all (Q1's "hold what break leaves" reasoning
-    extended to a plain align too), so nothing is captured."""
+    """Action: voice "align". Always (re)starts a plain alignment --
+    there is no recovery path for `"aligning"` at all (hold what the
+    align leaves, as after a break), so nothing is captured."""
     return replace(state, align_phase="aligning", pre_align_snapshot=None)
 
 
 def cbtm_apply_align_for_launch(
     state: ParkedFlightState, goal: AiPilotWheelGoal, agl_m: float | None
 ) -> ParkedFlightState:
-    """Action: voice "align for launch" (plan, "Mode-2 action bodies" +
-    "Fix 1 (plan check) -- a second 'align for launch' keeps the first
-    snapshot"). Said again while already `"launch_aligned"`/
+    """Action: voice "align for launch". A second "align for launch" keeps
+    the first snapshot: said again while already `"launch_aligned"`/
     `"recovering"` with a snapshot already captured, keeps that
     snapshot unconditionally (never re-captures from a half-restored
     recovery or a dive in progress) and simply re-enters
@@ -983,12 +934,11 @@ def cbtm_apply_align_for_launch(
 def cbtm_break_target_heading_deg(
     action: CbtmAction, entry_heading_deg: float
 ) -> float:
-    """Mode-1 batch, Decision 32 (`plans/flight-control/plan.md`,
-    main-loop amendment 2026-11-19) -- the heading mode 1 takes up when
+    """The heading mode 1 takes up when
     an unpark lands while this break is active: the held heading at
     the break press, turned the same way the break itself turns. Hard
     90 the break's own direction for `break_left`/`break_right`; hard
-    180 left for `break_away` (E13, same as mode 1's own `axes_break_
+    180 left for `break_away` (same as mode 1's own `axes_break_
     away`: break away is always left, a property of the aircraft).
     `action` must be one of the three break kinds -- `align`/`align_
     for_launch` never call this."""
@@ -1002,15 +952,13 @@ def cbtm_break_target_heading_deg(
 def seed_recovery_goal(
     goal: AiPilotWheelGoal, snapshot: FlightSnapshot, now_sim: float
 ) -> AiPilotWheelGoal:
-    """Decision 26's own priority order (plan, "Mid-task amendment --
-    recovery order is command (press) order, not settle order"):
+    """Recovery's priority order (command order, not settle order):
     altitude becomes `active_param` immediately, speed is queued right
     behind it -- seeded directly, never through `request_goal`'s
     generic FIFO append, which could not guarantee this exact order if
     some other parameter already held the active slot or a queue
-    position. Heading is deliberately excluded from this queue (Fix 2:
-    "keep aligned heading" -- recovery restores altitude and speed
-    only); if heading happened to be `active_param` when recovery
+    position. Heading is deliberately excluded from this queue ("keep
+    aligned heading" -- recovery restores altitude and speed only); if heading happened to be `active_param` when recovery
     starts, it is re-queued (not dropped) ahead of speed so a later
     voice heading command still has something to preempt rather than
     an orphaned target with no queue slot."""
@@ -1049,9 +997,8 @@ def decide_ai_pilot_wheel(
     readback and passes it through).
 
     **Never promotes anything while a takeover correction is still
-    running** (plan, "Coexisting with an in-progress takeover
-    correction") -- `state.takeover_stage is not None` is the exact
-    existing Stage P1 field this gates on, no new field needed. A goal
+    running** -- `state.takeover_stage is not None` is the field this
+    gates on. A goal
     spoken during that window still queues normally (`request_goal`
     already ran, by the time this is called) and still gets its
     immediate readback (the caller's job); it is simply not acted on
@@ -1061,8 +1008,8 @@ def decide_ai_pilot_wheel(
     outstanding align/recovery, and nothing to settle.
 
     **Never promotes, demotes, settles or rotates anything while an HVRT
-    translate direction is outstanding either** (review fix, main loop's
-    own arbitration rule: "setting an HVRT translate direction pauses
+    translate direction is outstanding either** (the arbitration rule:
+    "setting an HVRT translate direction pauses
     the heading/altitude/speed goal channel... queued and active goals
     keep their targets and queue positions"). The `hvrt_released_
     timeout` reconciliation above runs first regardless, since that is
@@ -1071,22 +1018,17 @@ def decide_ai_pilot_wheel(
     the pause check below sees `hvrt_direction is None` and the normal
     rotation resumes immediately, with no extra poll of lag.
 
-    **Stage P3+P4's own additions** (plan, "`decide_ai_pilot_wheel` --
-    the align/break/recovery 'when,' added to the existing function"),
-    run before the pre-existing rotation logic below (a break or a
-    recovery trip pre-empts whatever the rotation would otherwise do):
+    **The align/break/recovery steps** run before the rotation logic
+    below (a break or a recovery trip pre-empts whatever the rotation
+    would otherwise do):
 
-    1. **F-P7 -- a break supersedes any heading goal commanded before
-       it; "latest player command always wins" otherwise** (reworked
-       2026-11-20, `docs/acceptance/2026-11-20-sortie-feedback.md`,
-       "Mode 2 root cause and the 'latest wins' direction" -- user,
-       verbatim, on being told the first fix bounded the drop to "while
-       the break runs" rather than "until superseded": *"Why? If player
-       commands anything during a break, act on it. Latest player
-       command always wins."*). Whenever `state.cbtm_action_sent` names
+    1. **A break supersedes any heading goal commanded before it;
+       "latest player command always wins" otherwise** (user's rule:
+       *"If player commands anything during a break, act on it. Latest
+       player command always wins."*). Whenever `state.cbtm_action_sent` names
        a break (`CBTM_BREAK_ACTIONS`): if `align_phase != "none"` it is
-       always forced to `"none"` with `pre_align_snapshot` cleared (Q1 --
-       no restore after a break; this never depended on heading
+       always forced to `"none"` with `pre_align_snapshot` cleared (no
+       restore after a break; this never depended on heading
        ordering -- a fresh `cbtm_apply_align`/`_align_for_launch` call
        always overwrites `cbtm_action_sent` away from a break name in
        the same poll it runs, so `align_phase` can never be non-`"none"`
@@ -1098,37 +1040,33 @@ def decide_ai_pilot_wheel(
        `_apply_ai_pilot_wheel_goal` took when it last set `cbtm_action_
        sent` to a break). A heading commanded during or after the break
        (a strictly greater order) is left alone, to be flown immediately
-       by the pre-existing promotion/rotation logic below -- the "ends
+       by the promotion/rotation logic below -- the "ends
        the break on Lua's own side" half of "latest wins" is `Export.
        lua`'s `handle_ai_pilot_goal_command`'s job, not this function's.
 
-       **Why order, not `Export.lua`'s own running/done status**: the
-       first fix (`state.lua_cbtm_status != "done"`) bounded the drop to
-       "while the break's own CBTM episode is still running," which
-       fixed the original bug (a heading goal silently eaten forever
-       after *any* break, `cbtm_action_sent` never clearing except on
-       unpark) but still dropped a heading commanded *during* a
-       still-running break -- exactly the case the direction above
-       rules out. Command order is decided once, at the moment each
+       **Why order, not `Export.lua`'s own running/done status**: a
+       `lua_cbtm_status != "done"` gate would still drop a heading
+       commanded *during* a still-running break -- exactly the case the
+       rule above rules out. Command order is decided once, at the moment each
        command is issued, and is immune to the same-poll echo-delay
        `lua_cbtm_status` has (a break just sent this poll still mirrors
        whatever `apw_cbtm_status` reported *before* it, since `Export.
        lua` has not processed the just-sent command yet) without needing
        a special-cased `!=`/`==` distinction for it.
-    2. **E-P16 -- the three recovery triggers, while `"launch_aligned"`**
-       (payload count drop, the Q-P3-2 AGL-relative floor, the absolute
-       IAS ceiling): any one true enters `"recovering"` and seeds the
-       altitude-then-speed recovery queue (`seed_recovery_goal`, Decision
-       26's own priority order).
+    2. **The three recovery triggers, while `"launch_aligned"`**
+       (payload count drop, the AGL-relative floor, the absolute IAS
+       ceiling): any one true enters `"recovering"` and seeds the
+       altitude-then-speed recovery queue (`seed_recovery_goal`'s own
+       priority order).
     3. **Recovery's own end condition** -- once both recovery
        parameters have cleared (no target, not active, nothing pending)
        -- `align_phase` returns to `"none"` and `pre_align_snapshot` is
-       dropped. Checked after the pre-existing settle/promote logic
-       below has run this same call, so a recovery that finishes this
+       dropped. Checked after the settle/promote logic below has run
+       this same call, so a recovery that finishes this
        poll ends the same poll, not a poll later.
-    4. **The pre-existing slice-timer rotation is suppressed while
-       `"recovering"`** -- Decision 26: "promotes strictly on `settled_
-       param`, never the slice timer." Everything else (ordinary voice
+    4. **The slice-timer rotation is suppressed while `"recovering"`** --
+       recovery promotes strictly on `settled_param`, never the slice
+       timer. Everything else (ordinary voice
        goals, HVRT, the takeover pause) is unaffected."""
     goal = state.goal if state.goal is not None else AiPilotWheelGoal()
     align_phase = state.align_phase

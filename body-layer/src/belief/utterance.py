@@ -1,47 +1,40 @@
-"""The deterministic intent parser -- `plans/bl5a-text-mode-crew-interaction/
-plan.md`'s "Deterministic intent parser" design section, implementing
-`plans/body-layer/plan.md` §2.1's inbound half ("Body runs a deterministic
-intent parser over [a transcript] -- a small grammar of crew phrasing...").
+"""The deterministic intent parser: body runs a small grammar of crew
+phrasing over a transcript.
 
 **Design: a small ordered table of `(regex, intent)` pairs, evaluated
 top-down, first match wins** -- not a general grammar, not a scored
-keyword-bag matcher. See the plan's own "Deterministic intent parser --
-concrete design" section for the full reasoning; the short version: this is
-the same evaluation shape `belief.classification`'s lattice and
+keyword-bag matcher: this is the same evaluation shape `belief.classification`'s lattice and
 `belief.attention.effective_attention` already use, it makes precision an
 auditable property of the pattern text itself, and it is genuinely
 deterministic -- no LLM call anywhere in `parse_utterance`, per root
 `CLAUDE.md`'s "code owns truth, models own interpretation."
 
-**Fails loudly and cheaply, never guesses.** Per §2.1: "The parser must fail
-*loudly and cheaply*: an unmatched utterance costs one escalation, whereas a
-wrong confident match makes Petrovich do the wrong thing silently." A verb
+**Fails loudly and cheaply, never guesses**: an unmatched utterance costs
+one escalation, whereas a wrong confident match makes Petrovich do the
+wrong thing silently. A verb
 matching is *not* by itself enough to produce a `"handled"` disposition --
 only a verb match **and** a single confident reference candidate together
 do. Zero candidates or several is always `"escalated"`, with
 `reason_escalated` telling the brain *what* is missing (`unmatched` for
 zero, `ambiguous_reference` for several) rather than making it re-derive
-that from a bare transcript, per §3.5's "the brain is never started from raw
-transcript text" principle.
+that from a bare transcript -- the brain is never started from raw
+transcript text.
 
 **Reference resolution.** A literal contact id (`CONTACT_<n>`, this store's
-own id shape -- `belief.contacts.ContactStore`'s `_CONTACT_ID_PREFIX`, not
-the plan's illustrative "C17" shorthand) resolves directly against the
+own id shape -- `belief.contacts.ContactStore`'s `_CONTACT_ID_PREFIX`)
+resolves directly against the
 store. Anything else is first stripped of a small set of leading filler
 words (`that`/`the`/`a`/`an` -- "that shilka" -> "shilka") and then run
 through `belief.tools.find_contact`'s existing deterministic classification
-substring search (§3.3: "body-side deterministic matching... the brain
-supplies the phrase and picks among the candidates"). Filler stripping is a
+substring search (body-side deterministic matching; the brain supplies the
+phrase and picks among the candidates). Filler stripping is a
 narrow, reversible normalisation step, not an inference -- it never changes
 *which* contacts can match, only strips words that would never appear in a
-contact's classification text. Anything past that (place phrasing, "by the
-road") is out of scope for this milestone -- see the plan's "Resolved
-dependency question" on why place references stay unmatched until BL-5's
-`find_place` lands.
+contact's classification text. Place phrasing ("by the road") stays
+unmatched here.
 
-**No numeric candidate score.** The plan's own §3.5 sketch shows a `score`
-per candidate, but `belief.tools.find_contact` (BL-2) does no ranking of its
-own -- it is a plain substring match with no score to carry through.
+**No numeric candidate score.** `belief.tools.find_contact` does no ranking
+of its own -- it is a plain substring match with no score to carry through.
 Fabricating a uniform placeholder score for every candidate would look like
 real ranking data to a consumer; `ReferenceCandidate` therefore carries only
 `id`/`why` (`why` reused from the candidate's own `ContactResult.summary`),
@@ -163,9 +156,9 @@ _PATTERNS: tuple[_PatternRow, ...] = (
 
 _LITERAL_CONTACT_ID = re.compile(r"^CONTACT_\d+$", re.IGNORECASE)
 
-#: A leading "[hey] Petrovich" and its punctuation (`[[BL-B100]]`). Since
-#: `[[AA-B7]]` that prefix is what sends a transmission here rather than to
-#: the command matcher, so every voiced question that reaches this parser
+#: A leading "[hey] Petrovich" and its punctuation. That prefix is what
+#: sends a transmission here rather than to the command matcher, so every
+#: voiced question that reaches this parser
 #: may carry it -- and `_PATTERNS` are start-anchored. Addressing him is
 #: not part of the question. Exact spellings only (whisper's two observed
 #: ones); audio-adapter's fuzzy `WAKE_FLOOR` also routes near-misses like
@@ -176,9 +169,8 @@ _VOCATIVE_PREFIX = re.compile(r"^(?:hey\W+)?petrovi?t?ch\W*", re.IGNORECASE)
 def opens_with_vocative(text: str) -> bool:
     """Whether `text` opens with the "[hey] Petrovich" vocative
     `_VOCATIVE_PREFIX` above strips -- the typed-console counterpart to
-    `audio-adapter`'s `command_matcher.opens_with_wake_word`
-    (`plans/brain-tool-calls/plan.md` D4's wire note: "Typed console lines
-    set `addressed` from `_VOCATIVE_PREFIX`"). Exact spellings only, same
+    `audio-adapter`'s `command_matcher.opens_with_wake_word` (typed console
+    lines set `addressed` from `_VOCATIVE_PREFIX`). Exact spellings only, same
     as the prefix itself -- no fuzzy match on this side of the seam."""
     return _VOCATIVE_PREFIX.match(text.strip()) is not None
 

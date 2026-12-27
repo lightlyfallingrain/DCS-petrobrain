@@ -1,5 +1,4 @@
-""" "That"/"it" referent resolution -- `[[BL-B102]]`, `plans/that-it-referent/
-plan.md`. What a bare "it"/"that" (or a qualified "that AAA"/"that group")
+""" "That"/"it" referent resolution. What a bare "it"/"that" (or a qualified "that AAA"/"that group")
 in a player command refers to: the contact or group Petrovich was last
 talking about, within a short window.
 
@@ -9,16 +8,15 @@ query over belief state, never a decision about *when* to speak or *what*
 to do about the answer, so it lives beside the other state-param-shaped
 query helpers rather than inside the console's own dispatch.
 
-**Decision 4 (explore-notes, user: "time ok, but use belief if not
-visible")**: a mentioned contact resolves within the window even if it has
+**Belief, not visibility (user's rule)**: a mentioned contact resolves
+within the window even if it has
 since gone `"lost"` -- nothing here reads `certainty` at all. The caller's
 own qualifier-filtering step (`qualifier_scope`, injected rather than
 owned here -- see `resolve_referent`'s docstring) is the one place a
 certainty-style drop could leak back in, and `CrewConsole._report_scope`'s
 own `restrict_to_ids` mode is written to not do that; see its docstring.
 
-**Decision 2's "last line wins" is a property of recording order, not of
-`t_sim`.** Two mentions recorded in the same `_print` call (a report
+**"Last line wins" is a property of recording order, not of `t_sim`.** Two mentions recorded in the same `_print` call (a report
 naming two groups in one batch) share one `t_sim`; `ReferentMemory`
 preserves the order they were recorded in, so an unqualified referent
 immediately after such a batch takes the *last-listed* one, not an
@@ -37,11 +35,9 @@ from belief.speech import group_membership_state, render_unable
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
 
-#: How long a mention stays resolvable by a bare/qualified pronoun
-#: (Decision 4: "time ok"). The user's own figure, no measured sortie
-#: data behind it yet -- `judgement` status, expect it to move once flown
-#: (same posture `CONFIRM_WINDOW_S` carried before it had real use behind
-#: it). A longer window keeps "where is it" working further from when
+#: How long a mention stays resolvable by a bare/qualified pronoun.
+#: The user's own figure, no measured sortie data behind it --
+#: `judgement` status, expect it to move once flown. A longer window keeps "where is it" working further from when
 #: Petrovich last spoke; too long and a stale subject from several
 #: exchanges ago starts winning a bare pronoun it should not.
 REFERENT_WINDOW_S: float = tuning.real(
@@ -95,7 +91,7 @@ class ReferentMemory:
 
     def last(self, now_sim: float) -> Mention | None:
         """The most recently recorded mention still inside the window, or
-        `None` if nothing qualifies -- Decision 2's "the last line wins"."""
+        `None` if nothing qualifies -- "the last line wins"."""
         recent = self.recent(now_sim)
         return recent[-1] if recent else None
 
@@ -166,10 +162,10 @@ def resolve_referent(
     ones that still match the qualifier. Not called at all when
     `has_qualifier` is `False`.
 
-    Steps (Design, `plans/that-it-referent/plan.md`):
+    Steps:
     1. Prune to the window (via `memory.recent`/`memory.last`). Empty ->
        `render_unable("NO_REFERENT")`.
-    2. No qualifier -> the single last-mentioned `Mention` (Decision 2).
+    2. No qualifier -> the single last-mentioned `Mention`.
     3. A qualifier -> filter the recent mentions' ids through
        `qualifier_scope`, keeping only the `Mention`s whose id survived.
     4. Target-priority: if `active_attack_target_id` is itself among the

@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
-"""WM-M11 Stage 3's before/after measurement tool (Implementation Plan
-step 4) -- times `query.search.find_place_by_name` and `query.describe.
-describe_position` against a real store, so this stage's mechanism-
-grounded estimate (low-single-digit ms for the `find_place_by_name`
-prefilter, `world-model/ROADMAP/WM-M11.md` Stage 3) gets measured, not
-merely argued (this stage's plan, Risks & Unknowns: "must not be reported
-as done until measured"). Item 2, the resident cache this docstring once
-also measured, was dropped 2026-12-08 (U3) -- see `plans/wm-m11-stage3/
-plan.md` and `research/2026-12-07-wm-m11-stage3-benchmark.md`; this tool's
-`describe_position` timing still exercises the remaining items (1 and 3).
+"""WM-M11 Stage 3's before/after measurement tool -- times
+`query.search.find_place_by_name` and `query.describe.describe_position`
+against a real store, so the mechanism-grounded estimate (low-single-digit
+ms for the `find_place_by_name` prefilter) is measured, not merely argued.
+Results: `research/2026-12-07-wm-m11-stage3-benchmark.md`.
 
 **Run once on `main` (before this stage's commits) and once on this
 feature branch (after), against the SAME `.sqlite` file, and diff the two
@@ -17,8 +12,7 @@ only measures whichever code is checked out when it runs.
 
 **Must be run against a real full-theatre store (`syria-full.sqlite` or
 similar) to say anything about this stage's actual gain.** A store that
-size does not exist on every machine (this stage's plan, Risks &
-Unknowns: "no `*-full.sqlite` store exists on this machine"); against a
+size does not exist on every machine; against a
 small test-fixture store, the numbers below are only a smoke check that
 the tool runs end-to-end, not evidence of the 101x/prefilter claims.
 

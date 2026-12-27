@@ -1,8 +1,7 @@
-"""Tests for `nav_edit.mgrs_input.complete_mgrs` (`plans/
-mi-brief-nav-edit/plan.md`): the three accepted shorthand forms, context
-fallback, and the refused shapes (`[[U3]]`: only 5+5-digit precision was
-named -- a 4/6/8-digit form, or anything with a different shape, is
-refused, never guessed-at)."""
+"""Tests for `nav_edit.mgrs_input.complete_mgrs`: the three accepted
+shorthand forms, context fallback, and the refused shapes (only
+5+5-digit precision is accepted -- a 4/6/8-digit form, or anything with a
+different shape, is refused, never guessed-at)."""
 
 from __future__ import annotations
 
@@ -44,8 +43,8 @@ def test_digits_only_form_with_malformed_context_is_refused() -> None:
 
 
 def test_four_digit_form_is_refused() -> None:
-    # The F10 map's own coarser precision (goal-check answer 6 / U3) --
-    # out of Stage 1's scope, refused rather than guessed at a wider box.
+    # The F10 map's own coarser precision -- refused rather than guessed
+    # at a wider box.
     assert complete_mgrs("BV 5123 3345", _CONTEXT) is None
 
 

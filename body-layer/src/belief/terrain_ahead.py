@@ -1,10 +1,9 @@
-"""BL-16 M3 (`plans/flight-lift-vector/plan.md`, "M3 amendment",
-section B/E) -- composes the grid of terrain points ahead of the nose,
+"""Composes the grid of terrain points ahead of the nose,
 joins the aircraft layer's `land.getHeight` answers back by `seq`, and
 encodes the newest answered grid for the `flight_lease`'s own `terrain`
 relay field.
 
-**Who owns what** (plan diagram 1): this module owns the geometry (a
+**Who owns what**: this module owns the geometry (a
 pure function of telemetry position/heading) and the join/encode logic.
 It has no I/O of its own -- `body.py` is the one production caller,
 composing a grid each poll, sending it via `aircraft_client.
@@ -15,13 +14,12 @@ grid means to flying; this module never interprets a height, only
 carries it.
 
 **Points, in world (x, z) metres**: point 0 directly beneath (the
-control point the card's row 1 checks against `(ASL - AGL)`, not used
-by the law's own floor), then rows at `TERRAIN_STEP_M, 2*step, ...,
+control point, checkable against `(ASL - AGL)`, not used by the law's
+own floor), then rows at `TERRAIN_STEP_M, 2*step, ...,
 TERRAIN_LOOKAHEAD_M` along the nose (`(cos psi, sin psi)`, psi true
 heading clockwise from north), each row with columns at `0, +-step,
 ..., +-TERRAIN_HALF_WIDTH_M` along the right vector (`(-sin psi, cos
-psi)` -- the recon note's own vector is the LEFT one, M3 amendment
-finding 8). Coarsens (doubles the row spacing) rather than truncating
+psi)` -- the recon note's own vector is the LEFT one). Coarsens (doubles the row spacing) rather than truncating
 whenever the full grid would exceed `MAX_TERRAIN_POINTS` -- "never
 silently drops the far ones" -- though the user's own default numbers
 (1 + 5*3 = 16) never reach the protocol cap (32).
@@ -43,10 +41,9 @@ from typing import Final
 
 import tuning
 
-#: BL-16 M3, section B (the user's own numbers, *"a rectangular shaped
-#: grid: 1 km ahead of aircraft, 200 m to both sides"*) -- how far ahead
-#: of the nose the grid reaches. `[[BL-B138]]`'s own fog clip (later)
-#: narrows this to `min(this, fog visibility)` in the composer only; no
+#: The user's own numbers (a rectangular grid, 1 km ahead of the aircraft,
+#: 200 m to both sides) -- how far ahead of the nose the grid reaches.
+#: `[[BL-B138]]`'s fog clip would narrow this to `min(this, fog visibility)` in the composer only; no
 #: Lua change.
 TERRAIN_LOOKAHEAD_M: Final[float] = tuning.real(
     "belief.terrain_ahead.TERRAIN_LOOKAHEAD_M",
@@ -75,9 +72,8 @@ TERRAIN_HALF_WIDTH_M: Final[float] = tuning.real(
 )
 
 #: A grid older than this (by the collector's own receive time) is not
-#: relayed -- judgement call, "~3 polls past the slowest normal route"
-#: (the plan's own reasoning; a ~1 Hz poll and a 1 Hz Hook both feed
-#: this one path).
+#: relayed -- judgement call, ~3 polls past the slowest normal route (a
+#: ~1 Hz poll and a 1 Hz Hook both feed this one path).
 TERRAIN_RELAY_MAX_AGE_S: Final[float] = tuning.real(
     "belief.terrain_ahead.TERRAIN_RELAY_MAX_AGE_S",
     5.0,
@@ -112,7 +108,7 @@ def compose_terrain_grid(
     same convention `belief.expected_area.probe_points_for` already
     uses). Coarsens (doubles the step) rather than truncating whenever
     the configured geometry would exceed `MAX_TERRAIN_POINTS` -- "never
-    silently drops the far ones" (M3 amendment, section B)."""
+    silently drops the far ones"."""
     heading_rad = math.radians(heading_true_deg)
     nose_x, nose_z = math.cos(heading_rad), math.sin(heading_rad)
     right_x, right_z = -math.sin(heading_rad), math.cos(heading_rad)

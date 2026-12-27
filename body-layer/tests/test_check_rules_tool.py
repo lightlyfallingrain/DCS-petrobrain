@@ -36,6 +36,39 @@ def test_the_shipped_rules_check_clean() -> None:
     assert "wording not checked" in result.stderr
 
 
+def test_the_adapter_rules_fixture_is_current(tmp_path: Path) -> None:
+    """audio-adapter's tests and tools read the shipped rules from its
+    fixture; a rule edit must refresh it (the command in the message)."""
+    fixture = (
+        _BODY_LAYER_ROOT.parent
+        / "audio-adapter"
+        / "tests"
+        / "fixtures"
+        / "shipped_rules.json"
+    )
+    dumped = tmp_path / "rules.json"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(_TOOL),
+            "--adapter-python",
+            str(tmp_path / "no-such-python"),
+            "--dump-rules",
+            str(dumped),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=_BODY_LAYER_ROOT,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert dumped.read_text() == fixture.read_text(), (
+        "stale fixture: run `.venv/bin/python tools/check_rules.py --dump-rules "
+        "../audio-adapter/tests/fixtures/shipped_rules.json` in body-layer"
+    )
+
+
 def test_each_kind_of_mistake_is_reported(tmp_path: Path) -> None:
     (tmp_path / "bad.lua").write_text(
         'when.speech("typo", "zap", "flight_control", function(s)\n'
@@ -65,8 +98,7 @@ def test_each_kind_of_mistake_is_reported(tmp_path: Path) -> None:
 
 
 def test_trigger_rule_mistakes_are_reported(tmp_path: Path) -> None:
-    # `plans/lua-trigger-rules/plan.md` Stage 3: a bad binding, a bad row,
-    # and a branch that only fails in mode 2 (plan check finding 1).
+    # A bad binding, a bad row, and a branch that only fails in mode 2.
     (tmp_path / "triggers.lua").write_text(
         'when.trigger("no-such-trigger", "any", function() end)\n'
         'when.trigger("seat-pilot", "any", function()\n'
@@ -90,3 +122,29 @@ def test_trigger_rule_mistakes_are_reported(tmp_path: Path) -> None:
     assert "trigger 'seat-pilot'" in out and "no_such_switch" in out and ":4:" in out
     assert "trigger 'controls-to-player'" in out and "Petrovich mode 2" in out
     assert "trigger 'seat-copilot': effector.write('no_such_switch', 'on')" in out
+
+
+def test_rules_are_dry_run_per_aircraft(tmp_path: Path) -> None:
+    """BL-18: a rule for every aircraft that writes a Mi-24P switch is
+    reported for the unconfigured aircraft; the same rule filtered to the
+    Mi-24P is clean; a misspelt aircraft is a load error."""
+    (tmp_path / "triggers.lua").write_text(
+        'when.trigger("seat-pilot", "any", function()\n'
+        '  effector.write("p_spuu_power", "on")\n'
+        "end)\n"
+        'when.trigger("seat-copilot", "any", function()\n'
+        '  effector.write("p_spuu_power", "on")\n'
+        'end, { aircraft = { "Mi-24P" } })\n'
+        'when.trigger("controls-to-player", "any", function()\n'
+        'end, { aircraft = { "Mi24P" } })\n',
+        encoding="utf-8",
+    )
+    result = _check(tmp_path)
+    assert result.returncode == 1
+    out = result.stdout
+    assert (
+        "trigger 'seat-pilot': effector.write('p_spuu_power', 'on'): "
+        "unknown effector 'p_spuu_power' (an unconfigured aircraft)" in out
+    )
+    assert "seat-copilot" not in out
+    assert "unknown aircraft Mi24P" in out

@@ -1,5 +1,4 @@
-"""Tests for `schema.threat_line.build_threat_line` (`plans/mi-brief-
-prose/plan.md` Stage 2)."""
+"""Tests for `schema.threat_line.build_threat_line`."""
 
 from __future__ import annotations
 
@@ -8,8 +7,7 @@ from schema.threat_line import build_threat_line
 
 
 def test_builds_sentence_from_enemy_categories_in_fixed_order() -> None:
-    """Mock-matching example (explore notes, "Threat line: option B"):
-    infantry+MANPADS, light AAA, self-propelled AAA, armor, technicals --
+    """Worked example: infantry+MANPADS, light AAA, self-propelled AAA, armor, technicals --
     in the table's own fixed display order, joined with "; "."""
     priors = (
         CoalitionTypePrior(side="red", categories=(), has_manpads=False),
@@ -76,8 +74,7 @@ def test_no_enemy_categories_and_no_author_text_is_none() -> None:
 
 
 def test_flaming_aleppo_hidden_enemy_units_still_produce_the_full_line() -> None:
-    """The user's own answer (explore notes, "Goal check answers", Q1):
-    built from **all** enemy units, hidden and late-activation included --
+    """Built from **all** enemy units (user's choice), hidden and late-activation included --
     reproduces the same categories whether or not the enemy is visible,
     since `filter.type_prior.derive_type_priors` already walked past that
     marker before this function ever sees the data."""

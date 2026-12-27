@@ -1,5 +1,5 @@
 """Round-trip, invalidation-comparison, atomicity, and hashing tests for the
-`osm_cache` package (`plans/osm-classified-cache/plan.md` Steps 1-2).
+`osm_cache` package.
 
 Mirrors `test_probe_store.py`'s "operate on a direct connection, no base
 store involved" scope -- these tests never touch `build.pipeline`; the

@@ -1,7 +1,6 @@
 """Offline replay of the real-time ASCII eyesight view (`eyesight_view.py`)
-from an already-recorded `--detection-trace` JSONL file -- `todo/todo.md`'s
-"Added 2026-09-25 (user)" entry, its "usable without a live DCS session"
-suggestion.
+from an already-recorded `--detection-trace` JSONL file, usable without a
+live DCS session.
 
 Not a test -- a dev/pilot acceptance aid, mirroring `speak_samples.py`'s
 and `summarize_detection_trace.py`'s own "assertion-free, for a human"
@@ -12,8 +11,8 @@ needing DCS or the aircraft layer running at all.
 **Two things a recorded trace file cannot give this tool, and it degrades
 honestly rather than pretending otherwise:**
 
-- **No ownship heading.** `DetectionTraceWriter` never wrote it (BL-9's
-  own trace shape has no heading field), so every frame here is drawn
+- **No ownship heading.** `DetectionTraceWriter` never writes it (the
+  trace shape has no heading field), so every frame here is drawn
   relative to true north (heading 0), not the pilot's actual forward
   direction. The geometry (bearing/range math, gate outcomes, draw order)
   is exactly what a live frame would use; only the "which way was the
@@ -54,7 +53,7 @@ from eyesight_view import (
     ground_truth_markers_from_trace,
     render_frame,
 )
-from perception.cockpit_mask import COCKPIT_MASKS, STATION_CO_PILOT
+from perception.cockpit_mask import STATION_CO_PILOT, mask_for
 from perception.detection_trace import DetectionTrace, GateOutcome
 from perception.gaze import Gaze
 
@@ -117,7 +116,7 @@ def render_poll(rows: list[dict[str, Any]], radius_m: float) -> str:
         (_row_to_trace(row) for row in rows), heading_true_deg=0.0
     )
     believed = believed_markers_from_trace_rows(rows, heading_true_deg=0.0)
-    rear_cutoff_deg = COCKPIT_MASKS[STATION_CO_PILOT].rear_cutoff_deg
+    rear_cutoff_deg = mask_for(STATION_CO_PILOT).rear_cutoff_deg
     return render_frame(
         gaze=_RECORDED_GAZE,
         optic_name=optic_name,

@@ -1,9 +1,7 @@
-"""`belief.effector_registry.load_polled_config` -- `plans/
-effector-sequences/plan.md` S4.4a: the continuous feed's arg set is
-required (code) args union a per-aircraft `polled.toml`, never the
-sequence files. D5-style error collection (never raises); a bad entry
-sets the error/banner posture, an omitted-required-arg warning does
-not."""
+"""`belief.effector_registry.load_polled_config`: the continuous feed's arg
+set is required (code) args union a per-aircraft `polled.toml`, never the
+sequence files. Error collection never raises; a bad entry sets the
+error/banner posture, an omitted-required-arg warning does not."""
 
 from __future__ import annotations
 
@@ -62,7 +60,7 @@ def test_c1_mutation_config_only_set_would_drop_required() -> None:
     """*Mutation*: a config-only set (no required union) would produce
     `{960}` alone from the fixture above, missing 886/898 -- this test
     is the counter-assertion that `test_c1_union_with_required_required_
-    first` already pins; kept separate per the plan's own naming."""
+    first` already pins; kept separate for its own name."""
     required = {1: "a", 2: "b"}
     polled, _errors, _warnings = load_polled_config(
         Path("/nonexistent/polled.toml"), _REGISTRY, required

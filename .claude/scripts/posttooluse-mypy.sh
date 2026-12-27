@@ -2,31 +2,20 @@
 # Hook script: PostToolUse on Edit|Write for a .py file. Runs mypy for whichever
 # subproject the edited file belongs to.
 #
-# SUBPROJECTS ARE DISCOVERED, NOT ENUMERATED (fixed 2026-09-27). This script used
-# to `case` over exactly world-model/, aircraft-layer/ and body-layer/, so edits
-# under audio-adapter/, brain-layer/ and mission-interpreter/ got no post-edit
-# type signal at all and nothing said so. That is the same hardcoded-three-of-six
-# defect root CLAUDE.md names by name, and that commit-quality-gate.sh had already
-# been fixed for twice -- the fix just never propagated here.
+# SUBPROJECTS ARE DISCOVERED, NOT ENUMERATED: a hardcoded list silently gives a
+# new subproject no post-edit type signal.
 #
-# TWO OTHER DEFECTS, both found 2026-09-27:
-#   - Bare `mypy` is not on PATH (verified in interactive and login shells); each
-#     subproject keeps its own .venv. So this hook silently did nothing except for
-#     body-layer, whose branch happened to... also call bare mypy. It resolves the
-#     venv binary now, like dod-check does.
+# Two more requirements, shared with commit-quality-gate.sh:
+#   - Bare `mypy` is not on PATH; each subproject keeps its own .venv, so the
+#     venv binary is resolved, like dod-check does.
 #   - mypy's config discovery is CWD-only, so it must be invoked from inside the
-#     subproject or it loses `strict` and the CWD-relative `mypy_path`. Reproduced:
-#     `mypy body-layer/src` from the repo root reports 6 phantom import errors that
-#     `cd body-layer && mypy src` does not. body-layer was already special-cased
-#     for this; all six subprojects share the config shape, so all six now get it.
+#     subproject or it loses `strict` and the CWD-relative `mypy_path`, reporting
+#     phantom import errors.
 #
-# COST: measured 110ms for the whole of body-layer's src (52 files) with a warm
-# .mypy_cache, and the same for a single file -- mypy's incremental cache, not the
-# file count, sets the price. The 2026-09-27 performance review estimated 3-8s per
-# edit and recommended narrowing the check to the edited file; that estimate was
-# explicitly unmeasured (no venv in its sandbox) and is ~30-70x too high once the
-# cache is warm, so the whole-src check is kept. It catches breakage in files that
-# import the edited one, which a single-file check would miss.
+# COST: measured ~110 ms for the whole of body-layer's src with a warm
+# .mypy_cache, the same as for a single file -- mypy's incremental cache, not the
+# file count, sets the price. So the whole-src check is kept: it catches breakage
+# in files that import the edited one, which a single-file check would miss.
 set -uo pipefail
 cd "$CLAUDE_PROJECT_DIR" || exit 0
 

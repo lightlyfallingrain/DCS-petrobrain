@@ -9,8 +9,8 @@ Not part of the pipeline's importable API; a thin CLI wrapper. Run from
         --towns <towns.lua> --beacons <beacons.lua> --osm-cache <cache.json> \\
         [--out <out.sqlite>]
 
-Defaults for `latakia-20km` point at the raw paths M5 Stage 1/2 already
-populated (`data/raw/dcs/syria/map/*.lua`,
+Defaults for `latakia-20km` point at the staged raw paths
+(`data/raw/dcs/syria/map/*.lua`,
 `data/raw/osm/2026-09-04/latakia_20km_widened.json`,
 `data/raw/dcs/syria/roads/Syria.routes`) so the common case needs only the
 region name. `--osm-cache`, `--routes` and `--probe-output` are all
@@ -21,18 +21,15 @@ only affects the `--probe-output` elevation grid's stored `stats` (a
 metadata-only SRTM delta summary, never stored samples -- see
 `build.ingest_probe`).
 
-`--srtm-dir` (M7 Stage 2) is a directory of `.hgt` tiles ingested as the
+`--srtm-dir` is a directory of `.hgt` tiles ingested as the
 region's *primary* `elevation` grid (`provenance="srtm"`, see
 `build.ingest_srtm`) -- distinct from `--srtm-tile` above. Every `*.hgt`/
 `*.HGT` file directly inside the directory is loaded (not recursive).
 `--srtm-grid-spacing-m` controls the storage grid's cell spacing (default
-500m, raised from 1000m -- see `plans/terrain-feature-probing/plan.md`
-Stage 1/2); see `build.pipeline`'s `DEFAULT_SRTM_GRID_SPACING_M` for the
+500m); see `build.pipeline`'s `DEFAULT_SRTM_GRID_SPACING_M` for the
 row-count sizing tradeoff this default is a judgment call about.
 
-`syria-full` (M7 Stage 1) has no registered defaults and no OSM cache at
-all -- OSM is out of scope for M7 (see
-`plans/m7-full-theatre-pipeline/plan.md` clarification 2) -- so it must be
+`syria-full` has no registered defaults and no OSM cache, so it must be
 invoked with explicit `--towns`, `--beacons` and `--routes` and no
 `--osm-cache`:
 
@@ -41,10 +38,10 @@ invoked with explicit `--towns`, `--beacons` and `--routes` and no
         --routes <path/to/Syria.routes> --srtm-dir <path/to/hgt_tiles/>
 
 See `world-model/docs/M7_RUN_INSTRUCTIONS.md` for the full step-by-step
-procedure -- this is the actual full-theatre build, which per the plan's
-"Execution boundary" only the user runs, on their Windows DCS machine.
+procedure -- this is the actual full-theatre build, which only the user
+runs, on their Windows DCS machine.
 
-`--osm-pbf` (M9) points at a pre-clipped, pre-merged Geofabrik `.osm.pbf`
+`--osm-pbf` points at a pre-clipped, pre-merged Geofabrik `.osm.pbf`
 extract (see `world-model/docs/M9_OSM_RUN_INSTRUCTIONS.md`) and, if given,
 takes precedence over `--osm-cache` for that build -- `build.pipeline.
 build_region`'s `osm_pbf_path` parameter.

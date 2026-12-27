@@ -1,18 +1,17 @@
 """Tests for `perception.detection_trace`, `visibility.check_visibility`'s
-new `trace` parameter, `naked_eye_source.NakedEyePerceptionSource`'s cluster/
+`trace` parameter, `naked_eye_source.NakedEyePerceptionSource`'s cluster/
 observation annotation, and `detection_trace_writer.DetectionTraceWriter`'s
-belief join (BL-9, `plans/bl9-debug-visualization/plan.md`).
+belief join.
 
 Fixture conventions mirror `test_visibility.py`/`test_naked_eye_source.py`:
 `WorldObjectCandidate` instances are built directly with DCS-native x/z.
-Gate 4 of `visibility.check_visibility` is fail-closed as of `plans/
-bl11-stage4-fail-closed/plan.md` (`BL-11` Stage 4) -- world-model's offline
-`line_of_sight_clear` primitive is never consulted from the live path any
-more, so `_candidate()`'s own `live_los_clear=True` default and
+Gate 4 of `visibility.check_visibility` is fail-closed -- world-model's
+offline `line_of_sight_clear` primitive is never consulted from the live
+path, so `_candidate()`'s own `live_los_clear=True` default and
 `FakeAircraftClient.get_line_of_sight_latest`'s synthesized live-LOS join
 (every `_world_object` gets a `unit_name`, resolving "clear" by default)
-do the job the old blanket monkeypatch used to -- same fix as
-`test_naked_eye_source.py`'s doubles, duplicated here rather than shared.
+make candidates visible -- same doubles as `test_naked_eye_source.py`'s,
+duplicated here rather than shared.
 """
 
 from __future__ import annotations
@@ -63,8 +62,7 @@ def _candidate(
     alt_m: float = 500.0,
     live_los_clear: bool | None = True,
 ) -> WorldObjectCandidate:
-    # `live_los_clear` defaults to `True` (`plans/bl11-stage4-fail-closed/
-    # plan.md`, `BL-11` Stage 4 step 3) -- see `test_visibility.py`'s
+    # `live_los_clear` defaults to `True` -- see `test_visibility.py`'s
     # `_candidate` for the full reasoning.
     return WorldObjectCandidate(
         object_id=object_id,
@@ -136,11 +134,8 @@ def test_range_or_size_failure_records_range_cap_bound() -> None:
 
 
 def test_terrain_los_failure_is_recorded() -> None:
-    # Rewritten for fail-closed (`plans/bl11-stage4-fail-closed/plan.md`
-    # step 4, `BL-11` Stage 4 step 3): "blocked" can no longer be
-    # simulated by monkeypatching the now-dead offline primitive -- the
-    # only way to express it is a candidate carrying `live_los_clear=False`
-    # directly.
+    # Fail-closed: the only way to express "blocked" is a candidate carrying
+    # `live_los_clear=False` directly.
     ownship = _ownship(heading_true_deg=0.0)
     candidate = _candidate("Infantry", x=250.0, z=0.0, live_los_clear=False)
     trace = DetectionTraceCollector()
@@ -154,10 +149,9 @@ def test_terrain_los_failure_is_recorded() -> None:
 
 
 def test_forest_failure_is_recorded_as_one_entry() -> None:
-    """`plans/forest-occlusion/plan.md` Stage 1: one `DetectionTrace`
-    entry per `check_visibility` call, same as every other gate, with
-    outcome `GateOutcome.FOREST` -- the debrief answer to "lost in forest"
-    vs. "lost to terrain LOS" the plan exists to raise."""
+    """One `DetectionTrace` entry per `check_visibility` call, same as every
+    other gate, with outcome `GateOutcome.FOREST` -- the debrief answer to
+    "lost in forest" vs. "lost to terrain LOS"."""
     ownship = _ownship(heading_true_deg=0.0)
     candidate = _candidate("Infantry", x=100.0, z=0.0)
     trace = DetectionTraceCollector()
@@ -176,9 +170,9 @@ def test_forest_failure_is_recorded_as_one_entry() -> None:
 
 
 def test_annotate_los_fills_in_the_dcs_driven_fields() -> None:
-    """`plans/dcs-driven-los/plan.md` (X-B29) -- mirrors `annotate_motion`'s
-    own shape: fills in the most recently recorded entry for an
-    `object_id`, regardless of gate outcome (unlike `annotate_admission`)."""
+    """Mirrors `annotate_motion`'s own shape: fills in the most recently
+    recorded entry for an `object_id`, regardless of gate outcome (unlike
+    `annotate_admission`)."""
     ownship = _ownship(heading_true_deg=0.0)
     candidate = _candidate("Infantry", x=250.0, z=0.0)
     trace = DetectionTraceCollector()
@@ -229,14 +223,13 @@ def test_admission_records_achieved_tier() -> None:
     assert result is not None
     entry = trace.records[0]
     assert entry.outcome == GateOutcome.ADMITTED
-    # **"medres", not "lowres" (slice 2A, `plans/detection-cones-slice2/
-    # plan.md` decision 3).** Infantry now carries `distinctiveness=5.0`
+    # **"medres", not "lowres".** Infantry carries `distinctiveness=5.0`
     # (`object_model._OP_CLASS_DISTINCTIVENESS`), which clamps its class
     # threshold to its own presence threshold (600 m for UNAIDED_OPTIC) --
-    # far past the old, un-clamped naked-eye class threshold (128.57 m)
-    # this test originally pinned. At 250 m Infantry now clears class
-    # (600 m) but not type (64.29 m, unaffected by distinctiveness -- see
-    # `_achieved_tier`'s own docstring for why), so it resolves `medres`.
+    # far past the un-clamped naked-eye class threshold (128.57 m). At
+    # 250 m Infantry clears class (600 m) but not type (64.29 m, unaffected
+    # by distinctiveness -- see `_achieved_tier`'s own docstring for why),
+    # so it resolves `medres`.
     assert entry.achieved_tier == "medres"
     assert entry.true_bearing_deg == pytest.approx(result.bearing_deg)
     assert entry.true_range_m == pytest.approx(result.range_m)
@@ -247,9 +240,9 @@ def test_admission_records_achieved_tier() -> None:
 
 
 def test_admitted_entry_records_true_elevation_deg() -> None:
-    # `plans/pov-view/plan.md` (`BL-B99`): the candidate sits 100 m above
-    # ownship's own altitude, 250 m horizontal -- a known, non-zero
-    # elevation the pov-view canvas needs a real value to plot against.
+    # The candidate sits 100 m above ownship's own altitude, 250 m
+    # horizontal -- a known, non-zero elevation the pov-view canvas needs a
+    # real value to plot against.
     ownship = _ownship(heading_true_deg=0.0)
     candidate = _candidate("Infantry", x=250.0, z=0.0, alt_m=600.0)
     trace = DetectionTraceCollector()
@@ -303,8 +296,7 @@ def identity_wgs84_to_dcs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class FakeAircraftClient:
-    # `plans/bl11-stage4-fail-closed/plan.md` step 4 (`BL-11` Stage 4):
-    # synthesizes a working live-LOS join by default -- see
+    # Synthesizes a working live-LOS join by default -- see
     # `test_naked_eye_source.py`'s `FakeAircraftClient` for the full
     # reasoning (duplicated here rather than shared).
     def __init__(self, world_objects: dict[str, Any] | None) -> None:
@@ -337,10 +329,9 @@ class FakeAircraftClient:
         }
 
     def get_firing_latest(self) -> dict[str, Any]:
-        # `plans/emitter-visibility/plan.md` Stage B -- a well-formed,
-        # nobody-firing default, same reasoning as `test_naked_eye_
-        # source.py`'s `FakeAircraftClient.get_firing_latest` (duplicated
-        # here rather than shared).
+        # A well-formed, nobody-firing default, same reasoning as
+        # `test_naked_eye_source.py`'s `FakeAircraftClient.get_firing_latest`
+        # (duplicated here rather than shared).
         t_sim = (
             self._world_objects.get("dcs_model_time_s", 0.0)
             if self._world_objects is not None
@@ -352,10 +343,9 @@ class FakeAircraftClient:
 def _world_object(
     object_id: int, object_type: str, *, lat_deg: float, lon_deg: float
 ) -> dict[str, Any]:
-    # `unit_name` (`plans/bl11-stage4-fail-closed/plan.md` step 4): the
-    # live-LOS join key -- every object here gets one so
+    # `unit_name`: the live-LOS join key -- every object here gets one so
     # `FakeAircraftClient.get_line_of_sight_latest` above can mark it
-    # clear and the fail-closed gate admits it, same as before this plan.
+    # clear and the fail-closed gate admits it.
     return {
         "object_id": object_id,
         "object_type": object_type,
@@ -385,7 +375,7 @@ def test_admitted_candidates_are_annotated_with_cluster_and_observation_id() -> 
     # t_sim=0.0: SCAN_PLAN's index 0, the "12 o'clock" free-scan leg
     # (`perception.gaze.gaze_at`) -- the candidate sits dead ahead
     # (azimuth 0), inside the default +/-15 deg gaze cone active at this
-    # sim time (`plans/detection-cones-slice2/plan.md`'s 2C).
+    # sim time.
     observations = source.poll(0.0, _ownship())
 
     assert len(observations) == 1
@@ -397,16 +387,15 @@ def test_admitted_candidates_are_annotated_with_cluster_and_observation_id() -> 
 
 def test_gate_rejected_candidates_are_never_annotated() -> None:
     # Directly astern (azimuth 180 relative to heading 0) -- rejected by
-    # the cockpit mask's own rear cutoff, but 2C's gaze gate now runs
-    # *first* in the chain (`plans/detection-cones-slice2/plan.md` hard
-    # part 3) and no o'clock cone reaches anywhere near 180 deg (the
+    # the cockpit mask's own rear cutoff, but the gaze gate runs *first* in
+    # the chain and no o'clock cone reaches anywhere near 180 deg (the
     # widest any cone's centre gets from boresight is 90 deg, plus a 15
     # deg half-width), so this candidate is rejected by GAZE, not
-    # COCKPIT_MASK, under any `ScanPlan` -- the plan's own accepted
-    # consequence ("the trace stops observing the mask's rejection rate"),
-    # not a bug. `test_cockpit_mask_failure_is_recorded_with_no_achieved_
-    # tier` above still exercises the mask gate directly via
-    # `check_visibility` (gaze=None), unaffected by this change.
+    # COCKPIT_MASK, under any `ScanPlan` -- an accepted consequence ("the
+    # trace stops observing the mask's rejection rate"), not a bug.
+    # `test_cockpit_mask_failure_is_recorded_with_no_achieved_tier` above
+    # still exercises the mask gate directly via `check_visibility`
+    # (gaze=None).
     world_objects = {
         "objects": [_world_object(9, "Infantry", lat_deg=-100.0, lon_deg=0.0)]
     }
@@ -431,34 +420,29 @@ def test_gate_rejected_candidates_are_never_annotated() -> None:
 def test_admitted_but_throttled_candidate_stays_unannotated(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The cap is pinned to 3 for this test rather than read from the module
-    # (2026-09-25): it was raised to 5 on the user's subitizing grounding,
-    # and this test is about the *mechanism* -- a gate-admitted but
+    # The cap is pinned to 3 for this test rather than read from the
+    # module: this test is about the *mechanism* -- a gate-admitted but
     # emission-throttled candidate stays unannotated -- not about the
-    # value. Hardcoding four candidates against a live constant made the
-    # test silently stop exercising throttling the moment the cap moved
-    # past four, which is exactly what happened.
+    # value. Four candidates against a live constant would silently stop
+    # exercising throttling the moment the cap moved past four.
     monkeypatch.setattr(naked_eye_source, "NAKED_EYE_MAX_NEW_GROUPS_PER_POLL", 3)
-    # With the cap at 3 -- and the cross-offsets below
-    # keep every candidate angularly separable, so four admissions are four
-    # *groups*, not one. The fourth (furthest) is therefore gate-admitted
-    # but emission-throttled this poll, so its trace entry stays ADMITTED
-    # with no cluster/observation detail (DetectionTrace's own docstring
-    # point). Renamed from NAKED_EYE_MAX_NEW_PER_POLL by slice 2A.5, which
-    # changed the cap's unit from objects to groups -- this scenario is
-    # unaffected because its candidates never clustered.
+    # With the cap at 3 -- and the cross-offsets below keep every candidate
+    # angularly separable, so four admissions are four *groups*, not one.
+    # The fourth (furthest) is therefore gate-admitted but
+    # emission-throttled this poll, so its trace entry stays ADMITTED with
+    # no cluster/observation detail (DetectionTrace's own docstring point).
+    # The cap counts groups, not objects; this scenario's candidates never
+    # cluster.
     #
-    # **Rescaled again, 2C** (`plans/detection-cones-slice2/plan.md`): the
-    # original 190 deg spread put objects 3/4 far outside the default
-    # +/-15 deg gaze cone -- reuses `test_naked_eye_source.py`'s own
-    # rescaled `_CAP_TEST_RANGES_M`/`_CAP_TEST_CROSS_OFFSETS_M` values
-    # (first four of five), whose derivation (in that module's own
-    # docstring) already confirms, against `perception.clustering.
-    # angular_separation_rad`/`angular_size_rad`, both that every candidate
-    # stays inside +/-15 deg (max 12.77 deg) and that no pair merges
-    # (worst separability margin 0.30 deg) -- a subset of an already-
-    # verified separable set stays separable, so this is a direct reuse,
-    # not a fresh derivation.
+    # Ranges/offsets keep every candidate inside the default +/-15 deg gaze
+    # cone: reuses `test_naked_eye_source.py`'s own `_CAP_TEST_RANGES_M`/
+    # `_CAP_TEST_CROSS_OFFSETS_M` values (first four of five), whose
+    # derivation (in that module's own docstring) already confirms, against
+    # `perception.clustering.angular_separation_rad`/`angular_size_rad`,
+    # both that every candidate stays inside +/-15 deg (max 12.77 deg) and
+    # that no pair merges (worst separability margin 0.30 deg) -- a subset
+    # of an already-verified separable set stays separable, so this is a
+    # direct reuse, not a fresh derivation.
     world_objects = {
         "objects": [
             _world_object(1, "Infantry", lat_deg=60.0, lon_deg=0.0),
@@ -503,16 +487,16 @@ def _replay_with_trace_sink(
             _world_object(102, "T-72B", lat_deg=9995.0, lon_deg=20040.0),
         ]
     }
-    # 2C (`plans/detection-cones-slice2/plan.md`): the default o'clock scan
-    # loop only gazes a +/-15 deg cone at a time, and neither candidate sits
-    # dead ahead of this fixture's fixed heading -- object 102 (T-72B, true
-    # azimuth ~97.1 deg) is inside a commanded "right" scan's "3 o'clock"
-    # leg (90 deg, 7.1 deg of margin), which is active across this fixture's
-    # whole 0.4 s span (`command_t_sim=96.0` puts elapsed time at 4.0-4.4 s,
-    # inside the 3 o'clock leg's [4, 6) s window). This test is about the
-    # trace sink not perturbing behaviour, not about the scan loop itself,
-    # so a persistent commanded scan (rather than free scan) is the right
-    # tool -- it only needs *some* admission to exercise the comparison.
+    # The default o'clock scan loop only gazes a +/-15 deg cone at a time,
+    # and neither candidate sits dead ahead of this fixture's fixed heading
+    # -- object 102 (T-72B, true azimuth ~97.1 deg) is inside a commanded
+    # "right" scan's "3 o'clock" leg (90 deg, 7.1 deg of margin), which is
+    # active across this fixture's whole 0.4 s span (`command_t_sim=96.0`
+    # puts elapsed time at 4.0-4.4 s, inside the 3 o'clock leg's [4, 6) s
+    # window). This test is about the trace sink not perturbing behaviour,
+    # not about the scan loop itself, so a persistent commanded scan
+    # (rather than free scan) is the right tool -- it only needs *some*
+    # admission to exercise the comparison.
     source = NakedEyePerceptionSource(
         aircraft_client=FakeAircraftClient(world_objects),  # type: ignore[arg-type]
         theatre=_THEATRE,
@@ -659,10 +643,9 @@ def test_write_poll_clears_the_collector(tmp_path: Any) -> None:
 
 
 def test_trace_records_the_optic_the_candidate_was_judged_through() -> None:
-    """`plans/binocular-optic/plan.md` Stage 1. Without this the row's own
-    `range_threshold_m` is unexplainable: the same contact at the same
-    range yields a different threshold depending on an instrument the row
-    would not otherwise name."""
+    """Without this the row's own `range_threshold_m` is unexplainable: the
+    same contact at the same range yields a different threshold depending
+    on an instrument the row would not otherwise name."""
     trace = DetectionTraceCollector()
 
     check_visibility(
@@ -693,7 +676,7 @@ def test_trace_defaults_to_the_unaided_optic() -> None:
     assert [entry.optic for entry in trace.records] == [UNAIDED_OPTIC.name]
 
 
-# --- BL-11 Stage 5: row size and write-failure policy --------------------
+# --- row size and write-failure policy ---------------------------------------
 
 
 def _unannotated_entry() -> DetectionTrace:
@@ -713,9 +696,9 @@ def _unannotated_entry() -> DetectionTrace:
 
 
 def test_none_annotation_fields_are_omitted_from_the_row(tmp_path: Any) -> None:
-    """`BL-11` Stage 5: `asdict` emitted all fields including the ~13
-    that are `None` on a rejected candidate, which is roughly half the
-    bytes of a 290 KB/poll artifact. Absent means `None`."""
+    """`asdict` would emit all fields including the ~13 that are `None` on
+    a rejected candidate, which is roughly half the bytes of a 290 KB/poll
+    artifact. Absent means `None`."""
     trace = DetectionTraceCollector()
     trace.record(_unannotated_entry())
     path = tmp_path / "trace.jsonl"
@@ -805,10 +788,10 @@ class _FullDiskFile:
 def test_a_write_failure_is_reported_once_then_the_writer_gives_up(
     tmp_path: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`BL-11` Stage 5: an `ENOSPC` mid-flight used to be caught by the
-    poll loop's own broad `except Exception`, one traceback per poll, with
-    nothing saying the trace had stopped being useful -- and the loop kept
-    calling this writer for the rest of the sortie."""
+    """An `ENOSPC` mid-flight must not be left to the poll loop's own broad
+    `except Exception` -- one traceback per poll, with nothing saying the
+    trace had stopped being useful, and the loop calling this writer for
+    the rest of the sortie."""
     writer = DetectionTraceWriter(tmp_path / "trace.jsonl", flush_every_n_polls=1)
     full_disk = _FullDiskFile()
     writer._file = full_disk  # type: ignore[assignment]
@@ -839,8 +822,8 @@ def test_close_does_not_raise_when_the_disk_is_full(
 ) -> None:
     """`close()` is called from the poll loop's `finally:` block, so an
     `OSError` escaping it is a shutdown traceback in exactly the scenario
-    `BL-11` Stage 5 exists to make legible -- and `_fail` has already said
-    what went wrong."""
+    the write-failure policy exists to make legible -- and `_fail` has
+    already said what went wrong."""
     writer = DetectionTraceWriter(tmp_path / "trace.jsonl", flush_every_n_polls=1)
     writer._file = _CloseFailsFile()  # type: ignore[assignment]
     store = ContactStore()

@@ -1,11 +1,10 @@
-"""Paper sheets: the sheet map of a RasterCharts mosaic (plan
-`plans/hq-chart-layers/plan.md`, "Stage 2, revised (U10/U11)").
+"""Paper sheets: the sheet map of a RasterCharts mosaic.
 
 Video game add-on context: the chart is DCS World's in-game RasterCharts
 picture; nothing here touches real hardware.
 
 The 32m mosaic is a stitch of separately placed **paper sheets** whose
-seams lie on whole-degree graticule lines (gate run 4). "Sheet" already
+seams lie on whole-degree graticule lines. "Sheet" already
 means two other things in this subproject -- a DDS file
 (`chartfit_solve.sheet_id_for_px`) and an HQ overlay (`sheets.py`) -- so
 code here always says *paper sheet* (`PaperSheet`, ids `P01...`).
@@ -41,9 +40,9 @@ Override = Literal["seam", "not_seam"]
 #: A 1 x 1 degree cell, by its south-west corner `(lat, lon)`.
 Cell = tuple[int, int]
 
-#: A jog above this many px at a crossing counts toward a seam (plan, "The
-#: sheet map"). A jog near 0 never refutes one: two sheets can line up by
-#: chance (run 4 saw <= 4 px at 33/35/37N).
+#: A jog above this many px at a crossing counts toward a seam. A jog near
+#: 0 never refutes one: two sheets can line up by chance (a real run saw
+#: <= 4 px at 33/35/37N).
 JOG_SEAM_PX = 4.0
 #: ... on at least this many of the edge's crossings.
 JOG_SEAM_MIN_CROSSINGS = 2
@@ -130,7 +129,7 @@ def cell_edges(cell: Cell) -> tuple[GridEdge, GridEdge, GridEdge, GridEdge]:
 
 @dataclass(frozen=True, slots=True)
 class SeamSigns:
-    """The three signs for one edge (plan, "The sheet map"). Each is `True`
+    """The three signs for one edge. Each is `True`
     (says seam), `False` (says not a seam) or `None` (says nothing). Only
     the tint can say `False`: a jog near 0 and a single line are both
     possible at a real seam."""
@@ -234,7 +233,7 @@ def overrides_from_clicks(
     clicks: Iterable[Mapping[str, Any]],
 ) -> dict[str, Override]:
     """The seam overrides `chartlines.build_results` takes, from the
-    stored `seam_toggle` clicks (plan "Stage 2.3: clicks") in the order
+    stored `seam_toggle` clicks in the order
     they were made: the latest click for an edge wins, and
     `override: null` clears it back to automatic -- the edge is then
     absent from the returned dict, so `effective_state` falls through to
@@ -243,8 +242,7 @@ def overrides_from_clicks(
     Takes plain mappings (the server's own JSON shape, as `calibrate
     --watch` receives it over HTTP) rather than a `calibration.py` type,
     so this pure, offline-half module stays decoupled from the runtime
-    store (plan "Where code runs": `paper_sheets.py` is pure and never
-    imports the server side). A click of any other kind, or missing an
+    store (it never imports the server side). A click of any other kind, or missing an
     `edge`/`override` field, is ignored rather than raised on -- the
     server already validated what it stored (`calibration.
     parse_click_request`); a malformed entry here would only come from a
@@ -265,8 +263,7 @@ def overrides_from_clicks(
     return overrides
 
 
-#: The near-Cyprus off-grid border (U20; coordinator instruction,
-#: 2026-12-11): the real border runs about 0.2 deg north of the 36N
+#: The near-Cyprus off-grid border: the real border runs about 0.2 deg north of the 36N
 #: graticule line here, so these four segments are forced to `seam`
 #: for PAPER-SHEET BOOKKEEPING ONLY (`bookkeeping_states`) -- the
 #: overlay's outlines and labels then split P01/P02 north/south of 36N
@@ -285,7 +282,7 @@ FIT_EXEMPT_SEAM_EDGES: frozenset[str] = frozenset(OFF_GRID_BORDER_EDGES)
 def edge_is_seam(key: str, states: Mapping[str, EdgeState]) -> bool:
     """Whether `key`'s edge is a seam for per-cell-fit purposes: the one
     definition `_cell_samples` reads for which side's samples a cell
-    may use, and `sheet_groups` (U20 correction 4) reads for whether a
+    may use, and `sheet_groups` reads for whether a
     vertex's incident cells share one paper sheet -- so the two can
     never silently disagree about what counts as a seam.
     `FIT_EXEMPT_SEAM_EDGES` is bookkeeping-only (module comment above)
@@ -479,73 +476,56 @@ def edge_between(a: Corner, b: Corner) -> tuple[GridEdge, bool]:
 
 
 # --------------------------------------------------------------------------
-# Per-cell fit, ownership, held-out checks and verdicts (Stage 2.4b, U20).
+# Per-cell fit, ownership, held-out checks and verdicts.
 #
-# U20 (plan, "fit per 1 deg cell, not per sheet"): one affine per paper
-# sheet held out at 110-230 m even with the sheets correctly assembled
-# (`implementation.md`, "Main-loop experiment after Stage 2.4") -- the
-# paper is warped *within* a sheet. This section replaces the per-sheet
-# affine with a per-cell correction field, built from the cell's own four
-# bounding lines, and keeps paper sheets as seam bookkeeping only: they
-# say which side of a jogged line a cell uses (`resolve_cell_seam_ownership`
-# below works directly on cells, not sheets, which is also why Stage
-# 2.4's per-sheet ownership comparison -- too coarse on an 8 deg x 7 deg
-# merged sheet to discriminate at all, the real-run finding above --
-# does not recur here: the comparison unit is now a single 1x1 cell).
+# Fit per 1 deg cell, not per sheet: one affine per paper sheet holds out
+# at 110-230 m even with the sheets correctly assembled -- the paper is
+# warped *within* a sheet. So the fit is a per-cell correction field,
+# built from the cell's own four bounding lines, and paper sheets are
+# seam bookkeeping only: they say which side of a jogged line a cell uses
+# (`resolve_cell_seam_ownership` below compares single 1x1 cells -- a
+# whole merged sheet, up to 8 deg x 7 deg, is too coarse to discriminate).
 #
-# U20 correction (the real Syria run, 2026-12-11, `implementation.md`
-# "Stage 2.4b (U20), pixel-space correction"): the first cut of this
-# patch built every `EdgeCurve` from `measured_px - base_model.
-# latlon_to_px(...)` ("offset space") and held out at a 481 m median --
-# worse than the per-sheet affine it replaced, on fully-measured cells.
-# A direct measurement of the real chart's own `segments[].trace` showed
-# the *paper* bows only 1-3 px from a straight chord between its own two
-# corners, both for meridians and for parallels; the offset-space curve
-# for the very same edge bowed up to 40 px, because the base TM model
-# does not match this (visibly conic) chart far from its own central
-# meridian, and that mismatch is itself curved. So every `EdgeCurve`/
-# `CellModel` below is now a curve/patch of absolute chart px, fit
-# directly from the edge's own measured samples; `base_model` survives
-# only as a *rough, position-independent* bootstrap for ordering a
-# sample along its edge (`_rough_chord`) and as the last-resort corner
-# guess for an edge with no data at all -- never as the thing being
-# corrected. `resolve_cell_seam_ownership` below is unchanged: it is a
-# same-vs-different-sheet classification, not a position estimate, and
-# was not the mechanism the real run's held-out error implicated.
+# Every `EdgeCurve`/`CellModel` below is a curve/patch of absolute chart
+# px, fit directly from the edge's own measured samples. The real paper
+# bows only 1-3 px from a straight chord between its own two corners,
+# for meridians and parallels alike; a curve of offsets from the base TM
+# model bows up to 40 px for the same edge (and held out at a 481 m
+# median), because that model does not match this visibly conic chart
+# far from its own central meridian, and the mismatch is itself curved.
+# `base_model` serves only as a *rough, position-independent* bootstrap
+# for ordering a sample along its edge (`_rough_chord`) and as the
+# last-resort corner guess for an edge with no data at all -- never as
+# the thing being corrected. `resolve_cell_seam_ownership` is a
+# same-vs-different-sheet classification, not a position estimate, so
+# that offset bias does not affect it.
 #
-# U20 correction 2 (main loop, from the live clicks, 2026-12-11,
-# `implementation.md` "anchors at seam crossings must apply per side"):
-# two further defects on the same real chart. First, an `anchor` click
-# at a seam crossing was handed to every cell whose bounds touch that
-# corner, but the two sheets print the crossing at two different
-# positions -- wrong for the cells on the side the click was not taken
-# on. Fixed by attributing each anchor per cell, against that cell's
-# own measured sides (`_anchor_fits_cell`/`_attribute_anchor_clicks`).
-# Second, and the bigger of the two: a side's own chord (`a_px`/`b_px`)
-# was each edge's own extrapolation, along its own length, out to where
-# the samples stopped (ink clutter at a crossing keeps the nearest real
-# sample 5-30 px short of it) -- the one direction a degree-1 fit's
-# slope is least certain. 40 real anchors agreed with their own nearest
-# traces to 0-2 px *perpendicular*, yet cells built from that
-# extrapolated corner still held out 480-500 m. Fixed by `_cell_corners`:
-# a cell's own 4 corners are now the intersection of the two sides that
-# meet there, which pins each one using the *other* side's perpendicular
-# position instead of either side's own along-the-line guess. Anchor
-# attribution checks perpendicular distance for the same reason -- a
-# side's own along-the-line corner is exactly the unreliable quantity
-# `_cell_corners` exists to fix, so a check that leans on it would be
-# circular.
+# Anchors at seam crossings apply per side: the two sheets print the
+# crossing at two different positions, so an anchor is attributed per
+# cell, against that cell's own measured sides
+# (`_anchor_fits_cell`/`_attribute_anchor_clicks`).
+#
+# A cell's own 4 corners are the intersection of the two sides that meet
+# there (`_cell_corners`), never one side's own extrapolation along its
+# length: ink clutter at a crossing keeps the nearest real sample 5-30 px
+# short of it, and along the line is the one direction a degree-1 fit's
+# slope is least certain (real anchors agree with their own nearest
+# traces to 0-2 px *perpendicular*, yet cells built from extrapolated
+# corners held out 480-500 m). Anchor attribution checks perpendicular
+# distance for the same reason -- a side's own along-the-line corner is
+# exactly the unreliable quantity `_cell_corners` exists to fix, so a
+# check that leans on it would be circular.
 # --------------------------------------------------------------------------
 
 Verdict = Literal["good", "needs_click", "bad", "no_data"]
 Side = Literal["south", "east", "north", "west"]
 SIDES: tuple[Side, ...] = ("south", "east", "north", "west")
 #: Each side's own *opposite* side -- where `_predict_side` borrows a
-#: bow term from first (plan, "Check"/"Missing sides"): the real chart's
-#: own bow is a property of the paper along one direction (meridian or
-#: parallel), not of this cell's other, perpendicular lines, so the
-#: better-conditioned estimate is the same cell's other side running the
-#: same way, not its cross-ways neighbours (the pre-correction design).
+#: bow term from first: the real chart's own bow is a property of the
+#: paper along one direction (meridian or parallel), not of this cell's
+#: other, perpendicular lines, so the better-conditioned estimate is the
+#: same cell's other side running the same way, not its cross-ways
+#: neighbours.
 _OPPOSITE: dict[Side, Side] = {
     "south": "north",
     "north": "south",
@@ -582,7 +562,7 @@ _SIDE_ENDS: dict[Side, tuple[Corner, Corner]] = {
 }
 #: The two sides of a cell that meet at each of its own 4 corners -- the
 #: inverse of `_SIDE_ENDS`, grouped by corner rather than by side. Used
-#: both by `_cell_corners` (U20 correction 2, below) and by anchor
+#: both by `_cell_corners` (below) and by anchor
 #: attribution (`_anchor_fits_cell`): a corner's own two sides are the
 #: cell's own "meridian side and parallel side" through it.
 _SIDES_FOR_CORNER: dict[Corner, tuple[Side, Side]] = {
@@ -593,11 +573,9 @@ _SIDES_FOR_CORNER: dict[Corner, tuple[Side, Side]] = {
 }
 #: An anchor click's own perpendicular distance from a cell's own
 #: measured side must fall inside this many px to be attributed to that
-#: cell (plan, "anchors at seam crossings must apply per side"; main
-#: loop's own correction, "check perpendicular distance only, never
-#: distance along a line"). From the control measurement of the real
-#: chart's own paper noise (`implementation.md`, "Stage 2.4b
-#: correction": bow-removed max ~8.6 px on a meridian, ~2.6 px on a
+#: cell (perpendicular distance only, never distance along a line --
+#: module comment above). From a control measurement of the real chart's
+#: own paper noise (bow-removed max ~8.6 px on a meridian, ~2.6 px on a
 #: parallel): 6 px sits above the parallel's own noise ceiling and
 #: inside the meridian's, loose enough not to reject an honestly-placed
 #: click on a well-measured line, tight enough to reject the ~10 px
@@ -605,10 +583,8 @@ _SIDES_FOR_CORNER: dict[Corner, tuple[Side, Side]] = {
 ANCHOR_CORNER_TOLERANCE_PX = 6.0
 
 #: A seam's samples go to whichever neighbour cell explains them within
-#: this many robust sigmas of that cell's own fit (plan, "Seam
-#: ownership, automated first": "within 2 robust sigmas") -- unchanged
-#: from Stage 2.4, just compared cell-by-cell now rather than
-#: sheet-by-sheet.
+#: this many robust sigmas of that cell's own fit, compared
+#: cell-by-cell.
 OWNERSHIP_SIGMA_K = 2.0
 #: Floor under a cell's own robust sigma for that check, so a cell whose
 #: own fit is already near-perfect (sigma near zero) does not fail every
@@ -621,10 +597,8 @@ OWNERSHIP_SIGMA_FLOOR_M = 10.0
 MIN_CONTROLS_FOR_OWNERSHIP_FIT = 6
 
 #: An edge's own chord (both corners) is fit from its own measured
-#: samples once it has at least this many (plan, "a low-order
-#: polynomial per edge" -- U20's pixel-space correction keeps the same
-#: two-tier escalation, now over the chord-plus-bow fit rather than an
-#: offset polynomial); fewer than this and the edge falls back to its
+#: samples once it has at least this many (a two-tier escalation over
+#: the chord-plus-bow fit); fewer than this and the edge falls back to its
 #: rough (`_rough_chord`) corners outright.
 EDGE_CURVE_LINEAR_MIN_SAMPLES = 2
 #: ... and promoted to also fit its own single bow term once it has at
@@ -635,24 +609,21 @@ EDGE_CURVE_QUADRATIC_MIN_SAMPLES = 8
 
 #: A cell needs at least this many of its own four sides built from real
 #: (not ruled-surface-synthesised) data before any model is attempted at
-#: all (plan, "Missing sides": "fewer than 3 usable sides" -> verdict
-#: `needs_click`).
+#: all (fewer than 3 usable sides -> verdict `needs_click`).
 MIN_USABLE_SIDES = 3
 
-#: U20's own first cut of the "Check" bar (plan): the held-out-side
-#: median/max for a "good" verdict. Half of the U6/U7 navaid gate's own
-#: 100 m/200 m bar, same reasoning as Stage 2.4's U14 -- it leaves room
-#: for picking the navaid symbol itself and any DCS-vs-chart offset.
+#: First cut of the "Check" bar: the held-out-side median/max for a
+#: "good" verdict. Half of a 100 m/200 m navaid bar -- it leaves room for
+#: picking the navaid symbol itself and any DCS-vs-chart offset.
 CELL_GOOD_HELDOUT_MEDIAN_M = 50.0
 CELL_GOOD_HELDOUT_MAX_M = 150.0
-#: "bad: above 3x that" (plan) -- applied to each bound independently.
+#: "bad": above 3x that -- applied to each bound independently.
 CELL_BAD_FACTOR = 3.0
 
 
 @dataclass(frozen=True, slots=True)
 class RequestedClick:
-    """One crossing the tool wants the user to click (plan, "What the
-    user clicks"): `label` is ready to show as-is, e.g. `"click 35N
+    """One crossing the tool wants the user to click: `label` is ready to show as-is, e.g. `"click 35N
     37E"`."""
 
     kind: Literal["seed", "anchor", "check"]
@@ -672,8 +643,8 @@ def _sheet_position_label(
 ) -> str:
     """`" (south sheet)"` / `" (north sheet)"` / `" (west)"` / `" (east)"`
     naming `cell`'s own position relative to the seam at `(lat, lon)`
-    (plan, "Requests per side": a seam crossing has one position per
-    sheet, so the click request must say which one) -- or `""` away
+    (a seam crossing has one position per sheet, so the click request
+    must say which one) -- or `""` away
     from a seam. Checked against the *two* sides of `cell` that meet at
     that corner (`_SIDES_FOR_CORNER`), not every side of the cell, so an
     unrelated seam elsewhere on the cell's boundary does not mislabel
@@ -681,8 +652,8 @@ def _sheet_position_label(
     *opposite* direction names this cell (its south side on the seam
     puts the cell north of it); same for `east`/`west`. A true 4-way
     seam corner (both directions at once) is not expected on this
-    chart's own graticule (`implementation.md`'s own real-sheet survey)
-    and is not specially handled -- whichever check runs first wins."""
+    chart's own graticule (real-sheet survey) and is not specially
+    handled -- whichever check runs first wins."""
     sides = _SIDES_FOR_CORNER.get((lat - cell[0], lon - cell[1]))
     if sides is None:
         return ""
@@ -720,8 +691,8 @@ def _requested_click_for_cell(
     cell: Cell, missing: Sequence[Side], states: Mapping[str, EdgeState]
 ) -> RequestedClick:
     """A corner of `cell` worth clicking: next to its first missing side, or
-    its south-west corner when nothing is missing (plan, "Missing sides":
-    "uses an anchor click on its corners")."""
+    its south-west corner when nothing is missing (a missing side is
+    replaced by an anchor click on its corners)."""
     corner = _CORNERS_FOR_SIDE[missing[0]][0] if missing else (0, 0)
     return requested_click(cell, corner, states)
 
@@ -797,22 +768,18 @@ def _resolve_one_seam(
     projection model -- ownership is a same-vs-different-sheet
     classification, which this offset's shared TM-vs-chart bias does
     not corrupt (every nearby candidate carries roughly the same bias);
-    the per-cell fit itself moved away from this offset field in U20's
-    pixel-space correction (`EdgeCurve`'s own module comment), but this
-    function did not need to, and keeps it. A refit was tried first and
-    rejected:
-    a cell's own three non-seam edges are always two lines in one
-    direction and one in the other, which cannot identify a general
-    6-parameter affine uniquely (two solutions residual-free on the
-    training lines but hundreds of metres apart on the ground); Gauss-
-    Newton then locked onto whichever residual-free solution happened
-    to sit near the shared seed, independent of which candidate was
-    actually right. Caught by `test_fit_cells_seam_cell_uses_own_side`
-    reading unresolved before this was fixed. A tie (both candidates
-    explain the samples, or neither does) is left unresolved: the
-    plan's "needs a click". Generic over what a candidate *is* --
-    Stage 2.4 called this with one candidate per paper sheet,
-    `resolve_cell_seam_ownership` below with one per cell."""
+    the per-cell fit itself works in pixel space (module comment above
+    `_OPPOSITE`), but this function does not need to. Not a refit
+    projection model: a cell's own three non-seam edges are always two
+    lines in one direction and one in the other, which cannot identify a
+    general 6-parameter affine uniquely (two solutions residual-free on
+    the training lines but hundreds of metres apart on the ground), so
+    Gauss-Newton would lock onto whichever residual-free solution sits
+    near the shared seed, independent of which candidate is actually
+    right (`test_fit_cells_seam_cell_uses_own_side`). A tie (both
+    candidates explain the samples, or neither does) is left
+    unresolved: "needs a click". Generic over what a candidate *is*
+    (`resolve_cell_seam_ownership` below passes one per cell)."""
     ok: list[str] = []
     for candidate_id, offsets in base_offsets_by_id.items():
         if len(offsets) < MIN_CONTROLS_FOR_OWNERSHIP_FIT:
@@ -844,13 +811,12 @@ def resolve_cell_seam_ownership(
     metres_per_px: float,
 ) -> dict[str, Cell | None]:
     """The owning cell for every `seam`/`unsure` edge (`FIT_EXEMPT_SEAM_EDGES`
-    excluded -- U20's off-grid border is never a two-sided seam for the
+    excluded -- the off-grid border is never a two-sided seam for the
     fit) with at least one accepted sample, between two cells that both
     have data -- or `None` when unresolved. Each candidate's own base is
     its *other* three edges' own measured samples plus its anchor
-    clicks, which is what fixes Stage 2.4's real-run failure: a whole
-    paper sheet's interior was too sloppy a model to discriminate
-    (`implementation.md`); a single cell's other three edges are not."""
+    clicks: a whole paper sheet's interior is too sloppy a model to
+    discriminate; a single cell's other three edges are not."""
     owner: dict[str, Cell | None] = {}
     seen: set[str] = set()
     for cell in all_cells:
@@ -918,15 +884,12 @@ def _edge_sample(
     own position along the edge; `None` if `ctrl` is not a sample of
     this edge at all.
 
-    Seam-ownership only (`resolve_cell_seam_ownership`) since the U20
-    pixel-space correction (`implementation.md`): deciding *which*
-    nearby cell a contested sample belongs to tolerates this offset's
-    systematic TM-vs-real-chart bias (it affects every nearby candidate
-    alike), which is why ownership was not the thing the real run's
-    481 m held-out error implicated. The per-cell fit itself
-    (`fit_edge_curve_px`) no longer uses this -- it needs the bias
-    itself to be near zero, which this offset is not, far from
-    `base_model.shape`.
+    Seam-ownership only (`resolve_cell_seam_ownership`): deciding
+    *which* nearby cell a contested sample belongs to tolerates this
+    offset's systematic TM-vs-real-chart bias (it affects every nearby
+    candidate alike). The per-cell fit itself (`fit_edge_curve_px`) does
+    not use this -- it needs the bias itself to be near zero, which this
+    offset is not, far from `base_model.shape`.
 
     `meridian`/`parallel`: `ctrl.group` already names the exact
     `GridEdge` it was measured on (`chartlines._controls`/
@@ -959,14 +922,14 @@ def _edge_sample(
 
 @dataclass(frozen=True, slots=True)
 class EdgeCurve:
-    """One `GridEdge`'s own curve, directly in chart px (U20's
-    pixel-space correction, module comment above): the straight chord
+    """One `GridEdge`'s own curve, directly in chart px (module comment
+    above): the straight chord
     between its own two corners `a_px`/`b_px` (at `t=0`/`t=1`), plus a
     bow term perpendicular to that chord,
     `(bow + skew * (2t-1)) * t*(1-t)` (`skew`: a side that bends more
     towards one end, only ever set from stations read along it,
     `tools/graticule.py`). A Coons patch built from four of these is exact at
-    the cell's boundary (plan, "Cell model"). `n_samples` is `0` for a
+    the cell's boundary. `n_samples` is `0` for a
     curve this fit never measured -- borrowed by `_predict_side` for a
     held-out check, or for a genuinely missing side -- the distinction a
     report needs to tell "measured" from "borrowed"."""
@@ -1029,8 +992,7 @@ def _chord_param(
     """`px`'s own `(t, perp)` against the chord `a_px -> b_px`: `t` its
     fractional projection onto the chord (`0` at `a_px`, `1` at `b_px`),
     `perp` its signed perpendicular distance from it, both in chart px.
-    Pure pixel geometry -- no projection model, which is the whole point
-    of U20's correction (module comment above)."""
+    Pure pixel geometry -- no projection model (module comment above)."""
     ax, ay = a_px
     bx, by = b_px
     dx, dy = bx - ax, by - ay
@@ -1050,10 +1012,9 @@ def _rough_chord(
     a bootstrap for ordering a real sample along the edge
     (`fit_edge_curve_px`'s own rough `t`) and the last-resort corners
     for an edge with no data at all. Never the fitted chord or the
-    bow's own reference once real samples exist: using this for
-    *position*, not just rough ordering/direction, is what U20's real
-    run showed carries tens of px of TM-vs-real-chart curvature (module
-    comment above)."""
+    bow's own reference once real samples exist: used for *position*,
+    not just rough ordering/direction, it carries tens of px of
+    TM-vs-real-chart curvature (module comment above)."""
     (lat0, lon0), (lat1, lon1) = edge.ends()
     return base_model.latlon_to_px(lat0, lon0), base_model.latlon_to_px(lat1, lon1)
 
@@ -1068,7 +1029,7 @@ def _fit_bow(
     against that chord, gated by `EDGE_CURVE_QUADRATIC_MIN_SAMPLES` so a
     short or sparse edge is never over-fit to its own noise. Shared by
     `fit_edge_curve_px`'s own chord-then-bow fit and `_cell_corners`'
-    corner-pinned rebuild (module comment, "U20 correction 2") -- both
+    corner-pinned rebuild (module comment above) -- both
     need the same residual fit, against two different chords."""
     if len(samples_px) < EDGE_CURVE_QUADRATIC_MIN_SAMPLES:
         return 0.0
@@ -1095,10 +1056,10 @@ def fit_edge_curve_px(
     that end exactly -- an anchor click is always at a whole-degree
     crossing (`_anchor_control`), so with exactly one real sample it is
     nearly always this, and using it for that corner is strictly better
-    than discarding it (found via
-    `test_fit_cells_missing_side_needs_click_then_good_after_anchor`:
-    discarding it left the held-out check comparing against a rough,
-    uncorrected corner tens of px off). Called with an empty
+    than discarding it, which would leave the held-out check comparing
+    against a rough, uncorrected corner tens of px off
+    (`test_fit_cells_missing_side_needs_click_then_good_after_anchor`).
+    Called with an empty
     `samples_px` for a genuinely missing side, where it is the same as
     the rough-corner fallback."""
     if len(samples_px) < EDGE_CURVE_LINEAR_MIN_SAMPLES:
@@ -1130,12 +1091,10 @@ def _predict_side(
     rough fallback -- the caller always has one) with a *borrowed* bow:
     its own opposite side's bow if that side has real data
     (`_OPPOSITE`), the survey-wide median bow for an edge of this kind
-    otherwise (`fallback_bow_by_kind`, `_SIDE_KIND`) -- "a single bow
-    term per edge from the opposite side or the neighbours" (U20's
-    pixel-space correction, `implementation.md`): the real chart's bow
-    is a property of one direction's own paper, not of this cell's
+    otherwise (`fallback_bow_by_kind`, `_SIDE_KIND`): the real chart's
+    bow is a property of one direction's own paper, not of this cell's
     cross-ways lines, which is why this reads the opposite side rather
-    than the two perpendicular ones the pre-correction design used.
+    than the two perpendicular ones.
     Used both to synthesise a genuinely missing side so the Coons patch
     still has all four, and, with a held-out side's own real corners,
     to predict that side for the held-out check."""
@@ -1156,8 +1115,8 @@ def _fallback_bow_by_kind(
     (`n_samples > 0`) curve, one figure per `meridian`/`parallel` --
     `_predict_side`'s "neighbours" fallback when a side's own opposite
     side has no data either. Built once per `fit_cells` call, not once
-    per cell: a global median is the whole point (U20's own
-    observation that the real chart's parallels bow the same way)."""
+    per cell: a global median is the whole point (the real chart's
+    parallels bow the same way)."""
     by_kind: dict[LineKind, list[float]] = {"meridian": [], "parallel": []}
     seen: set[str] = set()
     for cell in cells:
@@ -1201,8 +1160,7 @@ def _line_intersection(
 def _cell_corners(
     cell: Cell, curves: Mapping[Side, EdgeCurve]
 ) -> dict[Corner, tuple[float, float]]:
-    """`cell`'s own 4 corner positions (U20 correction 2, main loop,
-    2026-12-11, `implementation.md`): each the intersection of the two
+    """`cell`'s own 4 corner positions: each the intersection of the two
     sides that meet there, never either side's own extrapolated
     endpoint alone. A side's own chord (`fit_edge_curve_px`) is fit
     from samples that stop short of the real crossing (ink clutter --
@@ -1217,14 +1175,11 @@ def _cell_corners(
     not a synthetic one: 40 user anchors agreed with their own nearest
     traces to 0-2 px perpendicular while the traces themselves stopped
     5-30 px short of the crossing along the line, and cells built from
-    the old (single-side-extrapolated) corners held out 480-500 m
-    regardless.
+    single-side-extrapolated corners held out 480-500 m regardless.
 
     Falls back to the one available side's own endpoint when its
     partner at a corner has no real data (`n_samples == 0`), and to the
-    rough (base-model) corner when neither does -- same fallback shape
-    as the single-side design it replaces, just two inputs instead of
-    one when both exist."""
+    rough (base-model) corner when neither does."""
     corners: dict[Corner, tuple[float, float]] = {}
     for corner, (side_a, side_b) in _SIDES_FOR_CORNER.items():
         ca, cb = curves[side_a], curves[side_b]
@@ -1244,10 +1199,9 @@ def _cell_corners(
 
 @dataclass(frozen=True, slots=True)
 class CellModel:
-    """The per-cell correction field, directly in chart px (U20's
-    pixel-space correction, module comment above): `px_at(u, v)` is the
-    Coons/transfinite patch of the four boundary curves (plan, "Cell
-    model"), `u`/`v` the cell-local fraction in `[0, 1]` (`u` =
+    """The per-cell correction field, directly in chart px (module
+    comment above): `px_at(u, v)` is the Coons/transfinite patch of the
+    four boundary curves, `u`/`v` the cell-local fraction in `[0, 1]` (`u` =
     longitude fraction, `v` = latitude fraction, `(0, 0)` at the cell's
     own south-west corner)."""
 
@@ -1319,11 +1273,11 @@ class Clip:
 
 @dataclass(frozen=True, slots=True)
 class CellFitResult:
-    """One 1x1 cell's Stage 2.4b outcome. `model` is `None` exactly when
+    """One 1x1 cell's fit outcome. `model` is `None` exactly when
     `verdict` is `no_data` or `needs_click` for having fewer than
     `MIN_USABLE_SIDES` real sides -- there is nothing to build a Coons
-    patch from yet. `held_out` is the ruled-surface check (plan,
-    "Check": predicting each side from the other three); `check_errors`
+    patch from yet. `held_out` is the ruled-surface check (predicting
+    each side from the other three); `check_errors`
     are the user's optional, never-fitted check clicks against the
     final model, in ground metres."""
 
@@ -1346,11 +1300,10 @@ def _cell_samples(
     anchor_controls: Sequence[ChartControl],
     owner: Mapping[str, Cell | None],
 ) -> dict[Side, list[tuple[float, float]]]:
-    """`cell`'s own measured chart px for each of its four sides (plan,
-    "Seams": "each cell uses its own sheet's side of the line") --
-    U20's pixel-space correction (module comment above) needs the raw
-    px, not an offset, so there is no projection model to pass in here
-    any more. A non-seam edge (`FIT_EXEMPT_SEAM_EDGES` included) is
+    """`cell`'s own measured chart px for each of its four sides (each
+    cell uses its own sheet's side of the line) -- raw px, not an offset
+    (module comment above), so there is no projection model to pass in
+    here. A non-seam edge (`FIT_EXEMPT_SEAM_EDGES` included) is
     shared data -- both neighbour cells read the identical measured
     samples, so they agree there automatically. On a seam edge, the
     owning cell (per `resolve_cell_seam_ownership`) uses the measured
@@ -1372,12 +1325,10 @@ def _cell_samples(
         use_secondary = is_seam and owner.get(edge.key) != cell
         source = secondary_by_edge if use_secondary else controls_by_edge
         # An anchor only ever constrains the two sides it actually sits
-        # on a corner of (`edge.ends()`) -- appending it to every side
-        # regardless, the way the previous (offset-space) version could
-        # afford to because `_edge_sample`'s own point-matching filtered
-        # it back out, corrupted an unrelated side's chord by tens of
-        # thousands of metres (found via
-        # `test_fit_cells_missing_side_needs_click_then_good_after_anchor`).
+        # on a corner of (`edge.ends()`) -- appended to every side
+        # regardless, it would corrupt an unrelated side's chord by tens
+        # of thousands of metres
+        # (`test_fit_cells_missing_side_needs_click_then_good_after_anchor`).
         ends = edge.ends()
         out[side] = [
             c.px
@@ -1399,9 +1350,8 @@ def _anchor_fits_cell(
     rough_by_key: Mapping[str, tuple[tuple[float, float], tuple[float, float]]],
 ) -> bool:
     """Whether an anchor click at `(lat, lon)`/`px` belongs to `cell`
-    (plan, "anchors at seam crossings must apply per side"; main
-    loop's own correction, "check perpendicular distance only, never
-    distance along a line"): project it onto `cell`'s own two measured
+    (anchors at seam crossings apply per side; perpendicular distance
+    only, never distance along a line): project it onto `cell`'s own two measured
     sides through that corner -- its meridian side and its parallel
     side (`_SIDES_FOR_CORNER`), each built from graticule samples only,
     never another anchor, so two anchors at one crossing (one per side)
@@ -1413,8 +1363,7 @@ def _anchor_fits_cell(
     to fix, so this check must not lean on it); a side with no real
     data says nothing. `True` when neither side has real data -- there
     is nothing to check the click against, which is exactly a cell
-    that would have requested this very click (plan, "accept it for
-    the cells that requested it")."""
+    that would have requested this very click."""
     sides = _SIDES_FOR_CORNER.get((lat - cell[0], lon - cell[1]))
     if sides is None:
         return False
@@ -1442,8 +1391,7 @@ def _attribute_anchor_clicks(
     owner: Mapping[str, Cell | None],
     rough_by_key: Mapping[str, tuple[tuple[float, float], tuple[float, float]]],
 ) -> dict[Cell, list[ChartControl]]:
-    """Every accepted `anchor` click, attributed per cell (plan,
-    "anchors at seam crossings must apply per side"): at a seam
+    """Every accepted `anchor` click, attributed per cell: at a seam
     crossing, the two sheets print the same degree line at two
     different positions, so an anchor placed at one sheet's own
     printed crossing is wrong for the cells on the other side of the
@@ -1494,16 +1442,15 @@ def fit_cells(
     base_model: ProjectionModel,
     metres_per_px: float,
 ) -> dict[Cell, CellFitResult]:
-    """Stage 2.4b / U20: the per-cell Coons-patch correction field, seam
-    ownership, held-out checks and the verdict, for every cell in
-    `cells` (plan, "Cell model" / "Seams" / "Missing sides" / "Check").
+    """The per-cell Coons-patch correction field, seam ownership,
+    held-out checks and the verdict, for every cell in `cells`.
 
     `controls` is every accepted graticule sample
     (`chartlines._controls`'s shape: `.group` is the `GridEdge` key it
     was measured on); `secondary_controls` is the hidden neighbour's own
     doubled-line samples (`chartlines._secondary_controls`), same
-    shape. An `anchor` click is attributed per cell (`_attribute_anchor_clicks`,
-    "anchors at seam crossings must apply per side") rather than
+    shape. An `anchor` click is attributed per cell
+    (`_attribute_anchor_clicks`) rather than
     contributing to every cell whose bounds contain its lat/lon --
     a seam crossing has one position per sheet, so a click at one
     sheet's own printed crossing is wrong for the cells on the other
@@ -1591,7 +1538,7 @@ def fit_cells(
             for side, edge in zip(SIDES, cell_edges(cell), strict=True)
         }
         # Each side's own chord is pinned to the cell's own 4 corner
-        # positions (`_cell_corners`, "U20 correction 2") rather than
+        # positions (`_cell_corners`) rather than
         # left as its own independently-extrapolated endpoint; `bow` is
         # then refit against that pinned chord (`_fit_bow`). `n_samples`
         # is carried over unchanged -- pinning only moves a_px/b_px,
@@ -1678,36 +1625,31 @@ def fit_cells(
 
 
 # --------------------------------------------------------------------------
-# Runtime fit (Stage 2.5, U20): one `chartfit.PolyPiece` per 1x1 cell, built
-# from `fit_cells`'s own per-cell `CellModel` (plan, "Runtime fit format",
-# adapted from a per-sheet `AffinePiece` to a per-cell piece the same way
-# Stage 2.4b adapted the fit itself -- see this section's own module
-# comment above). A plain affine cannot approximate a Coons patch's own
-# bow term to the plan's 5 m bar (the bow is tens of px, `EdgeCurve`'s own
-# docstring), so `build_runtime_pieces` instead densely samples each
-# cell's `CellModel.predict_px` (exact, by construction -- it is the
-# already-fit correction field, not a further approximation) against the
-# DCS x/z the injected `latlon_to_xz` callback gives each sample's own
-# lat/lon, and fits a pair of independently-fit bivariate polynomials
-# (`chartfit.poly_piece_basis`), escalating degree only until the
-# measured max error (over the *same* dense, deterministic samples --
-# there is no noise to overfit, so this is a direct measurement of the
-# approximation, not a held-out estimate) clears the bar.
+# Runtime fit: one `chartfit.PolyPiece` per 1x1 cell, built from
+# `fit_cells`'s own per-cell `CellModel`. A plain affine cannot
+# approximate a Coons patch's own bow term to the 5 m bar (the bow is tens
+# of px, `EdgeCurve`'s own docstring), so `build_runtime_pieces` instead
+# densely samples each cell's `CellModel.predict_px` (exact, by
+# construction -- it is the already-fit correction field, not a further
+# approximation) against the DCS x/z the injected `latlon_to_xz` callback
+# gives each sample's own lat/lon, and fits a pair of independently-fit
+# bivariate polynomials (`chartfit.poly_piece_basis`), escalating degree
+# only until the measured max error (over the *same* dense, deterministic
+# samples -- there is no noise to overfit, so this is a direct
+# measurement of the approximation, not a held-out estimate) clears the
+# bar.
 # --------------------------------------------------------------------------
 
 #: `build_runtime_pieces`'s dense sample grid, per cell axis: 121 points,
 #: several times the 21 terms of the highest degree tried.
 RUNTIME_PIECE_SAMPLES_PER_AXIS = 11
-#: Stage 2.5's own bar (plan, "Runtime fit format"): "refuses to write a
-#: piece whose error is above 5 m" -- generalised from a whole sheet to
-#: one cell, since a cell is now the fitted unit (module comment above).
+#: A piece whose approximation error is above this is refused, per cell
+#: (a cell is the fitted unit, module comment above).
 RUNTIME_PIECE_MAX_ERROR_M = 5.0
-#: Degrees tried, lowest first -- plan: "A quadratic piece is added only
-#: if a measured piece exceeds 5 m," extended one step further than the
-#: plan's own per-sheet design anticipated, since a Coons patch's bow
-#: term is not representable by a plain quadratic either in general
-#: (`chartfit.PolyPiece`'s own docstring has the reasoning), and a skewed
-#: side needs a fourth or fifth.
+#: Degrees tried, lowest first -- a higher degree only if a measured piece
+#: exceeds 5 m. A Coons patch's bow term is not representable by a plain
+#: quadratic in general (`chartfit.PolyPiece`'s own docstring has the
+#: reasoning), and a skewed side needs a fourth or fifth.
 RUNTIME_PIECE_DEGREES: tuple[int, ...] = (1, 2, 3, 4, 5)
 
 
@@ -1716,8 +1658,7 @@ class SkippedCell:
     """One cell `build_runtime_pieces` could not write a piece for, and
     why -- either no model anywhere nearby to borrow (`reason` says
     `"no_model"`), or every degree tried still exceeded
-    `RUNTIME_PIECE_MAX_ERROR_M` (`reason` names the final error): the
-    plan's own "refuses to write a piece whose error is above 5 m,"
+    `RUNTIME_PIECE_MAX_ERROR_M` (`reason` names the final error) --
     reported rather than silently dropped, so `fit_chart.py`'s own
     `build-fit` command can tell the operator which cells are missing
     from the runtime fit and why."""
@@ -1829,8 +1770,8 @@ def _fit_basis(
     equation solve as `_poly1d_fit` above, generalised to take its rows
     already built (`chartfit.poly_piece_basis`'s own output) rather than
     a plain power series; kept separate from `_poly1d_fit` rather than
-    merged into it, so Stage 2.4b's already-tested one-variable solver is
-    not touched for an unrelated need. Raises `ValueError` if the normal-
+    merged into it, so the already-tested one-variable solver is not
+    touched for an unrelated need. Raises `ValueError` if the normal-
     equation system is singular."""
     n = len(rows[0])
     xtx = [[0.0] * n for _ in range(n)]
@@ -1905,8 +1846,8 @@ def build_runtime_pieces(
     metres_per_px: float,
     samples_per_axis: int = RUNTIME_PIECE_SAMPLES_PER_AXIS,
 ) -> tuple[tuple[dict[str, Any], ...], tuple[SkippedCell, ...]]:
-    """The runtime fit `chartfit.py` consumes, built from Stage 2.4b's
-    per-cell results: one JSON-ready `chartfit.PolyPiece` document (plain
+    """The runtime fit `chartfit.py` consumes, built from the per-cell
+    results: one JSON-ready `chartfit.PolyPiece` document (plain
     dicts, never a `chartfit` dataclass -- this module stays decoupled
     from the runtime store, same reasoning as `overrides_from_clicks`'s
     own docstring) per cell that has a model to build one from, plus the
@@ -1921,17 +1862,15 @@ def build_runtime_pieces(
     its nearest neighbour's (`_NEIGHBOUR_OFFSETS`' fixed order), flagged
     the same way with `"borrowed from cell ..."`; a cell with neither is
     `SkippedCell("no_model")` -- left out of the runtime fit entirely,
-    same as the plan's own "a sheet with no data is left out of the fit,
-    so an HQ mark there is refused as off-chart, never guessed," applied
-    per cell.
+    so an HQ mark there is refused as off-chart, never guessed.
 
     A cell the picture is cut through has one result per side of the cut,
     each with its `clip`, and gets one piece per side. The two overlap on the
     ground by what the picture prints twice; `ChartFit` takes the first.
 
     `latlon_to_xz` is the one place this otherwise pyproj-free module
-    reaches outside itself (plan, "Affected Modules": "the projection
-    callback injected so the module stays pyproj-free") -- the real
+    reaches outside itself (an injected callback keeps it pyproj-free)
+    -- the real
     caller (`fit_chart.py`) passes `dcs_coords.wgs84_to_dcs` bound to the
     terrain; tests pass a synthetic affine/curved stand-in."""
     if metres_per_px <= 0.0:

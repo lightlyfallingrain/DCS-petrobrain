@@ -1,68 +1,61 @@
-"""Synthetic reproduction of the live 2026-09-18 merge-undercount defect --
-`plans/contact-merge-undercount/debug.md` -- and its actual fix,
-`plans/group-contact-model/plan.md` Stage 2, reworked to a true angular
-predicate by Stage 3b-i rev.2.
+"""Synthetic reproduction of a live merge-undercount defect against a
+twelve-unit calibration complex, and the angular clustering predicate that
+fixes it.
 
 A real sortie against a twelve-unit ground calibration complex (SA-3
 launcher + SA-3 TR radar, ZU-23 on a Ural, ZSU-23-4, BMP-1, BTR-70, T-72B,
 Ural, BM-21, and three AK infantry, all parked within a few hundred metres
-of each other) produced roughly five `Contact`s instead of twelve. The
-narrated log showed several distinct real objects collapsing into one
-contact at first sighting and never separating even as the aircraft closed
-to 500 m.
+of each other) produced roughly five `Contact`s instead of twelve: several
+distinct real objects collapsing into one contact at first sighting and
+never separating even as the aircraft closed to 500 m.
 
 **Why this drives `perception.clustering.cluster_candidates` and
 `belief.contacts.ContactStore.ingest` directly, not a full
-`NakedEyePerceptionSource.poll()` replay**: this module's own prior
-docstring already established the precedent -- building a twelve-object
+`NakedEyePerceptionSource.poll()` replay**: building a twelve-object
 version of `test_mock_flight_chain.py`'s fixture would require running
 every object's bearing/range through the real visibility-tier formulas
 across many polls, expensive to construct and no more informative than
 driving the real clustering/ingest formulas directly with realistic
 ground-truth candidate positions. `cluster_candidates` and
-`ContactStore.ingest` are the two functions Stage 2's fix actually lives in
-(`naked_eye_source.py`'s own role is just to feed `cluster_candidates` real
-`LoGetWorldObjects` positions and to build one `Observation` per resulting
-`Cluster` -- both mechanically thin, already covered by
-`test_naked_eye_source.py`/`test_mock_flight_chain.py`).
+`ContactStore.ingest` are the two functions the merge/count behaviour
+lives in (`naked_eye_source.py`'s own role is just to feed
+`cluster_candidates` real `LoGetWorldObjects` positions and to build one
+`Observation` per resulting `Cluster` -- both mechanically thin, already
+covered by `test_naked_eye_source.py`/`test_mock_flight_chain.py`).
 
-**Geometry decides, not range** (`plans/group-contact-model/plan.md`
-Decision 6, confirmed under Stage 3b-i rev.2's angular predicate): twelve
-real objects spread `_ROW_SPACING_M` (~18.7 m) apart *across* the line of
-sight at 9 km resolve individually -- each pairwise angular separation
+**Geometry decides, not range** (separability is angular): twelve real
+objects spread `_ROW_SPACING_M` (~18.7 m) apart *across* the line of sight
+at 9 km resolve individually -- each pairwise angular separation
 (~7.15 arcmin) exceeds the mean unit angular size there (~2.67 arcmin) --
 twelve contacts, not one. The same twelve objects spread the same way
 *along* the line of sight (pure depression-angle separation, since
 Petrovich is airborne) still merge into one cluster at a typical low
 altitude, because the adjacent-pair depression angle shrinks with range and
 ownship height far below the angular unit width -- but **their count is
-now honestly altitude-sensitive, not fixed at 1**: a low pass sees one
-dot; a higher pass over the identical ground layout sees the same column
-spread out across a real depression axis and reports a plural count. See
+honestly altitude-sensitive, not fixed at 1**: a low pass sees one dot; a
+higher pass over the identical ground layout sees the same column spread
+out across a real depression axis and reports a plural count. See
 `test_twelve_units_along_los_at_9km_...` below for both rows of that table.
 
 At ~500 m-3 km (the complex's own real spread, per the live log), the same
 twelve real objects separate by *class* into several contacts, each with a
 small, exact count -- the honest resolution boundary closing as range does.
-Composition (Stage 5, not built here) is what would eventually let a
+Composition (not built here) is what would eventually let a
 resolved-but-uncountable cluster distinguish "some armor, some infantry"
 within its one contact.
 
-**`cluster_candidates` now takes the active optic's own `presence_range_
-mult` (slice 2A, `plans/detection-cones-slice2/plan.md`, the clustering
-floor fix) -- this module passes `BINOCULAR_OPTIC.presence_range_mult`
-(2.42), not `UNAIDED_OPTIC`'s 1.0.** This fixture's own 9 km detection
-range is only plausible under an optic with binoculars' reach in the
-first place (`check_visibility`'s real gate would never admit a 7 m
-object at 9 km under `UNAIDED_OPTIC` -- its presence threshold is 2333 m,
-per `test_visibility.py`), matching the pre-slice-2A hardcoded floor
-constant (`BINOCULAR_RANGE_MULTIPLIER=4.0`) this fixture was originally
-written against. Passing `UNAIDED_OPTIC.presence_range_mult` here would
-make floor (A) bind at naked eye's own coarser resolution and merge the
-perpendicular row that the headline case says stays twelve dots -- a real
-consequence of the floor fix (see `clustering.py`'s own docstring), not
-a bug, but the wrong scenario for a fixture built around binocular-range
-detection."""
+**`cluster_candidates` takes the active optic's own
+`presence_range_mult` -- this module passes
+`BINOCULAR_OPTIC.presence_range_mult` (2.42), not `UNAIDED_OPTIC`'s 1.0.**
+This fixture's own 9 km detection range is only plausible under an optic
+with binoculars' reach in the first place (`check_visibility`'s real gate
+would never admit a 7 m object at 9 km under `UNAIDED_OPTIC` -- its
+presence threshold is 2333 m, per `test_visibility.py`). Passing
+`UNAIDED_OPTIC.presence_range_mult` here would make floor (A) bind at
+naked eye's own coarser resolution and merge the perpendicular row that
+the headline case says stays twelve dots -- a real consequence of the
+clustering floor (see `clustering.py`'s own docstring), not a bug, but the
+wrong scenario for a fixture built around binocular-range detection."""
 
 from __future__ import annotations
 
@@ -106,13 +99,11 @@ _PRESENCE_RAW = object_model.DEFAULT_OP_CLASS  # "OP_GROUPSOMETHING"
 #: vehicle, `object_model`'s own value for the "t-72"/"bmp"/"btr" family
 #: (`perception/object_model.py`), not re-derived per unit: this fixture is
 #: about the clustering/counting mechanism's geometry, not per-type size
-#: variation (that is exactly the risk `plans/group-contact-model/plan.md`
-#: Stage 3b-i rev.2 section 10 names and defers).
+#: variation (a known, deferred risk).
 _SIZE_M = 7.0
 
 #: Ground-truth altitude every fixture unit sits at -- `700.0` ownship minus
-#: `200.0` gives the plan's own "200 m AGL" worked case for the along-LOS
-#: rows below.
+#: `200.0` gives the "200 m AGL" worked case for the along-LOS rows below.
 _TARGET_ALT_M = 500.0
 
 
@@ -152,7 +143,7 @@ def _build_observation(obs_id: str, cluster: Cluster) -> Observation:
     )
 
 
-#: 12 units, 11 gaps, spread over the plan's own ~206 m figure -- matches
+#: 12 units, 11 gaps, spread over ~206 m -- matches
 #: `research/2026-09-17-vision-range-calibration-pass2.md`'s real ~18 m
 #: complex spacing (`18.727... * 11 = 206.0`), not a re-derived number.
 _ROW_SPACING_M = 206.0 / 11.0
@@ -166,9 +157,8 @@ def test_twelve_units_perpendicular_to_los_at_9km_resolve_individually() -> None
     the ~2.67 arcmin mean unit angular size there (`angular_size_rad(7.0,
     9000.0)`), so no two of them merge. `cluster_candidates` must therefore
     yield twelve singleton clusters, each a real, individually resolvable
-    contact -- the corrected model's headline case (`plans/
-    group-contact-model/plan.md` Decision 6): a row across the line of
-    sight is resolvable at 9 km."""
+    contact -- the headline case: a row across the line of sight is
+    resolvable at 9 km."""
     observer = _OBSERVER_ORIGIN
     candidates = tuple(
         ClusterCandidate(
@@ -213,11 +203,9 @@ def test_twelve_units_along_los_at_9km_merge_at_200m_agl_but_split_at_1000m_agl(
     would be pure depth, with no angular information to resolve or count
     by at all. Petrovich is airborne, though, and depression angle is
     exactly the axis this angular model does not need a special case for
-    (`plans/group-contact-model/plan.md`'s "Correction (user, 2026-09-18):
-    separability is angular, full stop" and Stage 3b-i rev.2 sections) --
-    ownship's own altitude above the row is the term that decides this
-    case, confirmed here at two altitudes over the identical ground layout
-    rather than predicted:
+    (user: "separability is angular, full stop") -- ownship's own altitude
+    above the row is the term that decides this case, confirmed here at
+    two altitudes over the identical ground layout rather than predicted:
 
     - **200 m AGL** (ownship at 700 m, row at 500 m): every adjacent pair's
       depression-angle separation (~0.16 arcmin) is far under the ~2.67
@@ -226,7 +214,7 @@ def test_twelve_units_along_los_at_9km_merge_at_200m_agl_but_split_at_1000m_agl(
       under one unit width, so the honest count is genuinely **1**, not a
       shortfall: at this altitude/range the column really does subtend less
       than one vehicle's own width. `OP_1UNIT` here is a confident, correct
-      report (requirement 6), not a hedge.
+      report, not a hedge.
     - **1000 m AGL** (ownship at 1300 m, everything else identical): the
       same adjacent pairs still merge (their separation grows, but stays
       under the merge threshold), but the cluster's own angular extent
@@ -304,11 +292,8 @@ def test_twelve_units_along_los_at_9km_merge_at_200m_agl_but_split_at_1000m_agl(
 #: Close-range group layout: six groups (SAM 2, AAA 2, ARMOR 3, TRUCK 1,
 #: MLRS 1, INFANTRY 3), matching `_UNIT_LABELS_AND_CLASSES`' own class
 #: layout, each group at its own `x` (down-range), spaced `_GROUP_SPACING_M`
-#: apart. Re-derived for Stage 3b-i rev.2's angular predicate (the old
-#: `_GROUP_CROSS_STEP_M = 0.3 m` chaining spacing was built for the ellipse's
-#: acuity radius, ~0.375 m at 500 m, and is now measured against a mean unit
-#: angular size of ~0.014 rad -- a ~7 m boundary at 500 m -- so this fixture
-#: was re-run, not re-predicted, against the real merge/count mechanism):
+#: apart. Measured against the real merge/count mechanism, whose mean unit
+#: angular size is ~0.014 rad -- a ~7 m boundary at 500 m:
 #: `_GROUP_CROSS_STEP_M` (4.0 m) sits comfortably inside that ~7 m merge
 #: boundary, so every group's own members chain together, while
 #: `_GROUP_SPACING_M` (600 m) keeps different groups' angular separation

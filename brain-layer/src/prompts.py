@@ -12,21 +12,18 @@ case). The model gets one narrow question: does the pilot's own wording
 plausibly name one of the known commands anyway (a synonym, an awkward
 phrasing the grammar missed), or not. `CLASSIFY_PROMPT` is D5's "one
 narrow decision per call" applied to D11's "plausibly a command the
-deterministic grammar missed" scope item (`plans/brain-layer/plan.md`
-scope bullet 2) -- this is the genuine-judgement half of `NO_SUCH_COMMAND`
-that `structural_unable_reason` deliberately leaves to a real decider
-(see that function's own docstring: "genuine judgement... left to the
-caller").
+deterministic grammar missed" scope item -- this is the genuine-judgement
+half of `NO_SUCH_COMMAND` that `structural_unable_reason` deliberately
+leaves to a real decider (see that function's own docstring: "genuine
+judgement... left to the caller").
 
-**Discriminate** -- Measurement 4's exact fix, quoted verbatim from the
-plan: the code has already established the reference is ambiguous; the
-model's only job is to find pilot's-own-words evidence that singles out
-one candidate, and D10's validator (body-side) checks that evidence is
-both present and actually discriminating. Used both for the initial `ASK`
-case (2+ candidates) and, per D9, for the Stage 3 answer leg (the same
-prompt run again against the pilot's follow-up utterance) -- Stage 3
-itself is out of scope here, but the prompt is written to already support
-that reuse rather than being ASK-specific in its wording."""
+**Discriminate** -- the plan's Measurement 4 fix: the code has already
+established the reference is ambiguous; the model's only job is to find
+pilot's-own-words evidence that singles out one candidate, and D10's
+validator (body-side) checks that evidence is both present and actually
+discriminating. Worded for both the initial `ASK` case (2+ candidates)
+and, per D9, the answer leg (the same prompt run again against the
+pilot's follow-up utterance), rather than being ASK-specific."""
 
 from __future__ import annotations
 
@@ -36,21 +33,18 @@ from __future__ import annotations
 #: (module independence: this process never imports body-layer code, the
 #: seam is HTTP/JSON only). **Deliberately narrower than the full
 #: vocabulary** -- every token below takes no slot the model would have
-#: to also extract (a bearing in degrees, a clock hour), which BR-1's
+#: to also extract (a bearing in degrees, a clock hour), which the
 #: single-line closed-vocabulary constraint (D5) is not built to elicit
 #: reliably. The body-side D10 validator is the real authority on
 #: whether a returned token is legal at all (`belief.brain_reply`); this
 #: list only shapes what the model is offered to choose from.
 #:
-#: **"A mismatch here costs accuracy, never safety" was true when it was
-#: written and is not any more** (revised 2026-09-25, review of
-#: `d51a25b`). Since the security pass, body-layer validates a `CONFIRM`
-#: against its own mirror of this list, `OFFERED_CONFIRM_VOCABULARY`. So
-#: *widening* this list still only costs accuracy, but **removing** a
-#: token from it without the matching edit on the body side is unsafe:
-#: the command usually stays dispatchable, body's stale mirror still
-#: lists it, and the validator admits a token the model is no longer
-#: offered. `test_offered_confirm_vocabulary_matches_body_layers_mirror`
+#: **Body-layer validates a `CONFIRM` against its own mirror of this list,
+#: `OFFERED_CONFIRM_VOCABULARY`.** So *widening* this list only costs
+#: accuracy, but **removing** a token from it without the matching edit on
+#: the body side is unsafe: the command usually stays dispatchable, body's
+#: stale mirror still lists it, and the validator admits a token the model
+#: is no longer offered. `test_offered_confirm_vocabulary_matches_body_layers_mirror`
 #: (this subproject's `tests/test_prompts.py`) is what enforces the pair;
 #: edit both lists together.
 CLASSIFY_COMMAND_VOCABULARY: tuple[str, ...] = (
@@ -66,19 +60,18 @@ CLASSIFY_COMMAND_VOCABULARY: tuple[str, ...] = (
 #: Measurement 4's fix (plan `## Measurement 4`), down to the imperative
 #: mood and the `PICK <id> BECAUSE <words>` / `ASK` reply forms -- this
 #: wording is what turned a 3B model's silent wrong guess into a caught,
-#: honest `ASK` on every model tried (D6). Two lines were added after the
-#: measurement, found by running a real model against a live server
-#: 2026-09-25 (not by the tests, which passed because they fed the parser
-#: evidence the real model does not produce): an opening "reply with
-#: EXACTLY ONE line" sentence, guarding the same runaway-deliberation
-#: failure D6 measured ("think step by step" -> 575 tokens, picked
-#: wrong); and a narrowed BECAUSE instruction -- the model otherwise
-#: mirrors this prompt's own `Pilot said: "..."` rendering and either
-#: wraps its evidence in quote characters (stripped by `decider._unquote`,
-#: the more common failure and the one that can never be worked around by
-#: prompt wording alone) or quotes the entire sentence (which can never be
-#: grounded in one candidate's own `why` text -- this is the one the
-#: prompt wording below actually prevents).
+#: honest `ASK` on every model tried (D6). Two lines come from running a
+#: real model against a live server (the tests passed because they fed
+#: the parser evidence the real model does not produce): an opening
+#: "reply with EXACTLY ONE line" sentence, guarding the same
+#: runaway-deliberation failure D6 measured ("think step by step" -> 575
+#: tokens, picked wrong); and a narrowed BECAUSE instruction -- the model
+#: otherwise mirrors this prompt's own `Pilot said: "..."` rendering and
+#: either wraps its evidence in quote characters (stripped by
+#: `decider._unquote`, the more common failure and the one that can never
+#: be worked around by prompt wording alone) or quotes the entire sentence
+#: (which can never be grounded in one candidate's own `why` text -- this
+#: is the one the prompt wording below actually prevents).
 #: `{candidates}` is a newline-joined `"<id>: <why>"` list; `{transcript}`
 #: is the pilot's own words, never anything derived or paraphrased.
 DISCRIMINATE_PROMPT = """Reply with EXACTLY ONE line, nothing else, no explanation.
@@ -116,13 +109,13 @@ UNABLE
 Use UNABLE unless the pilot's words clearly mean one of the listed commands. Reply with nothing else."""
 
 
-#: `[[BL-B174]]` step 4 (`plans/bl-b174-brain-template-pick/plan.md` D3/D6):
-#: the voice pipeline could not place a clip, and audio-adapter offers a few
+#: Template pick (`plans/bl-b174-brain-template-pick/plan.md` D3/D6): the
+#: voice pipeline could not place a clip, and audio-adapter offers a few
 #: command lines built from the clip's own heard words. The model copies one
-#: line or answers NONE; it never writes a value (user answer 2,
-#: 2026-12-18), and brain-layer accepts only an exact copy of an offered
-#: line (`template_pick.parse_pick_reply`). Opens with the same one-line
-#: format instruction BR-1 measured as necessary for small models.
+#: line or answers NONE; it never writes a value, and brain-layer accepts
+#: only an exact copy of an offered line (`template_pick.parse_pick_reply`).
+#: Opens with the same one-line format instruction measured as necessary
+#: for small models.
 TEMPLATE_PICK_PROMPT = """Reply with EXACTLY ONE line, nothing else, no explanation.
 
 A pilot in a helicopter flight-simulator game spoke one command on the intercom, and speech recognition garbled it. Decide which of the command lines below the pilot most likely said, judging by how the heard words sound and in what order they come.

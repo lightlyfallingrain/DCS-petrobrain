@@ -1,7 +1,7 @@
 """Snail grid references on the MGRS 100 km squares.
 
 A variant of the Soviet "snail" (по улитке) target designation, adapted
-to the grids DCS's charts actually print (user, 2026-12-11): the base
+to the grids DCS's charts actually print: the base
 square is the MGRS 100 km square (named by its letters, `CU`), split into
 3 x 3 parts numbered in a clockwise spiral from the top left, with 9 in
 the centre --

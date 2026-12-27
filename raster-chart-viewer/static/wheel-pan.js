@@ -1,7 +1,6 @@
 "use strict";
 
-// RC-3 feedback (2026-12-09, docs/acceptance/2026-12-08-rc3-tools-on-map-feedback.md, "Touchpad"):
-// a Mac-touchpad two-finger scroll must pan the chart, not zoom it. Video game add-on context --
+// A Mac-touchpad two-finger scroll must pan the chart, not zoom it. Video game add-on context --
 // this is a browser pan/zoom gesture over DCS World's own RasterCharts, nothing here touches real
 // hardware.
 //

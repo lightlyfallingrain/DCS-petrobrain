@@ -1,10 +1,9 @@
-"""`body._resolve_command_reset` -- BL-16 sortie 2026-11-20 (`docs/
-acceptance/2026-11-20-sortie-feedback.md`, `plans/flight-control/
-debug.md`): body-layer's own process-start reset. User's own words:
-*"if body layer resets, it could send a reset signal. that would then
-reset the counters and reset state at aircraft layer too. then body and
-collector would match"*, and on whether Petrovich lets go: *"yes let
-go. A service reset is error situation, that should not happen."*
+"""`body._resolve_command_reset` -- body-layer's own process-start reset.
+User's own words: *"if body layer resets, it could send a reset signal.
+that would then reset the counters and reset state at aircraft layer too.
+then body and collector would match"*, and on whether Petrovich lets go:
+*"yes let go. A service reset is error situation, that should not
+happen."*
 
 Exercises the composition only (holding/sending the reset, confirming
 it, bounding the resend) -- `advance_flight_control_state`/`advance_
@@ -119,10 +118,9 @@ class TestResolveCommandReset:
     def test_already_confirmed_with_both_echoes_still_matching_is_a_true_no_op(
         self,
     ) -> None:
-        """Debug-2026-11-23 -- confirmed and *still* echoed (the common
-        case for the rest of a sortie) sends nothing, unlike a confirmed
-        state whose echo has gone stale (see `TestCommandResetResync`
-        below)."""
+        """Confirmed and *still* echoed (the common case for the rest of a
+        sortie) sends nothing, unlike a confirmed state whose echo has gone
+        stale (see `TestCommandResetResync` below)."""
         runner, client = _runner(
             command_reset_confirmed=True,
             parked_flight_state=replace(ParkedFlightState(), lua_reset_epoch=42),
@@ -176,14 +174,14 @@ class TestResolveCommandReset:
 
 
 class TestCommandResetResync:
-    """Debug-2026-11-23 -- a DCS mission (re)start re-runs `Export.lua`'s
-    module init code, re-nilling every seq-carrying channel's own
-    echoed epoch; the previous one-shot latch (`if runner.command_
-    reset_confirmed: return`) never noticed this and kept gating
-    `_apply_flight_requests`/`_apply_ai_pilot_wheel_goal` open with a
-    now-stale `runner.command_reset_epoch`, which `flight_desired.lua`
-    then refused `r:epoch` on every send -- the sortie's "unable, not
-    ready" on "you have controls" after a mission restart."""
+    """A DCS mission (re)start re-runs `Export.lua`'s module init code,
+    re-nilling every seq-carrying channel's own echoed epoch; a one-shot
+    latch (`if runner.command_reset_confirmed: return`) would never notice
+    this and would keep gating `_apply_flight_requests`/
+    `_apply_ai_pilot_wheel_goal` open with a now-stale
+    `runner.command_reset_epoch`, which `flight_desired.lua` then refuses
+    `r:epoch` on every send -- "unable, not ready" on "you have controls"
+    after a mission restart."""
 
     def test_a_confirmed_reset_whose_echo_goes_stale_is_resent_and_unconfirmed(
         self,
@@ -292,11 +290,9 @@ class TestCommandResetResync:
 
 
 class TestResolveCommandResetFailLoud:
-    """BL-16 fail-loud (2026-11-20, `docs/acceptance/
-    2026-11-20-sortie-feedback.md`): the aircraft layer up, reset still
-    unconfirmed after `COMMAND_RESET_CONFIRM_TIMEOUT_S` case -- a stale
-    deployed `Export.lua`/`Petrobrain/*.lua` that never echoes the
-    epoch."""
+    """Fail loud: the aircraft layer up, reset still unconfirmed after
+    `COMMAND_RESET_CONFIRM_TIMEOUT_S` -- a stale deployed
+    `Export.lua`/`Petrobrain/*.lua` that never echoes the epoch."""
 
     def test_quiet_while_no_status_sample_has_ever_arrived(self) -> None:
         """Neither feed has a sample yet -- the aircraft layer simply is

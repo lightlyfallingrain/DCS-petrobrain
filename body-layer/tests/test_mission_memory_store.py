@@ -1,6 +1,5 @@
-"""`mission_memory.store` -- the strike chain, the Co-moving Fields table,
-and the single-construction-site obligation the plan transfers to the
-Implementer."""
+"""`mission_memory.store` -- the strike chain, the fields that change
+together, and the single-construction-site obligation."""
 
 from __future__ import annotations
 
@@ -52,8 +51,8 @@ def test_append_mints_monotonic_seq_starting_at_one() -> None:
 
 
 def test_strike_is_recorded_and_derived_struck_by_reflects_it() -> None:
-    """append -> strike -> derived `struck_by` -- the plan's Decision 4
-    chain, exercised end to end."""
+    """append -> strike -> derived `struck_by` -- the chain, exercised end
+    to end."""
     store = MissionMemory()
     original = store.append(
         kind="fired_on",
@@ -361,9 +360,8 @@ def test_sink_is_called_with_the_appended_entry() -> None:
 
 
 def test_entry_is_constructed_in_exactly_one_place_in_store_py() -> None:
-    """`append()` is the plan's named single construction site for a
-    *live* `Entry` -- grepped, not counted by eye, per the `BL-B71` lesson
-    the plan explicitly transfers here."""
+    """`append()` is the single construction site for a *live* `Entry` --
+    grepped, not counted by eye."""
     text = (_SRC / "store.py").read_text()
     hits = re.findall(r"\bEntry\(", text)
     assert len(hits) == 1, (
@@ -374,12 +372,11 @@ def test_entry_is_constructed_in_exactly_one_place_in_store_py() -> None:
 
 def test_admission_and_marks_never_construct_entry_directly() -> None:
     """`admission.py`/`marks.py`/`query.py`/`tools.py` must go through
-    `store.append`, never build an `Entry` themselves -- the same
-    obligation, checked at every call site that will exist once Stage 2/3/5
-    land, so a future author bypassing `append` fails a test rather than a
-    review. `query.py`/`tools.py` (Stage 5) are read-only by design -- they
-    have no admission decision to make -- so this is a belt-and-braces
-    check on them, not an obligation they were ever expected to need."""
+    `store.append`, never build an `Entry` themselves, so a future author
+    bypassing `append` fails a test rather than a review.
+    `query.py`/`tools.py` are read-only by design -- they have no
+    admission decision to make -- so this is a belt-and-braces check on
+    them."""
     for name in ("admission.py", "marks.py", "query.py", "tools.py"):
         path = _SRC / name
         if not path.exists():
@@ -388,7 +385,7 @@ def test_admission_and_marks_never_construct_entry_directly() -> None:
         assert "Entry(" not in text, f"{name} constructs Entry() directly"
 
 
-# --- reset_for_new_mission (BL-15 Stage 1, plans/bl15-mission-start/plan.md) --
+# --- reset_for_new_mission ------------------------------------------------------
 
 
 def test_reset_for_new_mission_clears_entries_and_derived_indices() -> None:
@@ -428,9 +425,9 @@ def test_reset_for_new_mission_restarts_seq_and_mark_index_at_one() -> None:
 
     store.reset_for_new_mission()
 
-    # The next appended entry gets seq 1 again -- the plan's own named
-    # risk (a debrief tool reading one log file across a restart would
-    # see two entries with seq=1), not a defect this test is meant to hide.
+    # The next appended entry gets seq 1 again -- a known risk (a debrief
+    # tool reading one log file across a restart would see two entries
+    # with seq=1), not a defect this test is meant to hide.
     entry = store.append(
         kind="fired_on",
         provenance="observed",
@@ -447,8 +444,7 @@ def test_reset_for_new_mission_restarts_seq_and_mark_index_at_one() -> None:
 
 def test_reset_for_new_mission_preserves_the_sink() -> None:
     """The one field that must survive the reset -- the open
-    `MissionMemoryLogWriter` (or any other injected sink), per the plan's
-    "reset mechanism" section."""
+    `MissionMemoryLogWriter` (or any other injected sink)."""
     store = MissionMemory()
     seen: list[object] = []
     store.set_sink(seen.append)

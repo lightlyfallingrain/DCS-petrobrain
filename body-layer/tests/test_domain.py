@@ -1,5 +1,5 @@
-"""Tests for `perception.domain.surface_domain` -- `plans/
-bl-b104-ground-contacts-on-ground/plan.md` Stage 1's domain rule table."""
+"""Tests for `perception.domain.surface_domain` -- the domain rule
+table."""
 
 from __future__ import annotations
 

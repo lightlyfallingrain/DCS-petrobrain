@@ -1,6 +1,5 @@
 """Cross-subproject drift check for mission-interpreter's `filter.
-relevance.PLAYER_BUBBLE_RADIUS_M` copy (`plans/mi-brief-prose/plan.md`
-Stage 3, U2).
+relevance.PLAYER_BUBBLE_RADIUS_M` copy.
 
 `filter.relevance.PLAYER_BUBBLE_RADIUS_M` is a hand-copied literal of
 this module's own `perception.association.PLAYER_BUBBLE_RADIUS_M`

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""`dbg` -- drive and read the debug API from the Mac (testing aid, user
-direction 2026-12-04; DCS World video game add-on, nothing here controls
-real hardware).
+"""`dbg` -- drive and read the debug API from the Mac (testing aid; DCS
+World video game add-on, nothing here controls real hardware).
 
 Needs the processes started with their debug flags: the collector with
 `--debug-api` and `Scripts\\aircraft_layer_debug_api.flag` on Windows;

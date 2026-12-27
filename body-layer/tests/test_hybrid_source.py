@@ -241,9 +241,9 @@ def test_new_classification_with_a_confident_candidate_emits_one_observation() -
     )
     assert obs.range_m == pytest.approx(expected_range_m)
     assert obs.bearing_deg == pytest.approx(expected_bearing_deg)
-    # The channel no longer hands belief truth-exact geometry (the required
-    # review fix) -- pin that the perturbation actually moved the numbers,
-    # not just that the expected-value helper agrees with itself.
+    # The channel does not hand belief truth-exact geometry -- pin that the
+    # perturbation actually moved the numbers, not just that the
+    # expected-value helper agrees with itself.
     assert obs.range_m != true_range_m
     assert obs.position_uncertainty is not None
     assert obs.position_uncertainty.sigma_cross_m == SCOPE_UNCERTAINTY_M
@@ -254,8 +254,7 @@ def test_new_classification_with_a_confident_candidate_emits_one_observation() -
 
 
 def test_surface_candidate_carries_surface_alt_m_and_horizontal_range() -> None:
-    # `plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 2/3: a
-    # surface candidate (category 2, wsType_Ground) at a real altitude
+    # A surface candidate (category 2, wsType_Ground) at a real altitude
     # below ownship's -- the true range `associate()` itself computes is
     # slant (includes the altitude difference), but the percept range
     # must be the horizontal ground distance instead, since belief is
@@ -295,8 +294,8 @@ def test_surface_candidate_carries_surface_alt_m_and_horizontal_range() -> None:
 
 
 def test_air_candidate_still_uses_slant_range_unchanged() -> None:
-    # No category at all -- Decision 4, air contacts unchanged, including
-    # the pre-existing slant-range convention.
+    # No category at all -- an air contact, keeping the slant-range
+    # convention.
     world_objects = {
         "objects": [
             _world_object(
@@ -383,7 +382,7 @@ def test_classification_change_re_emits() -> None:
     assert second[0].classification_raw == "BMP"
 
 
-# --- PB-2 Stage 0b: multiple simultaneous list-text leaves
+# --- Multiple simultaneous list-text leaves
 # (`aircraft-layer/research/2026-09-08-pb1-5-worldobjects-filter-and-ambient-
 # detection.md` Finding 6) yield multiple `Observation`s per poll, each
 # claiming a distinct candidate.
@@ -505,11 +504,10 @@ def test_detection_clearing_then_reappearing_with_same_text_re_emits() -> None:
 
 
 def test_continuity_resolves_across_a_leaf_gap_for_the_same_object_id() -> None:
-    """`plans/contact-duplication-ambiguity-runaway/plan.md`'s object-
-    permanence mechanism, newly in scope for this channel: the same
-    resolved `object_id`, re-associated after several polls where the leaf
-    text was entirely absent, must still resolve `continues_observation_id`
-    to the last observation emitted before the gap."""
+    """Object permanence for this channel: the same resolved `object_id`,
+    re-associated after several polls where the leaf text was entirely
+    absent, must still resolve `continues_observation_id` to the last
+    observation emitted before the gap."""
     world_objects = {
         "objects": [_world_object(1, "Ural-4320", lat_deg=1000.0, lon_deg=0.0)]
     }
@@ -576,10 +574,9 @@ def test_continuity_never_cross_tags_two_different_leaves() -> None:
 
 
 def test_every_poll_mode_re_emits_an_unchanged_detection_set() -> None:
-    # Stage 3 (plans/pb2-contact-memory/plan.md Interface confirmation gap
-    # 2): under emit_mode="every_poll", a statically visible detection must
+    # Under emit_mode="every_poll", a statically visible detection must
     # keep producing an Observation every poll rather than being debounced
-    # away after the first -- the belief layer, not this source, now owns
+    # away after the first -- the belief layer, not this source, owns
     # de-duplication.
     world_objects = {
         "objects": [_world_object(1, "Ural-4320", lat_deg=1000.0, lon_deg=0.0)]
@@ -628,13 +625,10 @@ def test_every_poll_mode_still_returns_nothing_when_detection_clears() -> None:
     assert second == []
 
 
-# --- Required review fix (`plans/precise-position-belief/review.md`): this
-# channel must perturb, not hand belief `associate()`'s truth-exact geometry
-# -- see `perception.estimation`'s module docstring and `hybrid_source.py`'s
-# `SCOPE_UNCERTAINTY_M` docstring. The test below is the one the review
-# named explicitly: this is the invariant the whole milestone exists to
-# hold, and it is the one a prior implementer's mechanical Stage 1
-# declaration (the `PositionUncertainty(300, 300)` field) silently did not.
+# --- This channel must perturb, not hand belief `associate()`'s truth-exact
+# geometry -- see `perception.estimation`'s module docstring and
+# `hybrid_source.py`'s `SCOPE_UNCERTAINTY_M` docstring. A declared
+# `PositionUncertainty(300, 300)` field alone does not hold this invariant.
 
 
 def test_repeated_scope_observations_of_a_stationary_object_do_not_converge_on_truth(
@@ -651,13 +645,11 @@ def test_repeated_scope_observations_of_a_stationary_object_do_not_converge_on_t
     enough looks, but the stable per-geometry field realisation must not --
     so the mean stays measurably off true range.
 
-    **`BL-B108` amendment, rewritten as an ensemble statement** (review
-    round 2's own root-cause finding: a single fixed field realisation can
-    land close to zero by chance, which is exactly what this test's own
-    one-shot predecessor could not tell apart from a real defect). Sweep
-    an ensemble of field realisations via `perception.estimation.
-    _FIELD_REALISATION_SALT` and check the *ensemble* RMS departure from
-    truth, not one draw's mean."""
+    **An ensemble statement**: a single fixed field realisation can land
+    close to zero by chance, which a one-shot test could not tell apart
+    from a real defect. Sweep an ensemble of field realisations via
+    `perception.estimation._FIELD_REALISATION_SALT` and check the
+    *ensemble* RMS departure from truth, not one draw's mean."""
     true_range_m = 1000.0
     world_objects = {
         "objects": [_world_object(1, "Ural-4320", lat_deg=true_range_m, lon_deg=0.0)]
@@ -696,11 +688,10 @@ def test_repeated_scope_observations_of_a_stationary_object_do_not_converge_on_t
 
 
 def test_reset_for_new_mission_clears_dedup_and_counter_state() -> None:
-    """`BL-15` Stage 1 (`plans/bl15-mission-start/plan.md`) -- pokes the
-    private dedup/counter attributes directly rather than driving a real
-    `poll()` through the visibility/association pipeline, which is already
-    covered by every other test in this file; this test is only about the
-    reset mechanism itself."""
+    """Pokes the private dedup/counter attributes directly rather than
+    driving a real `poll()` through the visibility/association pipeline,
+    which is already covered by every other test in this file; this test
+    is only about the reset mechanism itself."""
     source = HybridPerceptionSource(aircraft_client=object(), theatre=_THEATRE)  # type: ignore[arg-type]
     source._last_emitted_texts = ("BMP-2",)
     source._object_id_to_last_observation_id[7] = "obs_1"
@@ -715,12 +706,11 @@ def test_reset_for_new_mission_clears_dedup_and_counter_state() -> None:
     assert source._dropped_count == 0
 
 
-#: Every `HybridPerceptionSource` field, bucketed -- `review.md`'s Optional
-#: Refinement 1 ("would the completeness tests catch a newly-added, unreset
-#: field? ... No for NakedEyePerceptionSource/HybridPerceptionSource"). This
-#: class has no per-poll-overwritten bucket at all (unlike `NakedEyePerception
-#: Source`'s `scan_plan`/`optic`/...): every field here is either a
-#: constructor argument this class never mutates, or dedup/counter state
+#: Every `HybridPerceptionSource` field, bucketed, so the completeness
+#: tests catch a newly-added, unreset field. This class has no
+#: per-poll-overwritten bucket at all (unlike `NakedEyePerceptionSource`'s
+#: `scan_plan`/`optic`/...): every field here is either a constructor
+#: argument this class never mutates, or dedup/counter state
 #: `reset_for_new_mission` already clears above.
 _PRESERVED_FIELDS: frozenset[str] = frozenset(
     {"aircraft_client", "theatre", "emit_mode"}

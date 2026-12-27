@@ -1,4 +1,4 @@
-"""Group salience -- `plans/group-detectability/plan.md` Stage 2.
+"""Group salience.
 
 **A lone unit must clear salience on its own; a member of a salient group
 only has to clear resolution.** `visibility.py`'s "Resolution vs.
@@ -15,8 +15,8 @@ the per-candidate `check_visibility` loop) -- the same shape
 establishes: the *caller* resolves a per-candidate input once, before
 handing it to `check_visibility` one candidate at a time.
 
-**Runs on the un-gazed, un-LOS-filtered candidate pool** (plan's "Where
-the set-ness lives" section) -- deliberately, not on `check_visibility`'s
+**Runs on the un-gazed, un-LOS-filtered candidate pool** -- deliberately,
+not on `check_visibility`'s
 own survivors: group salience is a property of the *scene*, not of what
 Petrovich happens to be looking at this tick. Downstream gates (cockpit
 mask, optic FOV, gaze, terrain LOS) still run per member in
@@ -25,7 +25,7 @@ module only ever relaxes the presence threshold, nothing else.
 
 ### Cohesion and mass, deliberately binary and cheap -- not pattern, not a count curve
 
-The dataset behind this plan is one group (twelve units, one 200 m line,
+The dataset behind this model is one group (twelve units, one 200 m line,
 one spacing) -- a regularity/linearity term, or any monotone function of
 count, would be fitted to n=1 and is invention. So the predicate is two
 stated assumptions, not measurements, both flagged as such here:
@@ -39,8 +39,8 @@ stated assumptions, not measurements, both flagged as such here:
   vehicle ~ 2.6 unit widths, so `GROUP_COHESION_GAP_UNIT_WIDTHS = 10.0`
   is ~4x slack.
 - **mass** -- at least `GROUP_MIN_MEMBERS` resolvable members. Two dots
-  are a pair, not a formation -- a stated assumption, no data either way
-  (plan's "Decisions Requiring User Input"), one-line to change.
+  are a pair, not a formation -- a stated assumption, no data either way,
+  one-line to change.
 
 **Why not reuse `clustering.py`'s grouping.** Its predicate is the
 *opposite* end of the same axis: two candidates merge when they are
@@ -78,21 +78,21 @@ from perception.visibility import RESOLUTION_ANGULAR_RADIUS_RAD
 #: duplicated rather than imported -- `perception` must not import
 #: `belief` (project invariant), and this constant is not registered
 #: through `tuning.py` on either side, so there is no shared source to
-#: both read from. `BL-B108` Stage 3's along-line cohesion check uses the
+#: both read from. The along-line cohesion check uses the
 #: same "how many sigma" the belief-side gate trusts, so a change to one
 #: should be mirrored in the other -- see that constant's own docstring.
 _GATE_SIGMA_THRESHOLD: Final[float] = 3.0
 
-#: Stated assumption (plan's "Decisions Requiring User Input") -- no data
+#: Stated assumption -- no data
 #: either way on whether a pair of vehicles reads as a group; 3 is the
 #: conservative choice, and a one-line change if the next sortie's data
 #: says otherwise.
 GROUP_MIN_MEMBERS: Final[int] = 3
 
-#: Stated assumption (plan's "The model, and why this shape" section) --
+#: Stated assumption --
 #: neighbouring members are cohesive when within this many mean unit
 #: widths of each other, single-link. Against the one dataset behind
-#: this plan (200 m / 12 units ~ 18 m spacing on a 7 m vehicle ~ 2.6 unit
+#: it (200 m / 12 units ~ 18 m spacing on a 7 m vehicle ~ 2.6 unit
 #: widths), 10.0 is ~4x slack.
 GROUP_COHESION_GAP_UNIT_WIDTHS: Final[float] = 10.0
 
@@ -107,38 +107,25 @@ def _resolvable_terms(
     bound has no mass or cohesion to contribute, and never enters the
     union-find pass below.
 
-    **`BL-B108` Stage 3**: `slant_range_m`/`size_m` are hoisted here too,
-    beside the pre-existing terms, for exactly the same reason (module
-    docstring's `BL-B40`/`BL-11` history) -- the along-line cohesion check
-    the pair loop now also runs needs each candidate's own range and size,
-    and recomputing them per pair would reopen the O(n^2) redundancy this
-    function exists to close.
-
-    **Returns the two per-candidate terms rather than a bare `bool` so
-    `group_salient_ids`'s pair loop never recomputes them.** Both depend on
-    one candidate only, and the pre-Stage-2 pair loop recomputed both for
-    *each* candidate of *every* pair -- four redundant quantities per pair of an
-    O(n^2) loop, measured at 215 ms of a 440-candidate poll (58 % of a
-    300-poll cProfile) in `body-layer/research/2026-10-05-performance-
-    review.md` finding 1. Hoisting them here, into the pass that already
+    **Returns the per-candidate terms rather than a bare `bool` so
+    `group_salient_ids`'s pair loop never recomputes them.** They depend on
+    one candidate only; recomputing them for *each* candidate of *every*
+    pair of an O(n^2) loop measured at 215 ms of a 440-candidate poll (58 %
+    of a 300-poll cProfile, `body-layer/research/2026-10-05-performance-
+    review.md` finding 1). Hoisting them here, into the pass that already
     walks the candidate list, is pure recomputation removal: the returned
-    `frozenset` is bit-identical.
+    `frozenset` is bit-identical. `slant_range_m`/`size_m` serve the
+    along-line cohesion check.
 
-    **It measures 5.1x, not the note's predicted 8.1x, and the ratio does
-    not grow with mission size** (`plans/bl11-tick-cost/performance-
-    review.md`, 2026-10-06). It saturates at 5.1x from ~2,500 pairs upward
-    and is still 5.1x at 169,071 pairs -- nearly double the sortie's
-    ~96,000 -- so a flight will come back at 5x and the O(resolvable^2)
-    argument offered for expecting 8x is wrong about the *ratio*, even
-    though it reconciles the *absolute* cost to 3 % (2.24 us/pair in the
-    note against 2.30 us/pair measured).
+    **The hoist measures 5.1x, and the ratio does not grow with mission
+    size**: it saturates at 5.1x from ~2,500 pairs upward and is still 5.1x
+    at 169,071 pairs.
 
-    The missing 1.6x is located, not mysterious: `clustering.py`'s
+    The remaining per-pair cost is located: `clustering.py`'s
     `angular_separation_rad` rebuilds each candidate's observer-relative
-    difference vector per *pair*, the one per-candidate quantity Stage 2
-    left inside the loop, and hoisting that too measures 8.0x. It was
-    deliberately not taken -- the whole term is 1.1 ms in situ, so 1.6x
-    saves ~0.4 ms of a 12.6 ms poll. `BL-B40` carries the analysis."""
+    difference vector per *pair*; hoisting that too measures 8.0x. It is
+    deliberately not taken -- the whole term is 1.1 ms in situ, so it would
+    save ~0.4 ms of a 12.6 ms poll."""
     profile = object_model.profile_for(candidate.object_type)
     target = GeoPosition(x=candidate.x, z=candidate.z, alt_m=candidate.alt_m)
     slant_range_m = range_m(observer, target)
@@ -161,17 +148,17 @@ def _cohesive_from_terms(
     """The cohesion predicate itself, as pure arithmetic over terms the
     caller has already computed: angular separation no greater than
     `GROUP_COHESION_GAP_UNIT_WIDTHS` of the two candidates' mean apparent
-    angular size, **and** (`BL-B108` Stage 3) along-line separation no
+    angular size, **and** along-line separation no
     greater than `GROUP_COHESION_GAP_UNIT_WIDTHS` mean unit widths (in
     metres this time, not angle) plus the relative-distance merge
     budget -- `_GATE_SIGMA_THRESHOLD * sqrt(2) * RANGE_RELATIVE_SHARE *
     sigma_down(mean_range, optic)`, no new constant: it is derived from
-    Stage 1's own tunables (`perception.estimation.RANGE_RELATIVE_SHARE`),
-    so the in-one-look half of E6 (the ambiguous "2.0 km vs 2.5 km" case)
-    is tuned where the error model itself is, not by a second knob here.
+    the error model's own tunables (`perception.estimation.RANGE_RELATIVE_SHARE`),
+    so the in-one-look ambiguous case ("2.0 km vs 2.5 km") is tuned where
+    the error model itself is, not by a second knob here.
     This is what keeps two real groups kilometres apart along the line of
     sight from reading as one massed formation just because they fit the
-    same field of view (E2) -- the angular test alone cannot see that,
+    same field of view -- the angular test alone cannot see that,
     since it only measures *across*-line-of-sight separation.
 
     **The single definition of the predicate**, and `group_salient_ids`'s
@@ -182,7 +169,7 @@ def _cohesive_from_terms(
     axis and must keep its own formula, see that module's entry in
     `docs/STRUCTURE.md` -- this is the cohesion question itself, and
     `tests/test_group_salience_equivalence.py` pins it against its own copy
-    of the pre-Stage-2 formula rather than importing this one."""
+    of the unhoisted formula rather than importing this one."""
     mean_unit_rad = 0.5 * (theta_size_a + theta_size_b)
     if theta_sep > GROUP_COHESION_GAP_UNIT_WIDTHS * mean_unit_rad:
         return False

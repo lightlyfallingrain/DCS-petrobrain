@@ -246,7 +246,7 @@ print(tostring(A.read_flag("{flag.as_posix()}")))
     assert (tmp_path / "aircraft_layer_written_step.flag.used").exists()
 
 
-#: The whole module, static plant, 400 m: today's law flies and the aid (armed or not) adds its
+#: The whole module, static plant, 400 m: the law flies and the aid (armed or not) adds its
 #: steps. Prints every frame's four writes.
 _MODULE_DRIVER = f"""
 flight_step_aid = dofile("{_STEP_AID_LUA.as_posix()}")

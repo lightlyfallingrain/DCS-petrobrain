@@ -582,10 +582,8 @@ step_slow = function(p, written)
         local c, s = math.cos(p.psi * RAD), math.sin(p.psi * RAD)
         p.vn = p.vn + (a_f * c - a_r * s) * h
         p.ve = p.ve + (a_f * s + a_r * c) * h
-        if p.ground ~= nil then
-            p.x = p.x + p.vn * h
-            p.z = p.z + p.ve * h
-        end
+        p.x = (p.x or 0.0) + p.vn * h
+        p.z = (p.z or 0.0) + p.ve * h
         p.q = p.q + q_dot * h
         p.p = p.p + p_dot * h
         p.theta = p.theta + theta_dot * h
@@ -681,6 +679,7 @@ function T.measured(p, sig, profile)
         ball = profile.ball_centre, sig = sig, v_g = p.V,
     }
     m.v_g_f, m.v_g_r = T.ground_speeds(p)
+    m.pos_x, m.pos_z, m.pos_valid = p.x, p.z, p.x ~= nil
     m.lambda = T.lambda(m.v_g_f, profile)
     if p.slow ~= nil then
         local u, v = T.slow_air(p)

@@ -22,6 +22,11 @@ Rule files bind these same names with `when.trigger(<trigger>,
 <role>, handler)` -- every bound handler runs once per firing; see
 `config/rules/README.md`, "Trigger rules and effector tables".
 
+Sequence files are per aircraft (`config/sequences/<type>/`): a
+trigger runs only the flown aircraft's own files, and none before
+the mission's aircraft is known -- `mission-start` waits for it.
+A rule with the `aircraft` option runs only on its aircraft.
+
 | Trigger | Fires when | Cardinality |
 | --- | --- | --- |
 | `takeoff` | Every time the aircraft leaves the ground on a real observed ground -> air transition (on-ground true -> false). Never on an air start -- that fires MISSION_START/MISSION_START_IN_AIR instead. No per-mission latch: a repeat takeoff re-fires it, and the engine's own implicit self-check -- a row does not write if its switch is already observed at the target value -- makes an already-satisfied repeat a no-op, with no explicit condition needed in the sequence file itself. | every time |
@@ -38,5 +43,10 @@ Rule files bind these same names with `when.trigger(<trigger>,
 | `attack-run-stop` | An attack run ends, however it ends: the pilot says "disengage", drops the target or cancels, or the contact is lost. Not on a mission (re)start, which drops every running sequence anyway. | every time |
 | `controls-to-player` | The controls go to the player: fd_mode moves from m1, m2 or taking into off, for any cause -- a voice release, a forced release (an unpark mode 1 cannot fly, Lua's own envelope self-release), or a reset. Not fired at mission start, since that is not a change of who holds the controls. | every time |
 | `controls-to-petrovich` | Petrovich takes the raw axes: fd_mode moves into m1 from anything else, for any cause -- a voice take, or the unpark mode 2 -> mode 1 path. Not fired on entering mode 2. | every time |
+| `hover-stop` | A mode-1 move up or down ends: a move down reaching its stop height, the stop word itself, a resulting speed goal above the hover boundary, the speed-up for control, or a park, unpark or handover. param.hover_end() names which (floor, hold, speed, pedal or mode). | every time |
+| `hover-ped-notice` | A move up already running cannot climb on the right pedal left -- once per accepted move up, the move itself keeps running. | every time |
 | `atgm-impact` | The ATGM run's tracked missile flight ends -- confirmed gone, or the backstop timer, whichever comes first. The code cannot tell a hit from a miss, so this fires either way. | every time |
 | `atgm-run-end` | The ATGM run ends, however it ends: disengage, drop target, cancel, lost contact, or an engage that switches weapon away from missiles mid-run. Not on a mission (re)start, which drops every running sequence anyway. | every time |
+| `mission-phase-change` | The mission phase changes (read it with param.mission_phase()): "departure" on reaching the takeoff waypoint, "return" on reaching the landing waypoint after leaving the start. The first phase of a mission fires it too. Never on an air start or adopted mission, which have no phases. | every time |
+| `waypoint-reached` | Ownship comes within the capture radius of a later waypoint on the list Petrovich holds (read it with param.waypoint_reached()). WP0 at the start fires it too; a new list from the pilot's Send starts counting again. | every time |
+| `launch-authorized` | The 9K113 LAUNCH PERMITTED lamp has been lit for 1 s without a single dark frame -- once per lit interval; it fires again only after the lamp goes dark and then stays lit for 1 s again. Timed every frame by Export.lua and pushed by the collector, so it needs the current Export.lua and the collector's --body-events-url. Only on an aircraft with the 9K113. | every time |

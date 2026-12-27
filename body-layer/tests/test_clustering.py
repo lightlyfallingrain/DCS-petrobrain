@@ -1,5 +1,4 @@
-"""Tests for `perception.clustering` -- `plans/group-contact-model/plan.md`
-Stage 2, reworked to a true angular predicate by Stage 3b-i rev.2.
+"""Tests for `perception.clustering` -- the angular clustering predicate.
 `test_calibration_cluster_merge_undercount.py` exercises this module against
 a realistic twelve-unit scene; these tests pin its smaller building blocks
 directly: the count-bucket selection table's boundaries and
@@ -32,9 +31,8 @@ from perception.visibility import (
 _OBSERVER = GeoPosition(x=0.0, z=0.0, alt_m=500.0)
 
 #: The multiplier every test below clusters under, unless a test is
-#: specifically about the floor fix -- `UNAIDED_OPTIC.presence_range_mult`
-#: (1.0) is the only value `naked_eye_source.py` actually passes today (no
-#: optic-selection mechanism exists until slice 2B), and the merge/split/
+#: specifically about the floor -- `UNAIDED_OPTIC.presence_range_mult`
+#: (1.0) is the value `naked_eye_source.py` passes, and the merge/split/
 #: counting geometry these tests exercise doesn't depend on which optic is
 #: active (`presence_range_mult` only matters to the floor (A), which these
 #: tests aren't targeting).
@@ -242,28 +240,27 @@ def test_floor_self_consistency_of_the_detection_floor_at_the_detection_limit() 
 
 
 def test_floor_would_have_broken_under_the_old_hardcoded_constant() -> None:
-    """The slice 2A defect this module's docstring documents ("The
+    """The clustering-floor hazard this module's docstring documents ("The
     clustering floor is no longer benign"), proven directly rather than
     asserted.
 
     Two candidates admitted at the 9K113 narrow sight's real
     `presence_range_mult` (5.81, `body-layer/research/
-    2026-09-21-slice2-model-decisions.md` -- deliberately not wired in as
-    a selectable `Optic` this slice, but its number is real and is exactly
-    the value the module docstring's proof names as breaking it), placed
-    exactly at (S)'s own merge boundary at that sight's own detection
-    limit -- the self-consistency proof (previous test) shows (A) holds
-    when checked with the *same* multiplier that admitted them. The old
-    code did not do that: it hardcoded `BINOCULAR_RANGE_MULTIPLIER = 4.0`
-    into (A) regardless of which optic actually admitted the candidates.
-    Reproducing that mismatch here -- checking (A) with the stale
-    hardcoded 4.0 against a pair admitted under 5.81 -- shows the floor
-    fails (`theta_sep * 4.0 < LOWRES`), which would have made `_separable`
-    report them as NOT separable (merged) purely because of the
-    mismatched constant, even though (S) -- the real merge criterion --
-    holds. The fix is `cluster_candidates`/`_separable` taking the active
-    optic's own multiplier (5.81 here) instead of a constant, which keeps
-    (A) consistent with whatever multiplier actually did the detecting."""
+    2026-09-21-slice2-model-decisions.md` -- not wired in as a selectable
+    `Optic` here, but its number is real and is exactly the value the
+    module docstring's proof names as breaking it), placed exactly at
+    (S)'s own merge boundary at that sight's own detection limit -- the
+    self-consistency proof (previous test) shows (A) holds when checked
+    with the *same* multiplier that admitted them. A hardcoded multiplier
+    (4.0) in (A), regardless of which optic actually admitted the
+    candidates, would break that: checking (A) with 4.0 against a pair
+    admitted under 5.81 shows the floor fails (`theta_sep * 4.0 <
+    LOWRES`), which would make `_separable` report them as NOT separable
+    (merged) purely because of the mismatched constant, even though (S)
+    -- the real merge criterion -- holds. Hence `cluster_candidates`/
+    `_separable` take the active optic's own multiplier (5.81 here),
+    which keeps (A) consistent with whatever multiplier actually did the
+    detecting."""
     active_presence_range_mult = 5.81  # 9K113 narrow, decisions doc table
     old_hardcoded_binocular_mult = 4.0  # BINOCULAR_RANGE_MULTIPLIER, retired
     size_m = 7.0
@@ -317,18 +314,17 @@ def test_floor_would_have_broken_under_the_old_hardcoded_constant() -> None:
 def test_group_admitted_pair_would_have_wrongly_merged_under_the_old_lowres_floor() -> (
     None
 ):
-    """The group-detectability defect this module's docstring's "Group-
+    """The group-detectability hazard this module's docstring's "Group-
     detectability: the floor must use the loosest admission threshold"
-    section documents, proven directly (`plans/group-detectability/
-    plan.md` Stage 1, this plan's own Risks section): a pair
+    section documents, proven directly: a pair
     `visibility.check_visibility` admits via its relaxed
     `group_salient=True` path clears (A) only against the looser
     `RESOLUTION_ANGULAR_RADIUS_RAD`, not the tighter
     `LOWRES_ANGULAR_RADIUS_RAD` a lone admission is held to. Placed exactly
     at (S)'s own merge boundary, at the *resolution* detection limit, at
-    `UNAIDED_OPTIC.presence_range_mult` (1.0 -- the only multiplier this
-    channel passes today; the same mismatch is sharper still at a
-    narrower sight's higher multiplier, mirroring the previous test's own
+    `UNAIDED_OPTIC.presence_range_mult` (1.0 -- the multiplier this
+    channel passes; the same mismatch is sharper still at a narrower
+    sight's higher multiplier, mirroring the previous test's own
     escalation)."""
     presence_range_mult = UNAIDED_OPTIC.presence_range_mult
     size_m = 7.0
@@ -342,12 +338,12 @@ def test_group_admitted_pair_would_have_wrongly_merged_under_the_old_lowres_floo
 
     theta_sep = angular_separation_rad(_OBSERVER, a, b)
 
-    # Checked with the constant this module actually uses (RESOLUTION,
-    # since Stage 1's fix): (A) holds, same floating-point epsilon
-    # accommodation as the tests above.
+    # Checked with the constant this module actually uses (RESOLUTION):
+    # (A) holds, same floating-point epsilon accommodation as the tests
+    # above.
     assert theta_sep * presence_range_mult >= RESOLUTION_ANGULAR_RADIUS_RAD - 1e-9
-    # Checked with the OLD, tighter LOWRES floor instead: (A) fails -- the
-    # concrete defect the plan's Risks section names, reproduced directly.
+    # Checked with the tighter LOWRES floor instead: (A) fails -- the
+    # concrete hazard, reproduced directly.
     assert theta_sep * presence_range_mult < LOWRES_ANGULAR_RADIUS_RAD
 
     # `cluster_candidates`, correctly parameterised against RESOLUTION,
@@ -434,9 +430,9 @@ def test_empty_candidate_list_yields_no_clusters() -> None:
 
 
 def test_cluster_centroid_alt_m_is_the_mean_of_its_members_own_altitude() -> None:
-    """`plans/attack-run/plan.md` Decision 4 REVISED/16 -- the cluster's
-    real altitude, not ownship's own (the flat-projection convention
-    `naked_eye_source._build_observation` substitutes elsewhere)."""
+    """The cluster's real altitude, not ownship's own (the flat-projection
+    convention `naked_eye_source._build_observation` substitutes
+    elsewhere)."""
     candidates = [
         _candidate(1, x=500.0, z=0.0, alt_m=499.0),
         _candidate(2, x=510.0, z=0.0, range_m=510.0, alt_m=501.0),
@@ -448,17 +444,16 @@ def test_cluster_centroid_alt_m_is_the_mean_of_its_members_own_altitude() -> Non
     assert clusters[0].centroid_alt_m == 500.0
 
 
-# --- BL-B108 Stage 3: the predicate itself is unchanged. Pin tests only --
+# --- Relative-distance grouping leaves the predicate unchanged. Pin tests --
 
 
 def test_overlapping_units_at_very_low_altitude_still_one_blob() -> None:
-    """`plans/relative-distance-grouping/plan.md` Q1 (user, 2026-10-31:
-    "yes") -- two units at 2.0/2.5 km on one bearing, 30 m AGL: the
-    depression difference (~10 arcmin) is still inside one unit's own
+    """User's choice: two units at 2.0/2.5 km on one bearing, 30 m AGL:
+    the depression difference (~10 arcmin) is still inside one unit's own
     angular size (~11 arcmin) at that altitude, so they still read as one
-    blob by angular overlap alone. `BL-B108` does not touch this
-    predicate -- relative distance decides grouping only for things
-    Petrovich already sees as separate (the 2026-09-18 rule stands)."""
+    blob by angular overlap alone. Relative distance decides grouping only
+    for things Petrovich already sees as separate (separability stays
+    angular)."""
     observer = GeoPosition(x=0.0, z=0.0, alt_m=30.0)
     near = _candidate(1, x=0.0, z=2000.0, alt_m=0.0, range_m=2000.0)
     far = _candidate(2, x=0.0, z=2500.0, alt_m=0.0, range_m=2500.0)
@@ -472,11 +467,11 @@ def test_overlapping_units_at_very_low_altitude_still_one_blob() -> None:
 
 
 def test_column_along_los_with_overlapping_neighbours_is_one_cluster() -> None:
-    """Q2 (user: "one group") -- a column driving along the line of
-    sight, each neighbour close enough to overlap angularly: single-link
-    chaining keeps the whole column one cluster, unchanged by `BL-B108`
-    (that plan's relative-distance check lives in `belief.
-    association_over_time`/`perception.group_salience`, never here)."""
+    """User: "one group" -- a column driving along the line of sight, each
+    neighbour close enough to overlap angularly: single-link chaining keeps
+    the whole column one cluster (the relative-distance check lives in
+    `belief.association_over_time`/`perception.group_salience`, never
+    here)."""
     observer = GeoPosition(x=0.0, z=0.0, alt_m=200.0)
     column = [
         _candidate(10 + i, x=0.0, z=3000.0 + i * 60.0, range_m=3000.0 + i * 60.0)
@@ -490,12 +485,11 @@ def test_column_along_los_with_overlapping_neighbours_is_one_cluster() -> None:
 
 
 def test_separable_units_1500m_apart_in_one_look_are_two_clusters() -> None:
-    """E2 (the clear case): units ~1.5 km apart along one line of sight,
-    at an ordinary altitude (not Q1's very-low-altitude overlap case),
-    are angularly separable and stay two clusters -- the predicate
-    `BL-B108` leaves untouched already gets this right; relative distance
-    only has to decide the cases angular separability cannot, not
-    re-decide this one."""
+    """The clear case: units ~1.5 km apart along one line of sight, at an
+    ordinary altitude (not the very-low-altitude overlap case), are
+    angularly separable and stay two clusters -- the angular predicate
+    already gets this right; relative distance only has to decide the
+    cases angular separability cannot, not re-decide this one."""
     observer = GeoPosition(x=0.0, z=0.0, alt_m=300.0)
     near = _candidate(1, x=0.0, z=3000.0, range_m=3000.0)
     far = _candidate(2, x=0.0, z=4500.0, range_m=4500.0)

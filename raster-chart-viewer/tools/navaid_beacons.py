@@ -1,10 +1,10 @@
 """A narrow, independent reader for `beacons.lua` -- DCS's own navaid
-gazetteer (Stage 2.5, U15: the navaid gate needs each gate navaid's real
-DCS position to compute its search ring).
+gazetteer (the navaid gate needs each gate navaid's real DCS position to
+compute its search ring).
 
 This is **not** `world_model.dcs_data.beacons`. raster-chart-viewer has no
-sanctioned cross-subproject import onto world-model (root `CLAUDE.md`,
-"Module independence": the only in-process exceptions are body-layer <->
+sanctioned cross-subproject import onto world-model (module
+independence: the only in-process exceptions are body-layer <->
 world-model and `dcs-coords`), so this file re-implements the same
 regex-over-text-blocks parse narrowly, for only what the navaid gate
 needs (id/callsign/type/DCS `x`/`z`); it does not carry world-model's own
@@ -126,7 +126,7 @@ def parse_beacons_lua(path: Path) -> list[BeaconEntry]:
 
 
 #: Beacon types that print as a distinct point symbol on an en-route
-#: chart and are plausible navaid-gate candidates (plan U15/U18): VOR
+#: chart and are plausible navaid-gate candidates: VOR
 #: family (bearing/distance fixes) and the NDB-style airport homer.
 #: Deliberately excludes `ILS_LOCALIZER`/`ILS_GLIDESLOPE`/`PRMG_*`
 #: (per-runway approach aids, not charted as their own point symbol) and
@@ -168,11 +168,9 @@ def gate_ring_ids(candidates: list[BeaconEntry]) -> list[tuple[str, BeaconEntry]
 
     A callsign alone is not an id: in Syria's `beacons.lua` 17 callsigns
     name two or three beacons -- an airfield's NDB and its VOR/DME, up
-    to 9 km apart -- and keying by callsign drew one beacon's ring while
-    the report scored the tap against the other (user, 2026-12-12:
-    "KTN - there's NDB and TACAN but only one circle. Which beacon?").
-    The push and the report both take ids from here, so they cannot
-    disagree."""
+    to 9 km apart -- and keying by callsign would draw one beacon's ring
+    while the report scored the tap against the other. The push and the
+    report both take ids from here, so they cannot disagree."""
     out: list[tuple[str, BeaconEntry]] = []
     used: set[str] = set()
     for beacon in candidates:
@@ -194,6 +192,5 @@ def beacons_lua_path(dcs_install: Path, terrain: str) -> Path:
     beacons.py`'s own docstring claims `Mods/terrains/<Terrain>/map/
     beacons.lua`; that claim is stale/unverified for this install and
     is flagged in `world-model/research/` rather than carried over
-    here, per root `CLAUDE.md`'s "verify against the installed DCS
-    version" rule."""
+    here (verify against the installed DCS version)."""
     return dcs_install / "Mods" / "terrains" / terrain / "beacons.lua"

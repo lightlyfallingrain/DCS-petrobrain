@@ -1,6 +1,5 @@
-"""The cardinality belief -- `plans/group-contact-model/plan.md` Stage 1
-(this module's creation, mechanism only, no behaviour change) and Stage 2
-(perception actually supplying cardinality evidence to fold).
+"""The cardinality belief -- how many objects a contact holds, folded from
+perception's cardinality evidence.
 
 Deliberately a sibling of `classification.py`, mirroring its structure line
 for line: interval containment stands in for the classification lattice's
@@ -19,7 +18,7 @@ Finding 2: `OP_1UNIT`, `OP_2UNITS`, `OP_3UNITS`, `OP_TO5UNITS`,
 `OP_5TO7UNITS`, `OP_8TO10UNITS`, `OP_ABOUT15UNITS`, `OP_MORETHAN15UNITS`) --
 the same fragment bank whose clock/range buckets `naked_eye_source.py`
 already quantises onto. **`OP_TO5UNITS` (4,5) and `OP_5TO7UNITS` (5,7)
-literally overlap at 5** in the plan's own stated boundaries -- kept exactly
+literally overlap at 5** -- kept exactly
 as given rather than "fixed," since the instruction is to use ED's names and
 boundaries, not invent cleaner ones. `perception.clustering.count_bucket_for`
 resolves the ambiguity only where a *single* observed count must pick one
@@ -34,11 +33,10 @@ somethings," ED's own coarse formation fragment paired with `OP_SINGLE`
 `perception.clustering` always knows the real member count for its own
 cluster -- `OP_SINGLE`/`OP_GROUP` are not consumed by this codebase's own
 count_bucket_for selection, but are declared here so the full vocabulary this
-module's docstring promises is complete from the start, mirroring `decay.py`'s
-own "declare the whole table even if not yet consumed" precedent).
+module's docstring promises is complete, mirroring `decay.py`'s own "declare
+the whole table even if not yet consumed" precedent).
 
-**The one honest asymmetry** (plan's own framing, restated here since it
-governs this fold rule specifically): counts legitimately change -- a vehicle
+**The one honest asymmetry**: counts legitimately change -- a vehicle
 drives off, one is destroyed -- and this model cannot distinguish that from a
 perception error. Both are handled identically (widen via contradiction, then
 re-narrow once the lockout expires), which converges correctly either way at
@@ -215,8 +213,8 @@ def fold_cardinality(
     intersect_hi = min(held.hi, incoming.hi)
     if intersect_lo <= intersect_hi:
         # Genuine partial overlap -- neither claim contains the other, but
-        # they agree on a non-empty range. Not one of the plan's four named
-        # cases (which assume near-partition, per module docstring's
+        # they agree on a non-empty range. Not one of the four cases above
+        # (which assume near-partition, per module docstring's
         # OP_TO5UNITS/OP_5TO7UNITS note); the honest generalisation is to
         # refine down to the intersection, the narrowest claim both
         # readings still support.

@@ -1,6 +1,5 @@
-"""Tests for `belief.tools`'s `facts["motion"]` -- `plans/
-movement-detection/plan.md` Stage 4. Mirrors `test_tools.py`'s own
-`_observation`/`_store_with_one_contact` helpers, extended with
+"""Tests for `belief.tools`'s `facts["motion"]`. Mirrors `test_tools.py`'s
+own `_observation`/`_store_with_one_contact` helpers, extended with
 `apparent_motion`."""
 
 from __future__ import annotations

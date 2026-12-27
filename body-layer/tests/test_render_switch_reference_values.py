@@ -1,8 +1,8 @@
 """`tools/render_switch_reference.py`'s "Values" column -- the compact
 human-readable rendering of `generate_effector_registry.py`'s `values`
-field (2026-10-23 follow-up). This covers `_format_value_range`/
-`_format_values_cell` directly, same `importlib.util` pattern
-`test_generate_effector_registry.py` uses."""
+field. This covers `_format_value_range`/`_format_values_cell` directly,
+same `importlib.util` pattern `test_generate_effector_registry.py`
+uses."""
 
 from __future__ import annotations
 

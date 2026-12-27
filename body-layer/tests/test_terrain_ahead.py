@@ -1,5 +1,4 @@
-"""Tests for `belief.terrain_ahead` -- BL-16 M3 (`plans/
-flight-lift-vector/plan.md`, "M3 amendment", sections B/E)."""
+"""Tests for `belief.terrain_ahead`."""
 
 from __future__ import annotations
 
@@ -55,9 +54,8 @@ class TestComposeTerrainGrid:
     def test_heading_90_rows_run_east_columns_south_north(self) -> None:
         """Heading 90 (true east): nose is `(cos 90, sin 90) = (0, 1)`
         (rows advance in `+z`); right vector is `(-sin 90, cos 90) =
-        (-1, 0)` (south in `x`) -- the recon note's own vector would
-        have been `(sin 90, -cos 90) = (1, 0)` (north), the left one
-        (M3 amendment, finding 8)."""
+        (-1, 0)` (south in `x`) -- not `(sin 90, -cos 90) = (1, 0)`
+        (north), which is the left one."""
         import belief.terrain_ahead as terrain_ahead_module
 
         self._with_distinct_geometry(step=300.0, half_width=150.0)

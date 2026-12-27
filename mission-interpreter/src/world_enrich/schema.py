@@ -1,13 +1,13 @@
-"""The MI-2 "enriched" tree -- `plans/mi2-world-enrichment/plan.md`.
+"""The world-enriched mission tree.
 
-Deliberately a **parallel tree**, not new fields bolted onto MI-1/MI-1.5's
-frozen dataclasses (`miz.tree.RoutePoint`/`Unit`/`Group`/`TriggerZone`,
+Deliberately a **parallel tree**, not new fields bolted onto the parser's
+and filter's frozen dataclasses (`miz.tree.RoutePoint`/`Unit`/`Group`/`TriggerZone`,
 `filter.crew_available.CrewAvailableMission`). Mirrors `body-layer/src/
 belief/enrichment.py`'s "keep zero shared surface" precedent: those are
 another stage's already-tested modules, and editing them every time
-enrichment's own shape changes would not be reversible without touching
-MI-1.5's filter tests. Each `Enriched*` type below wraps the original
-MI-1/MI-1.5 dataclass by reference plus a `WorldRef`.
+enrichment's own shape changes would ripple into the filter's tests.
+Each `Enriched*` type below wraps the original dataclass by reference
+plus a `WorldRef`.
 
 `WorldRef.position`/`.name_matches` are deliberately plain
 `dict[str, Any]`/`tuple[dict[str, Any], ...]` -- the raw JSON world-model's
@@ -51,8 +51,8 @@ class EnrichedRoutePoint:
 @dataclass(frozen=True, slots=True)
 class EnrichedGroup:
     """`world_ref` is `None` only when the group has no units to derive a
-    representative position from (per-unit enrichment is out of scope --
-    see the plan's Scope narrowing). `route` is `None` when
+    representative position from (no per-unit enrichment). `route` is
+    `None` when
     `group.route` is `None`; otherwise one `EnrichedRoutePoint` per
     waypoint. `group.units` is carried through untouched -- no per-unit
     `WorldRef`."""
@@ -83,10 +83,9 @@ class EnrichedTriggerZone:
 
 @dataclass(frozen=True, slots=True)
 class EnrichedMission:
-    """MI-2's output. `briefing`/`kneeboard_images` are `CrewAvailableMission`'s
-    own fields, unchanged byte-for-byte -- free-text place-mention
-    extraction from briefing prose is out of scope this stage (deferred to
-    MI-4, see the plan's Scope narrowing)."""
+    """The enriched mission. `briefing`/`kneeboard_images` are
+    `CrewAvailableMission`'s own fields, unchanged byte-for-byte -- no
+    free-text place-mention extraction from briefing prose."""
 
     theatre: str
     coalitions: tuple[EnrichedCoalition, ...]

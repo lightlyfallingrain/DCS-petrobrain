@@ -1,6 +1,6 @@
-"""Forest occlusion -- the simple binary model, `plans/forest-occlusion/
-plan.md` Stage 1. Specification: `docs/acceptance/2026-10-13-tree-cover-
-direction.md` (user direction, verbatim): *"Basically no unit that is
+"""Forest occlusion -- the simple binary model. Specification:
+`docs/acceptance/2026-10-13-tree-cover-direction.md` (user direction,
+verbatim): *"Basically no unit that is
 among trees can be detected ... Proceed with simple model of anything in
 forest is not seen"*.
 
@@ -14,8 +14,8 @@ canopy).
 
 **`None` landcover is NOT forest.** `world-model/query/describe.py`'s
 `inside_landcover` contract: `None` means "no mapped landcover (open
-ground or simply unmapped)." Measured against the real `syria-full` store
-(`plans/forest-occlusion/plan.md` Decision 2), unmapped is 42-96% of
+ground or simply unmapped)." Measured against the real `syria-full` store,
+unmapped is 42-96% of
 ground positions depending on region -- treating it as forest would blind
 Petrovich on the overwhelming majority of ground units, not a
 conservative choice. The gate fires only on a positive
@@ -23,19 +23,18 @@ conservative choice. The gate fires only on a positive
 
 **`forest` only -- not `orchard`.** `FOREST_LANDCOVER_CLASSES` is the one
 place that decision lives; widening it to include `"orchard"` is a user
-decision (plan Decision 6), not made here.
+decision, not made here.
 
-**Cheap path, not `describe_position`.** `describe_position` is 84.6 ms
-per call in situ (`BL-11` amendment A7) and is not used here.
+**Cheap path, not `describe_position`.** `describe_position` measured
+84.6 ms per call in situ and is not used here.
 `store.reader.containing_polygons(conn, ["landcover"], x, z)` measures
-0.075 ms median on the real `syria-full` store (plan's "Measured cost"
-section) -- one degenerate-bbox R*Tree prune plus `polygon_contains`,
+0.075 ms median on the real `syria-full` store -- one degenerate-bbox R*Tree prune plus `polygon_contains`,
 which already honours a polygon's `inner_rings` (a clearing inside a wood
 is not forest; `store.reader.containing_polygons`'s own docstring).
 
 **The memo is keyed on the quantised position cell itself, not on
-`object_id`.** The plan's "Affected Modules" section fixes this class's
-only public method as `occluded(x, z) -> bool` -- no `object_id` is ever
+`object_id`.** This class's only public method is `occluded(x, z) ->
+bool` -- no `object_id` is ever
 passed to it, so there is nothing to key a per-object cache on. Keying on
 the 50 m cell directly (mirroring `belief.enrichment.
 ENRICHMENT_CACHE_POSITION_GRID_M`'s cell-key arithmetic, dropping the
@@ -45,13 +44,12 @@ already-resolved cell hits regardless of which object it is. Ground units
 are static or slow -- a 50 m cell at an assumed 10 m/s takes 5 s to
 cross, i.e. a handful of polls at this project's own 1.0 s poll interval
 -- so the steady-state cost of this gate is a dict lookup most polls.
-**The 10 m/s figure is an unverified assumption, not a measured constant**
-(performance review, `plans/forest-occlusion/performance-review.md`): it
-appears nowhere else in this codebase and was never checked against a
-flown trace. A flown sortie's own cache-hit-rate measurement (plan Stage
-4, Risks & Unknowns) supersedes this paragraph's reasoning rather than
-confirming it -- do not treat the 5-second/handful-of-polls claim above
-as established until that measurement exists.
+**The 10 m/s figure is an unverified assumption, not a measured constant**:
+it appears nowhere else in this codebase and was never checked against a
+flown trace. A flown sortie's own cache-hit-rate measurement supersedes
+this paragraph's reasoning rather than confirming it -- do not treat the
+5-second/handful-of-polls claim above as established until that
+measurement exists.
 """
 
 from __future__ import annotations
@@ -64,15 +62,14 @@ from typing import Final
 from store.reader import containing_polygons
 
 #: The one place "forest" is decided to mean exactly `landcover_class ==
-#: "forest"` and nothing wider -- `orchard` is deliberately excluded (plan
-#: Decision 6, "Decisions Requiring User Input" item 1). Widening this set
-#: is the only change needed to bring orchard in later.
+#: "forest"` and nothing wider -- `orchard` is deliberately excluded (a
+#: user decision). Widening this set is the only change needed to bring
+#: orchard in later.
 FOREST_LANDCOVER_CLASSES: Final[frozenset[str]] = frozenset({"forest"})
 
 #: Same grid as `belief.enrichment.ENRICHMENT_CACHE_POSITION_GRID_M` --
-#: deliberately the same magnitude, not re-derived, per the plan's
-#: instruction to mirror that cache's cell-key arithmetic rather than
-#: inventing a new one. No altitude term here: forest containment is a 2D
+#: deliberately the same magnitude, not re-derived, mirroring that cache's
+#: cell-key arithmetic rather than inventing a new one. No altitude term here: forest containment is a 2D
 #: point-in-polygon test, unlike the enrichment cache's 3D cell.
 FOREST_CACHE_GRID_M: Final[float] = 50.0
 
@@ -94,17 +91,14 @@ class ForestOcclusion:
     `WorldEnrichmentCache` is reused across `tick()` calls -- see that
     class's own docstring for the staleness this kind of cache accepts.
 
-    **`layers`/`class_tag`/`class_values` are `plans/expected-area-look/
-    plan.md` Pass 2's parameterisation** ("the occlusion class takes its
-    layer/class set as a parameter, so a settlement mask reuses it -- one
-    class, two instances. No second copy."): `body.py` builds a *second*
+    **`layers`/`class_tag`/`class_values` parameterise the layer/class
+    set**, so a settlement mask reuses this class -- one class, two
+    instances, no second copy: `body.py` builds a *second*
     instance, `layers=("settlement",)`/`class_tag=None`, for `belief.
     expected_area.area_visibility`'s `occluded` clause ("forest or
     settlement landcover at A's believed point"), rather than forking a
     sibling class that duplicates this one's cache/finiteness-guard logic.
-    Every pre-Pass-2 caller/test constructs this with neither argument,
-    which defaults to exactly the old forest-only behaviour -- a true
-    no-op."""
+    Constructed with neither argument, it is the forest-only instance."""
 
     conn: sqlite3.Connection
     theatre: str
@@ -146,16 +140,14 @@ class ForestOcclusion:
         gate in that chain only does float *comparison* on `x`/`z`, which
         is NaN/Inf-safe by IEEE-754 accident, but `_cache_cell_key` below
         does `math.floor`, which raises (`ValueError` on NaN,
-        `OverflowError` on Inf) rather than silently misbehaving --
-        security deep analysis, `plans/forest-occlusion/security-review.md`,
-        reproduced both directly. A non-finite position therefore answers
+        `OverflowError` on Inf) rather than silently misbehaving (both
+        reproduced directly). A non-finite position therefore answers
         `False` (not occluded, fail open) *before* `_cache_cell_key` is
         reached, matching this gate's own "`None` landcover is not
-        forest" posture (Decision 2) rather than adding a new failure
+        forest" posture rather than adding a new failure
         mode -- the same judgment `belief.position_belief.
-        clamp_fold_displacement` already applied one layer downstream for
-        the identical input shape (`BL-B58`/`BL-B59`), for the same
-        reason: caller ordering is not a property of this function, so
+        clamp_fold_displacement` applies one layer downstream for
+        the identical input shape, for the same reason: caller ordering is not a property of this function, so
         the guard is explicit here rather than borrowed. **Not cached**:
         the cache key is itself `_cache_cell_key(x, z)`, which cannot be
         computed for a non-finite input without the exact `math.floor`

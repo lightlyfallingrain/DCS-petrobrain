@@ -1,15 +1,14 @@
-"""HQ chart layers: the sheet store (plan Stage 3, [[RC-4]]; re-keyed
-from terrain to mission short key, plan Stage 4, [[RC-5]]).
+"""HQ chart layers: the sheet store.
 
 Video game add-on context: an HQ "sheet" is a transparent-film overlay
-the Mission Interpreter (later; `tools/send_test_sheet.py` stands in for
-it now) lays on the chart through the REST API `server.py` exposes --
-route lines, circles and text, nothing that touches real hardware.
+the Mission Interpreter (`service.chart_route_sender`; for testing,
+`tools/send_test_sheet.py`) lays on the chart through the REST API
+`server.py` exposes -- route lines, circles and text, nothing that
+touches real hardware.
 
-One `SheetStore` per **mission short key** (RC-5: HQ sheets move from
-per-terrain to per-mission, so a mission restart in DCS -- which keeps
-the same key -- never wipes them, matching chart layers/drawings'
-own persistence), lock-guarded, persisted as
+One `SheetStore` per **mission short key** (a mission restart in DCS --
+which keeps the same key -- never wipes them, matching chart
+layers/drawings' own persistence), lock-guarded, persisted as
 `<state-dir>/hq-sheets-<key>.json` (atomic `os.replace`, so a crash
 mid-write never leaves a half-written file for the next load to trust).
 `terrain` is kept as a field (needed to pick the right `ChartFit` --
@@ -18,7 +17,7 @@ coordinate ink and so always needs one) rather than part of the
 identity: **a mission is always exactly one terrain**, so it is looked
 up once per store, set the first time a sheet is created for that key,
 never threaded through a route's URL. A sheet moves
-`draft -> published -> binned` (plan "Sheet lifecycle" diagram):
+`draft -> published -> binned`:
 
 - a **draft** is invisible to `GET` and is where the caller batches
   marks (`add_marks`, atomic: a batch with any bad mark stores nothing);
@@ -26,10 +25,9 @@ never threaded through a route's URL. A sheet moves
   then on immutable to the caller (409 on a further `add_marks`);
 - **bin** (the page's own action) stops it being delivered to a *new*
   poll, but is never a silent evict of a sheet nobody binned -- the
-  "Published (not binned)" cap (plan Bounds table) answers 429
-  `too_many_sheets` at the cap rather than dropping the oldest
-  (E7, "never silently lost"; plan-aligner finding
-  `project_hq_chart_layers_cap_overflow_vs_e7.md`).
+  "Published (not binned)" cap answers 429 `too_many_sheets` at the cap
+  rather than dropping the oldest (published ink is never silently
+  lost).
 
 Binned sheets become tombstones (so a repeated `bin` POST stays
 idempotent and a late poll never resurrects one) and are themselves
@@ -39,10 +37,9 @@ a sheet every open page has already stopped being offered, never of a
 published sheet or anyone's ink.
 
 Every mark's caller-given DCS x/z is kept alongside its derived chart px
-(plan "Fit provenance on every sheet"), so a later refit could re-derive
-px without trusting stale pixels; this stage does not yet have a second
-fit to test that against (Stage 2), so `_load` recomputes px from the
-stored x/z with whatever fit is active *now*, falling back to the
+(fit provenance), so a refit can re-derive px without trusting stale
+pixels: `_load` recomputes px from the stored x/z with whatever fit is
+active *now*, falling back to the
 stored px only if that recompute fails (a point that was on-chart under
 the fit that created it but would be off-chart under the one now loaded)
 -- a local, reversible choice: re-deriving is preferred, but a mark is
@@ -63,13 +60,12 @@ from typing import Any
 
 from raster_chart_viewer.chartfit import ChartFit
 
-#: Sheet lifecycle states (plan "Sheet lifecycle and the fields that move
-#: with it").
+#: Sheet lifecycle states.
 STATE_DRAFT = "draft"
 STATE_PUBLISHED = "published"
 STATE_BINNED = "binned"
 
-#: Mark kinds the API accepts (plan "Server API (Stage 3) -- contract").
+#: Mark kinds the API accepts.
 KIND_CIRCLE = "circle"
 KIND_POLYLINE = "polyline"
 KIND_TEXT = "text"
@@ -79,19 +75,18 @@ MARK_KINDS = (KIND_CIRCLE, KIND_POLYLINE, KIND_TEXT)
 ALLOWED_COLORS = ("red", "blue", "black")
 
 #: Optional fill under a *closed* polyline -- a named, page-defined
-#: translucent backdrop, never a caller-chosen colour or alpha (MI-B12,
-#: user 2026-12-16: "add dark grey transparent bg to those boxes so that
-#: they are easier to read"). Mirrors `HQ_FILLS` in `static/drawing.js`
+#: translucent backdrop (e.g. dark grey behind a label box, for
+#: readability), never a caller-chosen colour or alpha. Mirrors `HQ_FILLS`
+#: in `static/drawing.js`
 #: and `static/hq-sheets.js`.
 ALLOWED_FILLS = ("backdrop",)
 
-#: --- Bounds (plan "Bounds" table, first cuts) --------------------------
+#: --- Bounds (first cuts) -----------------------------------------------
 #: Every one of these is a behaviour-affecting constant in spirit (it
 #: changes what a sheet can hold or how long a draft lives), but
-#: `body-layer/src/tuning.py`'s loader does not exist outside body-layer
-#: (root `CLAUDE.md` "Behaviour-affecting constants"); plain module
-#: constants with a `#:` comment, as the plan itself notes, rather than a
-#: second, improvised mechanism.
+#: `body-layer/src/tuning.py`'s loader does not exist outside body-layer;
+#: plain module constants with a `#:` comment rather than a second,
+#: improvised mechanism.
 
 #: Request body size cap, checked by `server.py` before any JSON parse.
 BODY_MAX_BYTES = 256 * 1024
@@ -112,7 +107,7 @@ POLYLINE_POINTS_MIN = 2
 POLYLINE_POINTS_MAX = 1000
 
 #: Every mark's points counted together (a circle/text's `at` counts as
-#: one) -- the redraw-cost bound (plan Risks, [[RC-B4]]).
+#: one) -- the redraw-cost bound (open: RC-B4).
 POINTS_PER_SHEET_MAX = 5000
 
 RADIUS_M_MIN = 10.0
@@ -129,7 +124,7 @@ DRAFT_TTL_S = 3600.0
 
 #: Published, un-binned sheets per terrain. At the cap, `create` and
 #: `publish` answer 429 `too_many_sheets` -- **never an auto-evict** of a
-#: sheet nobody binned (E7; see module docstring).
+#: sheet nobody binned (see module docstring).
 PUBLISHED_PER_TERRAIN_MAX = 50
 
 #: Binned sheets kept as tombstones before the oldest are dropped.
@@ -138,7 +133,7 @@ TOMBSTONES_MAX = 500
 #: The pen's own width in chart px at the 32 m tier (`drawing.js`'s
 #: `MARKER_WIDTH_CHART_PX`), converted to ground metres -- the default
 #: `width_m` for a circle/polyline mark that does not give one. Wide for
-#: a route line (plan's own note); the caller can pass a narrower one.
+#: a route line; the caller can pass a narrower one.
 _CHART_M_PER_PX_32M = 32.0
 DEFAULT_WIDTH_M = 16.0 * _CHART_M_PER_PX_32M
 
@@ -160,8 +155,7 @@ class SheetError(Exception):
 
 
 def api_point_to_xz(x: float, y: float) -> tuple[float, float]:
-    """The API's one coordinate convention, pinned (plan "Settled by
-    this plan", "Axis naming"): `[x, y]` is DCS map (`.miz`/Mission
+    """The API's one coordinate convention, pinned: `[x, y]` is DCS map (`.miz`/Mission
     Editor 2-D) coordinates, `x` north, `y` east, metres. The 3-D world
     (`Vec3`, `dcs_coords`, world-model, body-layer) calls the same east
     axis `z` -- so the one renaming happens here, in this one function,
@@ -195,7 +189,7 @@ def _finite_point(value: Any) -> tuple[float, float] | None:
 class StoredMark:
     """One mark as stored: the caller's own ground-plane numbers (DCS
     x/z, metres) for later re-derivation, plus the chart-px form the
-    page actually draws (plan "Fit provenance on every sheet")."""
+    page actually draws (fit provenance)."""
 
     kind: str
     color: str
@@ -216,8 +210,8 @@ class StoredMark:
         return len(self.points) if self.points is not None else 1
 
     def to_wire(self) -> dict[str, Any]:
-        """The chart-px form `drawing.js`'s `hq.marks` parses (plan
-        Stage 4) -- only the fields that this mark's own `kind` uses."""
+        """The chart-px form `drawing.js`'s `hq.marks` parses -- only the
+        fields that this mark's own `kind` uses."""
         body: dict[str, Any] = {"kind": self.kind, "color": self.color}
         if self.kind == KIND_CIRCLE:
             body["at"] = list(self.at_px) if self.at_px else None
@@ -419,8 +413,7 @@ def _parse_mark(raw: Any, fit: ChartFit) -> StoredMark:
             dcs_x, dcs_z = api_point_to_xz(*finite)
             if dcs_points:
                 # A straight DCS x/z segment crossing a fit-piece seam
-                # (plan, "Runtime fit format": "the one change that
-                # reaches outside the fit") gains the crossing point, in
+                # gains the crossing point, in
                 # both the stored x/z and the drawn px, so the route
                 # bends at the seam exactly where the paper itself does
                 # instead of drawing one straight px line through two
@@ -500,10 +493,9 @@ class SheetStore:
     (atomic `os.replace`)."""
 
     def __init__(self, key: str, terrain: str, fit: ChartFit, state_path: Path) -> None:
-        # Not read back anywhere yet (optional refinement, RC-5 review round 1) -- kept on the
-        # instance rather than discarded because the caller (server.py) already has it and a
-        # future log/debug message naming which mission key a store's error belongs to would
-        # want it without re-deriving from `state_path`'s filename.
+        # Not read back anywhere yet -- kept on the instance rather than discarded because the
+        # caller (server.py) already has it and a log/debug message naming which mission key a
+        # store's error belongs to would want it without re-deriving from `state_path`'s filename.
         self._key = key
         self._terrain = terrain
         self._fit = fit
@@ -573,12 +565,11 @@ class SheetStore:
                 fit_confidence=self._fit.confidence,
             )
             self._sheets[sheet.id] = sheet
-            # A draft is invisible to GET (plan E3), so it never moves
-            # the revision counter; nothing is persisted either, to keep
-            # a crash-recovered store free of scratch work nobody asked
-            # to keep. Lost on restart -- that is the drafts-are-desk-
-            # side-scratch-work premise, not E7 (which is about
-            # published ink).
+            # A draft is invisible to GET, so it never moves the
+            # revision counter; nothing is persisted either, to keep a
+            # crash-recovered store free of scratch work nobody asked to
+            # keep. Lost on restart -- drafts are desk-side scratch work;
+            # only published ink is never silently lost.
             return sheet
 
     def _get(self, sheet_id: str) -> Sheet:
@@ -631,8 +622,7 @@ class SheetStore:
                     )
                 parsed.append(mark)
             # Atomic: nothing above mutated `sheet.marks` -- a failure on
-            # mark N stores none of the batch (plan "Never a partial
-            # draw").
+            # mark N stores none of the batch (never a partial draw).
             sheet.marks.extend(parsed)
             return len(sheet.marks)
 

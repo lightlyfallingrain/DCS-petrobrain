@@ -1,6 +1,6 @@
-"""`belief.iff` -- whose side a contact is on (BL-B12 Stage 5; DCS World video
-game add-on). DCS `x` north, `z` east. The front runs north along z = 0
-from x = 0 to x = 20 km, friendly on its left (west, z < 0)."""
+"""`belief.iff` -- whose side a contact is on (DCS World video game
+add-on). DCS `x` north, `z` east. The front runs north along z = 0 from
+x = 0 to x = 20 km, friendly on its left (west, z < 0)."""
 
 from __future__ import annotations
 
@@ -177,7 +177,7 @@ def test_armour_moving_deeper_into_friendly_area_is_suspected_enemy() -> None:
 
 
 def test_armour_moving_deeper_into_enemy_area_is_suspected_friendly() -> None:
-    # U8: "that is one case where it's important to check and not fire on friendlies".
+    # User: "that is one case where it's important to check and not fire on friendlies".
     tank = _contact("C1", 5000, 2000, "OP_ARMORED")
     group = _group({"C1"}, 5000, 2000, heading=90.0)
     assert evaluate_iff(_context(), [tank], [group])["C1"].verdict == "friendly"
@@ -219,8 +219,8 @@ def test_group_straddling_the_front_gets_no_verdict() -> None:
 def test_a_groups_border_test_runs_once_per_member_not_per_member_pair(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Performance (Amendment 3 re-run): the group verdict is shared, so its
-    # border test is worked out once per group -- three members, three tests.
+    # Performance: the group verdict is shared, so its border test is
+    # worked out once per group -- three members, three tests.
     calls: list[tuple[float, float]] = []
     real = iff_module.area_at
 
@@ -252,7 +252,7 @@ def test_two_groups_sharing_an_id_keep_their_own_verdicts() -> None:
     assert set(result) == {"A"}
 
 
-# -- Amendment 3: judged when seen, then held; hostile = perceived firing ------
+# -- judged when seen, then held; hostile = perceived firing -------------------
 
 
 def _seen(contact: Contact, t_sim: float) -> Contact:
@@ -301,7 +301,7 @@ def test_firing_seen_makes_only_a_believed_enemy_hostile() -> None:
     assert evaluate_iff(_context(), [seen], [])["C1"] == IffBelief(
         "enemy", "plain", "known_enemy_location", hostile=True
     )
-    # `firing_visible` does not know its target's side (plan, Risks).
+    # `firing_visible` does not know its target's side.
     unknown = _contact("C2", 5000, 8000)
     unknown.firing_visible = True
     assert evaluate_iff(_context(), [unknown], []) == {}

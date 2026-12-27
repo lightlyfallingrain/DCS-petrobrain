@@ -1,13 +1,11 @@
-"""The commanded-mark path -- plan Decision 6, Stage 3; widened to five
-forms by `plans/set-mark/plan.md` Stage 4 (two legacy + "mark current
-position" as a fourth phrasing of the same rule, + from-mark/bearing/
-distance, + snail).
+"""The commanded-mark path: mark here / mark target (plus "mark current
+position" as another phrasing of the same rule), from-mark bearing/
+distance, and snail.
 
-Reachable by voice and by the brain tool only -- no new F10 radio-menu
-entry (BL-10 carries an explicit instruction not to re-expand the F10
-tree, and this module does not get to quietly overrule it).
+Reachable by voice and by the brain tool only -- no F10 radio-menu entry
+(the F10 tree is not to be re-expanded).
 
-Imports `belief` (Decision 1's one allowed direction). Calls
+Imports `belief` (the package's one allowed direction). Calls
 `store.MissionMemory.append`, never constructing `Entry` directly
 (`tests/test_mission_memory_store.py`'s
 `test_admission_and_marks_never_construct_entry_directly` enforces this).
@@ -58,19 +56,16 @@ def _mark_position(
     theatre: str | None,
     enrichment: EnrichmentContext | None,
 ) -> EntryPosition:
-    """D1 (`plans/set-mark/plan.md`): **a mark is written `(x, z)` only --
-    `y` is `None` when the mark is set**, for every mark kind (the user's
-    2026-12-11 answer: "Marks are x,y [sic: x,z], not z[y]. No
-    altitude."). **Superseded in part 2026-12-13** (user direction: "when
-    Mark is set, get the terrain elevation at that location from DCS ...
-    add to Mark data when DCS query returns"): `y` is later filled with
-    DCS's own `land.getHeight` ground height by `add_mark_elevation`
-    below -- a replacement entry, never an edit. The mark is still a
+    """**A mark is written `(x, z)` only -- `y` is `None` when the mark is
+    set**, for every mark kind (no altitude -- user's rule). `y` is later
+    filled with DCS's own `land.getHeight` ground height by
+    `add_mark_elevation` below, when the DCS query returns -- a
+    replacement entry, never an edit. The mark is still a
     ground point, not an altitude the pilot gave. `lat`/`lon` from
     the believed `x`/`z` only, `None` for an unregistered theatre
     (caught, never raised). `landmark` from `enrichment.
     semantic_facts_for`'s own near-fact radius, `None` when no
-    `EnrichmentContext` is wired or nothing is in range (Decision 9) --
+    `EnrichmentContext` is wired or nothing is in range --
     same posture as `admission._build_entry_position`, without that
     function's per-contact cache (see module docstring).
 
@@ -123,9 +118,8 @@ def _write_mark(
     belief_ref: str | None,
 ) -> Entry:
     """The one write every mark kind shares once its `(x, z)` is already
-    resolved -- Stage 4's own instruction: "the same function serves
-    both the live-poll path and the new from-mark/snail paths without
-    re-deriving position twice." Never called directly from outside this
+    resolved -- the same function serves both the live-poll path and the
+    from-mark/snail paths without re-deriving position twice. Never called directly from outside this
     module; each public `mark_*` function below is the one call site for
     its own `anchor`."""
     pos = _mark_position(x, z, uncertainty_m, now_sim, theatre, enrichment)
@@ -194,10 +188,9 @@ def mark_target(
     `contact_id` rather than a raw `(x, z)` (unlike `mark_here`/
     `mark_offset`/`mark_snail` below) because it still needs the live
     `Contact` for `uncertainty_m` (`position.radius_m()`) --
-    `contact.last_alt_m` is never read (D1).
+    `contact.last_alt_m` is never read (a mark has no altitude).
 
-    **A mark is not a contact** (user, 2026-12-13: "Separate mark and
-    contact. They are not the same thing."): the mark takes the contact's
+    **A mark is not a contact** (user's rule): the mark takes the contact's
     position at this moment and nothing else -- `belief_ref` is `None`,
     so the contact's own mission-memory chain (`admission`'s
     `latest_entry`/strikes, `query.chain_for`) never sees the mark, and a
@@ -231,7 +224,7 @@ def mark_offset(
     enrichment: EnrichmentContext | None = None,
     label: str | None = None,
 ) -> Entry:
-    """Mark an origin-mark bearing/distance offset point (D4) -- `(x, z)`
+    """Mark an origin-mark bearing/distance offset point -- `(x, z)`
     already computed by `mark_geometry.offset_from_mark`; this is the
     write half only, exactly mirroring `mark_here`'s own shape."""
     return _write_mark(
@@ -260,7 +253,7 @@ def mark_snail(
     enrichment: EnrichmentContext | None = None,
     label: str | None = None,
 ) -> Entry:
-    """Mark a snail reference's cell centre (D7) -- `(x, z)` already
+    """Mark a snail reference's cell centre -- `(x, z)` already
     computed by `mark_geometry.resolve_snail`; the write half only."""
     return _write_mark(
         memory,
@@ -332,7 +325,7 @@ def mark_point(
     enrichment: EnrichmentContext | None = None,
     label: str | None = None,
 ) -> Entry:
-    """Mark a point a Lua rule gave (`mark.add`, 2026-12-13) -- `(x, z)`
+    """Mark a point a Lua rule gave (`mark.add`) -- `(x, z)`
     already range-checked by the caller; the write half only, same shape
     as `mark_offset`/`mark_snail`."""
     return _write_mark(

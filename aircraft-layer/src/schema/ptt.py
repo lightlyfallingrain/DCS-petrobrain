@@ -1,21 +1,15 @@
 """Either seat's push-to-talk trigger, as read from the cockpit.
 
-`plans/inbound-speech/plan.md` Stage 5. Arg 738 is the Mi-24P pilot's stick
-trigger: **1.0 full press (radio), 0.5 right press (intercom), 0.0
-released** -- first-party from the module's own `clickabledata.lua` and
-confirmed live on 2026-09-23
-(`aircraft-layer/research/2026-09-19-ptt-gate-feasibility.md`, three
-addenda).
-
-**Extended `plans/flight-control/plan.md` Stage P-ICS (2026-11-15) to the
-operator seat's own trigger, arg 856 (`OP-STICK-PTT-PTR`), identical
-encoding** -- "audio capture must listen to both pilot and copilot ICS
-(VOIP) triggers and treat them equally" (user, verbatim), since the pilot
-speaks from the CPG seat while BL-16's parked mode runs. One combined
-sample rather than a per-seat pair: `intercom`/`radio` are an OR across
-both raw values, which is what the one consumer
-(`audio-adapter/src/ptt_source.py`'s `DcsPTT.is_down`) wants -- "the crew
-channel is open", regardless of which seat opened it.
+Arg 738 is the Mi-24P pilot's stick trigger: **1.0 full press (radio), 0.5
+right press (intercom), 0.0 released** -- first-party from the module's
+own `clickabledata.lua` and confirmed live
+(`aircraft-layer/research/2026-09-19-ptt-gate-feasibility.md`). Arg 856
+(`OP-STICK-PTT-PTR`) is the operator seat's trigger, identical encoding.
+Both triggers are treated equally, since the player may speak from
+either seat. One combined sample rather than a per-seat pair:
+`intercom`/`radio` are an OR across both raw values, which is what the
+one consumer (`audio-adapter/src/ptt_source.py`'s `DcsPTT.is_down`) wants
+-- "the crew channel is open", regardless of which seat opened it.
 
 **This layer carries the raw values and decides nothing.** That is the same
 rule every other schema here follows, and it has a specific payoff for this
@@ -68,8 +62,7 @@ class PttSample:
     @property
     def intercom(self) -> bool:
         """Either seat's trigger is at its intercom stop -- the crew
-        channel is open (`plans/flight-control/plan.md` Stage P-ICS: "treat
-        them equally").
+        channel is open.
 
         **Not `raw >= 0.1`**, which is what DCS-SRS uses and which is right
         for SRS and wrong here: SRS wants to know whether either seat is

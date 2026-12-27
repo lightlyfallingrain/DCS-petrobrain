@@ -1,16 +1,15 @@
-"""`rules.gates` -- the category dispatch gates themselves (`plans/
-speech-rules/plan.md` D16, Stage 3b; split into per-parameter categories
-in Stage 4, review-stage3b.md Required Fix 1). Ordinary Python logic, no
-Lua involved: `CrewConsole`'s own wiring (`_handle_rule`/`drain_pending_rule_
-dispatch`) is tested in `test_crew_console_rules.py` and the real-shipped-
-rule integration is in `test_rules_flight_actions.py`."""
+"""`rules.gates` -- the per-parameter category dispatch gates themselves.
+Ordinary Python logic, no Lua involved: `CrewConsole`'s own wiring
+(`_handle_rule`/`drain_pending_rule_dispatch`) is tested in
+`test_crew_console_rules.py` and the real-shipped-rule integration is in
+`test_rules_flight_actions.py`."""
 
 from __future__ import annotations
 
 from dataclasses import replace
 
 from belief.crew_state import CrewState
-from rules.gates import GATE_REGISTRY, check_gate
+from rules.gates import CATEGORY_MODE, GATE_REGISTRY, active_modes, check_gate
 
 _BASE_STATE = CrewState(
     has_controls=False,
@@ -114,13 +113,12 @@ def test_flight_control_any_holds_only_while_nothing_is_known() -> None:
 
 
 def test_flight_control_is_unable_not_ready_while_commands_not_ready() -> None:
-    """BL-16 fail-loud (2026-11-20, `docs/acceptance/
-    2026-11-20-sortie-feedback.md`) -- `commands_ready=False` (body-
-    layer's own process-start reset still unconfirmed) answers `unable,
-    not ready` immediately rather than being accepted and held forever
-    with no feedback. Checked after `has_controls`, so this only ever
-    fires for a mid-flight body-layer restart against an already-flying
-    AI wheel -- the live-sortie case this closes."""
+    """Fail-loud (`docs/acceptance/2026-11-20-sortie-feedback.md`) --
+    `commands_ready=False` (body-layer's own process-start reset still
+    unconfirmed) answers `unable, not ready` immediately rather than being
+    accepted and held forever with no feedback. Checked after
+    `has_controls`, so this only ever fires for a mid-flight body-layer
+    restart against an already-flying AI wheel."""
     outcome = check_gate(
         "flight_control",
         replace(_BASE_STATE, has_controls=True, commands_ready=False),
@@ -158,12 +156,11 @@ def test_flight_control_heading_is_unable_not_ready_while_commands_not_ready() -
 
 
 def test_flight_handover_is_unchanged_by_commands_ready() -> None:
-    """Decision (BL-16 fail-loud, 2026-11-20): the handover category is
-    deliberately left ungated. "You have controls" already resolves to
-    "Unable, not ready." on its own within `HANDOVER_ACK_TIMEOUT_S` if
-    the wire `take` never lands (`belief.flight_control`'s own ack-
-    timeout), and "I have controls" must never be refused -- it is the
-    always-acts recovery phrase (Decision 13)."""
+    """The handover category is deliberately left ungated. "You have
+    controls" already resolves to "Unable, not ready." on its own within
+    `HANDOVER_ACK_TIMEOUT_S` if the wire `take` never lands
+    (`belief.flight_control`'s own ack-timeout), and "I have controls"
+    must never be refused -- it is the always-acts recovery phrase."""
     outcome = check_gate("flight_handover", replace(_BASE_STATE, commands_ready=False))
     assert outcome.verdict == "pass"
 
@@ -176,9 +173,9 @@ def test_an_unregistered_category_degrades_to_unable_no_such_command() -> None:
 
 
 def test_registry_has_exactly_the_categories_this_batch_declares() -> None:
-    """A closed registry -- a later stage adds an entry here deliberately,
-    never by accident. BL-16 mode 1 Stage M1 (Decision 22) adds
-    `flight_handover`, the two handover rules' own category."""
+    """A closed registry -- a new entry is added here deliberately, never
+    by accident. `flight_handover` is the two handover rules' own
+    category."""
     assert set(GATE_REGISTRY) == {
         "always",
         "flight_control",
@@ -187,4 +184,41 @@ def test_registry_has_exactly_the_categories_this_batch_declares() -> None:
         "flight_control_altitude",
         "flight_control_any",
         "flight_handover",
+        # WB-4: radio commands to the wingmen.
+        "wingman",
     }
+
+
+# --- [[BL-B175]]: category -> crew mode, for audio-adapter's whisper prompt ---
+
+#: audio-adapter's `rule_patterns.KNOWN_MODES`, copied (no cross-subproject
+#: import): it answers 400 to a rule mode outside this set.
+_ADAPTER_KNOWN_MODES = frozenset({"flying", "operator"})
+
+
+def test_category_mode_covers_exactly_the_gate_registry() -> None:
+    """A new category must decide its mode; one without a gate cannot have one."""
+    assert set(CATEGORY_MODE) == set(GATE_REGISTRY)
+
+
+def test_category_modes_are_ones_the_adapter_accepts() -> None:
+    assert {m for m in CATEGORY_MODE.values() if m is not None} <= _ADAPTER_KNOWN_MODES
+
+
+def test_flight_control_categories_are_flying_and_handover_is_modeless() -> None:
+    for category, mode in CATEGORY_MODE.items():
+        expected = "flying" if category.startswith("flight_control") else None
+        assert mode == expected, category
+    assert CATEGORY_MODE["flight_handover"] is None
+
+
+def test_active_modes_follow_controls_and_seat() -> None:
+    pilot_seat = replace(_BASE_STATE, seat="pilot")
+    assert active_modes(pilot_seat) == frozenset()
+    assert active_modes(replace(pilot_seat, has_controls=True)) == {"flying"}
+    assert active_modes(_BASE_STATE) == {"operator"}
+    assert active_modes(replace(_BASE_STATE, has_controls=True)) == {
+        "flying",
+        "operator",
+    }
+    assert active_modes(replace(_BASE_STATE, has_controls=True)) <= _ADAPTER_KNOWN_MODES

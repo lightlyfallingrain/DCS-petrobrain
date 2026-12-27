@@ -137,6 +137,11 @@ if the original is unreadable), and serves the cached bytes from `GET /mission_s
 field) — `400` with no/empty `key`, `404` with nothing cached, `409` if a newer mission start has
 already replaced the cache.
 
+**WB-2/WB-3** (`plans/wb-3-flight-control/plan.md`): the script also sends the flight census and a
+stop message on 7799 (served from `GET /flight_roster/latest`), and while a mission runs it listens
+on loopback UDP 7807 for wingman goals from `POST /command/wingman`. Redeploy it (copy, restart
+DCS); no new `autoexec.cfg` entry.
+
 **No-DCS-required manual check** (once the collector is running, see "Run the collector" below):
 send a datagram by hand and confirm `GET /mission_start/latest` reflects it, without needing DCS or
 the Hook script running at all —

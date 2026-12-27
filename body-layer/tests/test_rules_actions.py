@@ -1,11 +1,10 @@
 """`rules.actions` -- the allowlisted action registry's own Python-level
-logic (`plans/speech-rules/plan.md` D5/D20): `ActionParam`'s widened
-`kind`/`optional` shape, `Action.__post_init__`'s ordering guard, and
-`_write_effector`'s own degrade-on-no-registry behaviour. The Lua-call
-boundary (arity/type validation inside `_make_action_wrapper`) is
-exercised through the real sandbox in `test_rules_engine.py` and
-`test_rules_effector_action.py`, not re-tested here against a bare
-Python call."""
+logic: `ActionParam`'s `kind`/`optional` shape, `Action.__post_init__`'s
+ordering guard, and `_write_effector`'s own degrade-on-no-registry
+behaviour. The Lua-call boundary (arity/type validation inside
+`_make_action_wrapper`) is exercised through the real sandbox in
+`test_rules_engine.py` and `test_rules_effector_action.py`, not re-tested
+here against a bare Python call."""
 
 from __future__ import annotations
 
@@ -80,12 +79,9 @@ def test_write_effector_passes_through_the_closures_own_reason() -> None:
 
 
 def test_write_effector_caps_says_at_the_same_length_say_enforces() -> None:
-    """Stage 3d review Required Fix 3 (`plans/speech-rules/
-    review-stage3d.md`) -- D20's own text promised `says` is "a
-    free-text, length-capped string (the same cap `say()` already
-    enforces)," but nothing enforced it until this fix. Same silent-
-    truncation behaviour as `rules.engine._SinkHolder.say`'s own
-    overflow handling, not a rejection."""
+    """`says` is a free-text, length-capped string (the same cap `say()`
+    enforces). Same silent-truncation behaviour as `rules.engine.
+    _SinkHolder.say`'s own overflow handling, not a rejection."""
     from rules.actions import MAX_SAY_LEN, _write_effector
 
     calls: list[tuple[str, str, str | None]] = []

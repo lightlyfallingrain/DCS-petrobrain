@@ -1,26 +1,20 @@
-"""Vectorised geomorphons classification -- Stage A of
-`plans/landform-geomorphons/plan.md`.
+"""Vectorised geomorphons classification.
 
-A NaN/void-aware port of `tools/spike_geomorphons.py`'s `geomorphons()`
-(branch `spike/terrain-detection-resolution`, commit `2ae0b3e`) -- the
-mechanism the user accepted from its rendered output, replacing the
-retired marker-controlled-watershed detector (`terrain.curvature`/
-`terrain.features`'s basin-growth pipeline, deleted). Classifies each cell
-of a DEM array directly against its own neighbourhood (Jasiewicz &
-Stepinski 2013's ten-class geomorphon scheme), with no pre-smoothing pass
--- unlike the watershed mechanism, geomorphons has no basin-seeding step.
+A NaN/void-aware, vectorised port of `tools/spike_geomorphons.py`'s
+`geomorphons()` -- the mechanism the user accepted from its rendered
+output. Classifies each cell of a DEM array directly against its own
+neighbourhood (Jasiewicz & Stepinski 2013's ten-class geomorphon scheme),
+with no pre-smoothing pass.
 
 `dem` is a plain `float64` array with `NaN` marking a void or unsampled
 cell (this module's own convention, matching every other ingest module's
 "absence reported as absence" rule -- never a sentinel value). The eight
 compass directions are walked out to `lookup_cells`, exactly as the
-spike's `DIRS`/loop did; the only behavioural change here is vectorising
-every per-cell Python loop into whole-array numpy operations, per the
-plan's design decision 3 ("vectorise in-house, no new dependency") applied
-to this module too -- the direction/lookup-distance loops stay (16 passes
-worst case: 8 directions x bounded by `lookup_cells`, same iteration count
-the spike already had), but every per-cell operation inside them is now a
-single array expression rather than a nested Python loop over rows/cols.
+spike's `DIRS`/loop did; every per-cell operation is a whole-array numpy
+expression ("vectorise in-house, no new dependency") -- the
+direction/lookup-distance loops stay (16 passes worst case: 8 directions x
+bounded by `lookup_cells`), but nothing inside them loops over rows/cols in
+Python.
 """
 
 import math
@@ -35,9 +29,9 @@ import numpy.typing as npt
 # unambiguously means "not classified".
 FLAT, PEAK, RIDGE, SHOULDER, SPUR, SLOPE, HOLLOW, FOOTSLOPE, VALLEY, PIT = range(1, 11)
 
-# The two feature families this plan extracts lines for (plan design
-# decision 4) -- ridge lines from `ridge`+`peak` cells, valley lines from
-# `valley`+`pit` cells. `spur`/`hollow` are deferred (plan point 7).
+# The two feature families lines are extracted for -- ridge lines from
+# `ridge`+`peak` cells, valley lines from `valley`+`pit` cells. `spur`/
+# `hollow` are not extracted.
 RIDGE_KINDS = (RIDGE, PEAK)
 VALLEY_KINDS = (VALLEY, PIT)
 

@@ -1,29 +1,24 @@
-"""`find_place_by_name`: text-name -> position lookup over the store --
-`plans/bl5-tool-api/plan.md` Decision 2. Nothing in `query/` answers "where
-is the place called X" today; `describe_position` only goes the other way
-(position -> description). This module is the small, deliberately-simple
-addition that unblocks body-layer's `find_place` tool without body-layer
-reaching into `store.reader.all_features` directly (that would break the
-"go through `query`'s public API" precedent `belief.enrichment` already
-established for the world-model seam).
+"""`find_place_by_name`: text-name -> position lookup over the store; the
+inverse direction of `describe_position` (position -> description). Backs
+body-layer's `find_place` tool, so body-layer goes through `query`'s public
+API rather than reaching into `store.reader.all_features` directly.
 
 Matching is an accent-/case-insensitive substring match over
-`StoredFeature.name` (WM-M11 Stage 3, U1: an ASCII query like "Gumusler"
-must match "Gümüşler"), restricted to the same place-bearing kinds
+`StoredFeature.name` (an ASCII query like "Gumusler" must match
+"Gümüşler"), restricted to the same place-bearing kinds
 `describe_position` already treats as place-shaped: `settlement`,
 `named_place`, `airfield`, `navaid`. Deliberately **not** fuzzy/synonym
 matching -- "the LZ" or "the ridge to the west" will not resolve here, only
 names literally close (once folded) to a stored feature's `name` field.
-See the plan's Risks & Unknowns. A folded query shorter than
+A folded query shorter than
 `_MIN_QUERY_LEN` matches nothing -- see that constant's own comment.
 
 The SQL prefilter (`store.reader.feature_name_ascii_matches`) narrows to a
 small candidate-id set entirely from `idx_feature_kind_name_ascii`'s own
-leaf pages before any row's geometry is decoded -- see
-`plans/wm-m11-stage3/plan.md`'s "Design: find_place_by_name query shape"
-for why this is correct without SQLite's `COLLATE NOCASE` (ASCII-only)
-ever entering the picture: both the stored `name_ascii` and the query text
-are folded into the same space by `text_fold.fold_name` before comparison.
+leaf pages before any row's geometry is decoded. This is correct without
+SQLite's `COLLATE NOCASE` (ASCII-only) ever entering the picture: both the
+stored `name_ascii` and the query text are folded into the same space by
+`text_fold.fold_name` before comparison.
 """
 
 import sqlite3
@@ -42,24 +37,22 @@ PLACE_KINDS: list[str] = ["settlement", "named_place", "airfield", "navaid"]
 
 #: Confidence for an exact match (query folds to exactly the same text as
 #: the matched feature's `name_ascii`) vs. a plain substring match --
-#: deliberately simple (no fuzzy/edit-distance scoring), per the plan's
-#: Decision 2/Risks note. A diacritic-insensitive match ("Gumusler"
-#: against "Gümüşler") counts as exact, per U1.
+#: deliberately simple (no fuzzy/edit-distance scoring). A
+#: diacritic-insensitive match ("Gumusler" against "Gümüşler") counts as
+#: exact.
 _EXACT_MATCH_CONFIDENCE = 1.0
 _SUBSTRING_MATCH_CONFIDENCE = 0.6
 
 #: Shortest folded query `find_place_by_name` will search for; below this
 #: it matches nothing, the same treatment as an empty query. User
-#: direction, 2026-12-08: "there are no single letter place names. make 3
-#: letters minimum search name lenght." Clarified the same day: "3
-#: letters, after trim to remove whitespace" -- so the length is measured
-#: on `text.strip()` after `fold_name`, not on the raw query (see
-#: `needle_ascii` below). world-model has no tuning loader yet (root
-#: `CLAUDE.md`'s "Tuning"), so this is a plain module constant rather than
-#: a `tuning.*` declaration. Closes `plans/wm-m11-stage3/security-
-#: review.md`'s Required Fix 1 at the source: a 1-2 character needle is
-#: exactly what produced the thousands-of-rows match set that overflowed
-#: `features_by_ids`'s one-bind-per-id query.
+#: direction: "there are no single letter place names. make 3 letters
+#: minimum search name lenght." and "3 letters, after trim to remove
+#: whitespace" -- so the length is measured on `text.strip()` after
+#: `fold_name`, not on the raw query (see `needle_ascii` below).
+#: world-model has no tuning loader, so this is a plain module constant.
+#: Also a security bound: a 1-2 character needle produces a
+#: thousands-of-rows match set that overflows `features_by_ids`'s
+#: one-bind-per-id query.
 _MIN_QUERY_LEN = 3
 
 

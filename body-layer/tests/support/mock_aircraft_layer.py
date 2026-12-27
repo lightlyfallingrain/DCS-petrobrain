@@ -7,43 +7,30 @@ handler-factory pattern (a real server, not a mocked `urllib`) so the
 mock-flight chain tests exercise the real HTTP wire shape end to end.
 
 **`GET /firing/latest` always serves a readable, daylight `mission_clock`
-unless a frame explicitly overrides it** (debug: `plans/
-bl-b124-light-level/debug-mock-flights.md`). Before this, the route did
-not exist at all -- a 404, caught by `aircraft_client.AircraftLayerError`
-and treated as "no firing feed" by every caller, which is the correct
+unless a frame explicitly overrides it.** Ambient light level reads this
+endpoint's `mission_clock` sub-wire, and its policy (user: "mission should
+always have both readable. Error if not.") treats an unreadable clock as
+**forced full dark**, not a silent daylight no-op -- so a scenario served
+a 404 here would silently fly at night, changing scan/gaze behaviour (and
+`look_direction`'s `POST` would fail outright). A 404 alone is the correct
 degrade for emitter/firing resolution (`perception.naked_eye_source.
-_resolve_firing_active`'s own "predates `AC-B8`" posture). But `[[BL-B124]]`
-Stage 4 wired this same endpoint's `mission_clock` sub-wire into ambient
-light level, and that feature's own policy (user Q6, `explore-notes.md`:
-"mission should always have both readable. Error if not.") treats an
-unreadable clock as **forced full dark**, not a silent daylight no-op --
-so every scenario built on this server before `GET /firing/latest`
-existed was silently flying at night from Stage 4 onward, changing scan/
-gaze behaviour (and, via `look_direction`'s now-reachable `POST`, failing
-outright since this handler had no `do_POST`). The fix is this route
-itself, not a `do_POST` stub -- a stub would let scenarios keep running
-in the dark and stop testing what they were written for. The synthesised
-default (`_DEFAULT_MISSION_CLOCK_YEAR`/`_MONTH`/`_DAY`, local noon plus
-the served frame's own `dcs_model_time_s`) keeps every existing scenario
-in broad daylight exactly as it was before Stage 4, and advances with sim
-time rather than freezing, so it is never mistaken for a dead/repeated
-feed by `body._resolve_sun_elevation_deg`'s own staleness check regardless
-of how long a test's real wall-clock run takes.
+_resolve_firing_active`), but not for light. The synthesised default
+(`_DEFAULT_MISSION_CLOCK_YEAR`/`_MONTH`/`_DAY`, local noon plus the served
+frame's own `dcs_model_time_s`) keeps every scenario in broad daylight,
+and advances with sim time rather than freezing, so it is never mistaken
+for a dead/repeated feed by `body._resolve_sun_elevation_deg`'s own
+staleness check regardless of how long a test's real wall-clock run takes.
 
-**`line_of_sight` added by `plans/bl11-stage4-fail-closed/plan.md` step 4
-(`BL-11` Stage 4)**: fail-closed means a naked-eye candidate with no live
-LOS verdict is now rejected outright rather than falling back to
-world-model's offline primitive, so this server has to actually serve one
+**`line_of_sight`**: fail-closed means a naked-eye candidate with no live
+LOS verdict is rejected outright, so this server has to actually serve one
 for the mock-flight chain's naked-eye observations to be admitted at all --
 see `tests/fixtures/mock_flight_canonical.json`'s own per-frame
-`"line_of_sight"` key (added alongside this change) and `_world_object`'s
-new `unit_name` field.
+`"line_of_sight"` key and `_world_object`'s `unit_name` field.
 
 **Frame advance is keyed on `GET /telemetry/latest` only** -- this is the
-one correctness-critical property this module exists to get right (see
-`plans/mock-flight-fixture/plan.md`'s "Decisions made" section). Within one
-`ConsolePerceptionRunner.run_once()` poll, both `HybridPerceptionSource` and
-`NakedEyePerceptionSource` call `get_world_objects_latest()`/
+one correctness-critical property this module exists to get right. Within
+one `ConsolePerceptionRunner.run_once()` poll, both `HybridPerceptionSource`
+and `NakedEyePerceptionSource` call `get_world_objects_latest()`/
 `get_petrovich_indication_latest()` independently, after the runner has
 already called `get_telemetry_latest()` once for that poll. If this server
 advanced its frame index on every GET, the two sources could observe

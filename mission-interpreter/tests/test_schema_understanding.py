@@ -1,6 +1,6 @@
 """Tests for `schema.build.build_mission_understanding`.
 
-The happy path runs the full MI-1 -> MI-1.5 -> MI-2 pipeline against the
+The happy path runs the full read -> filter -> enrich pipeline against the
 committed synthetic `.miz` fixture (real `Unit.skill`/`RoutePoint.type`
 values, a real `FakeWorldModelClient`-driven `EnrichedMission`). The
 zero-/multi-`Player`-unit ownship edge cases build an `EnrichedMission`
@@ -9,8 +9,8 @@ mirrors `test_enrich.py`'s `FakeWorldModelClient` precedent of not needing
 wire-format fidelity at this layer.
 
 `test_no_tagged_value_is_ever_inference_or_assumption` is the central
-invariant this stage exists to prove, mirroring `test_filter.py`'s role for
-MI-1.5's author-only-knowledge invariant.
+invariant of the deterministic mapping, mirroring `test_filter.py`'s role
+for the author-only-knowledge invariant.
 """
 
 from __future__ import annotations
@@ -156,8 +156,8 @@ def test_happy_path_populates_expected_fields(tmp_path: Path) -> None:
         assert phase.epistemic_status == "FACT"
 
     # Only the two named trigger zones: group names are never searched as
-    # places (2026-12-07, user decision -- `world_enrich.enrich.
-    # _enrich_group`), so no group carries a name match any more.
+    # places (user decision -- `world_enrich.enrich._enrich_group`), so
+    # no group carries a name match.
     location_ids = {loc.value.id for loc in understanding.important_locations}
     assert location_ids == {"Zone-Circle", "Zone-Poly"}
     for location in understanding.important_locations:
@@ -202,23 +202,22 @@ def test_important_locations_only_from_named_matches_not_route_waypoints(
 ) -> None:
     """`important_locations` must come from `EnrichedTriggerZone`s whose
     `world_ref.name_matches` is non-empty -- never a unit group (units are
-    mission data, not world data, user 2026-12-07), and never
-    from route waypoints (the pipeline has no per-waypoint name resolution
-    at all -- see the plan's scope-narrowing note)."""
+    mission data, not world data), and never from route waypoints (the
+    pipeline has no per-waypoint name resolution at all)."""
     enriched = _happy_path_enriched(tmp_path)
 
     understanding = build_mission_understanding(enriched)
 
     for location in understanding.important_locations:
         assert location.value.kind == "trigger_zone"
-    # The 2 named trigger zones (groups are not name-searched since
-    # 2026-12-07) -- no waypoint-derived entries snuck in.
+    # The 2 named trigger zones (groups are not name-searched) -- no
+    # waypoint-derived entries snuck in.
     assert len(understanding.important_locations) == 2
 
 
 def test_no_tagged_value_is_ever_inference_or_assumption(tmp_path: Path) -> None:
-    """The central invariant this stage exists to prove: MI-3 never
-    produces INFERENCE/ASSUMPTION -- only FACT/OBSERVATION/UNKNOWN."""
+    """The central invariant: the deterministic mapping never produces
+    INFERENCE/ASSUMPTION -- only FACT/OBSERVATION/UNKNOWN."""
     enriched = _happy_path_enriched(tmp_path)
 
     understanding = build_mission_understanding(enriched)
@@ -247,8 +246,8 @@ def test_mission_understanding_is_a_dataclass() -> None:
 
 
 def test_populated_player_intent_round_trips_through_json(tmp_path: Path) -> None:
-    """MI-5's `player_intent` retype (`Tagged[str] | None` ->
-    `tuple[Tagged[PlayerAnswer], ...]`) must still round-trip cleanly
+    """`player_intent` (`tuple[Tagged[PlayerAnswer], ...]`) must round-trip
+    cleanly
     through `dataclasses.asdict()` -> `json.dumps`, same as every other
     field on this schema (`tags.Tagged`'s docstring)."""
     enriched = _happy_path_enriched(tmp_path)

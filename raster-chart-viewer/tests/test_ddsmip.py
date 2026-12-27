@@ -34,8 +34,8 @@ def test_decode_mip_matches_independent_downsample(
     base_size_px: int, mip_count: int
 ) -> None:
     """Decoding any mip of a synthetic multi-mip fixture matches an
-    independently computed downsample of the base image -- the plan's
-    Stage 2 acceptance check, same MAD-style tolerance the research note
+    independently computed downsample of the base image -- the
+    acceptance check, same MAD-style tolerance the research note
     used on real data. The reference downsample is plain pixel averaging,
     never Pillow's own `resize` or this module's own decode path, so the
     comparison cannot be trivially self-confirming."""

@@ -1,19 +1,16 @@
-"""The mission-memory entry schema -- `plans/bl8-mission-memory/plan.md`
-Decision 2.
+"""The mission-memory entry schema.
 
 **Pure data, zero imports from `belief/`.** Every dataclass here is frozen;
-the debrief tool this schema exists for (`explore-notes.md`'s "two
-consumers") must one day be able to parse the written JSONL file without
+a debrief tool must one day be able to parse the written JSONL file without
 body-layer's `belief` package anywhere on its path. `Certainty` below
 mirrors `belief.decay.Certainty`'s four literal values exactly, duplicated
 rather than imported -- the one place in this module the belief package's
 vocabulary leaks in at all, and it leaks in as a string, not an import.
 
-**`schema: 1`, and every field the plan's Decision 2 table names is
-present from the start** -- including `MotionInfo.dir` and `AttackRunPayload
-.outcome`, both of which the plan ships nullable-forever-until-later (no
-direction belief, no destruction determination exist yet). The schema must
-not change shape once that work lands; only the values stop being `None`.
+**Every field is present from the start** -- including `MotionInfo.dir`
+and `AttackRunPayload.outcome`, both nullable until direction belief and
+destruction determination exist. The schema must not change shape once
+that work lands; only the values stop being `None`.
 
 **Encoding**: `encode_entry`/`decode_entry` are the only two functions that
 know how an `Entry` maps to a JSON-safe `dict`. `CompositionItem.hi` can be
@@ -27,8 +24,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, cast
 
-#: 3 (BL-B12 Amendment 3, 2026-12-16): `Entry.iff` filled. A schema-2
-#: entry carries `"iff": null` and decodes unchanged.
+#: 3: `Entry.iff` filled. A schema-2 entry carries `"iff": null` and
+#: decodes unchanged.
 SCHEMA_VERSION = 3
 
 EntryKind = Literal["group", "air_defence", "attack_run", "mark", "fired_on"]
@@ -40,22 +37,18 @@ Certainty = Literal["observed", "tracked", "estimated", "lost"]
 #: Mirrors `belief.motion.MotionState`.
 MotionState = Literal["moving", "stopped"]
 
-#: The eight-point compass, frozen at write time (explore-notes.md
-#: Decision 9). Not yet produced by any admission rule in Stages 1-3 --
-#: `MotionInfo.dir` stays `None` until the direction-belief work exists
-#: (plan's Decision 2, point 1) -- but the schema carries it now so that
-#: work slots in without a schema change.
+#: The eight-point compass, frozen at write time. Not yet produced by any
+#: admission rule -- `MotionInfo.dir` stays `None` until direction belief
+#: exists -- but the schema carries it so that work slots in without a
+#: schema change.
 Direction = Literal["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 
 AttackOutcome = Literal["destroyed", "survived", "unknown"]
 
-#: `"offset"`/`"snail"` (`plans/set-mark/plan.md` Stage 4) -- the two new
-#: mark kinds beside the original `"ownship"`/`"target"`. A pure data
-#: widening, not a shape change: `MarkPayload` itself is unchanged, so no
-#: `SCHEMA_VERSION` bump is needed (unlike `[[BL-B112]]`'s `immobile`
-#: field, which added a new key).
-#: `"rule"` (2026-12-13) -- a mark a Lua rule placed with `mark.add`,
-#: the same pure widening.
+#: Mark kinds. `"offset"`/`"snail"`/`"rule"` (a mark a Lua rule placed with
+#: `mark.add`) are pure data widenings beside `"ownship"`/`"target"`, not a
+#: shape change: `MarkPayload` itself is unchanged, so a new kind needs no
+#: `SCHEMA_VERSION` bump (a new key does).
 MarkAnchor = Literal["ownship", "target", "offset", "snail", "rule"]
 
 
@@ -82,7 +75,7 @@ class SeenHow:
 
 @dataclass(frozen=True, slots=True)
 class EntryPosition:
-    """Plan Decision 2, points 2-3: `y` does not carry the same provenance
+    """`y` does not carry the same provenance
     as `x`/`z` (it is `Contact.last_alt_m`, a last-observed value, never a
     fused estimate -- `uncertainty_m` says nothing about it), and
     `as_of_sim` is deliberately separate from the entry's own `t_sim` (an
@@ -95,27 +88,27 @@ class EntryPosition:
     as_of_sim: float
     lat: float | None
     lon: float | None
-    #: A frozen phrase, `X-B20`-gated -- see Decision 9. `None` is the
-    #: correct, common case, not a defect.
+    #: A frozen phrase, `X-B20`-gated. `None` is the correct, common case,
+    #: not a defect.
     landmark: str | None
 
 
 @dataclass(frozen=True, slots=True)
 class CompositionItem:
     """One class bucket's structured belief plus its frozen spoken word
-    (Decision 2, point 4). `count_word` is `belief.speech.
+    `count_word` is `belief.speech.
     cardinality_phrase`'s output, frozen at write time -- `None` precisely
     when that function returns `None` (an exactly-one interval has nothing
     to hedge).
 
-    `immobile` (schema 2, `[[BL-B112]]`): `perception.object_model.
+    `immobile` (schema 2): `perception.object_model.
     ObjectTypeProfile.immobile`'s value for this bucket's type, frozen at
     write time -- what `[[BL-B115]]` will need to recompute the right
     growth rate from a kneeboard note alone, since `op_class`/classification
     here can be a coarse class bucket shared by both a fixed and a mobile
     system (e.g. `OP_SRSAM`) and does not by itself say which. Defaults
-    `False` on decode for every entry written before this field existed
-    (`_decode_composition`'s own comment)."""
+    `False` on decode for a schema-1 entry (`_decode_composition`'s own
+    comment)."""
 
     op_class: str
     lo: int
@@ -128,8 +121,8 @@ class CompositionItem:
 @dataclass(frozen=True, slots=True)
 class IffInfo:
     """Whose side Petrovich believed the contact was on when it was
-    written -- as the pilot heard it (`belief.iff`; BL-B12 Amendment 3).
-    `hostile` is also kept when the pilot's own side hid it (U17)."""
+    written -- as the pilot heard it (`belief.iff`). `hostile` is also
+    kept when the pilot's own side hid it."""
 
     verdict: Literal["friendly", "enemy", "neutral"]
     strength: Literal["plain", "suspected"]
@@ -198,8 +191,7 @@ Payload = (
 
 @dataclass(frozen=True, slots=True)
 class Entry:
-    """One mission-memory entry. See module docstring and plan Decision 2
-    for the schema; `store.MissionMemory.append` is this project's single
+    """One mission-memory entry. See module docstring for the schema; `store.MissionMemory.append` is this project's single
     sanctioned site that constructs a *live* `Entry` (one written from a
     real admission decision) -- `decode_entry` below also constructs one,
     but only to rebuild a historical entry already decided and already on
@@ -216,7 +208,7 @@ class Entry:
     seen: SeenHow | None
     belief_ref: str | None
     strikes: int | None
-    #: The believed side on a lost-contact entry (BL-B12 Amendment 3);
+    #: The believed side on a lost-contact entry;
     #: `None` everywhere else and when there was no verdict.
     iff: IffInfo | None
     payload: Payload
@@ -401,7 +393,7 @@ def _decode_composition(data: list[dict[str, object]]) -> tuple[CompositionItem,
             hi=cast(float, item["hi"]),
             confidence=cast(float, item["confidence"]),
             count_word=cast("str | None", item["count_word"]),
-            # Schema 1 entries predate this field (`[[BL-B112]]`) --
+            # Schema 1 entries lack this field --
             # `.get(..., False)` rather than `item["immobile"]`, the one
             # deliberate exception to this module's own "a missing key is
             # corrupt, not a case to degrade silently" rule

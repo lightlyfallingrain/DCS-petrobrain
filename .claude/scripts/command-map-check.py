@@ -3,8 +3,7 @@
 
 The map (`docs/status/petrovich-commands.html`, published as an artifact) is a
 hand-drawn view of `audio-adapter/src/vocabulary.py` and of the spoken rules in
-`body-layer/config/rules/*.lua` (`when.speech("<id>", ...)`, BL-17; flying since
-BL-16, "briefing" since BL-15). Drawing it needs
+`body-layer/config/rules/*.lua` (`when.speech("<id>", ...)`). Drawing it needs
 judgement -- grouping, slots, which parts are optional -- so it is regenerated
 by the main loop (`/command-map`), not by a script. What a script *can* do is
 say, mechanically, when it has fallen behind. That is this file.
@@ -26,9 +25,9 @@ spoken rule's token is `rule:<id>`. Stale means any of:
   3. a token in `cards` is no longer in `TOKENS` or the rules (the map shows a
      dead command).
 
-Why the rules are read (2026-12-05): BL-15's `briefing.lua` added a spoken
-command the check could not see, and it reported "current" while the map
-lacked it.
+The rules are read because a spoken command can be added in a rule file
+without touching vocabulary.py; a vocabulary-only check would report
+"current" while the map lacked it.
 
 Exit 0 current, 1 stale (reasons printed), 2 the check itself could not run.
 
@@ -36,8 +35,9 @@ Exit 0 current, 1 stale (reasons printed), 2 the check itself could not run.
 so the stamp cannot paper over a token the redraw missed. Stamping is the
 regenerator saying "I looked"; the token lists are what keep that honest.
 
-vocabulary.py is stdlib-only, so it is loaded straight from its path and this
-runs without audio-adapter's venv. Rule ids are read with a regex, not Lua.
+vocabulary.py and what it imports (`speech_lexicon`, `phonetics`) are
+stdlib-only, so it is loaded straight from its path, its directory on the
+import path, and this runs without audio-adapter's venv. Rule ids are read with a regex, not Lua.
 """
 
 from __future__ import annotations
@@ -54,7 +54,9 @@ REPO = Path(__file__).resolve().parents[2]
 VOCAB = REPO / "audio-adapter" / "src" / "vocabulary.py"
 PAGE = REPO / "docs" / "status" / "petrovich-commands.html"
 RULES_DIR = REPO / "body-layer" / "config" / "rules"
-RULE_ID_RE = re.compile(r'when\.speech\(\s*"([^"]+)"')
+# Literal ids only. An id built in Lua (`"scan_clock_" .. hour`) is not read
+# here; those commands must be covered by `TOKENS` or by a literal rule id.
+RULE_ID_RE = re.compile(r'when\.speech\(\s*"([^"]+)"\s*,')
 MANIFEST_RE = re.compile(
     r'(<script type="application/json" id="command-map-manifest">)(.*?)(</script>)',
     re.DOTALL,
@@ -66,7 +68,11 @@ def load_tokens() -> tuple[str, ...]:
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {VOCAB}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.path.insert(0, str(VOCAB.parent))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(VOCAB.parent))
     return tuple(module.TOKENS)
 
 

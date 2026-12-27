@@ -1,5 +1,7 @@
 # Status page
 
+**Lean experiment:** Existing status HTML snapshots predate the roadmap reset. They are historical until deliberately regenerated; use current roadmap entries as authority. No routine flight-test queue.
+
 `petrobrain-status.html` is a **derived view** of the project's roadmaps — subsystem status, the
 milestone dependency graph, open work, and whatever is currently blocked on the user's hardware.
 

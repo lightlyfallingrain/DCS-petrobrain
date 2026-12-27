@@ -1,53 +1,39 @@
 """Mask-family selection, binary closing, vectorised Zhang-Suen thinning,
-and the junction-walking skeleton tracer -- Stages B/C of
-`plans/landform-geomorphons/plan.md`.
+and the junction-walking skeleton tracer.
 
-`close_mask`/`thin` are a vectorised port of `tools/spike_geomorphons.py`'s
-pixel-by-pixel Zhang-Suen double loop (plan design decision 3): Zhang-
-Suen's two sub-passes are inherently parallel by definition -- every
-pixel's removal decision in one sub-pass is evaluated against the *same*
-starting image -- so the whole sub-pass becomes shifted-slice neighbour
-arrays plus whole-array boolean expressions, with no per-pixel Python
-loop. Confirmed fast enough at real tile scale (Stage B's own timing
-benchmark; see `plans/landform-geomorphons/implementation.md`), so the
-`scikit-image` fallback the plan names was not needed.
+`close_mask`/`thin` are a vectorised Zhang-Suen: its two sub-passes are
+inherently parallel by definition -- every pixel's removal decision in one
+sub-pass is evaluated against the *same* starting image -- so the whole
+sub-pass becomes shifted-slice neighbour arrays plus whole-array boolean
+expressions, with no per-pixel Python loop; fast enough at real tile scale
+without `scikit-image`.
 
-`trace` is ported verbatim from `tools/spike_junction_walk.py`'s
-`polylines()` (minus the close/thin steps, which this module splits out
-as `close_mask`/`thin` so each stage is independently testable) -- the
-junction-walking tracer that produced the render the user actually
-accepted (reproduced during implementation at 299 ridge / 289 valley
-lines -- see `plans/landform-geomorphons/implementation.md` for the full
-reproduction numbers against the accepted 312 / 273, and the one real
-plan-vs-reference discrepancy this port found:
-`DEFAULT_MIN_LINE_LENGTH_CELLS` below), not the naive cut-at-every-
-junction tracer the originally-committed spike (`spike_geomorphons.py`'s
-own `trace()`, branch `spike/terrain-detection-resolution`) carried.
+`trace` is `tools/spike_junction_walk.py`'s `polylines()` (minus the
+close/thin steps, split out as `close_mask`/`thin` so each stage is
+independently testable) -- the junction-walking tracer whose render the
+user accepted (reproduced at 299 ridge / 289 valley lines against the
+accepted 312 / 273), not a naive cut-at-every-junction tracer.
 
-**What "continuing through a junction" actually means, mechanically**
-(found during implementation -- the plan's own description, written
-before this reference code was located, describes something subtly
-different). The outer loop walks from *every* degree-!=-2 node (every
-true endpoint **and** every junction) into each of its own unused
-neighbours; `walk()` then keeps extending through plain degree-2 cells,
-picking whichever next step is straightest, until it hits another
-junction/endpoint or a turn sharper than `max_turn_cos`. A junction node
-does **not** get special treatment as "pick the best pair and skip
-straight through" -- it is simply one more degree-!=-2 node whose own
-edges get consumed by *whichever* walk reaches them first in iteration
-order. A long approach chain from a distant endpoint, reaching the
-junction after many straight degree-2 steps, usually claims its "straight
-through" edge before the junction's own turn in the outer loop comes up
--- that is what makes real, dense skeletons (the coastal-hills window)
-produce multi-kilometre continuous crests. But on an **isolated** bare
-junction with no approach chain at all (every arm the same short length,
-as in a hand-built synthetic fixture), there is no such chain to win the
-race: the junction's own outer-loop entry claims all its edges first, and
-the result is N separate stubs meeting at the junction, not one or two
-long lines through it (see `tests/test_skeleton.py`'s X-junction/spur
-tests, which assert this real, verified behaviour rather than the
-idealised "explicit pairing" the plan described). This is a property of
-the reference algorithm being ported, not a defect introduced here.
+**What "continuing through a junction" means, mechanically.** The outer
+loop walks from *every* degree-!=-2 node (every true endpoint **and** every
+junction) into each of its own unused neighbours; `walk()` then keeps
+extending through plain degree-2 cells, picking whichever next step is
+straightest, until it hits another junction/endpoint or a turn sharper than
+`max_turn_cos`. A junction node does **not** get special treatment as "pick
+the best pair and skip straight through" -- it is simply one more
+degree-!=-2 node whose own edges get consumed by *whichever* walk reaches
+them first in iteration order. A long approach chain from a distant
+endpoint, reaching the junction after many straight degree-2 steps, usually
+claims its "straight through" edge before the junction's own turn in the
+outer loop comes up -- that is what makes real, dense skeletons (the
+coastal-hills window) produce multi-kilometre continuous crests. But on an
+**isolated** bare junction with no approach chain at all (every arm the
+same short length, as in a hand-built synthetic fixture), there is no such
+chain to win the race: the junction's own outer-loop entry claims all its
+edges first, and the result is N separate stubs meeting at the junction,
+not one or two long lines through it (see `tests/test_skeleton.py`'s
+X-junction/spur tests). This is a property of the reference algorithm, not
+a defect.
 """
 
 import math
@@ -56,23 +42,16 @@ import numpy as np
 import numpy.typing as npt
 from scipy import ndimage
 
-# Binary-closing iterations before thinning -- plan design decision 4: this
-# is what keeps a crest the classifier drops for a single cell from
+# Binary-closing iterations before thinning -- this is what keeps a crest the classifier drops for a single cell from
 # breaking the traced line.
 DEFAULT_CLOSE_ITERATIONS = 1
 
-# Traced lines shorter than this many cells are dropped as skeleton noise
-# (plan design decision 6's "narrow exception"). The plan names `3`,
-# citing `spike_geomorphons.py`'s own `trace(..., min_cells=3)` -- but
-# that is the *naive* tracer's default, not the reference implementation
-# this module actually ports (`tools/spike_junction_walk.py`'s
-# `polylines(..., min_cells=4)`). Verified against the accepted
-# coastal-hills window during implementation: `4` reproduces the accepted
-# fragment counts far more closely than `3` does (`3`: 448 ridge / 418
-# valley; `4`: 299 ridge / 289 valley, against the accepted 312 / 273) --
-# so `4` is what's ported, not the plan's citation of the wrong spike
-# file's default. See `plans/landform-geomorphons/implementation.md` for
-# the full reproduction numbers and the residual gap still unexplained.
+# Traced lines shorter than this many cells are dropped as skeleton noise.
+# Verified against the accepted coastal-hills window: `4` (the reference
+# tracer's own `min_cells`) reproduces the accepted fragment counts far
+# more closely than `3` does (`3`: 448 ridge / 418 valley; `4`: 299 ridge /
+# 289 valley, against the accepted 312 / 273); the residual gap is
+# unexplained.
 DEFAULT_MIN_LINE_LENGTH_CELLS = 4
 
 # Cosine of the turn angle at a junction, below which the walk continues
@@ -82,11 +61,8 @@ DEFAULT_MIN_LINE_LENGTH_CELLS = 4
 # chosen by looking at the coastal-hills window
 # (`tools/spike_junction_walk.py`'s module docstring) and corresponds to
 # continuing while the best available turn is no sharper than
-# `arccos(0.2) =~ 78.5 deg` off straight ahead -- close to, but not
-# identical to, the plan's own descriptive "~70 deg" (written before the
-# real spike code was located; this constant is the one actually measured
-# against the accepted render, so it is what's ported, not the plan's
-# rounder description of it).
+# `arccos(0.2) =~ 78.5 deg` off straight ahead -- measured against the
+# accepted render.
 DEFAULT_MAX_TURN_COS = -0.2
 
 _OFFSETS = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]

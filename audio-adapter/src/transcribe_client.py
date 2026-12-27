@@ -1,10 +1,10 @@
 """HTTP client for the adapter's own `POST /transcribe` endpoint.
 
-`plans/inbound-speech/plan.md` Stage 4's transit. The audio direction
-Slice 1 already built runs Mac -> Windows (`POST /audio/play`); this is
-its inverse, and it deliberately looks like it rather than inventing a
-second audio-transport idiom (settled point 3, user 2026-09-19): base64
-WAV in a JSON body, stdlib `urllib`, raise on failure.
+`plans/inbound-speech/plan.md`'s transit. Outbound audio runs Mac ->
+Windows (`POST /audio/play`); this is its inverse, and it deliberately
+looks like it rather than inventing a second audio-transport idiom
+(settled point 3): base64 WAV in a JSON body, stdlib `urllib`, raise on
+failure.
 
 The capture process holds this client and nothing else about
 recognition. It does not know which model runs, or whether the transcript
@@ -52,19 +52,23 @@ class TranscribeClient:
         wav: bytes,
         correlation_id: str | None = None,
         t_ptt_release_wall: float | None = None,
+        channel: str = "ics",
     ) -> None:
-        """`POST /transcribe` with `{"wav_b64": <base64 WAV>}`, plus the two
+        """`POST /transcribe` with `{"wav_b64": <base64 WAV>, "channel"}`
+        (`"ics"` or `"radio"`, `[[WB-4]]`), plus the two
         optional latency-instrumentation fields (`plans/
-        voice-latency-instrumentation/plan.md` Stage 1) when the caller
-        supplies them -- `capture_loop.CaptureLoop`'s own `ClipSink` contract,
-        widened the same way.
+        voice-latency-instrumentation/plan.md`) when the caller supplies
+        them -- `capture_loop.CaptureLoop`'s own `ClipSink` contract.
 
         Returns nothing on success: the endpoint answers `{"ok": true}`
         and the recognised text lands in the adapter's transcript queue
         for body-layer to poll. Raises `TranscribeError` on any failure.
         """
         url = f"{self._base_url}{_TRANSCRIBE_PATH}"
-        body: dict[str, object] = {"wav_b64": base64.b64encode(wav).decode("ascii")}
+        body: dict[str, object] = {
+            "wav_b64": base64.b64encode(wav).decode("ascii"),
+            "channel": channel,
+        }
         if correlation_id is not None:
             body["correlation_id"] = correlation_id
         if t_ptt_release_wall is not None:

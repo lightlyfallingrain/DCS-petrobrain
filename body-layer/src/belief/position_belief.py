@@ -1,11 +1,9 @@
-"""2x2 covariance primitives and the fused position estimate -- `plans/
-precise-position-belief/plan.md`.
+"""2x2 covariance primitives and the fused position estimate.
 
-**Runaway fusion, fixed by `plans/position-belief-runaway/debug.md`.** Two
-independent defects, both live-flight-observed (2026-09-24): a fused mean
-could land tens of kilometres from both of its own inputs, and separately
-that fused mean was never checked against the physical envelope a look
-could have been made from at all.
+**Three guards keep a fused position physical.** A fused mean can
+otherwise land tens of kilometres from both of its own inputs, or outside
+the envelope a look could have been made from at all (both seen in live
+flight).
 
 1. **Ill-conditioned triangulation (`_FUSION_SANITY_SIGMA`, inside
    `fold_position`).** Each look's covariance is a long thin ellipse.
@@ -14,16 +12,15 @@ could have been made from at all.
    near-opposite, which is the same ellipse shape -- 180-periodic) and
    disagree even modestly along their shared imprecise (down-range)
    direction, the intersection point is arbitrarily sensitive to that
-   disagreement and can land far from both inputs, exactly the mechanism
-   that put a fused mean outside both of its own inputs in the live defect.
-   **Bearing separation alone is not the right test** -- an earlier version
-   of this guard gated on it directly and broke the ordinary, important case
-   of repeated looks from the *same* bearing at the *same* place (residual
-   zero), which must still tighten the estimate the same way averaging
-   repeated measurements always does; near-parallel geometry is only
-   dangerous in combination with disagreement, not on its own. So the guard
-   instead checks the fused mean's own plausibility against **each input's
-   own individual covariance** (not the combined/summed one
+   disagreement and can land far from both inputs.
+   **Bearing separation alone is not the right test** -- gating on it
+   would break the ordinary, important case of repeated looks from the
+   *same* bearing at the *same* place (residual zero), which must still
+   tighten the estimate the same way averaging repeated measurements always
+   does; near-parallel geometry is only dangerous in combination with
+   disagreement, not on its own. So the guard instead checks the fused
+   mean's own plausibility against **each input's own individual
+   covariance** (not the combined/summed one
    `association_over_time.passes_gate` already gated the percept against
    before `fold_position` was ever called -- that sum is deliberately
    generous, since variances *add* under a sum, while intersecting them is
@@ -34,23 +31,22 @@ could have been made from at all.
    mahalanobis(fused, x/z; look_covariance)) <= FUSION_SANITY_SIGMA`. A
    healthy fusion's own mean necessarily sits close (in Mahalanobis terms)
    to at least one of its two inputs, by construction -- when it does not,
-   that is the observable signature of the ill-conditioning defect,
-   independent of *why* the geometry went bad. When this guard fires, the
-   new look is **not** fused into the mean or covariance at all; only the
-   elapsed-time inflation still applies (the same "hold" policy
+   that is the observable signature of ill-conditioning, independent of
+   *why* the geometry went bad. When this guard fires, the new look is
+   **not** fused into the mean or covariance at all; only the elapsed-time
+   inflation still applies (the same "hold" policy
    `clamp_to_detection_envelope` below uses) -- a badly-conditioned pair of
    looks is not usable evidence for *where*, even though it may still be
    usable evidence for classification/cardinality/motion elsewhere in
-   `Contact.record`. Verified against the live defect's own numbers, a
-   repeated-identical-look case, a perpendicular-triangulation case, and a
-   near-parallel case with a small (tens of metres) realistic residual that
-   must still fuse -- see the debug report's worked examples.
+   `Contact.record`. The debug report's worked examples cover the live
+   defect's own numbers, a repeated-identical-look case, a
+   perpendicular-triangulation case, and a near-parallel case with a small
+   (tens of metres) realistic residual that must still fuse.
 
-2. **No detection-envelope gate on the believed position at all
-   (`clamp_to_detection_envelope`).** Nothing previously stopped a fused
-   mean from landing farther from an observer than that channel could ever
-   have detected anything from -- a believed position beyond the envelope
-   is an artifact of the fusion arithmetic, not a belief. This is a
+2. **Detection-envelope gate on the believed position
+   (`clamp_to_detection_envelope`).** A believed position farther from the
+   observer than that channel could ever have detected anything from is
+   an artifact of the fusion arithmetic, not a belief. This is a
    *caller-invoked* post-fusion check, not built into `fold_position`
    itself: unlike the ill-conditioning guard (a property of the two
    covariances alone), the envelope is a fact about a specific look's own
@@ -59,49 +55,47 @@ could have been made from at all.
    channel, `perception.association.RANGE_CAP_M` for the scope/hybrid
    channel) -- neither of which `fold_position` receives or should have to,
    per this module's `(estimate, estimate) -> estimate` signature above
-   (a future non-percept measurement, e.g. a pilot's written-down position,
-   may have no detection envelope to check at all). `belief.contacts.
+   (a non-percept measurement, e.g. a pilot's written-down position, may
+   have no detection envelope to check at all). `belief.contacts.
    Contact.record`/`from_percept` call it immediately after `fold_position`,
    supplying the new look's own `ownship_at_observation` as observer and a
    per-source cap. **Violating the envelope holds the prior** (unchanged
    mean, inflated for elapsed motion, same as the ill-conditioning guard's
    fallback) rather than clamping the mean onto the envelope boundary or
-   discarding the look outright -- the plan's own reasoning: a look that
-   implies an impossible position is evidence something about the fusion
-   went wrong, not evidence of a position, so the prior (still the most
-   recent trustworthy belief) is what should survive.
+   discarding the look outright: a look that implies an impossible
+   position is evidence something about the fusion went wrong, not
+   evidence of a position, so the prior (still the most recent
+   trustworthy belief) is what should survive.
 
-3. **No bound on how far a single *ambiguity fold* may move a fused
-   position (`clamp_fold_displacement`, `plans/bounded-fold-displacement/
-   plan.md`, `BL-B58`/`BL-B59`).** A Stage 3 within-group fold
+3. **Bounded displacement for a single *ambiguity fold*
+   (`clamp_fold_displacement`).** A within-group fold
    (`belief.contacts.ContactStore._fold_target_for_ambiguous_candidates`)
    folds a percept onto a contact the gate could not uniquely resolve --
    the fuse itself cannot distinguish that case from an ordinary
    unambiguous look, so an unlucky fold could move the mean farther than
    that contact's own class could plausibly have travelled, which then
-   let a stale downstream cluster silently absorb or evict a real member
-   (`BL-B58`/`BL-B59`). Like `clamp_to_detection_envelope`, this is a
-   *caller-invoked* post-fusion check -- bounding inside `fold_position`
-   would need an `is_fold` flag, making the fuse know about *association
-   ambiguity*, a boundary this module's own fold-vs-look-covariance split
-   above already draws. `belief.contacts.Contact.record` calls it last, on
-   the result `clamp_to_detection_envelope` already returned, with a bound
-   derived from the contact's own believed class rate and the elapsed time
-   since its own last genuine fuse (never from any DCS ground-truth
-   position or velocity) when `record`'s own `ambiguous_fold` keyword says
-   this call is a fold; `None` otherwise, which is this function's
-   identity branch. **The fold still happens and the clamped mean is still
-   fused evidence** -- only the *distance the mean travels* is capped; the
-   clamped remainder keeps the fuse's own covariance, never the prior's
-   (plan §2c: holding the prior's covariance leaves its `fused_at_sim`
-   behind, which grows every subsequent fold's own bound).
+   lets a stale downstream cluster silently absorb or evict a real member.
+   Like `clamp_to_detection_envelope`, this is a *caller-invoked*
+   post-fusion check -- bounding inside `fold_position` would need an
+   `is_fold` flag, making the fuse know about *association ambiguity*, a
+   boundary this module's own fold-vs-look-covariance split above already
+   draws. `belief.contacts.Contact.record` calls it last, on the result
+   `clamp_to_detection_envelope` already returned, with a bound derived
+   from the contact's own believed class rate and the elapsed time since
+   its own last genuine fuse (never from any DCS ground-truth position or
+   velocity) when `record`'s own `ambiguous_fold` keyword says this call is
+   a fold; `None` otherwise, which is this function's identity branch.
+   **The fold still happens and the clamped mean is still fused evidence**
+   -- only the *distance the mean travels* is capped; the clamped
+   remainder keeps the fuse's own covariance, never the prior's (holding
+   the prior's covariance would leave its `fused_at_sim` behind, which
+   grows every subsequent fold's own bound).
 
-Kept out of `belief.contacts` deliberately, to hold that already-crowded
-module's diff small (plan's Affected Modules). `Covariance2D`/
-`covariance_from_uncertainty` are used two places: `belief.
-association_over_time.passes_gate`'s 2D gate (Stage 3) budgets a look's
+Kept out of `belief.contacts` deliberately, to keep that crowded module
+small. `Covariance2D`/`covariance_from_uncertainty` are used two places:
+`belief.association_over_time.passes_gate`'s 2D gate budgets a look's
 covariance against a contact's; `PositionEstimate`/`fold_position` is the
-fused estimate `belief.contacts.Contact.position` holds (Stage 4).
+fused estimate `belief.contacts.Contact.position` holds.
 
 **Refinement is covariance fusion, not a running mean.** Each look
 contributes an elongated ellipse oriented along *that look's* line of
@@ -116,20 +110,18 @@ three floats of covariance state per contact (`xx`, `zz`, `xz`) plus the
 two-float mean -- no library.
 
 Between updates, `Covariance2D.inflated` grows the prior covariance by
-elapsed motion, reusing `GATE_GROWTH_RATE_MPS` (declared here, not in
-`belief.association_over_time` -- that module imports it from here, moved
-so this module never has to import `association_over_time` and risk a
-cycle with Stage 3's gate) -- the same physical statement `spatial_gate_
-radius_m` used to make with its own elapsed term, now held on the contact
-instead of recomputed at every gate call.
+elapsed motion. `GATE_GROWTH_RATE_MPS` is declared here, not in
+`belief.association_over_time` -- that module imports it from here, so
+this module never has to import `association_over_time` and risk a cycle
+with its gate. The growth is held on the contact instead of recomputed at
+every gate call.
 
 **Deliberately a plain serialisable value** (`PositionEstimate`) -- floats
-only, no live reference into `ContactStore.observations`. This is what
-`plans/precise-position-belief/plan.md`'s "BL-8, and what not to foreclose"
-asks for: a kneeboard entry needs to persist a believed position on its
-own. The fold's signature is `(estimate, estimate) -> estimate`, not
-`(contact, percept) -> contact`, so a later non-percept measurement (a
-pilot's written-down position) can fold in without special-casing.
+only, no live reference into `ContactStore.observations`, so a kneeboard
+entry can persist a believed position on its own. The fold's signature is
+`(estimate, estimate) -> estimate`, not `(contact, percept) -> contact`,
+so a non-percept measurement (a pilot's written-down position) can fold in
+without special-casing.
 
 No `perception.source` truth field is read here -- `PositionUncertainty`
 is perceived metadata (see that dataclass's own docstring), and everything
@@ -137,20 +129,18 @@ else this module touches (`x`, `z`, `bearing_deg`) is either the gate's own
 already-boundary-crossed `implied_position` or the fused mean this module
 itself produces.
 
-**Hold-recovery timing, fixed by `plans/position-belief-runaway/debug.md`'s
-2026-09-25 security-review addendum.** Both "hold the prior" branches above
-(the ill-conditioning guard inside `fold_position`, and
-`clamp_to_detection_envelope`) used to reset `PositionEstimate.as_of_sim`
-to the current poll's `t_sim` on every hold, and the *next* call's elapsed-
-time inflation was computed against that reset timestamp. Under continuous
-polling that composes `(GATE_GROWTH_RATE_MPS * dt) ** 2` once per poll
-instead of `(GATE_GROWTH_RATE_MPS * T) ** 2` once per `T`-second gap --
-summing `n` squared pieces of a fixed budget is always less than squaring
-the whole budget, so recovery time scaled as roughly `1 / poll_interval_s`
-and grew without bound as poll rate increased (measured: ~47s at
-`body._DEFAULT_POLL_INTERVAL_S = 1.0`, ~934s at 0.05s), even though the
-review that approved this branch's own guards had verified only a
-single-gap ~20s recovery.
+**Hold-recovery timing.** Both "hold the prior" branches above (the
+ill-conditioning guard inside `fold_position`, and
+`clamp_to_detection_envelope`) bump `PositionEstimate.as_of_sim` on every
+hold. If the *next* call's elapsed-time inflation were computed against
+that bumped timestamp, continuous polling would compose
+`(GATE_GROWTH_RATE_MPS * dt) ** 2` once per poll instead of
+`(GATE_GROWTH_RATE_MPS * T) ** 2` once per `T`-second gap -- summing `n`
+squared pieces of a fixed budget is always less than squaring the whole
+budget, so recovery time would scale as roughly `1 / poll_interval_s` and
+grow without bound as poll rate increased (measured: ~47 s at
+`body._DEFAULT_POLL_INTERVAL_S = 1.0`, ~934 s at 0.05 s, against a
+single-gap ~20 s).
 
 **The invariant, stated so it cannot regress silently: elapsed-time
 inflation measures time since the last genuinely fused update, never time
@@ -187,23 +177,21 @@ from perception.source import PositionUncertainty
 #: observed, metres/second -- a generic ground-vehicle order-of-magnitude
 #: figure (72 km/h), not derived from any specific unit's real top speed.
 #: Placeholder, revisit once real sessions show whether contacts are gated
-#: too tightly or too loosely. Moved here from `belief.association_over_
-#: time` by `plans/precise-position-belief/plan.md` Stage 3 -- see module
-#: docstring for why the direction of the move avoids an import cycle.
+#: too tightly or too loosely. Declared here rather than in
+#: `belief.association_over_time` -- see module docstring (import cycle).
 GATE_GROWTH_RATE_MPS: Final[float] = 20.0
 
 
-#: Stage 2b's calibration table (`plans/group-contact-identity/plan.md`
-#: Stage 2) -- every row is a **stated assumption**, scaled by user
-#: direction (D8: *"20 m/s is fast for most units... Expect slower"*),
-#: none of it measured. Read via `plausible_speed_mps` below, never
+#: The per-class plausible-speed table -- every row is a **stated
+#: assumption**, scaled by user direction (20 m/s is fast for most units;
+#: expect slower), none of it measured. Read via `plausible_speed_mps` below, never
 #: directly -- that function is the one place `installation_component`
 #: overrides the op_class lookup, and the one place a missing/unmapped
 #: `op_class` (including `object_model.DEFAULT_OP_CLASS`,
 #: `"OP_GROUPSOMETHING"`) falls back to `_DEFAULT_PLAUSIBLE_SPEED_MPS`.
 _PLAUSIBLE_SPEED_MPS: Final[dict[str, float]] = {
     "OP_INFANTRY": 2.0,  # dismounted pace -- stated assumption.
-    "OP_ARMORED": 8.0,  # ~29 km/h sustained, scaled from D8's "near full
+    "OP_ARMORED": 8.0,  # ~29 km/h sustained, scaled from the user's "near full
     # speed" framing of 20 m/s for armour.
     "OP_SPAAG": 8.0,  # same band as armour -- stated assumption.
     "OP_ZU23": 8.0,
@@ -216,9 +204,9 @@ _PLAUSIBLE_SPEED_MPS: Final[dict[str, float]] = {
 
 #: The table's own default row, including `object_model.DEFAULT_OP_CLASS`
 #: ("OP_GROUPSOMETHING") and any `op_class` string the table does not
-#: name. **Deliberately not `GATE_GROWTH_RATE_MPS` (20.0)** -- the old
-#: value modelled the worst case for everything, which is exactly the
-#: behaviour D8 overturns.
+#: name. **Deliberately not `GATE_GROWTH_RATE_MPS` (20.0)** -- that value
+#: models the worst case for everything, which the user's direction above
+#: rejects.
 _DEFAULT_PLAUSIBLE_SPEED_MPS: Final[float] = 8.0
 
 
@@ -226,33 +214,23 @@ def plausible_speed_mps(
     op_class: str, *, installation_component: bool = False
 ) -> float:
     """How fast a contact of `op_class` could plausibly have moved,
-    metres/second -- the one shared table `plans/group-contact-identity/
-    plan.md` Stage 2 threads through both consumers that need a per-class
-    growth rate: this module's own elapsed-motion inflation
+    metres/second -- the one shared table threaded through both consumers
+    that need a per-class growth rate: this module's own elapsed-motion inflation
     (`Covariance2D.inflated`, via `_inflated_since_last_fuse`/
     `fold_position`/`clamp_to_detection_envelope`) and `belief.groups.
-    group_matches` test 5's displacement bound. One table, not two, per
-    `BL-B51`'s own lesson about a set declared more than once drifting
-    apart -- see that backlog item.
+    group_matches` test 5's displacement bound. One table, not two: a set
+    declared more than once drifts apart.
 
-    **Stage 2b (this commit): the real, calibrated table.**
     `installation_component is True` always wins and returns `0.0`
-    ("~0 for entrenched", D8) regardless of `op_class` -- structural,
-    keyed on the existing profile field rather than an `op_class` list,
-    for the same reason `group-cohesion-redesign` plan.md §1 rejected an
-    `op_class`-keyed installation set (a real system's entrenchment is a
+    (~0 for entrenched, user's direction) regardless of `op_class` --
+    structural, keyed on the existing profile field rather than an
+    `op_class` list, because an `op_class`-keyed installation set is wrong
+    (a real system's entrenchment is a
     property of that specific emplacement, not of its weapon class: the
     same `OP_SRSAM`/`OP_MRSAM` bucket covers both a dug-in SA-3 site and a
     mobile SA-13). Otherwise `_PLAUSIBLE_SPEED_MPS.get(op_class,
     _DEFAULT_PLAUSIBLE_SPEED_MPS)` -- every row a stated assumption, none
     measured; see that table's own docstring for the per-row provenance.
-
-    Replaces Stage 2a's flat `GATE_GROWTH_RATE_MPS`-for-everything body --
-    `tests/test_position_belief.py::
-    test_plausible_speed_mps_stage_2a_is_flat_for_every_class` (that
-    commit's own acceptance test, which this change necessarily falsifies)
-    is deleted in this commit, replaced by this docstring's own calibration
-    test.
 
     No-omniscience: takes a bare `op_class` string and a bool, resolved by
     each caller from `Contact.last_class_raw` (believed classification)
@@ -267,15 +245,13 @@ def plausible_speed_mps(
 
 #: Relative floor against a near-singular matrix when inverting, expressed
 #: as a fraction of the matrix's own squared trace rather than an absolute
-#: value -- `2026-09-25` addendum to `plans/position-belief-runaway/
-#: debug.md`: `inverse()` is called on both covariance-scale matrices (real
+#: value: `inverse()` is called on both covariance-scale matrices (real
 #: declared sigmas, determinants ~1e7-1e12 m^4 for a naked-eye look) and
 #: information-scale matrices (their inverse, determinants ~1e-8 to 1e-12),
-#: so one absolute constant cannot be "near zero" for both regimes -- the
-#: original `1e-9` was calibrated for the former and silently corrupted the
-#: latter for any same-bearing repeated naked-eye look beyond ~2.7km
-#: (reachable well inside the 10km naked-eye envelope, not a corner case;
-#: see that addendum for the measured drift and guard-misfire it caused).
+#: so one absolute constant cannot be "near zero" for both regimes -- an
+#: absolute `1e-9` suits the former and silently corrupts the latter for
+#: any same-bearing repeated naked-eye look beyond ~2.7 km (well inside
+#: the 10 km naked-eye envelope, not a corner case).
 #:
 #: `determinant / trace^2` is exactly `ab / (a+b)^2` for a matrix's own
 #: eigenvalues `a, b` -- its minor-to-major-eigenvalue eccentricity -- and
@@ -285,7 +261,7 @@ def plausible_speed_mps(
 #: near-singularity (an axis whose variance has collapsed toward zero
 #: relative to its own matrix's other axis) at any scale, covariance or
 #: information form alike. An ordinary naked-eye look's own covariance
-#: sits at ratio ~0.08 (confirmed numerically, same addendum) -- many
+#: sits at ratio ~0.08 (confirmed numerically) -- many
 #: orders of magnitude above this floor, so it never fires on real data;
 #: it exists purely so a genuinely degenerate matrix (one axis's variance
 #: at or near exactly zero) cannot divide by zero.
@@ -297,16 +273,15 @@ _MIN_DETERMINANT_RATIO: Final[float] = 1e-9
 #: and the division below would still fail.
 _MIN_DETERMINANT_ABSOLUTE: Final[float] = 1e-300
 
-#: `plans/same-optic-gate-indefinite/debug.md`'s second pass -- how far
-#: `_max_c_down_for_psd` keeps `S`'s own `det/trace^2` ratio away from
+#: How far `_max_c_down_for_psd` keeps `S`'s own `det/trace^2` ratio away from
 #: `0`, not just non-negative. **Not a correlation/physics judgement call
 #: (unlike `rho_eff` and everything it is built from) -- a numerical-
 #: stability margin, the same role `_MIN_DETERMINANT_RATIO` above already
 #: plays for `.inverse()` itself**, five orders of magnitude above that
 #: floor so `S`'s own inversion never has to engage its floor at all for
 #: a cap this function returns. Landing the cap exactly at `det(S) == 0`
-#: (the pre-this-pass behaviour) is mathematically the tightest valid
-#: cap, but measured (`tools/measure_gate_calibration.py`, second pass):
+#: is mathematically the tightest valid cap, but measured
+#: (`tools/measure_gate_calibration.py`):
 #: on a same-optic, 2km/4s-gap cell, 4.3% of `passes_gate` evaluations
 #: landed within `_MIN_DETERMINANT_RATIO` of that boundary, where `.
 #: inverse()`'s own floor then clamps the determinant to an
@@ -318,18 +293,16 @@ _MIN_DETERMINANT_ABSOLUTE: Final[float] = 1e-300
 #: correctly-sized 3-sigma gate predicts). Kept away from the boundary
 #: by this margin, `S` stays a well-conditioned covariance for every
 #: caller, gate and fold alike -- `correlated_innovation` is their one
-#: shared source, so this fixes both without either needing its own
-#: ill-conditioning check (the fold already has one, `_is_valid_
-#: covariance`'s "hold" branch; the gate has none at all, and never
-#: needed one until the cap could land it in this regime).
+#: shared source, so this covers both without either needing its own
+#: ill-conditioning check (the fold has one, `_is_valid_covariance`'s
+#: "hold" branch; the gate has none).
 _MIN_S_DETERMINANT_RATIO: Final[float] = 1e-4
 
-#: `plans/position-belief-runaway/debug.md` -- `fold_position`'s
-#: ill-conditioning guard: the fused mean must sit within this many "sigma"
+#: `fold_position`'s ill-conditioning guard: the fused mean must sit within this many "sigma"
 #: (in the sense of `Covariance2D.mahalanobis_squared`) of *at least one* of
 #: its two inputs, each judged against that input's own individual
-#: covariance (not the sum). 5 is deliberately generous -- the live defect's
-#: own numbers sat at ~14 sigma from both inputs; a small, realistic
+#: covariance (not the sum). 5 is deliberately generous -- the live
+#: runaway's own numbers sat at ~14 sigma from both inputs; a small, realistic
 #: residual (tens of metres at a near-parallel bearing) sits under 1; a
 #: genuinely large but still-plausible disagreement (hundreds of metres)
 #: still sits under 4 -- chosen so the guard only fires in the genuinely
@@ -352,12 +325,11 @@ def _inflated_since_last_fuse(
     already-inflated `prior.covariance` a second time across a chain of
     holds.
 
-    `growth_rate_mps` (`plans/group-contact-identity/plan.md` Stage 2a) is
-    the contact's own class-derived rate, resolved by the caller via
+    `growth_rate_mps` is the contact's own class-derived rate, resolved by the caller via
     `plausible_speed_mps` -- this function never resolves a classification
     itself (module docstring: `PositionEstimate` does not know its own
-    classification and should not). Defaults to `GATE_GROWTH_RATE_MPS` so
-    every pre-Stage-2 call site compiles and behaves unchanged."""
+    classification and should not). Defaults to `GATE_GROWTH_RATE_MPS`
+    for callers with no class rate."""
     elapsed_s = max(0.0, t_sim - prior.fused_at_sim)
     return prior.fused_covariance.inflated(elapsed_s, growth_rate_mps)
 
@@ -377,9 +349,8 @@ class Covariance2D:
         )
 
     def __sub__(self, other: Covariance2D) -> Covariance2D:
-        """`BL-B108` Stage 2 -- `correlated_innovation`'s `S = P_est +
-        P_look - (C + C^T)` needs this; no caller before this stage ever
-        subtracted two covariances."""
+        """`correlated_innovation`'s `S = P_est + P_look - (C + C^T)`
+        needs this."""
         return Covariance2D(
             xx=self.xx - other.xx, zz=self.zz - other.zz, xz=self.xz - other.xz
         )
@@ -447,11 +418,10 @@ def covariance_from_uncertainty(
 @dataclass(frozen=True, slots=True)
 class LookAnchor:
     """The geometry and optic of the one look `PositionEstimate.anchor`
-    remembers -- `plans/relative-distance-grouping/plan.md` (`BL-B108`)
-    Stage 2. Founding sets it from the founding look; every genuine fuse
-    sets it to the new look (module docstring's "Co-moving Fields" table
-    -- every other `PositionEstimate` construction site carries the prior
-    anchor through unchanged via `dataclasses.replace`).
+    remembers. Founding sets it from the founding look; every genuine fuse
+    sets it to the new look (every other `PositionEstimate` construction
+    site carries the prior anchor through unchanged via
+    `dataclasses.replace`).
 
     `bearing_deg`/`range_m` are that look's own true bearing/range from
     `observer_x`/`observer_z` -- the only two numbers `correlated_
@@ -466,9 +436,9 @@ class LookAnchor:
     `optic_class` is the active optic's own `Optic.name`, and `sigma_
     down_stable_m` is `perception.estimation.stable_down_sigma_m` of that
     look's own `sigma_down_m` -- the one perceived quantity `correlated_
-    innovation` needs beyond the correlation coefficient itself (module
-    docstring: "the look's own anchor", singular, one anchor per estimate,
-    not a history -- the plan's own stated "one-anchor approximation")."""
+    innovation` needs beyond the correlation coefficient itself (one
+    anchor per estimate, not a history -- a deliberate one-anchor
+    approximation)."""
 
     observer_x: float
     observer_z: float
@@ -545,22 +515,20 @@ def _down_axis_unit(bearing_deg_value: float) -> tuple[float, float]:
 def _is_valid_covariance(covariance: Covariance2D) -> bool:
     """`False` for a 2x2 matrix that cannot be a real covariance -- a
     negative trace, or a negative determinant (one axis's variance
-    gone negative even though the trace is still positive) -- `BL-B108`
-    Stage 2's own found defect: the Bar-Shalom-Campo update's `P_est -
-    K @ (P_est - C^T)` is **not** guaranteed positive-semidefinite by
-    construction the way the old independent information-form sum was
-    (that form's `info_sum.inverse()` can only ever produce a valid
-    covariance) -- when the two sides are highly correlated and close in
+    gone negative even though the trace is still positive). The
+    Bar-Shalom-Campo update's `P_est - K @ (P_est - C^T)` is **not**
+    guaranteed positive-semidefinite by construction the way an
+    independent information-form sum is (that form's `info_sum.inverse()`
+    can only ever produce a valid covariance) -- when the two sides are highly correlated and close in
     magnitude, `S` can be near-singular, and a near-singular `S^-1`
-    amplified through `K` can push the result negative. `fold_position`'s
-    existing `FUSION_SANITY_SIGMA` mean-residual check alone does not
-    catch this (a wildly wrong but nonsensical covariance can still sit
-    close to one input's own *mean*) -- found empirically, by a dwelled-
-    look scenario whose covariance went negative (`xx = -74033`) after
-    several highly-correlated same-geometry fuses, not by inspection.
-    Checked here, folded into the same ill-conditioning "hold" branch
-    `fold_position` already has, rather than as a second guard, since the
-    remedy (discard this fuse, hold the prior) is identical."""
+    amplified through `K` can push the result negative (seen in a
+    dwelled-look scenario: `xx = -74033` after several highly-correlated
+    same-geometry fuses). `fold_position`'s `FUSION_SANITY_SIGMA`
+    mean-residual check alone does not catch this (a nonsensical
+    covariance can still sit close to one input's own *mean*). Checked
+    here, folded into the same ill-conditioning "hold" branch
+    `fold_position` has, rather than as a second guard, since the remedy
+    (discard this fuse, hold the prior) is identical."""
     trace = covariance.trace()
     if trace < 0.0:
         return False
@@ -588,15 +556,14 @@ def _max_c_down_for_psd(
     """The largest `c >= 0` for which `sum_covariance - c * K` stays
     positive semi-definite, where `K = (xx=k_xx, zz=k_zz, xz=k_xz)` is the
     fixed symmetric "direction" matrix `correlated_innovation`'s cross-
-    term `c_sym` is `c_down * K` of -- `plans/same-optic-gate-indefinite/
-    debug.md` (fixing `BL-B108`'s original per-axis `min(var_prior_along,
-    var_look_along)` cap, which is **not** tight enough: it bounds the
+    term `c_sym` is `c_down * K` of. A per-axis `min(var_prior_along,
+    var_look_along)` cap is **not** tight enough: it bounds the
     cross-term's magnitude using each side's own along-axis variance, but
     `S = sum_covariance - c_sym` can still go indefinite from `sum_
-    covariance`'s off-diagonal (cross-axis) structure alone, which that
+    covariance`'s off-diagonal (cross-axis) structure alone, which a
     per-axis bound never sees -- measured on a real same-optic gate
     evaluation where the per-axis cap (109 036) left `S`'s determinant at
-    -4.3e8; this exact cap (103 381) lands it at ~0).
+    -4.3e8; this exact cap (103 381) lands it at ~0.
 
     `sum_covariance` is always valid (a sum of two already-valid
     covariances), so `det(sum_covariance) >= 0` and `trace(sum_covariance)
@@ -616,7 +583,7 @@ def _max_c_down_for_psd(
     precondition (`correlated_innovation`'s own caller already checked
     it).
 
-    **Second pass (`_MIN_S_DETERMINANT_RATIO`'s own docstring): the root
+    **Margin (`_MIN_S_DETERMINANT_RATIO`'s own docstring): the root
     solved for is `det(S) == _MIN_S_DETERMINANT_RATIO * trace(S)^2`, not
     `det(S) == 0`.** `trace(S)` is itself `trace_a - c*trace_k` (exact,
     not approximated at `trace_a`), so substituting the margin's target
@@ -627,7 +594,7 @@ def _max_c_down_for_psd(
     holds (subtracting a non-negative quantity from an already
     non-positive `det_k`), so the same root-finding below applies
     unchanged against the primed coefficients. At `margin = 0` this
-    collapses to exactly the original derivation."""
+    collapses to the `det(S) == 0` root."""
     margin = _MIN_S_DETERMINANT_RATIO
     det_a_raw = max(0.0, sum_covariance.xx * sum_covariance.zz - sum_covariance.xz**2)
     trace_a = sum_covariance.xx + sum_covariance.zz
@@ -678,25 +645,23 @@ def correlated_innovation(
 ) -> tuple[Covariance2D, _Matrix2D, float]:
     """`(S, C, kappa_view)` for the correlated-fusion update, used by both
     `fold_position` (the fuse) and `belief.association_over_time.
-    passes_gate`/`contacts_plausibly_same` (the gate) -- `plans/
-    relative-distance-grouping/plan.md` Stage 2's one shared helper.
+    passes_gate`/`contacts_plausibly_same` (the gate) -- their one shared
+    helper.
     `kappa_view` is `Z_view`'s own **geometric** kernel (`perception.
     estimation.view_range_correlation`), *not* scaled by the optic-ladder
     factor -- returned alongside `S`/`C` so a caller that also needs it
     (`fold_position`'s own floor) does not re-derive the same geometry a
     second time; the floor applies its own optic factor separately
-    (`BL-B108` amendment, "Belief side" -- see `_apply_floor`).
+    (see `_apply_floor`).
 
     `prior_covariance`/`look_covariance` are each side's own ordinary,
-    already-inflated declared covariance (`P_est`/`P_look`), computed
-    exactly as before this stage -- what changes is `C`, the cross-
-    covariance between the two sides' *stable* (geometry-correlated, not
+    already-inflated declared covariance (`P_est`/`P_look`) -- what this
+    adds is `C`, the cross-covariance between the two sides' *stable* (geometry-correlated, not
     look-to-look) down-range error, which this function adds in.
 
     **The caller decides what `correlation_bearing_deg`/`correlation_
     range_m` mean, and that choice is the entire difference between the
-    gate and the fold** (plan's Stage 2 text, "For the gate ... the
-    hypothesis ... For the fold ... the look's own geometry"):
+    gate and the fold**:
 
     - **Gate**: the bearing/range from the *current* observer to the
       contact's *believed* position (`prior.x`/`prior.z`) -- a hypothesis
@@ -705,8 +670,8 @@ def correlated_innovation(
       from the incoming look's own real, possibly very different,
       reported geometry. This is what makes the gate reject a look whose
       *implied position* disagrees by kilometres even though the
-      hypothesis geometry alone would predict high correlation (the E1
-      fold case) -- the correlation answers "how tightly should these
+      hypothesis geometry alone would predict high correlation -- the
+      correlation answers "how tightly should these
       agree", the Mahalanobis test below still compares against what the
       look actually said.
     - **Fold**: the incoming look's own real bearing/range, directly --
@@ -719,17 +684,12 @@ def correlated_innovation(
     compared against the anchor, regardless of which bearing/range mode
     above is in force.
 
-    **The cap, revised (`plans/same-optic-gate-indefinite/debug.md`,
-    fixing the `BL-B108` amendment "Belief side"'s original `for_fusion`-
-    only cap)**: `C`'s down-range magnitude `c_down` is capped at `min(
-    per_axis_cap, psd_cap)` -- **always applied now, for both callers**,
-    where it used to apply only when `for_fusion` was set (`fold_
-    position`'s own call). The original theory for not capping the
-    gate's `S` was that the gate "tests the model correlation the noise
-    really has" and never needs capping because any look it accepts sits
-    inside the fold's own (larger) `S` by construction -- true for `S`
-    being too *narrow*, false for `S` failing to be a valid covariance at
-    all. `S` is built by *subtracting* a cross-term, which has no
+    **The cap**: `C`'s down-range magnitude `c_down` is capped at `min(
+    per_axis_cap, psd_cap)` -- **for both callers**, gate and fold. An
+    uncapped gate `S` would "test the model correlation the noise really
+    has", and any look it accepts sits inside the fold's own (larger) `S`
+    by construction -- true for `S` being too *narrow*, false for `S`
+    failing to be a valid covariance at all. `S` is built by *subtracting* a cross-term, which has no
     structural guarantee of staying positive semi-definite, and an
     uncapped `c_down` can exceed the bound a valid correlation permits
     when both looks share one optic and the hypothesis bearing matches
@@ -744,9 +704,9 @@ def correlated_innovation(
     **Two caps, not one, because each catches a failure the other
     misses:**
 
-    - **`per_axis_cap` (the original `for_fusion` cap, `min(
-      var_prior_along, var_look_along)`, each side's own along-axis
-      variance projected independently)** is *not* tight enough on its
+    - **`per_axis_cap` (`min(var_prior_along, var_look_along)`, each
+      side's own along-axis variance projected independently)** is *not*
+      tight enough on its
       own for the gate: it ignores `P_est + P_look`'s own off-diagonal
       (cross-axis) structure, which the subtracted cross-term also
       interacts with whenever the gate's hypothesis bearing differs from
@@ -760,8 +720,8 @@ def correlated_innovation(
       lands at determinant ~0, nowhere lower. But landing *exactly* on
       the boundary is itself a problem for the **fold**: a repeated
       same-bearing dwell (`test_stage0a_armour_growth_bounded_by_prior_
-      inflation_and_reaches_naked_grade_by_sixth_fuse`) regressed when
-      `psd_cap` alone replaced the per-axis cap, because the Bar-Shalom-
+      inflation_and_reaches_naked_grade_by_sixth_fuse`) regresses with
+      `psd_cap` alone, because the Bar-Shalom-
       Campo fused-covariance formula (`P_est - gain @ (P_est - C^T)`,
       `gain` through `S^-1`) is exactly the numerically fragile case
       `_is_valid_covariance`'s own docstring already names ("a
@@ -769,22 +729,20 @@ def correlated_innovation(
       negative") -- pushing `c_down` right up to where `det(S) == 0`
       pushes `S^-1` toward its own singularity, and the fused covariance
       can come out *larger*, not smaller, even though `S` itself stays
-      nominally valid. `_is_valid_covariance`'s existing negative-
-      determinant/negative-trace guard does not catch this, because the
-      result it catches badly is still positive.
+      nominally valid. `_is_valid_covariance`'s negative-determinant/
+      negative-trace guard does not catch this, because the result is
+      still positive.
 
     **`min(per_axis_cap, psd_cap)`** is never looser than either cap
-    alone: it keeps the fold on the same, already-proven-stable
-    `per_axis_cap` everywhere that cap was already inside the true PSD
-    region (every case this project has run the fold through before this
-    fix), and only tightens further, to the exact boundary, in the cases
-    `per_axis_cap` alone was not tight enough for -- exactly the gate's
-    mismatched-hypothesis-bearing regime above, where `per_axis_cap`
-    itself exceeded `psd_cap`. `for_fusion` is gone: one cap formula, one
+    alone: it keeps the fold on the proven-stable `per_axis_cap`
+    everywhere that cap is inside the true PSD region, and only tightens
+    further, to the exact boundary, where `per_axis_cap` alone is not
+    tight enough -- the gate's mismatched-hypothesis-bearing regime above,
+    where `per_axis_cap` itself exceeds `psd_cap`. One cap formula, one
     code path, correct for both callers.
 
-    `prior.anchor is None` (the `speech.py` placeholder, module docstring
-    "Co-moving Fields") makes `C` the zero matrix and `S` the ordinary
+    `prior.anchor is None` (the `speech.py` placeholder) makes `C` the
+    zero matrix and `S` the ordinary
     independent sum -- the conservative, wider gate; never a *tighter*
     one from a missing anchor."""
     anchor = prior.anchor
@@ -851,10 +809,9 @@ class PositionEstimate:
     construction (`as_of_sim == fused_at_sim`, `covariance ==
     fused_covariance`); they diverge only across one or more holds.
 
-    `anchor` (`BL-B108` Stage 2) is the one look `correlated_innovation`
-    reasons from -- `None` only for the `speech.py` placeholder `Contact`
-    (module docstring's "Co-moving Fields" table), which has no real look
-    behind it at all."""
+    `anchor` is the one look `correlated_innovation` reasons from --
+    `None` only for the `speech.py` placeholder `Contact`, which has no
+    real look behind it at all."""
 
     x: float
     z: float
@@ -875,7 +832,7 @@ class PositionEstimate:
     def bearing_uncertainty_deg(self, observer: GeoPosition) -> float:
         """The cross-range component of this estimate's own uncertainty, as
         seen from `observer`, turned back into an angle -- what `belief.
-        optic_policy.look_target_for` (Stage 5) needs: how wide a sweep
+        optic_policy.look_target_for` needs: how wide a sweep
         must be to cover the belief's own uncertainty, not the down-range
         component, which is irrelevant to where to point."""
         target = GeoPosition(x=self.x, z=self.z, alt_m=observer.alt_m)
@@ -900,8 +857,7 @@ class PositionEstimate:
         rather than its perpendicular, returned as a metres figure (there
         is no small-angle conversion to a range figure the way cross-range
         needs `atan2` to become degrees; a down-range sigma already *is* a
-        distance). `plans/watch-reporting/plan.md` Decision 5a-i: the
-        kilometre-crossing trigger's deadband is derived from this rather
+        distance). The range-crossing trigger's deadband is derived from this rather
         than a tuned constant, so a precise estimate re-arms almost
         immediately and a noisy one has to actually mean it."""
         target = GeoPosition(x=self.x, z=self.z, alt_m=observer.alt_m)
@@ -932,7 +888,7 @@ def estimate_from_look(
     against -- `fold_position`'s founding case, factored out so a founding
     contact and a re-observed one build their look covariance identically.
 
-    `look_range_m`/`observer_x`/`observer_z` (`BL-B108` Stage 2) are the
+    `look_range_m`/`observer_x`/`observer_z` are the
     three numbers `LookAnchor` needs beyond what `uncertainty` already
     carries (`optic_class`/`sigma_down_stable_m`) -- see that dataclass's
     own docstring."""
@@ -971,41 +927,37 @@ def fold_position(
 ) -> PositionEstimate:
     """Fuse one look `(x, z, uncertainty, look_bearing_deg, look_range_m)`
     into `prior` (`None` for a founding percept) -- see module docstring.
-    **`BL-B108` Stage 2**: the fuse itself is now the standard Bar-Shalom-
-    Campo update for two measurements with a known cross-correlation `C`
+    The fuse itself is the standard Bar-Shalom-Campo update for two
+    measurements with a known cross-correlation `C`
     (`correlated_innovation`), not a plain information-form sum of two
-    *independent* covariances -- a contact's down-range error is now
+    *independent* covariances -- a contact's down-range error is
     correlated across looks at a similar geometry (module docstring of
-    `perception.estimation`), and fusing it as independent is exactly
-    the bug this plan exists to fix (the gate budgets the stable error
-    twice and the fold converges on it as if it genuinely averaged out).
-    The result is floored so it can never claim more precision than the
-    current geometry's own stable share would allow (`_apply_floor`,
-    revised this stage).
+    `perception.estimation`), and fusing it as independent would budget
+    the stable error twice in the gate and converge on it in the fold as
+    if it genuinely averaged out. The result is floored so it can never
+    claim more precision than the current geometry's own stable share
+    would allow (`_apply_floor`).
 
-    `growth_rate_mps` (`plans/group-contact-identity/plan.md` Stage 2a)
-    is passed straight through to `_inflated_since_last_fuse` for the
+    `growth_rate_mps` is passed straight through to `_inflated_since_last_fuse` for the
     `prior is not None` branch's elapsed-motion inflation; it is never
     read when `prior is None` (a founding look has no elapsed motion to
-    inflate). Defaults to `GATE_GROWTH_RATE_MPS`, unchanged for every
-    pre-Stage-2 caller.
+    inflate). Defaults to `GATE_GROWTH_RATE_MPS`.
 
-    **Ill-conditioning guard** (module docstring, defect 1), unchanged in
-    spirit: when `prior` is not `None`, the fused mean is computed first,
+    **Ill-conditioning guard** (module docstring, guard 1): when `prior`
+    is not `None`, the fused mean is computed first,
     then checked against `FUSION_SANITY_SIGMA` -- if it does not sit
     within that many sigma of *either* input, judged against that input's
     own individual covariance, the fusion is treated as ill-conditioned
     and discarded: the look is not fused into the mean or covariance at
     all, only elapsed-time inflation is applied, exactly the "hold"
-    outcome `clamp_to_detection_envelope` uses for the other defect.
-    **`BL-B108` Stage 2 adds a second trigger for the same hold branch**:
-    `_is_valid_covariance(fused_covariance)` -- the correlated update's
-    own `S` can go near-singular when the two sides are highly
-    correlated and similar in magnitude (repeated same-geometry looks,
-    exactly the dwell case this plan's own E3/E4 care most about), and an
+    outcome `clamp_to_detection_envelope` uses. **A second trigger for
+    the same hold branch**: `_is_valid_covariance(fused_covariance)` --
+    the correlated update's own `S` can go near-singular when the two
+    sides are highly correlated and similar in magnitude (repeated
+    same-geometry looks, the dwell case), and an
     ill-conditioned `S^-1` can push the resulting covariance negative
     even while the mean still looks plausible -- see that function's own
-    docstring for the dwell scenario that found it."""
+    docstring for the dwell scenario."""
     look_covariance = covariance_from_uncertainty(uncertainty, look_bearing_deg)
     look_anchor = LookAnchor(
         observer_x=observer_x,
@@ -1098,7 +1050,7 @@ def clamp_to_detection_envelope(
     max_range_m: float,
     growth_rate_mps: float = GATE_GROWTH_RATE_MPS,
 ) -> PositionEstimate:
-    """Module docstring's defect 2: a believed position farther from
+    """Module docstring's guard 2: a believed position farther from
     `observer` than `max_range_m` (the perception channel's own physical
     detection-range cap -- see the caller for which constant) is not a
     belief, it is a fusion artifact, since nothing could have been detected
@@ -1128,15 +1080,13 @@ def clamp_to_detection_envelope(
     over it. (Test fixtures that construct an `Observation` directly, out
     of reach of any channel's own gate, may still carry an out-of-envelope
     founding range deliberately, to exercise downstream logic unrelated to
-    this defect -- clamping here would silently rewrite the very state
+    this guard -- clamping here would silently rewrite the very state
     those tests are checking.)
 
-    `growth_rate_mps` (`plans/group-contact-identity/plan.md` Stage 2a) is
-    threaded through to the same `_inflated_since_last_fuse` call
+    `growth_rate_mps` is threaded through to the same `_inflated_since_last_fuse` call
     `fold_position` makes, so a held envelope violation inflates by the
     same per-class rate the fuse it is holding in place of would have
-    used. Defaults to `GATE_GROWTH_RATE_MPS`, unchanged for every
-    pre-Stage-2 caller.
+    used. Defaults to `GATE_GROWTH_RATE_MPS`.
 
     **Incidentally also holds `prior` when `fused`'s mean is non-finite**,
     because `range_m(...) <= max_range_m` is `False` for NaN in Python
@@ -1144,8 +1094,7 @@ def clamp_to_detection_envelope(
     a guard this function was written to provide, nothing relies on it by
     design, and `clamp_fold_displacement` (the next clamp in the same call
     chain) does not get the same accidental protection and carries its own
-    explicit `math.isfinite` guard instead (`plans/bounded-fold-
-    displacement/security-review.md`). Do not read this fall-through as a
+    explicit `math.isfinite` guard instead. Do not read this fall-through as a
     documented NaN contract for this function."""
     if prior is None:
         return fused
@@ -1178,8 +1127,7 @@ def clamp_fold_displacement(
     clamp is a no-op by construction.
 
     **Identity when there is nothing to bound against**: `max_displacement_m
-    is None` (the ordinary, non-fold case -- every pre-`BL-B58` call site)
-    or `prior is None` (a founding look has no prior mean to have moved
+    is None` (the ordinary, non-fold case) or `prior is None` (a founding look has no prior mean to have moved
     from, mirroring `clamp_to_detection_envelope`'s own founding-look
     no-op). Neither branch constructs a new `PositionEstimate`; both return
     `fused` itself unchanged.
@@ -1198,16 +1146,14 @@ def clamp_fold_displacement(
     sanitise it, and `max_displacement_m` reaches the identical
     corruption through `scale` (`max_displacement_m / displacement_m`)
     rather than through `dx`. This function's one real caller
-    (`belief.contacts.Contact.record`) never reaches either case today:
+    (`belief.contacts.Contact.record`) never reaches either case:
     the `fused`-mean case, because it always calls
     `clamp_to_detection_envelope` first and that call's own `range_m(...)
     <= max_range_m` comparison happens to be `False` for NaN; the
     `max_displacement_m` case, because the one real caller resolves the
     bound from a table lookup (`contact_growth_rate_mps` ->
-    `plausible_speed_mps`) that cannot currently produce NaN/inf --
-    security review, `plans/bounded-fold-displacement/security-review.md`,
-    and the reviewer's own follow-up round that found the second gap --
-    but that is caller ordering, not a property of this function, so the
+    `plausible_speed_mps`) that cannot currently produce NaN/inf -- but
+    that is caller ordering, not a property of this function, so the
     guard is explicit here rather than borrowed. (The `max_displacement_m
     is None` check above already returns first, so testing
     `math.isfinite(max_displacement_m)` next is safe -- it is never
@@ -1230,12 +1176,11 @@ def clamp_fold_displacement(
     Past the bound, the mean is scaled back along the straight line from
     `prior` to `fused` so its displacement equals exactly
     `max_displacement_m` (`0.0` pulls it back onto `prior`'s own point,
-    the `plans/bounded-fold-displacement/plan.md` §2c zero-elapsed case --
-    physically correct: no elapsed time, no plausible travel). **The
-    clamped remainder keeps `fused`'s own covariance and `fused_at_sim`**,
-    never `prior`'s (that plan's §2c, measured: holding the prior's
-    covariance leaves `fused_at_sim` behind, which only grows the *next*
-    fold's own bound) -- this is still a genuine fuse, with only its mean
+    the zero-elapsed case -- physically correct: no elapsed time, no
+    plausible travel). **The clamped remainder keeps `fused`'s own
+    covariance and `fused_at_sim`**, never `prior`'s (measured: holding
+    the prior's covariance leaves `fused_at_sim` behind, which only grows
+    the *next* fold's own bound) -- this is still a genuine fuse, with only its mean
     repositioned, not a hold."""
     if max_displacement_m is None or prior is None:
         return fused
@@ -1283,20 +1228,19 @@ def _apply_floor(
     -- so the floored covariance becomes both the reported `covariance` and
     the new `fused_covariance` base, keeping that invariant intact.
 
-    **`BL-B108` Stage 2: the down-range half of the floor is `kappa_view
-    * stable_share() * sigma_down_m` of this look, not a flat fraction.**
-    The cross-range half is unchanged (`SYSTEMATIC_BIAS_FRACTION`, bearing
-    out of scope). `kappa_view` is the *geometric* correlation `correlated_
+    **The down-range half of the floor is `kappa_view * stable_share() *
+    sigma_down_m` of this look, not a flat fraction.** The cross-range
+    half is `SYSTEMATIC_BIAS_FRACTION` (bearing correlation is not
+    modelled). `kappa_view` is the *geometric* correlation `correlated_
     innovation` just computed for this fuse (`1.0` for a founding look,
-    which is trivially "the same geometry" as itself) -- the plan's own
-    "it binds only at the same geometry": once ownship has turned or
+    which is trivially "the same geometry" as itself) -- it binds only at
+    the same geometry: once ownship has turned or
     closed enough that `kappa_view` has decayed, the down-range floor
     decays with it, so the estimate is allowed to keep tightening via
     genuine triangulation rather than being held at a floor calibrated for
     a geometry that no longer applies.
 
-    **`prior_optic_class` (`BL-B108` amendment, "Belief side")**: the
-    floor is additionally scaled by `min(1, k_anchor / k_look)`, where
+    **`prior_optic_class`**: the floor is additionally scaled by `min(1, k_anchor / k_look)`, where
     `k_anchor`/`k_look` are `perception.estimation.range_sigma_scale_
     for_optic` of `prior_optic_class` (the fuse's prior anchor, before
     this fuse replaced it -- `None` for a founding look, treated as
@@ -1307,8 +1251,7 @@ def _apply_floor(
     discounted (the ratio is capped at `1.0`, never negative or amplified
     above it).
 
-    **`prior_inflated_covariance` (`BL-B110` Stage 0a, Decision 7 (a))**: a
-    second, independent cap on the floor -- never above `None` for a
+    **`prior_inflated_covariance`**: a second, independent cap on the floor -- never above `None` for a
     founding look (there is no prior to be less certain than). When given
     (the fuse's own elapsed-motion-inflated prior, `_inflated_since_last_
     fuse`, the same value the fuse just used as its measurement-update

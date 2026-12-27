@@ -1,7 +1,7 @@
 """`waypoint_api` -- mission-interpreter's write route into
-`belief.waypoints.WaypointList` (`plans/waypoints/plan.md`, Stage 1). The
-listener runs on `port=0` against `urllib.request`, the same loopback style
-`test_debug_api.py` uses, so no live DCS session or fixed port is needed."""
+`belief.waypoints.WaypointList`. The listener runs on `port=0` against
+`urllib.request`, the same loopback style `test_debug_api.py` uses, so no
+live DCS session or fixed port is needed."""
 
 from __future__ import annotations
 

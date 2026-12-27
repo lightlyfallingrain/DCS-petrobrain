@@ -1,8 +1,8 @@
-"""Integration tests for `plans/emitter-visibility/plan.md` Stage B
-(`BL-B73`) -- `Contact.record`'s `is_firing`/`firing_targets_ownship`
-assignment and `ContactStore.tick`'s `CONTACT_FIRING_SEEN` emission, end to
-end through `ContactStore.ingest`/`tick`. Mirrors `test_contacts_burning.
-py`'s own structure and `_observation` helper."""
+"""Integration tests for firing-emitter visibility -- `Contact.record`'s
+`is_firing`/`firing_targets_ownship` assignment and `ContactStore.tick`'s
+`CONTACT_FIRING_SEEN` emission, end to end through
+`ContactStore.ingest`/`tick`. Mirrors `test_contacts_burning.py`'s own
+structure and `_observation` helper."""
 
 from __future__ import annotations
 

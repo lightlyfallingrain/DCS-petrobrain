@@ -1,9 +1,8 @@
-"""`CrewConsole`'s rule-dispatch wiring (`plans/speech-rules/plan.md` D4) --
-`handle_command`'s rule branch, the action-file-error rollback/readback,
-and `drain_action_file_error`. The rule engine itself (sandbox/loader/
-engine) is tested end to end in `test_rules_engine.py`; here every
-`rule_runner` is a hand-built fake so these tests exercise only
-`CrewConsole`'s own dispatch logic."""
+"""`CrewConsole`'s rule-dispatch wiring -- `handle_command`'s rule branch,
+the action-file-error rollback/readback, and `drain_action_file_error`.
+The rule engine itself (sandbox/loader/engine) is tested end to end in
+`test_rules_engine.py`; here every `rule_runner` is a hand-built fake so
+these tests exercise only `CrewConsole`'s own dispatch logic."""
 
 from __future__ import annotations
 
@@ -28,25 +27,22 @@ def _console_with_rule(
 def _flight_console_with_rule(
     runner: object, category: str = "flight_control", **state_fields: object
 ) -> CrewConsole:
-    """A `category`-categorised `"my_rule"` (`[[BL-17]]` D16) --
-    `state_fields` overrides `ParkedFlightState`'s own defaults
-    (`parked_active=False`, `held_heading=None` -- i.e. not flying,
-    unless a test says otherwise). Defaults to `"flight_control"` (the
-    base, has-controls-only category) for the pass/unable tests that
-    only care about `parked_active`; the hold-and-retry tests (Stage 4
-    split `"flight_control"` into per-parameter categories, review-
-    stage3b.md Required Fix 1) pass `category="flight_control_heading"`
-    explicitly, since only that family actually holds on a missing
-    `held_*` value."""
+    """A `category`-categorised `"my_rule"` (`[[BL-17]]`) -- `state_fields`
+    overrides `ParkedFlightState`'s own defaults (`parked_active=False`,
+    `held_heading=None` -- i.e. not flying, unless a test says otherwise).
+    Defaults to `"flight_control"` (the base, has-controls-only category)
+    for the pass/unable tests that only care about `parked_active`; the
+    hold-and-retry tests pass `category="flight_control_heading"`
+    explicitly, since only the per-parameter categories actually hold on a
+    missing `held_*` value."""
     console = CrewConsole(store=ContactStore())
     console.rule_runner = runner  # type: ignore[assignment]
     console.set_enabled_rule_ids(frozenset({"my_rule"}), {"my_rule": category})
     console.parked_flight_state = replace(ParkedFlightState(), **state_fields)
-    # BL-16 Stage 2 (`plans/flight-desired-state/plan.md`): `flight_
-    # mode()`/`current_crew_state()` read `flight_authority_state` now,
+    # `flight_mode()`/`current_crew_state()` read `flight_authority_state`,
     # not `parked_flight_state` -- mirror `parked_active`/`held_heading`
-    # onto it too, same reasoning as `test_rules_flight_actions.py`'s
-    # own `_console` helper.
+    # onto it too, same reasoning as `test_rules_flight_actions.py`'s own
+    # `_console` helper.
     if state_fields.get("parked_active"):
         held_heading = state_fields.get("held_heading")
         console.flight_authority_state = replace(
@@ -114,9 +110,9 @@ def test_a_rule_ends_silence_like_any_other_command() -> None:
 
 
 def test_a_dropped_rule_id_speaks_no_such_command_not_silence() -> None:
-    """D4 -- `my_rule` was enabled once (so it is in `_ever_enabled_rule_
-    ids`) but a reload has since dropped it (`set_enabled_rule_ids` with
-    an empty set)."""
+    """`my_rule` was enabled once (so it is in `_ever_enabled_rule_ids`)
+    but a reload has since dropped it (`set_enabled_rule_ids` with an
+    empty set)."""
     console = _console_with_rule(lambda token, slots: (["hi there"], False))
     console.set_enabled_rule_ids(frozenset())
     lines = console.handle_command("my_rule", now_sim=0.0)
@@ -126,9 +122,9 @@ def test_a_dropped_rule_id_speaks_no_such_command_not_silence() -> None:
 def test_a_token_never_seen_as_a_rule_stays_silent_and_logs(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Unchanged from before this plan -- `test_unknown_token_returns_
-    nothing_and_logs_a_warning`'s own case, pinned here too so a future
-    change to the rule branch cannot silently widen it."""
+    """`test_unknown_token_returns_nothing_and_logs_a_warning`'s own case,
+    pinned here too so a future change to the rule branch cannot silently
+    widen it."""
     console = CrewConsole(store=ContactStore())
     with caplog.at_level("WARNING"):
         lines = console.handle_command("genuinely_never_a_rule", now_sim=0.0)
@@ -171,7 +167,7 @@ def test_drain_action_file_error_can_speak_twice_across_two_reloads() -> None:
     assert output.getvalue() == (ACTION_FILE_ERROR_LINE + "\n") * 2
 
 
-# --- Category gates ([[BL-17]] D16, Stage 3b) --------------------------------
+# --- Category gates ([[BL-17]]) -----------------------------------------------
 
 
 def test_gate_pass_runs_the_handler_unchanged_from_today() -> None:
@@ -232,8 +228,8 @@ def test_drain_resolves_to_pass_on_a_later_poll_not_at_dispatch_time() -> None:
     console.parked_flight_state = replace(
         console.parked_flight_state, held_heading=10.0
     )
-    # BL-16 Stage 2: `current_crew_state()` reads `flight_authority_
-    # state` now, not `parked_flight_state` -- mirror the same settle.
+    # `current_crew_state()` reads `flight_authority_state`, not
+    # `parked_flight_state` -- mirror the same settle.
     console.flight_authority_state = replace(
         console.flight_authority_state, hdg_mode="heading", heading_deg=10.0
     )
@@ -270,7 +266,7 @@ def test_drain_times_out_to_render_unable() -> None:
 
 
 def test_a_second_held_command_replaces_the_first_with_no_line_for_it() -> None:
-    """U21: latest wins, the earlier hold silently dropped."""
+    """Latest wins, the earlier hold silently dropped."""
     console = _flight_console_with_rule(
         lambda token, slots: ([f"ran {token}"], False),
         category="flight_control_heading",
@@ -294,8 +290,8 @@ def test_a_second_held_command_replaces_the_first_with_no_line_for_it() -> None:
     console.parked_flight_state = replace(
         console.parked_flight_state, held_heading=10.0
     )
-    # BL-16 Stage 2: `current_crew_state()` reads `flight_authority_
-    # state` now, not `parked_flight_state` -- mirror the same settle.
+    # `current_crew_state()` reads `flight_authority_state`, not
+    # `parked_flight_state` -- mirror the same settle.
     console.flight_authority_state = replace(
         console.flight_authority_state, hdg_mode="heading", heading_deg=10.0
     )

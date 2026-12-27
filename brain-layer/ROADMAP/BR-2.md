@@ -1,10 +1,14 @@
-# BR-2 — The brain cannot call a single tool: `TOOL_SET` has no dispatcher
+# BR-2 — Native Lua command tools and crew answers
 
-- [ ] **BR-2 — Wire a real tool-call path from brain-layer to body-layer's `TOOL_SET`.** #status/open
-  Filed 2026-10-17 at user direction (*"Create own milestone item of the tool set for brain"*), from
-  the BL-8 batch's own findings. **This is a milestone in its own right, not a stage of anything** —
-  it is the single thing standing between a growing, documented, tested query surface and a brain
-  that can use any of it.
+- [x] **BR-2 — Closed 2026-12-23: merged into `experiment/codex` (`60717b91`), DoD PASSED (self-review).** #status/done
+  `feature/br2-lua-free-text` (`/non-agentic-workflow`, all verdicts self-review; user approved integration
+  without independent DoD). No live DCS/Ollama run in DoD; flight feedback in batches. Native `cmd_<rule>`
+  tools over Lua rules, one shared Qwen residency, warm-up after take-off once Mission Interpreter is
+  done (air start: at once). Free-text `say` answers with code-rendered refs. Query tools for route,
+  threats, briefed areas, between and tasks. Line scans between waypoints, marks and ownship. Bench:
+  commands 60/60, median 0.48 s; commands + say 79/80. See [the active plan](../../plans/brain-tool-calls/plan.md).
+
+  ## Original investigation
 
   **The finding, established twice independently during BL-8.** `body-layer/src/belief/tool_api.py`'s
   `TOOL_SET` is a `name -> description -> callable` registry, frozen as a contract since BL-6 and now
@@ -53,7 +57,7 @@
   Four user decisions (U1–U4) open. Status stays open until implemented.
 
   **Stages 0–3 merged 2026-11-13 (`feature/brain-tool-calls`, merge commit `e804b686`, DoD-PASSED,
-  `#needs-flight`). Status stays open — this milestone is not done.**
+  live check not recorded). Status stays open — this milestone is not done.**
 
   **What shipped.** The tool loop end to end, on real `qwen3:4b-instruct-2507-q4_K_M` behind
   native `/api/chat` `tools` (Stage 0's own measured pick). Addressed utterances
@@ -113,12 +117,12 @@
   (`remember_location` + closing `[[BL-B79]]`'s live path), Stage 7 (fly and tune the three
   tunables, and remove BR-1's now-unreachable classify/discriminate prompts if U1 holds up).
 
-  **`#needs-flight`.** Nothing in this batch has talked to a live Ollama from body-layer end to
+  **live check not recorded.** Nothing in this batch has talked to a live Ollama from body-layer end to
   end (Stage 0's probe did, standalone, against the real tool-loop prompts but not through body's
   own escalate/poll wire) — and BR-1 itself has never flown. Test card:
   `docs/acceptance/2026-11-13-br2-brain-tool-calls-sortie.md`.
 
-  **First partial flight 2026-11-16 — still `#needs-flight`.** One utterance reached the tool loop
+  **First partial flight 2026-11-16 — still live check not recorded.** One utterance reached the tool loop
   ("what do you see on the left": asked "which one" over two contacts on the right, reading tool
   summaries aloud with raw `OP_*` codes); two more went to BR-1's decider by launch default.
   Captured and explored: `docs/acceptance/2026-11-16-br2-brain-sortie-feedback.md`.
@@ -133,6 +137,11 @@
   **Re-sequenced 2026-12-18 by the user (`[[X-T33]]` step 3):** *"when that is done, BR-2 so that
   it uses the lua rules"* — BR-2 resumes after `[[BL-17]]` (incl. `[[BL-B160]]`), and its command
   allowlist targets Lua rule ids.
+
+  **Re-planned 2026-12-22 (`feature/br2-lua-free-text`, `/non-agentic-workflow`):**
+  `plans/brain-tool-calls/plan.md`. Stage 1 brain commands = Lua rule id + typed params (user: not
+  template wording); Stage 2 free-text `say` with code-rendered refs; Stage 3 route-leg scan from
+  existing rules. Old Stages 4 and 6 dropped.
 
   **Inspect-and-adapt.** This batch does not change what the next milestone should be — Stage 4
   was always the next planned increment and is unaffected — but it does invalidate one downstream

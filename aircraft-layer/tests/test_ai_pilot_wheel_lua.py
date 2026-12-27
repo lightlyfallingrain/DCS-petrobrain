@@ -82,12 +82,29 @@ def _extract_lua_function(path: Path, name: str) -> str:
     raise AssertionError(f"unbalanced function body while extracting {name}")
 
 
+_MI24P_PROFILE_LUA = _PETROBRAIN_DIR / "profiles" / "mi-24p.lua"
+_PROFILE_SEAT_KEYS = {
+    "SEAT_BOUNDARY_FWD_M": "boundary_fwd_m",
+    "SEAT_CAMERA_MIN_FWD_M": "camera_min_fwd_m",
+    "SEAT_CAMERA_MAX_FWD_M": "camera_max_fwd_m",
+    "SEAT_CAMERA_MAX_OFFAXIS_M": "camera_max_offaxis_m",
+}
+
+
 def _extract_lua_constant(path: Path, name: str) -> str:
     """Slice one `local {name} = <value>` line out of `path` -- the
     correction functions close over several module-level constants
     declared outside their own bodies, so extracting the function alone
     is not enough; this pulls the real value rather than hand-copying it,
-    so the two cannot silently drift."""
+    so the two cannot silently drift.
+
+    The seat geometry is per aircraft (BL-18): bound by the module's own
+    `configure` from the shipped Mi-24P profile, so read from there."""
+    if name in _PROFILE_SEAT_KEYS:
+        return (
+            f'local {name} = dofile("{_MI24P_PROFILE_LUA.as_posix()}")'
+            f".seats.{_PROFILE_SEAT_KEYS[name]}"
+        )
     text = path.read_text(encoding="utf-8")
     match = re.search(rf"^local {name} = (.+)$", text, re.MULTILINE)
     assert match is not None, f"{name} not found in {path.name}"
@@ -2145,6 +2162,18 @@ _GOAL_INTEGRATION_CONSTANTS = (
     "AI_WHEEL_RIGHT",
     # `[[BL-B139]]` -- the recovery wake-kick's own bounded retry window.
     "AI_PILOT_WAKE_KICK_TIMEOUT_S",
+    # `AC-B14` -- the goal message's wire bounds and vocabularies.
+    "AI_PILOT_GOAL_HEADING_MIN_DEG",
+    "AI_PILOT_GOAL_HEADING_MAX_DEG",
+    "AI_PILOT_GOAL_ALTITUDE_MIN_M",
+    "AI_PILOT_GOAL_ALTITUDE_MAX_M",
+    "AI_PILOT_GOAL_SPEED_MIN_KMH",
+    "AI_PILOT_GOAL_SPEED_MAX_KMH",
+    "AI_PILOT_GOAL_VALID_PARAMS",
+    "AI_PILOT_GOAL_VALID_ALTITUDE_REFS",
+    "AI_PILOT_GOAL_VALID_HVRT_DIRECTIONS",
+    "AI_PILOT_GOAL_VALID_HVRT_STEPS",
+    "AI_PILOT_GOAL_VALID_CBTM_ACTIONS",
 )
 
 
@@ -2167,6 +2196,7 @@ def _run_goal_integration(script_body: str) -> str:
     )
 
     preamble = """
+local function debug_log(msg) end
 local ai_pilot_mode_text = nil
 local ai_pilot_course_text = nil
 local ai_pilot_alt_text = nil
@@ -2263,6 +2293,9 @@ end
             # episode), not only `ai_pilot_cbtm_tick`/`run_ai_pilot_
             # wheel` as before.
             (_AI_PILOT_WHEEL_LUA, "ai_pilot_cbtm_finish"),
+            (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_in_set"),
+            (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_in_range"),
+            (_AI_PILOT_WHEEL_LUA, "ai_pilot_goal_fields_valid"),
             (_AI_PILOT_WHEEL_LUA, "handle_ai_pilot_goal_command"),
         )
     )
@@ -3262,3 +3295,53 @@ class TestSeqFieldsSurviveTheRealSchema:
         assert isinstance(state.cbtm_seq, int)
         assert state.goal_seq == 3
         assert state.cbtm_seq == 7
+
+
+class TestGoalCommandValidation:
+    """`AC-B14`: `handle_ai_pilot_goal_command` drops a message with any
+    field outside its vocabulary or bound, as `handle_sight_target_command`
+    does -- nothing assigned, no press."""
+
+    _BASE = (
+        '"goal_seq": 7, "param": "heading", "heading_target_deg": 90.0, '
+        '"altitude_target_m": null, "altitude_target_ref": null, '
+        '"speed_target_kmh": null, "hvrt_direction": null'
+    )
+
+    def _after(self, message: str) -> str:
+        script = f"""
+        handle_ai_pilot_goal_command('{message}', 0.0)
+        print("seq=" .. tostring(ai_pilot_goal.goal_seq))
+        print("param=" .. tostring(ai_pilot_goal.param))
+        print("presses=" .. tostring(#press_log))
+        print("cbtm=" .. tostring(ai_pilot_cbtm.action))
+        """
+        return _run_goal_integration(script)
+
+    def test_a_valid_message_is_taken(self) -> None:
+        out = self._after("{" + self._BASE + "}")
+        assert "seq=7" in out and "param=heading" in out
+
+    @pytest.mark.parametrize(
+        "override",
+        [
+            '"param": "bogus"',
+            '"param": "heading", "heading_target_deg": 400.0',
+            '"param": "altitude", "altitude_target_m": 25000.0',
+            (
+                '"param": "altitude", "altitude_target_m": 100.0, '
+                '"altitude_target_ref": "sonar"'
+            ),
+            '"param": "speed", "speed_target_kmh": -5.0',
+            '"param": null, "hvrt_direction": "up"',
+            '"param": null, "hvrt_step": "sideways"',
+            '"param": null, "cbtm_action": "loop", "cbtm_seq": 3',
+        ],
+    )
+    def test_an_out_of_range_message_is_dropped(self, override: str) -> None:
+        message = '{"goal_seq": 7, ' + override + "}"
+        out = self._after(message)
+        assert "seq=nil" in out or "seq=0" in out
+        assert "param=nil" in out
+        assert "presses=0" in out
+        assert "cbtm=nil" in out

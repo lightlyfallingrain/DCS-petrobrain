@@ -1,5 +1,4 @@
-"""Tests for `perception.motion` -- `plans/movement-detection/plan.md`
-Stage 2. Reproduces `body-layer/ROADMAP.md`'s 2026-09-20 sanity table
+"""Tests for `perception.motion`. Reproduces the movement sanity table
 verbatim, plus the deliberate constant-bearing blind spot the design calls
 out as a feature, not a bug -- pinned here so a later "fix" trips a test.
 """
@@ -34,10 +33,9 @@ def _crossing_velocity(speed_mps: float) -> Vec3:
     return Vec3(x=speed_mps, y=0.0, z=0.0)
 
 
-# `body-layer/ROADMAP.md`'s 2026-09-20 sanity table, reproduced verbatim
-# (plan Stage 2's explicit instruction) -- the middle row is the one that
-# argues for the threshold: a slow truck at 5 km genuinely does not read as
-# moving at a glance.
+# The movement sanity table, reproduced verbatim -- the middle row is the
+# one that argues for the threshold: a slow truck at 5 km genuinely does not
+# read as moving at a glance.
 @pytest.mark.parametrize(
     "speed_mps,range_m,expected_moving",
     [
@@ -55,12 +53,12 @@ def test_roadmap_sanity_table(
 
 
 def test_constant_bearing_collision_course_reads_as_not_moving() -> None:
-    """The design's deliberate blind spot (`body-layer/ROADMAP.md`
-    2026-09-20): a unit closing directly along the line of sight has zero
-    perpendicular velocity component, so it reads as "no movement"
-    regardless of closing speed -- the general-aviation "hard to see an
-    aircraft on a collision course" failure mode. **This is a feature, not
-    a bug** -- do not "fix" it; this test exists to catch exactly that."""
+    """The design's deliberate blind spot: a unit closing directly along
+    the line of sight has zero perpendicular velocity component, so it
+    reads as "no movement" regardless of closing speed -- the
+    general-aviation "hard to see an aircraft on a collision course"
+    failure mode. **This is a feature, not a bug** -- do not "fix" it;
+    this test exists to catch exactly that."""
     target = GeoPosition(x=0.0, z=1000.0, alt_m=0.0)
     # Velocity purely along +z, i.e. straight along the observer->target
     # line of sight -- a closing speed far above the threshold on any axis

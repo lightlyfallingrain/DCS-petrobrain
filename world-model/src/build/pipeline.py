@@ -2,10 +2,10 @@
 
 Idempotent -- `open_for_build` deletes and recreates the target `.sqlite` on
 every call, per the concept doc's "keep raw separate from derived so the
-database can be rebuilt". M5 Stage 1 wired in towns, beacons and OSM; Stage
-2 added the DCS-native roadnet layer (`.routes` walk -> `road` features,
-`provenance["geometry"] == "dcs"`); Stage 3 adds the elevation/surface-type
-probe grid (`build.ingest_probe`).
+database can be rebuilt". Layers: towns, beacons, OSM, the DCS-native
+roadnet (`.routes` walk -> `road` features, `provenance["geometry"] ==
+"dcs"`), road junctions, the SRTM elevation grid, the elevation/surface-type
+probe grid (`build.ingest_probe`) and terrain semantics.
 
 `routes_path` and `probe_output_path` are both optional: a fresh checkout or
 CI environment will not have the real 2.25 GB `Syria.routes` or a live
@@ -13,39 +13,27 @@ probe's output staged, and each layer degrading to absent (with a logged
 skip in `BuildReport`) is the correct "absence reported as absence"
 behaviour, not an error -- see `describe_position`'s rule 3.
 
-`osm_cache_path` is optional too (M7 Stage 1): M7's `syria-full` build has
-no Overpass cache at all -- OSM is dropped from M7 scope entirely (see
-`plans/m7-full-theatre-pipeline/plan.md` clarification 2), not merely
-absent from a fresh checkout the way `routes_path`/`probe_output_path` can
-be. A missing/absent OSM cache degrades the same way: skipped, reported in
-`BuildReport.osm_skipped`, never an error.
+`osm_cache_path` is optional too: a full-theatre build has no Overpass
+cache at all. A missing/absent OSM cache degrades the same way: skipped,
+reported in `BuildReport.osm_skipped`, never an error.
 
-`osm_pbf_path` (M9) is an alternative OSM source: a pre-clipped,
-pre-merged Geofabrik `.osm.pbf` extract, parsed with `osm.pbf.load_features`
-instead of `osm.features.load_features`. When both `osm_pbf_path` and
-`osm_cache_path` are given, `osm_pbf_path` wins -- it is the real-data path
-this milestone exists for; `osm_cache_path` stays purely for continuity
-with pre-M9 Overpass-cache-based builds/tooling. Downstream of the parse,
-both paths are identical: the same `ingest_osm`/`OsmFeatureSet` shape, the
-same `BuildReport.osm_stats`/`osm_skipped` fields (see
-`plans/m9-osm-geofabrik/plan.md` Design Decision 3 -- nothing past the
-parse needed to change).
+`osm_pbf_path` is an alternative OSM source: a pre-clipped, pre-merged
+Geofabrik `.osm.pbf` extract, parsed with `osm.pbf.load_features` instead
+of `osm.features.load_features`. When both `osm_pbf_path` and
+`osm_cache_path` are given, `osm_pbf_path` wins; `osm_cache_path` serves
+Overpass-cache-based builds/tooling. Downstream of the parse, both paths
+are identical: the same `ingest_osm`/`OsmFeatureSet` shape, the same
+`BuildReport.osm_stats`/`osm_skipped` fields.
 
-`srtm_tile_paths` is M7 Stage 2's addition: SRTM as the region's *primary*
-`elevation` grid (`build.ingest_srtm`, `provenance="srtm"`), run before the
-pre-existing live-probe grid stage (`probe_output_path`,
-`provenance="dcs_probe"`) so that a build supplying both still lets the
-probe grid win as "most recent" for M6's ridge/valley classifier. **The
-terrain-semantics stage now runs over whichever grid wins** -- SRTM alone,
-or probe-over-SRTM when both are supplied -- per
-`plans/terrain-feature-probing/plan.md` Stage 1; it used to run only
-inside the probe branch, so an SRTM-only build (every real `syria-full`-
-scale build) never reached it at all. In practice a real `syria-full`
-build supplies only `srtm_tile_paths`, since M7 repurposes the live probe
-to a small spot-check validation set
-(`build.validate.compare_probe_to_srtm`) rather than a stored full grid, so
-this ordering concern does not arise for M7's own builds -- it exists only
-so the two paths compose safely if ever used together.
+`srtm_tile_paths` makes SRTM the region's *primary* `elevation` grid
+(`build.ingest_srtm`, `provenance="srtm"`), run before the live-probe grid
+stage (`probe_output_path`, `provenance="dcs_probe"`) so that a build
+supplying both lets the probe grid win as "most recent". A full-theatre
+build supplies only `srtm_tile_paths` -- the live probe is a small
+spot-check validation set (`build.validate.compare_probe_to_srtm`), not a
+stored full grid -- so the ordering exists only so the two paths compose
+safely if ever used together. The terrain-semantics stage reads the staged
+SRTM tiles directly, never the stored grid.
 """
 
 import datetime
@@ -127,35 +115,18 @@ from store.writer import (
 from terrain_cache.paths import terrain_cache_store_path
 
 _PROBE_GRID_SPACING_M = 500.0
-# Default storage spacing for the M7 Stage 2 SRTM-primary full-theatre
-# elevation grid. Raised from the original 1000m to match
-# `_PROBE_GRID_SPACING_M` (2026-09-29, plans/terrain-feature-probing/
-# plan.md Stage 1/2): the user rejected 1000m for the terrain-semantics
-# (ridge/valley) stage this grid now also feeds -- "an entire mountain can
-# fit inside it" -- and a real sweep over `latakia-20km` SRTM data
+# Default storage spacing for the SRTM-primary full-theatre elevation grid,
+# the same as `_PROBE_GRID_SPACING_M`. At 1000m "an entire mountain can fit
+# inside it" (user), and a sweep over `latakia-20km` SRTM data
 # (`world-model/research/2026-09-29-terrain-feature-probing-spacing.md`)
-# confirmed it empirically: at 1000m the curvature classifier both loses
-# real secondary relief and never reproduces more than a handful of
-# components at any workable threshold. 500m reproduces M6's own
-# already-validated probe-grid tuning (the old per-cell discrete-Laplacian
-# classifier's threshold, since removed -- see `terrain.curvature`'s
-# current module docstring) almost exactly on real SRTM data, and the
-# same sweep found no landmark-quality benefit from going finer (250m/100m
-# still checkerboard at every threshold tested -- a resolution ceiling, not
-# a threshold-tuning gap, matching M6's own finding). The marker-
-# controlled-watershed mechanism that replaced that classifier (2026-10-01,
-# `research/2026-10-01-terrain-feature-probing-watershed-sweep.md`)
-# independently re-confirmed 500m for a mechanism-specific reason (finer
-# spacing raises the absolute cell count the shared geometry-extraction
-# step threads into a line, worsening its zigzag), rather than inheriting
-# this note's finding blind. At 500m,
-# `syria-full`'s ~827x771 km padded bbox is ~1,650 x 1,540 = ~2.5M grid
-# cells; SQLite handles millions of rows fine per M5, and the stored
-# `grid_sample` cost scales to roughly 49 MB (linear in cell count from the
-# 1000m baseline's 12.2 MB) -- a modest, affordable increase, not a
-# storage-cost concern. The CLI still exposes this as an override rather
-# than hardcoding it -- see `build.ingest_srtm`'s module docstring and
-# `world-model/docs/M7_RUN_INSTRUCTIONS.md`'s Stage 2 section.
+# confirmed it: at 1000m real secondary relief is lost, while going finer
+# (250m/100m) showed no landmark-quality benefit. At 500m, `syria-full`'s
+# ~827x771 km padded bbox is ~1,650 x 1,540 = ~2.5M grid cells; SQLite
+# handles millions of rows fine, and the stored `grid_sample` cost scales
+# to roughly 49 MB (linear in cell count from 1000m's 12.2 MB) -- a modest,
+# affordable size. The CLI exposes this as an override rather than
+# hardcoding it -- see `build.ingest_srtm`'s module docstring and
+# `world-model/docs/M7_RUN_INSTRUCTIONS.md`.
 DEFAULT_SRTM_GRID_SPACING_M = 500.0
 _TOTAL_STAGES = 8
 
@@ -168,11 +139,9 @@ _OSM_CACHE_READ_BATCH_SIZE = 50_000
 
 # How often the cache-hit read loop and the SRTM tile-loading loop below log
 # progress, in seconds -- this project's standard interval (see
-# `progress.py`). Both loops previously had no progress reporting at all
-# (see `plans/osm-landcover-optimization/progress-logging.md`'s audit): each
-# batch/tile is individually fast (measured, not assumed -- see the plan),
-# but neither loop bounded its own *total* silent duration, which grows
-# with cache/tile-set size.
+# `progress.py`). Each batch/tile is individually fast, but neither loop
+# bounds its own *total* silent duration, which grows with cache/tile-set
+# size.
 _PROGRESS_LOG_INTERVAL_S = 30.0
 
 logger = logging.getLogger(__name__)
@@ -195,13 +164,13 @@ def probe_grid_for_region(
     region: RegionDefinition, spacing_m: float = _PROBE_GRID_SPACING_M
 ) -> tuple[float, float, float, int, int]:
     """Derive `(origin_x, origin_z, spacing_m, n_rows, n_cols)` for the
-    Stage 3 probe grid: a regular grid covering the whole region rectangle
+    probe grid: a regular grid covering the whole region rectangle
     at `spacing_m` spacing, `origin` at the region's south-west corner (row
     0 / col 0). `n_rows` spans the x half-extent and `n_cols` spans the z
     half-extent, matching `ElevationGrid`'s `(row, col)` -> `(origin_x + row
-    * spacing_m, origin_z + col * spacing_m)` convention. For M5's square
-    10,000 m half-extent / 500 m spacing this is 41x41 = 1,681 points,
-    matching the checklist's locked grid decision; for a rectangular region
+    * spacing_m, origin_z + col * spacing_m)` convention. For a square
+    10,000 m half-extent / 500 m spacing this is 41x41 = 1,681 points; for
+    a rectangular region
     `n_rows != n_cols` in general."""
     n_rows = round(2 * region.half_extent_x_m / spacing_m) + 1
     n_cols = round(2 * region.half_extent_z_m / spacing_m) + 1
@@ -256,28 +225,21 @@ def build_region(
     `probe_output_path` elevation grid's metadata (see `ingest_probe`'s
     module docstring -- stats only, never stored samples).
 
-    `junction_tolerance_m`/`junction_min_degree` (M10) control the road-
-    junction detection stage, which runs unconditionally whenever the
-    roadnet stage actually ran (`not report.roadnet_skipped`) -- it needs no
-    path parameter of its own because it reads back the `road` features that
+    `junction_tolerance_m`/`junction_min_degree` control the road-junction
+    detection stage, which runs unconditionally whenever the roadnet stage
+    actually ran (`not report.roadnet_skipped`) -- it needs no path
+    parameter of its own because it reads back the `road` features that
     stage just inserted, chunk by chunk
-    (`build.ingest_junctions.ingest_junctions_streaming`, per
-    `plans/junctions-streaming-fix/plan.md`), the same read-back pattern the
-    terrain stage already uses for the probe grid it just wrote -- just
-    bounded to one spatial tile's worth of features at a time rather than
-    the whole `road` layer in one `store.reader.all_features` call, since a
-    `syria-full`-scale combined DCS+OSM road layer OOM'd the old whole-layer
-    approach. **osm-landcover-optimization**: this stage now sees DCS-sourced
-    `road` features only -- no code change here (it still reads
-    `kind="road"`), but `build.ingest_osm` no longer classifies anything as
-    `road` at all (roads are dropped from OSM ingest entirely; DCS's own
-    `.routes` layer is authoritative), so junction detection's candidate
-    pool is smaller and single-provenance now. See `roadnet.junctions`'s
-    module docstring for the clustering/degree design and Stage 2's
-    real-data validation numbers (measured before this change, against a
-    combined DCS+OSM road layer).
+    (`build.ingest_junctions.ingest_junctions_streaming`), bounded to one
+    spatial tile's worth of features at a time rather than the whole `road`
+    layer in one `store.reader.all_features` call, which runs out of memory
+    at `syria-full` scale. It sees DCS-sourced `road` features only:
+    `build.ingest_osm` classifies nothing as `road` (DCS's own `.routes`
+    layer is authoritative). See `roadnet.junctions`'s module docstring for
+    the clustering/degree design and its real-data validation numbers
+    (measured against a combined DCS+OSM road layer).
 
-    `srtm_tile_paths` (M7 Stage 2), if given and non-empty, ingests SRTM as
+    `srtm_tile_paths`, if given and non-empty, ingests SRTM as
     the region's **primary** `elevation` grid (`provenance="srtm"`,
     `build.ingest_srtm`), independent of `probe_output_path`/
     `srtm_tile_path` above -- this is the full-theatre path, not the
@@ -286,17 +248,15 @@ def build_region(
     probe grid. If both `srtm_tile_paths` and `probe_output_path` are given
     in the same build, both `elevation` grid rows get inserted; readers
     always see the most recently inserted one (`store.reader`'s
-    `ORDER BY id DESC LIMIT 1`) -- for a real `syria-full` build only
-    `srtm_tile_paths` is used (see the plan's Stage 2, which repurposes the
-    live probe to spot-check validation rather than a stored grid), so this
-    ambiguity does not arise in practice for M7's own builds.
+    `ORDER BY id DESC LIMIT 1`) -- a real `syria-full` build uses only
+    `srtm_tile_paths` (module docstring), so this ambiguity does not arise
+    in practice.
 
-    `osm_pbf_path` (M9) takes precedence over `osm_cache_path` when both are
+    `osm_pbf_path` takes precedence over `osm_cache_path` when both are
     given -- see the module docstring. It is a keyword-only-by-convention
-    trailing parameter (added after `junction_min_degree`) rather than
-    inserted next to `osm_cache_path`/`routes_path`, so it does not shift
-    the positional slots `tools/build_world_model.py`'s existing positional
-    call already relies on.
+    trailing parameter rather than next to `osm_cache_path`/`routes_path`,
+    so it does not shift the positional slots `tools/build_world_model.py`'s
+    positional call relies on.
 
     Returns a `BuildReport` with per-kind feature counts."""
     conn = open_for_build(out_path)
@@ -381,14 +341,13 @@ def build_region(
                 ),
             )
             with _stage("OSM overlay (.osm.pbf)", 3):
-                # M-osm-classified-cache: before parsing anything, check
+                # Before parsing anything, check
                 # whether a valid classified-feature cache already exists
                 # for this exact `.osm.pbf` (by content hash, not path/mtime)
                 # + classifier rules + cache schema + region bbox. On a hit,
                 # skip the ~25-30+ minute pyosmium-parse-plus-`_classify_way`
                 # pass entirely and copy pre-classified rows straight into
-                # the fresh base store instead. See
-                # `plans/osm-classified-cache/plan.md`.
+                # the fresh base store instead (`osm_cache`).
                 cache_path = osm_cache_store_path(out_path)
                 cached_meta = load_cache_meta(cache_path)
                 expected_meta = OsmCacheMeta(
@@ -456,9 +415,8 @@ def build_region(
                     # mismatched) -- streams the file in bounded batches
                     # rather than parsing it into one whole-file
                     # `OsmFeatureSet` first -- at `syria-full` scale (~8.6M
-                    # ways kept) that reproduced a memory blowup severe
-                    # enough to stall and require killing the run; see
-                    # `plans/osm-streaming-ingest/plan.md`. Each batch's
+                    # ways kept) that blows up memory severely enough to
+                    # stall the run. Each batch's
                     # features are classified and committed immediately (a
                     # separate SQLite transaction per batch, not one atomic
                     # transaction for the whole stage) into one running
@@ -620,11 +578,11 @@ def build_region(
                 # Streams one chunk-of-`store.chunks.CHUNK_SIZE_M` at a time
                 # rather than loading the whole `road` layer into memory --
                 # see `build.ingest_junctions.ingest_junctions_streaming`'s
-                # docstring and `plans/junctions-streaming-fix/plan.md`. Each
+                # docstring. Each
                 # chunk's features are inserted (one SQLite transaction per
                 # chunk, not one atomic transaction for the whole stage) into
                 # one running `JunctionIngestStats` shared by every chunk --
-                # safe for the same reason the OSM streaming fix's per-batch
+                # safe for the same reason the OSM streaming per-batch
                 # commits are safe: `open_for_build` always
                 # deletes-and-recreates `out_path` from scratch, so a crash
                 # mid-stage just means the next build starts over, never a
@@ -663,8 +621,8 @@ def build_region(
 
         # Captured once, ahead of the SRTM grid-insert block below, so the
         # terrain-semantics stage (further down) can gate on it directly
-        # (plan design decision 1's "do not depend on the stored grid")
-        # rather than re-deriving it from `elevation_source_id`.
+        # -- that stage must not depend on the stored grid -- rather than
+        # re-deriving it from `elevation_source_id`.
         existing_srtm_tile_paths: list[Path] = (
             [p for p in srtm_tile_paths if p.exists()] if srtm_tile_paths else []
         )
@@ -689,11 +647,9 @@ def build_region(
                 with _stage(
                     f"SRTM elevation grid ({len(existing_srtm_tile_paths)} tile(s))", 6
                 ):
-                    # Loading the tiles themselves (previously done *before*
-                    # this stage even logged "starting", so a slow disk
-                    # could go silent here before this stage's own progress
-                    # logging ever got a chance to run -- see
-                    # `plans/osm-landcover-optimization/progress-logging.md`).
+                    # Loading the tiles themselves, inside this stage, so a
+                    # slow disk never goes silent before this stage's own
+                    # progress logging runs.
                     tile_load_progress = ThrottledProgress(
                         logger,
                         "ingest_srtm.load_tiles",
@@ -762,8 +718,7 @@ def build_region(
         else:
             report.probe_skipped = True
 
-        # `landform-geomorphons` plan, design decision 1: gated on the
-        # staged SRTM tiles directly, independent of whether an
+        # Gated on the staged SRTM tiles directly, independent of whether an
         # "elevation" grid was ever inserted into the store -- this stage
         # resamples straight from the SRTM tile files itself (via
         # `build.ingest_terrain`'s own per-tile pipeline), it does not
@@ -788,9 +743,8 @@ def build_region(
                 def _flush_terrain_tile(tile_features: list[StoredFeature]) -> None:
                     # One `insert_features` call (one SQLite transaction)
                     # per tile, not one call over the whole theatre's
-                    # features -- `ingest_terrain`'s own docstring and
-                    # `plans/landform-geomorphons/performance.md`'s
-                    # blocking memory finding. Mirrors the OSM
+                    # features, which does not fit in memory at theatre
+                    # scale (`ingest_terrain`'s own docstring). Mirrors the OSM
                     # streaming-ingest `_flush_nodes`/`_flush_ways`/
                     # `_flush_areas` callbacks above: safe because
                     # `open_for_build` always deletes-and-recreates
@@ -832,7 +786,7 @@ def open_region_db(db_path: Path) -> sqlite3.Connection:
 
 @dataclass
 class ProbeChunkReport:
-    """Summary of one `add_probe_chunk` call -- the M8 sibling of
+    """Summary of one `add_probe_chunk` call -- the probe-store sibling of
     `BuildReport`, scoped to a single chunk rather than a whole region."""
 
     chunk_ix: int
@@ -859,8 +813,9 @@ def add_probe_chunk(
     check_schema_version`), so the probe store's identity meta can be
     checked against it (`probe_store.writer.open_probe_store`'s
     drift-detection contract). `build_region`/the base `.sqlite` are never
-    opened for write here -- see the plan's "Storage architecture: two
-    stores" and its point-2 argument for why this split matters.
+    opened for write here: `build_region` deletes and recreates the base
+    store on every build, so probe data kept anywhere but its own sibling
+    store would be lost on the next rebuild.
 
     Order of operations for chunk `(chunk_ix, chunk_iz)`:
     1. Parse `probe_output_path` into `(row, col) -> value` maps
@@ -871,19 +826,13 @@ def add_probe_chunk(
        not an error.
     3. Otherwise, upsert both grids' cells and mark both `QUERIED_WITH_DATA`.
 
-    **No chunk-scoped ridge/valley extraction any more.** The retired
-    watershed mechanism's `ingest_terrain_chunk` ran M6's classifier over a
-    chunk + 1-cell-border window; `landform-geomorphons` replaced it with a
-    geomorphons mechanism whose own processing unit is a whole SRTM tile
-    (with a multi-kilometre margin, see `build.ingest_terrain`'s module
-    docstring), not a 5 km probe chunk, and that plan did not design a
-    chunk-scoped variant (discovered while implementing this plan -- see
-    `plans/landform-geomorphons/implementation.md`). `terrain_stats`/
-    `terrain_skipped` are kept on `ProbeChunkReport` for shape
-    compatibility but always come back `None`/`True` now; the old
-    mechanism's own docstring already called the chunk-scoped case "an
-    accepted, non-crashing degenerate case... not a regression to chase
-    here", since a chunk this small routinely produced no features anyway.
+    **No chunk-scoped ridge/valley extraction.** The geomorphons
+    mechanism's own processing unit is a whole SRTM tile (with a
+    multi-kilometre margin, see `build.ingest_terrain`'s module docstring),
+    not a 5 km probe chunk, and has no chunk-scoped variant. `terrain_stats`/
+    `terrain_skipped` stay on `ProbeChunkReport` for shape compatibility
+    but always come back `None`/`True`; a chunk this small would routinely
+    produce no features anyway.
     """
     base_conn = open_region_db(base_db_path)
     try:

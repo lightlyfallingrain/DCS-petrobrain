@@ -1,4 +1,4 @@
-"""BL-B12 Stage 3 -- the free-text box read by the model, checked by code
+"""The free-text box read by the model, checked by code
 (`synth.free_text_areas`; DCS World video game add-on, simulated mission
 ground). The model only rewrites; a reference the pilot did not write is
 refused, never repaired."""

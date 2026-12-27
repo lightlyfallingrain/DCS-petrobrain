@@ -1,13 +1,13 @@
 """Typed intermediate representation for a parsed `.miz` mission.
 
-This is deliberately a *typed mirror of the raw mission file*, not yet
-filtered (see `filter/crew_available.py`) or interpreted (a future stage,
-`src/schema/`, not built yet). Field names and nesting follow
+This is deliberately a *typed mirror of the raw mission file*, not
+filtered (see `filter/crew_available.py`) or interpreted (`src/schema/`).
+Field names and nesting follow
 `mission-interpreter/research/2026-09-12-miz-validation-against-real-sample.md`
 exactly, including its one genuine DCS misspelling (`verticies`, see
 `TriggerZone`).
 
-Only the parts MI-1.5's filter needs to reason precisely about (groups,
+Only the parts the author-knowledge filter needs to reason precisely about (groups,
 units, routes, trigger zones, trigger rules) get their own dataclass fields.
 Everything else (weather, `date`, and any field on a modeled dataclass that
 isn't called out explicitly) is carried through as the raw parsed dict on
@@ -60,8 +60,7 @@ class Unit:
     research note) is the player's own aircraft; every other observed value
     (`"Average"`, `"High"`, etc.) is an AI skill level, not a player marker.
 
-    `callsign` (`plans/mi-briefing-reading/plan.md` Stage 4, U3) has two
-    real shapes, both confirmed (`mission-interpreter/research/
+    `callsign` has two real shapes, both confirmed (`mission-interpreter/research/
     2026-12-07-briefing-fields-real-bytes.md`, second pass): a bare
     integer (e.g. `800`), or a `{1, 2, 3, name}` mapping whose `name` key
     is the human-readable string actually shown in the DCS UI. `None` when
@@ -128,7 +127,7 @@ class Coalition:
     """`side` is one of `"blue"`, `"red"`, `"neutrals"` -- the real
     top-level keys under `mission.coalition`.
 
-    `bullseye` (`plans/mi-briefing-reading/plan.md` Stage 4) is `{x, y}` in
+    `bullseye` is `{x, y}` in
     DCS's native planar coordinates, real-bytes-confirmed present on every
     side's `Coalition` node of both sample missions (`mission-interpreter/
     research/2026-12-07-briefing-fields-real-bytes.md`, second pass). A
@@ -154,9 +153,8 @@ class TriggerZone:
 
     `vertices` is parsed from the literal, DCS-shipped-misspelled key
     `"verticies"` -- this is deliberately not corrected to the standard
-    spelling anywhere in the parser; see the plan and validation note for
-    why (using the "fixed" spelling silently finds nothing against real
-    mission files).
+    spelling anywhere in the parser (the "fixed" spelling silently finds
+    nothing against real mission files; see the validation note).
     """
 
     zone_id: int
@@ -173,14 +171,14 @@ class TriggerZone:
 @dataclass(frozen=True, slots=True)
 class TriggerRule:
     """One `mission.trigrules[]` entry, parsed structurally (not through
-    pydcs's `TriggerRule`/condition/action wrapper classes -- Decision 1a).
+    pydcs's `TriggerRule`/condition/action wrapper classes).
     `predicate` here is the *rule-kind* predicate (`triggerStart`/
     `triggerOnce`/`triggerContinious` [DCS's own spelling] /`triggerFront`).
     `conditions` and `actions` are left as raw dicts (each carrying its own
     `predicate` key, `c_*`-/`a_*`-prefixed) rather than dataclassed per
     predicate type -- the vocabulary is closed (39 values observed) but
     each predicate has a different, undocumented parameter shape, and
-    MI-1.5's filter never needs to interpret their *contents* beyond
+    the author-knowledge filter never needs to interpret their *contents* beyond
     checking whether particular predicates appear -- see `filter/
     trigrules.py`.
     """
@@ -210,13 +208,12 @@ class BriefingText:
 
 @dataclass(frozen=True, slots=True)
 class RawMission:
-    """The full parsed-and-DictKey-resolved `.miz`, MI-1's output. Not yet
-    filtered for author-only knowledge -- that is `filter.crew_available.
+    """The full parsed-and-DictKey-resolved `.miz`. Not filtered for
+    author-only knowledge -- that is `filter.crew_available.
     filter_crew_available`'s job, taking this as input.
 
-    `trig_raw` is `mission["trig"]`, deliberately unparsed (Decision 5 --
-    see `plan.md`'s Decision 5 and `filter/__init__.py`'s module docstring
-    for why): carried through verbatim as an opaque mapping so it isn't
+    `trig_raw` is `mission["trig"]`, deliberately unparsed (see
+    `filter/__init__.py`'s module docstring for why): carried through verbatim as an opaque mapping so it isn't
     silently dropped from the raw tree, but no code in this subproject
     reads its contents.
 
@@ -224,7 +221,7 @@ class RawMission:
     dict), for anything this dataclass doesn't model explicitly (weather,
     `date`, `goals`, `drawings`, etc.) -- per "prefer inspectable
     intermediate representations," nothing from the parsed file is
-    dropped, it is just not all individually typed at this stage.
+    dropped, it is just not all individually typed.
     """
 
     theatre: str
@@ -235,10 +232,9 @@ class RawMission:
     trigger_rules: tuple[TriggerRule, ...]
     briefing: BriefingText
     kneeboard_images: tuple[str, ...]
-    #: `plans/mi-brief-prose/plan.md` Stage 1 -- side-letter (`"R"`/`"B"`/
-    #: `"N"`) -> ordered, already-`mapResource`-resolved filenames (e.g.
-    #: `"6-1ENG.png"`), never the raw bytes themselves (opened on demand
-    #: by the server, Stage 6). `()` for a side with no briefing images
+    #: Side-letter (`"R"`/`"B"`/`"N"`) -> ordered, already-`mapResource`-
+    #: resolved filenames (e.g. `"6-1ENG.png"`), never the raw bytes
+    #: themselves (opened on demand by the server). `()` for a side with no briefing images
     #: or a mission with no `l10n/DEFAULT/mapResource` member at all.
     briefing_images: Mapping[str, tuple[str, ...]]
     trig_raw: Mapping[str, Any]
@@ -247,15 +243,15 @@ class RawMission:
 
 def find_group_by_id(mission: RawMission, group_id: int) -> Group | None:
     """Scans every coalition/country/category of `mission` (the
-    unfiltered `RawMission`, never `CrewAvailableMission`/`EnrichedMission`
-    -- `plans/mi-brief-prose/plan.md` Stage 4) for the one group whose
+    unfiltered `RawMission`, never `CrewAvailableMission`/`EnrichedMission`)
+    for the one group whose
     `group_id` matches. A target an own-side flight's attack order names
     may be on any side, including one `filter.crew_available` has already
     dropped entirely, so this must read the unfiltered tree -- the one
     caller (`schema.briefing_facts._target_place_name`) only ever reads
     the returned group's `category`/unit position, and only when
     `category == "static"` (a fixed site), never a moving/hidden group's
-    identity otherwise (plan Invariants: "no omniscience")."""
+    identity otherwise (no omniscience)."""
     for coalition in mission.coalitions:
         for country in coalition.countries:
             for group in country.groups:

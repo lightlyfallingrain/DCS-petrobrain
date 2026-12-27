@@ -1,9 +1,9 @@
-"""Integration tests for `plans/emitter-visibility/plan.md` Stage A
-(`BL-B72`) -- `Contact.record`'s `is_burning` assignment and `ContactStore.
-tick`'s `CONTACT_BURNING_SEEN` emission, end to end through `ContactStore.
-ingest`/`tick` (not the pure `burning_event_kind` unit tests, which live in
-`test_events.py`). Mirrors `test_contacts_motion.py`'s own `_observation`
-helper, substituting `provenance` for `apparent_motion`."""
+"""Integration tests for burning-emitter visibility -- `Contact.record`'s
+`is_burning` assignment and `ContactStore.tick`'s `CONTACT_BURNING_SEEN`
+emission, end to end through `ContactStore.ingest`/`tick` (not the pure
+`burning_event_kind` unit tests, which live in `test_events.py`). Mirrors
+`test_contacts_motion.py`'s own `_observation` helper, substituting
+`provenance` for `apparent_motion`."""
 
 from __future__ import annotations
 

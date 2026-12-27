@@ -3,17 +3,13 @@ the real sample mission end-to-end, using an actual local Ollama daemon.
 
 Skip-guarded by a quick reachability probe -- mirrors this codebase's
 `REAL_SAMPLE_MIZ_PATH.exists()` skip convention (`conftest.py`), adapted to
-"can we reach Ollama, and is `qwen3:14b` present" instead of "does this
-file exist". `qwen3:14b` was not pulled locally as of the MI-4
-implementation session (`ollama list` then showed only `qwen3.6:27b`/
-`qwen3.5:9b`/`gemma4:12b`/`gemma4:e4b`), so this test skipped until a
-human ran `ollama pull qwen3:14b` -- the model is now present, and this
-test runs for real.
+"can we reach Ollama, and is `_MODEL` present" instead of "does this
+file exist".
 
 This test only asserts the call completes and produces a plausible
-non-empty result -- output *quality* judgment (does the inferred purpose
-actually match the real briefing) is a human pass, not something this test
-asserts (plan stage 6).
+non-empty result -- output *quality* judgment (does the narrative
+actually match the real briefing) is a human pass, not something this
+test asserts.
 """
 
 from __future__ import annotations
@@ -33,7 +29,7 @@ from synth.ollama_client import OllamaClient
 from synth.synthesize import synthesize_mission_understanding
 from world_enrich.enrich import enrich_mission
 
-_MODEL = "inkling-2-mini:latest"  # the default model since 2026-12-04
+_MODEL = "inkling-2-mini:latest"  # the default model
 _OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 
 
@@ -88,7 +84,6 @@ def test_synthesize_against_real_sample_mission_and_live_model() -> None:
         understanding, raw.briefing, ollama_client, own_side
     )
 
-    # MI-7 Stage 5 replaced `purpose`/`task` with `narrative`.
     assert result.narrative is not None
     assert result.narrative.value.mission_summary.strip() != ""
     assert result.narrative.epistemic_status in ("INFERENCE", "ASSUMPTION")

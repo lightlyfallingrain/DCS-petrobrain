@@ -1,23 +1,19 @@
-"""`BL-B108` Stage 5 -- the relative-distance-grouping scenario suite
-(`plans/relative-distance-grouping/plan.md` Stage 5, E1-E7).
+"""The relative-distance-grouping scenario suite (E1-E7).
 
 **Built on direct `Observation`/`ContactStore` construction through the
 real `perception.estimation`/`belief.position_belief`/`belief.
 association_over_time`/`belief.groups` functions** -- the same pattern
-`test_bl_b104_association_scenarios.py` already established, **not** the
-full threaded `mock_flight_scenario`/`ConsolePerceptionRunner` pipeline
-the plan's own text names. Deviation, stated plainly: the full pipeline
-measured ~150 ms of real wall clock per simulated poll (`test_bl_b104_
-scenario_mock_flights.py`'s own `_THREAD_JOIN_TIMEOUT_S` docstring), so
-eight-plus new scenarios through it would cost several more minutes of
-suite time and -- confirmed the hard way building Stage 2's own scenario
-fix -- introduces real, hard-to-predict interactions (attention/gaze
-cycling, optic switches) the plan's own E1-E7 claims are not actually
-about. This file drives `belief.contacts.ContactStore.ingest`/`tick` and
-`belief.groups.GroupStore` directly against real `Observation`s built
-from the real perception-side math, which is what actually carries this
-plan's mechanism -- a local, reversible test-infrastructure choice, not a
-product change."""
+`test_bl_b104_association_scenarios.py` uses, **not** the full threaded
+`mock_flight_scenario`/`ConsolePerceptionRunner` pipeline. The full
+pipeline measures ~150 ms of real wall clock per simulated poll
+(`test_bl_b104_scenario_mock_flights.py`'s own `_THREAD_JOIN_TIMEOUT_S`
+docstring), so eight-plus scenarios through it would cost several more
+minutes of suite time, and it introduces real, hard-to-predict
+interactions (attention/gaze cycling, optic switches) the E1-E7 claims are
+not actually about. This file drives `belief.contacts.ContactStore.ingest`/
+`tick` and `belief.groups.GroupStore` directly against real `Observation`s
+built from the real perception-side math, which is what actually carries
+the mechanism."""
 
 from __future__ import annotations
 
@@ -120,14 +116,14 @@ def _detected_count(store: ContactStore) -> int:
 def test_e1a_far_group_first_then_near_group_stays_two_contacts() -> None:
     """E1a: the far group (4.6 km) founds alone; the near group (2.4 km)
     appears a few seconds later, same bearing -- two contacts, two
-    `CONTACT_DETECTED` events, and (`BL-B108` amendment Stage D)
-    **two callouts actually spoken, not only two events**:
-    `belief.callouts._is_merge_echo_of_earlier_contact` -- the predicate
-    `CalloutScheduler._render_event`'s own `CONTACT_DETECTED`-suppression
-    branch evaluates, driven by `contacts_plausibly_same` -- must say the
-    near contact is *not* a merge echo of the far one. Two live events
-    with the second one silently swallowed by that suppression would
-    still pass the event-count assertion alone."""
+    `CONTACT_DETECTED` events, and **two callouts actually spoken, not
+    only two events**: `belief.callouts._is_merge_echo_of_earlier_contact`
+    -- the predicate `CalloutScheduler._render_event`'s own
+    `CONTACT_DETECTED`-suppression branch evaluates, driven by
+    `contacts_plausibly_same` -- must say the near contact is *not* a
+    merge echo of the far one. Two live events with the second one
+    silently swallowed by that suppression would still pass the
+    event-count assertion alone."""
     store = ContactStore()
     last_far: str | None = None
     for i in range(3):
@@ -294,17 +290,16 @@ def test_e3_group_seen_unaided_then_through_binoculars_stays_one_contact() -> No
 def test_cross_optic_fuse_along_sigma_never_beats_the_tighter_optics_own_sigma() -> (
     None
 ):
-    """No-omniscience check for the cross-optic fix (`review.md`'s
-    required fix 1, then the `BL-B108` amendment's tiered-field
-    replacement): fusing a looser look into a tighter one's anchor (or
-    vice versa) through the optic-ladder correlation (`optic_range_
-    correlation`) must not leave the fused along-line sigma below what the
-    *tighter* of the two optics alone would report at that range --
-    the "a different optic is new information, not an exact one" claim
-    collapses into arithmetic omniscience if fusion can ever claim better
-    than the best single look that went into it. Checked both fuse
-    orders (unaided-then-binocular and binocular-then-unaided): the
-    tighter optic is binocular at this range either way."""
+    """No-omniscience check for cross-optic fusion: fusing a looser look
+    into a tighter one's anchor (or vice versa) through the optic-ladder
+    correlation (`optic_range_correlation`) must not leave the fused
+    along-line sigma below what the *tighter* of the two optics alone
+    would report at that range -- the "a different optic is new
+    information, not an exact one" claim collapses into arithmetic
+    omniscience if fusion can ever claim better than the best single look
+    that went into it. Checked both fuse orders (unaided-then-binocular
+    and binocular-then-unaided): the tighter optic is binocular at this
+    range either way."""
     observer = GeoPosition(x=0.0, z=0.0, alt_m=0.0)
     group_x, group_z = 0.0, 3000.0
     _sigma_cross_binocular, sigma_down_binocular = look_sigma_m(3000.0, BINOCULAR_OPTIC)
@@ -406,7 +401,7 @@ def test_e4_dwelled_group_spoken_range_step_and_floor() -> None:
     from one dwelled look to the next must move by far less than the
     absolute single-look sigma, and the declared along-line sigma must
     never drop below `stable_share() * sigma_down` of the current look's
-    own sigma (the revised floor), even after many fuses.
+    own sigma (the floor), even after many fuses.
 
     **Consecutive steps, not the overall min/max across many fuses.**
     `fold_position`'s fold-mode correlation is evaluated against the new
@@ -415,10 +410,10 @@ def test_e4_dwelled_group_spoken_range_step_and_floor() -> None:
     correlated_innovation`: "the look's own real geometry" is what fold
     mode trusts, by design, once the gate has already decided). Across
     many fuses the stored anchor itself therefore drifts by a little
-    noise each time (the plan's own named "one-anchor approximation"),
-    so the *cumulative* range over 8 fuses can exceed one look's own
-    step -- a fact about that approximation, not about any one step --
-    while each individual step still stays small."""
+    noise each time (the "one-anchor approximation"), so the *cumulative*
+    range over 8 fuses can exceed one look's own step -- a fact about that
+    approximation, not about any one step -- while each individual step
+    still stays small."""
     store = ContactStore()
     group_x, group_z = 0.0, 3000.0
     observer = GeoPosition(x=0.0, z=0.0, alt_m=0.0)
@@ -471,11 +466,11 @@ def test_e5a_straight_in_closing_run_stays_one_contact_within_budget() -> None:
     """E5a: a straight-in closing run 5 km -> 1 km, same bearing
     throughout -- one contact the whole way, no re-detection callout,
     and every poll's believed-range error stays inside the model's own
-    3-sigma budget at that poll's true range (`test_run2_shallow_
-    approach_range_error_converges_and_bounded`'s own Stage 0 fix: a
-    first-vs-last comparison pins one lucky draw, not real convergence,
-    since any single hash realisation can legitimately have its best or
-    worst poll anywhere in the run)."""
+    3-sigma budget at that poll's true range (as in `test_run2_shallow_
+    approach_range_error_converges_and_bounded`: a first-vs-last
+    comparison pins one lucky draw, not real convergence, since any single
+    hash realisation can legitimately have its best or worst poll anywhere
+    in the run)."""
     from perception.estimation import RANGE_FRACTIONAL_SIGMA
 
     store = ContactStore()
@@ -549,7 +544,7 @@ def test_e5b_orbit_stays_one_contact_with_no_new_contact_callout() -> None:
 
 
 def test_q2_column_along_los_is_one_group() -> None:
-    """Q2 (user: "one group") -- a ~1 km column of six real contacts,
+    """User's rule: "one group" -- a ~1 km column of six real contacts,
     60 m gaps, chained single-link through `belief.groups.GroupStore`.
 
     **Six independently-founded contacts, not six `ContactStore.ingest`
@@ -560,9 +555,8 @@ def test_q2_column_along_los_is_one_group() -> None:
     gate (correctly honouring E3's "one real group" claim), not about
     `GroupStore`'s own chaining -- the thing this test is actually about.
     Each member is founded via the real `belief.position_belief.
-    fold_position(None, ...)`/`perception.estimation` primitives, exactly
-    `test_groups.py`'s own Q2 pin test's point, restated here as part of
-    the Stage 5 suite."""
+    fold_position(None, ...)`/`perception.estimation` primitives, the same
+    point as `test_groups.py`'s own column pin test."""
     from belief.classification import SpecificityLevel, new_classification_belief
     from belief.position_belief import fold_position
 
@@ -617,10 +611,10 @@ def test_q2_column_along_los_is_one_group() -> None:
 def test_e6_salience_cohesion_flips_as_range_relative_share_crosses_the_plans_threshold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """E6: the plan's own table says the in-one-look half of the
-    ambiguous 2.0/2.5 km case flips to "one group" once `RANGE_RELATIVE_
-    SHARE` crosses ~0.31 -- demonstrated by actually crossing it, not
-    asserted as a fixed verdict at the default (0.2)."""
+    """E6: the in-one-look half of the ambiguous 2.0/2.5 km case flips to
+    "one group" once `RANGE_RELATIVE_SHARE` crosses ~0.31 -- demonstrated
+    by actually crossing it, not asserted as a fixed verdict at the
+    default (0.2)."""
     import perception.group_salience as group_salience_module
 
     d_bearing = 0.0
@@ -647,8 +641,8 @@ def test_e6_gate_correlation_flips_as_range_look_share_crosses_the_plans_thresho
 ) -> None:
     """E6's gate-side lever: the across-looks half of the ambiguous case
     flips as `RANGE_LOOK_SHARE` moves -- demonstrated by actually moving
-    it against the plan's own E1-adjacent geometry (same bearing, a
-    moderate range ratio), not asserted as a fixed verdict."""
+    it against an E1-adjacent geometry (same bearing, a moderate range
+    ratio), not asserted as a fixed verdict."""
     import perception.estimation as estimation_module
 
     monkeypatch.setattr(estimation_module, "RANGE_LOOK_SHARE", 0.05)

@@ -2,7 +2,7 @@
 
 - [~] **BL-B67 — The ATGM attack run on the 9K113: azimuth-only guidance, in-range/out-of-range,
   the launch callout, impact, and resetting the guidance transmitter.** #status/in-progress
-  #needs-flight
+
 
   ## 2026-11-27 (later) — batch B parked by the user, draft committed
 
@@ -89,7 +89,7 @@
   input list, and corrected both — the probe `.lua` files are part of batch A's diff and are on
   `main` as of this merge.) It answers Q1 (payload shape/timing), Q2 (ATGM object names, for exclusion),
   Q3 (knob-step↔station mapping), Q5 (Radiation Reset), and the load-bearing Q6
-  (`S_EVENT_SHOT`/`event.weapon` reliability for the 9M114/9M120). `#needs-flight` on this entry
+  (`S_EVENT_SHOT`/`event.weapon` reliability for the 9M114/9M120). live check not recorded on this entry
   covers exactly this sortie.
 
   **What batch B (Stages 5-7) waits on**: the Stage 0 sortie's answers. If Q6 fails (no

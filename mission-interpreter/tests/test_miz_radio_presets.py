@@ -1,5 +1,4 @@
-"""Tests for `miz.radio_presets` -- required fix, `plans/mi-brief-prose/
-plan.md`'s review-stages4-6.md: the pilot brief page's comms channel
+"""Tests for `miz.radio_presets`: the pilot brief page's comms channel
 numbers come from `BriefingFacts.radio_presets` (the mission file), not
 the model's own prose. Shared by `service.briefing_text` (console) and
 `schema.pilot_brief_page` (LAN page); this module's own behaviour is
@@ -65,9 +64,9 @@ def test_channels_for_frequency_handles_missing_presets() -> None:
 
 
 def test_channels_for_frequency_rejects_non_finite_stored_frequency() -> None:
-    """ "Sane values, always" (root `CLAUDE.md`): a NaN/Infinity stored
-    in the mission file's own radio-preset table is excluded rather than
-    silently matching or crashing (review follow-up, 2026-12-08)."""
+    """ "Sane values, always": a NaN/Infinity stored in the mission
+    file's own radio-preset table is excluded rather than silently
+    matching or crashing."""
     presets = {
         "1": {
             "channels": {

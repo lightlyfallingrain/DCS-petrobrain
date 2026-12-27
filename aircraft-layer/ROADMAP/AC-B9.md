@@ -1,6 +1,6 @@
 # AC-B9 — Three Hook scripts failed to load, and nothing downstream could tell
 
-- [x] **AC-B9 — A `[[ID]]` wikilink inside a Lua `--[[ … ]]` header comment is a syntax error.
+- [x] **AC-B9 — A `[ [ID] ]` wikilink inside a Lua `--[[ … ]]` header comment is a syntax error.
   Three Hooks carried one, none of them loaded, and Petrovich detected nothing for a whole
   sortie.** #status/done Filed and fixed 2026-10-17
   (`fix/lua-hook-wiki-link-brackets`, merged `a9c3be3e`).
@@ -11,7 +11,7 @@
   **Cause.** Lua 5.1 does not nest long brackets. This repo's Obsidian link convention
   (`docs/DOC_CONVENTIONS.md`) writes an ID as `[[BL-B73]]`, and that form reached the Lua long
   comments three Hook scripts use as headers. The link's `]]` closes the comment early; the `[[`
-  then raises `nesting of [[...]] is deprecated`. `dcs.log`, 2026-10-17 18:30:22, three
+  then raises `nesting of [ […] ] is deprecated`. `dcs.log`, 2026-10-17 18:30:22, three
   consecutive `Failed to load` lines:
 
   | file | line | link |

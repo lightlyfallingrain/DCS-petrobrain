@@ -16,12 +16,10 @@ Ollama"). This is a CLI a human runs against a real `qwen3:4b-instruct-
 **The script itself plays "body".** For every tool call the model
 makes, it looks up the fixture's own canned observation for that
 `(tool, name)` pair (`stage0_cases.json`) and feeds it back as the next
-round's input -- exactly the role `drain_brain` will play once BR-2
-Stage 2 picks a form and builds the real tool loop. `BRAIN_MAX_TOOL_
-ROUNDS` does not exist as a tunable yet (plan D9, body-side, not built
-in this stage); `MAX_TOOL_ROUNDS` below is this probe's own stand-in for
-that default, measured against on purpose so Stage 0's findings carry
-over once the real constant ships.
+round's input -- the role body-layer's `drain_brain` plays in the real
+tool loop. `MAX_TOOL_ROUNDS` below is this probe's own copy of the
+body-side tunable `BRAIN_MAX_TOOL_ROUNDS`'s default (plan D9), so the
+probe measures against the same round cap.
 
 **Why the system prompt is built once per form and never touched
 inside the per-case, per-round loop** (plan R3): the plan's own finding
@@ -56,12 +54,11 @@ from typing import Any, Literal
 from final_reply import ParsedLine, final_to_dict, parse_final_text
 from ollama_client import ChatResult, OllamaClient, OllamaRequestError
 
-#: Stand-in for the body-side tunable `BRAIN_MAX_TOOL_ROUNDS` (plan D9,
-#: default 4) -- not built yet; this probe measures against the stated
-#: default so its findings transfer once the real constant exists.
+#: Copy of the body-side tunable `BRAIN_MAX_TOOL_ROUNDS`'s default (plan
+#: D9, 4), so the probe's findings transfer to the real loop.
 MAX_TOOL_ROUNDS = 4
 
-#: Generous relative to BR-1's own ~6-token closed-vocabulary replies
+#: Generous relative to the ~6-token closed-vocabulary replies
 #: (`decider.DEFAULT_NUM_PREDICT`) -- a tool call's JSON arguments and a
 #: `FINAL command <token> <json>` line both run longer than a bare
 #: `PICK`/`ASK`, and a model that needs to think its way to a well-formed
@@ -119,11 +116,11 @@ class CaseFile:
     tools: tuple[ToolSpec, ...]
     commands: tuple[str, ...]
     cases: tuple[Case, ...]
-    #: Optional one-line meaning per command token, rendered beside it.
-    #: Added after the first Mac run: with bare tokens the model picked
-    #: `watch_nearest {target}` for "keep an eye on the tank" (the slot
-    #: belongs to `follow`). Stage 2's `BRAIN_COMMANDS` carries this as
-    #: the slot schema + description, so the probe should too.
+    #: Optional one-line meaning per command token, rendered beside it:
+    #: with bare tokens the model picked `watch_nearest {target}` for
+    #: "keep an eye on the tank" (the slot belongs to `follow`). Body's
+    #: command specs carry this as the slot schema + description, so the
+    #: probe does too.
     command_notes: dict[str, str] = field(default_factory=dict)
 
 
@@ -493,8 +490,8 @@ def run_case_once(
 ) -> CaseRunResult:
     """Drives one case through up to `max_rounds` tool-call rounds plus
     one final round, playing "body" for every tool call via
-    `find_observation` -- the multi-round loop `drain_brain` will run
-    for real once BR-2 Stage 2 ships (plan D1/D9)."""
+    `find_observation` -- the multi-round loop body-layer's `drain_brain`
+    runs for real (plan D1/D9)."""
     steps: list[Step] = []
     rounds: list[RoundRecord] = []
     suffix = build_case_suffix(case)

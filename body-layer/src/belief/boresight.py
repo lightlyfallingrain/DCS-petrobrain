@@ -1,19 +1,8 @@
-"""`[[BL-B172]]` -- the pilot's boresight box: pure geometry over
-believed contacts, no console state, no speech.
+"""Filter believed contacts in the pilot's HUD field.
 
-Video game add-on context: Petrobrain is a hobby add-on for the DCS World
-flight-simulation video game; targets are simulated mission units.
-
-**The box is the measured ASP-17 field, used as an area only**
-(plans/bl-b172-boresight/plan.md D1). The ASP-17V is the pilot's own
-sight and Petrovich never writes to it; what boresight borrows is its
-field of view as the definition of "in front of the pilot": azimuth
-+/-4.3 deg, elevation +4.6/-14.9 deg about the nose line (aircraft-layer
-`sight.lua`: `ASP17_FIELD_AZ_HALF_DEG = 4.3` measured 2026-10-22, the
-elevation bounds derived from the measured mark calibration shipped
-2026-10-28). Outside the box a contact is not a boresight candidate at
-all, whatever its other merits -- BL-B168 ranking still decides among
-the contacts inside it (D5).
+The pilot's ASP-17V supplies the field dimensions only. Aircraft-layer
+`sight.lua` defines the azimuth half-width and measured mark calibration
+used for the elevation bounds. Standard target ranking applies inside.
 
 **Frame: the true airframe frame, bank included.** `perception.
 geometry.body_relative_direction` with the aircraft's real pitch *and
@@ -67,7 +56,7 @@ BORESIGHT_EL_DOWN_DEG: float = tuning.real(
 )
 
 #: How long "target boresight" keeps scanning for a contact to appear
-#: in the box before answering "Unable, nothing on the nose." (D3/F2).
+#: in the box before answering "Unable, nothing on the nose."
 BORESIGHT_TARGET_SCAN_TIMEOUT_S: float = tuning.real(
     "belief.boresight.BORESIGHT_TARGET_SCAN_TIMEOUT_S",
     15.0,
@@ -79,7 +68,7 @@ BORESIGHT_TARGET_SCAN_TIMEOUT_S: float = tuning.real(
 
 @dataclass(frozen=True)
 class PendingBoresightTarget:
-    """`[[BL-B172]]` D3 -- a "target boresight" with nothing yet known
+    """A "target boresight" with nothing yet known
     in the box: the boresight scan is running and this intent waits
     for a contact to appear in it, until `expires_sim`. Replaced
     wholesale, never mutated (the `PendingRepair` posture)."""

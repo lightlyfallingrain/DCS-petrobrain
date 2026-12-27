@@ -10,8 +10,7 @@ believes the reply. Two write routes, no reads:
   (`belief.waypoints.parse_waypoint_batch` then `WaypointList.set_all`),
   answering `{"ok": true, "count": n}`.
 
-The only writer is mission-interpreter's Send (`plans/waypoints/plan.md`):
-the pilot presses the button, the mission interpreter sends delete-all then
+The only writer is mission-interpreter's Send: the pilot presses the button, the mission interpreter sends delete-all then
 set-all, and nothing else ever writes. Bad input never changes the list --
 every parse failure is answered 400 before `set_all` is reached.
 

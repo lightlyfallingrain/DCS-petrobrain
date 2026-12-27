@@ -1,8 +1,6 @@
-"""Post-flight reducer joining the voice chain's logs by correlation id
-(`plans/voice-latency-instrumentation/plan.md` Stage 5) -- the actual
-"locate the delay" deliverable this plan exists to produce, and the answer
-to the 2026-10-20 sortie's "set target" finding: *"the real problem here is
-the many second delay."*
+"""Post-flight reducer joining the voice chain's logs by correlation id --
+the "locate the delay" tool (user: *"the real problem here is the many
+second delay."*).
 
 Not a test -- a dev/pilot post-flight aid, mirroring
 `summarize_detection_trace.py`'s own "reducer, not a test" posture. Raw
@@ -17,10 +15,10 @@ audio-adapter's own `--latency-log`, body-layer's `--speech-log` and
 act/confirm/say-again/fallthrough) -> `spoken` (body-layer pushes the
 chosen line to `/speak`) -> `speak` (audio-adapter synthesizes and
 delivers) -- **never by comparing each row's own `t_wall`**, because this
-chain crosses a Mac/Windows machine boundary with no shared clock (the
-plan's own "What the investigation found": "a bare wall-clock subtraction
-across two of these logs is not trustworthy"). `t_wall` only breaks ties
-*within* one stage, where it is the same process's own clock.
+chain crosses a Mac/Windows machine boundary with no shared clock (a bare
+wall-clock subtraction across two of these logs is not trustworthy).
+`t_wall` only breaks ties *within* one stage, where it is the same
+process's own clock.
 
 **Which numbers to trust.** Every `*_duration_s` field was measured by one
 process's own `time.monotonic()` bracketed around one call -- these are
@@ -29,13 +27,12 @@ processes' `t_wall` values to manufacture an end-to-end total (that would
 quietly reintroduce the false-precision problem this project already
 avoids elsewhere). What this tool prints instead, per timeline, is each
 stage's own measured duration(s) and nothing stitched between them. The
-dominant stretch this cannot measure at all, per the plan's own "Risks &
-Unknowns", is how long a recognised transcript sits in audio-adapter's
-queue before body-layer's poll drains it -- there is no field for it
-anywhere in these logs, only the poll interval (~1s default) as a known
-upper bound; if a timeline's `transcribe`-to-`transcript` stretch looks
-large, that queue dwell is the first thing to suspect, not a number this
-tool will ever show you directly.
+stretch this cannot measure at all is how long a recognised transcript
+waits before body-layer handles it -- there is no field for it anywhere in
+these logs. With the push (`[[AA-B10]]`) that wait is near zero. When the
+push fails and the transcript falls back to the poll, the poll interval (~1s
+default) is its upper bound. If a timeline's `transcribe`-to-`transcript`
+stretch looks large, suspect that fallback first.
 
 **A stage that never arrives is flagged, not silently absent** -- a
 `correlation_id` missing one of the five stages above prints a
@@ -69,15 +66,13 @@ from pathlib import Path
 from typing import Any
 
 #: Lines `_iter_jsonl` could not parse as JSON this run, as `"path:line"`
-#: strings -- `BL-B88` (security deep analysis, `plans/
-#: voice-latency-instrumentation/security-review.md`, 2026-10-20). The
-#: realistic trigger is a process killed mid-write (a DCS crash, a mission
-#: reload, a power-cycle), which truncates exactly the last line of
-#: whichever file was open -- this must cost that one line, not the whole
-#: reducer run, since the tool is most likely to be reached for immediately
-#: after the kind of event that produces one. Module-level rather than
-#: threaded through every loader's return type, so `load_latency_log`/
-#: `load_speech_log`/`load_belief_truth_log` keep their existing
+#: strings. The realistic trigger is a process killed mid-write (a DCS
+#: crash, a mission reload, a power-cycle), which truncates exactly the
+#: last line of whichever file was open -- this must cost that one line,
+#: not the whole reducer run, since the tool is most likely to be reached
+#: for immediately after the kind of event that produces one. Module-level
+#: rather than threaded through every loader's return type, so
+#: `load_latency_log`/`load_speech_log`/`load_belief_truth_log` keep their
 #: `list[_Row]`-only signature (their own tests call them directly);
 #: `main` resets this list before loading anything and reports its count
 #: in its own closing summary line.
@@ -114,7 +109,7 @@ def _iter_jsonl(path: Path) -> list[dict[str, Any]]:
     process killed mid-write truncates exactly the last line of whichever
     file was open) is skipped, warned about on stderr with its file and
     line number, and recorded in `_malformed_lines` -- it must cost one
-    row, not every row in every file this run (`BL-B88`)."""
+    row, not every row in every file this run."""
     records: list[dict[str, Any]] = []
     with path.open(encoding="utf-8") as handle:
         for line_number, raw_line in enumerate(handle, start=1):
@@ -186,10 +181,12 @@ def load_belief_truth_log(path: Path) -> list[_Row]:
 
 
 def group_by_correlation_id(rows: list[_Row]) -> dict[str, list[_Row]]:
-    """Rows with no `correlation_id` (an older process, a direct `curl`, or
-    a push-lane line with no voice origin -- callouts, attack-run guidance)
+    """Rows with no `correlation_id` (an older process or a direct `curl`)
     cannot be joined to anything and are silently excluded here; `main`
-    reports their count separately so they are not simply lost from view."""
+    reports their count separately so they are not simply lost from view.
+    Push-lane lines (callouts, attack-run guidance) carry an id minted by
+    body-layer for playback tracking (`AC-B6`); they show as timelines that
+    never reached capture/transcribe/transcript, which is expected."""
     groups: dict[str, list[_Row]] = defaultdict(list)
     for row in rows:
         correlation_id = row.fields.get("correlation_id")

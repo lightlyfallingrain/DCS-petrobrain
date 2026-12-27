@@ -1,42 +1,22 @@
 #!/bin/bash
-# Hook script: PreToolUse gate on Write/Edit. Agent memory must live at
-# <repo root>/.claude/agent-memory/<role>/ -- never at a subproject-relative
-# path like body-layer/.claude/agent-memory/<role>/. That is a recurring
-# mistake class (see .claude/agent-memory/reviewer/
-# feedback_agent_memory_path_recurrence.md), also caught at commit time by
-# commit-quality-gate.sh; this hook catches it before any work is written to
-# the wrong place rather than after a commit fails.
+# Hook script: PreToolUse gate on Write/Edit. Agent memory must live under
+# <repo root>/.claude/agent-memory/ -- never at a subproject-relative path like
+# body-layer/.claude/agent-memory/. That is a recurring mistake class, also
+# caught at commit time by commit-quality-gate.sh; this hook catches it before
+# any work is written to the wrong place rather than after a commit fails.
 #
-# THREE ROOTS ARE VALID, and the third is the general case that should have been
-# the second: the main checkout, the <project>/.claude/worktrees/<name>/ layout, and
-# ANY worktree `git worktree list` reports. See the two blocks below and the
-# 2026-10-09 note above the `git` check for why a hardcoded prefix kept being wrong.
+# THREE ROOTS ARE VALID: the main checkout, the
+# <project>/.claude/worktrees/<name>/ layout, and ANY worktree
+# `git worktree list` reports (including the ../<repo-name>-<name> siblings the
+# skills prescribe). An isolated agent's repo root is its worktree, and its
+# memory belongs there; denying that leaves it no correct move.
 #
-# WORKTREES ARE A SECOND VALID ROOT (added 2026-09-21). Agents now run with
-# `isolation: "worktree"` (AGENTS.md, "Where work happens"), so their repo root
-# is $CLAUDE_PROJECT_DIR/.claude/worktrees/<name>/, and their memory correctly
-# belongs at <that root>/.claude/agent-memory/<role>/.
-#
-# Until this fix the hook denied exactly that, which put an isolated agent in a
-# bind with no correct move: write into the main checkout, violating the rule
-# that the main checkout belongs to the main loop and the user, or skip the
-# memory write entirely. Cones 2B's implementer hit it and chose to skip,
-# reporting the contradiction rather than silently dropping the note -- which
-# is how it was found. A memory that is never written is the most expensive
-# kind of loss here, because its whole purpose is to stop a later agent
-# repeating a mistake.
-#
-# PATHS ARE RESOLVED BEFORE COMPARING (added 2026-09-27). Every check below used
-# to be a string-prefix test on the raw input, so
-# <project>/.claude/agent-memory/../../../../tmp/pwned.md passed it: the string
-# starts with the allowed prefix even though the path lands outside the repo
-# entirely. The 2026-09-27 security audit demonstrated that (exit 0, no deny).
-# The gate is a lint for a recurring mistake rather than the real write boundary
-# -- Claude Code's own Write/Edit permissions are that -- but a check whose
-# implicit promise ("memory writes stay under .claude/agent-memory/") is false
-# for any path containing `..` is worse than no check, because people and later
-# automation read it as containment. realpath -m resolves without requiring the
-# file to exist yet, which matters since these writes usually create the file.
+# PATHS ARE RESOLVED BEFORE COMPARING, so
+# <project>/.claude/agent-memory/../../../../tmp/x.md cannot pass on its string
+# prefix. The gate is a lint for a recurring mistake rather than the real write
+# boundary -- Claude Code's own Write/Edit permissions are that -- but a check
+# whose implicit promise ("memory writes stay under .claude/agent-memory/") is
+# false for any path containing `..` is worse than no check.
 set -uo pipefail
 
 input=$(cat)
@@ -52,11 +32,10 @@ esac
 root="$CLAUDE_PROJECT_DIR/.claude/agent-memory/"
 
 # Normalize `..`, `.` and doubled slashes before any prefix comparison.
-# Done in pure bash rather than with realpath: BSD/macOS realpath has no `-m`
-# (verified -- "realpath: illegal option -- m"), and the GNU-only spelling failing
-# silently is exactly how the original string-prefix bug would have survived the
-# fix. No subprocess also keeps this hook in the ~18ms band the 2026-09-27
-# performance review measured, since it runs on every Write/Edit.
+# Done in pure bash rather than with realpath: BSD/macOS realpath has no `-m`,
+# and these writes usually create the file, so plain realpath would fail. No
+# subprocess also keeps this hook in its ~18 ms band; it runs on every
+# Write/Edit.
 normpath() {
     local path="$1" out=() seg
     local IFS=/
@@ -99,40 +78,21 @@ case "$resolved" in
     ;;
 esac
 
-# Valid: ANY worktree git itself reports (added 2026-10-09). The two checks above
-# accept the main checkout and the <project>/.claude/worktrees/<name>/ layout, and
-# between them they missed the layout this repo's own skills prescribe:
-# .claude/skills/merge/SKILL.md and plans/all-work-in-worktrees/plan.md both say
-# ../<repo-name>-<name>, a SIBLING of the root. So a worktree created the documented
-# way could not write agent memory at all, through Write or Edit -- which is the
-# same bind the 2026-09-21 fix above was written to remove, reappearing for the one
-# layout the documentation actually asks for. Found 2026-10-09 while fixing finding 7
-# of that day's integrity audit, by hitting it (audits/system-integrity/).
+# Valid: ANY worktree git itself reports. Git is the only thing that actually
+# knows where the worktrees are, so this cannot go stale when the naming
+# convention changes, as a further hardcoded prefix would.
 #
-# Asking git is the fix rather than adding a third hardcoded prefix, because git is
-# the only thing that actually knows where the worktrees are: it cannot go stale when
-# the naming convention changes again, and it has changed twice. This is also why a
-# second prefix was the wrong shape in the first place.
+# IT RUNS LAST, deliberately: every cheap test is above (a path not under
+# .claude/agent-memory/ returned at the top; both hardcoded roots are pure
+# string comparisons), so the subprocess cost lands only on a path that looks
+# like agent memory and matched neither. Measured, 20 calls each:
 #
-# IT RUNS LAST, AND THAT IS DELIBERATE. This hook fires on every Write/Edit and the
-# 2026-09-27 performance review measured it in the ~18 ms band with no subprocess.
-# Every cheap test is above: a path that is not under .claude/agent-memory/ at all
-# returned at the top, and both hardcoded roots are pure string comparisons. Only a
-# path that looks like agent memory AND matched neither reaches the `git` call, so
-# the subprocess cost lands on the rare case, never on the common one. Measured
-# 2026-10-09, 20 calls each, before/after this change:
+#   unrelated file (returns at the top)           ~9 ms
+#   main checkout memory write (string compare)   ~10 ms
+#   sibling worktree / deny (reaches git)         ~27-30 ms
 #
-#   unrelated file (returns at the top)           9.1 -> 9.2 ms
-#   main checkout memory write (string compare)   9.7 -> 9.8 ms
-#   sibling worktree / deny (reaches git)        14.1 -> ~27-30 ms
-#
-# So the common paths are unchanged and a worktree agent's memory write pays ~16 ms
-# more than a string compare would -- against not being able to write it at all.
-#
-# This does not widen the mistake class the gate exists to catch: a subproject path
-# like body-layer/.claude/agent-memory/<role>/ is not a registered worktree and still
-# denies. The gate remains a lint, not the write boundary -- Claude Code's own
-# Write/Edit permissions are that, as the header says.
+# A subproject path like body-layer/.claude/agent-memory/ is not a registered
+# worktree and still denies.
 if command -v git >/dev/null 2>&1; then
     # --porcelain, so a worktree path containing spaces survives (plain `worktree
     # list` pads the path with branch/sha columns).

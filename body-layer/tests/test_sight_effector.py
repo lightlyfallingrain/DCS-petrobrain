@@ -1,18 +1,13 @@
-"""Tests for `belief.sight_effector` -- `[[BL-B80]]` v2 (`plans/
-9k113-sight-pointing/plan.md`) and the readback-only module that remains
-after `plans/effector-sequences/plan.md` Stage 2 moved the power-up/
-OBSERV/weapons-safety *sequencing* half out to `belief.effector_engine`
-(see `test_effector_engine.py` for that half's own tests, and `belief.
-sight_effector`'s own module docstring for exactly what moved). No live
+"""Tests for `belief.sight_effector` (`[[BL-B80]]`) -- the readback-only
+module; the power-up/OBSERV/weapons-safety *sequencing* lives in
+`belief.effector_engine` (see `test_effector_engine.py` for those tests,
+and `belief.sight_effector`'s own module docstring for the split). No live
 DCS/aircraft-layer needed -- every write goes through a fake
 `AircraftLayerClient` double, same posture as every other body-layer
 effector test.
 
-v1's degree<->raw conversions, `GYRO_ALIGNMENT_S`/`in_gyro_alignment`, and
-the zero-real-warm-up `sight_ready` field are removed with the code they
-tested (the Removal commit) -- `sight_ready()` now reads the real 960
-lamp, and the wire carries degrees directly (`write_sight_target`'s own
-test)."""
+`sight_ready()` reads the real 960 lamp, and the wire carries degrees
+directly (`write_sight_target`'s own test)."""
 
 from __future__ import annotations
 
@@ -23,8 +18,10 @@ from typing import cast
 import pytest
 
 from aircraft_client import AircraftLayerClient, AircraftLayerError
+from audio_events_api import LaunchAuthorizedEvent
 from belief.sight_effector import (
     GuidanceUnitState,
+    launch_authorized_fires,
     refresh_readback,
     sight_ready,
     write_sight_target,
@@ -76,7 +73,7 @@ def _client(fake: object) -> AircraftLayerClient:
     return cast(AircraftLayerClient, fake)
 
 
-# --- sight_ready (`[[BL-B80]]` v2: the real 960 lamp) ----------------------
+# --- sight_ready (the real 960 lamp) -------------------------------------------
 
 
 def test_sight_ready_reflects_ready_observed() -> None:
@@ -85,7 +82,7 @@ def test_sight_ready_reflects_ready_observed() -> None:
     assert sight_ready(GuidanceUnitState(ready_observed=True)) is True
 
 
-# --- refresh_readback (Stage 4: the continuous feed's raw "args" map) ----
+# --- refresh_readback (the continuous feed's raw "args" map) -------------------
 
 
 def test_refresh_readback_is_a_no_op_when_no_sample_yet() -> None:
@@ -103,8 +100,7 @@ def test_refresh_readback_sets_observed_fields_from_the_args_map() -> None:
 
 
 def test_refresh_readback_thresholds_at_half_not_equality() -> None:
-    """Same `>= 0.5` threshold `Export.lua` used to apply itself before
-    Stage 4 moved it here -- a mid-transit raw value must still read as
+    """A `>= 0.5` threshold -- a mid-transit raw value must still read as
     the decided boolean."""
     state = GuidanceUnitState()
     result = refresh_readback(state, {"886": 0.64})
@@ -130,18 +126,60 @@ def test_refresh_readback_leaves_fields_unchanged_on_a_non_finite_value() -> Non
 
 
 def test_refresh_readback_does_not_touch_weapon_safety_or_launch_perm() -> None:
-    """Stage 4 removed these two args' old per-frame reader with
-    nothing replacing it yet (673/962 are no longer polled by code) --
-    `refresh_readback` must not read them from the "args" map at all,
-    even if a caller mistakenly passed them in (which the real
-    `REQUIRED_POLLED_ARGS`-driven set never would)."""
+    """673/962 are not polled by code -- `refresh_readback` must not read
+    them from the "args" map at all, even if a caller mistakenly passed
+    them in (which the real `REQUIRED_POLLED_ARGS`-driven set never
+    would)."""
     state = GuidanceUnitState(weapon_safety_observed=True, launch_perm_observed=False)
     result = refresh_readback(state, {"673": 0.0, "962": 1.0})
     assert result.weapon_safety_observed is True
     assert result.launch_perm_observed is False
 
 
-# --- write_sight_target (`[[BL-B80]]` v2: degrees on the wire, no raw) ----
+# --- launch_authorized_fires (the collector's pushed lamp event) -------------
+
+
+def _launch(t: float, lit_since: float) -> LaunchAuthorizedEvent:
+    return LaunchAuthorizedEvent(t=t, lit_since=lit_since)
+
+
+def test_launch_authorized_fires_once_per_lit_interval() -> None:
+    state, fired = launch_authorized_fires(
+        GuidanceUnitState(), [_launch(51.0, 50.0)], 51.2
+    )
+    assert fired
+    assert state.launch_authorized_lit_since == 50.0
+    # The same interval again (a duplicated push) never fires twice.
+    state, fired = launch_authorized_fires(state, [_launch(51.0, 50.0)], 52.0)
+    assert not fired
+    # A new interval fires again.
+    state, fired = launch_authorized_fires(state, [_launch(61.0, 60.0)], 61.1)
+    assert fired
+    assert state.launch_authorized_lit_since == 60.0
+
+
+def test_launch_authorized_fires_once_for_two_intervals_in_one_poll() -> None:
+    state, fired = launch_authorized_fires(
+        GuidanceUnitState(), [_launch(51.0, 50.0), _launch(53.0, 52.0)], 53.1
+    )
+    assert fired
+    assert state.launch_authorized_lit_since == 52.0
+
+
+def test_launch_authorized_ignores_another_missions_event() -> None:
+    state = GuidanceUnitState()
+    for event, t_sim in ((_launch(900.0, 899.0), 2.0), (_launch(2.0, 1.0), 900.0)):
+        new_state, fired = launch_authorized_fires(state, [event], t_sim)
+        assert not fired
+        assert new_state == state
+
+
+def test_launch_authorized_no_events_changes_nothing() -> None:
+    state = GuidanceUnitState()
+    assert launch_authorized_fires(state, [], 10.0) == (state, False)
+
+
+# --- write_sight_target (degrees on the wire, no raw) --------------------------
 
 
 def test_write_sight_target_passes_the_world_goal_through_unconverted() -> None:
@@ -170,18 +208,17 @@ def test_write_sight_target_raises_on_a_failed_write() -> None:
         )
 
 
-# --- single construction site (plan's "Construction-site check") -------
+# --- single construction site --------------------------------------------------
 
 
 def test_guidance_unit_state_is_constructed_in_exactly_one_place_in_body_py() -> None:
     """`ConsolePerceptionRunner`'s `field(default_factory=GuidanceUnitState)`
-    is the plan's named single construction site -- grepped, not counted
-    by eye, per the `BL-B71` lesson the plan explicitly transfers here
-    (plan's "Construction-site check"). A `default_factory=ClassName`
-    dataclass field never spells out a literal `ClassName(` call -- the
-    machinery calls it -- so this checks for the factory reference itself,
-    not a call-shaped substring (unlike the sibling test below, which
-    checks `sight_effector.py` never calls this constructor directly)."""
+    is the single construction site -- grepped, not counted by eye. A
+    `default_factory=ClassName` dataclass field never spells out a literal
+    `ClassName(` call -- the machinery calls it -- so this checks for the
+    factory reference itself, not a call-shaped substring (unlike the
+    sibling test below, which checks `sight_effector.py` never calls this
+    constructor directly)."""
     text = (_SRC / "body.py").read_text()
     hits = re.findall(r"default_factory=GuidanceUnitState\b", text)
     assert len(hits) == 1, (

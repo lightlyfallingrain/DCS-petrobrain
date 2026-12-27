@@ -1,30 +1,26 @@
-"""The 9K113 DCS-slave servo's own per-frame status (`plans/
-9k113-sight-pointing/plan.md`, BL-B80 v2, extended by v3 -- "the real
-sight never leaves the ASP-17 field") -- `Export.lua`'s `run_sight_servo`
-status line, pushed at 5 Hz (the same cadence as the telemetry line),
-wire key `"servo_mode"`.
+"""The 9K113 DCS-slave servo's own per-frame status -- `Export.lua`'s
+`run_sight_servo` status line, pushed at 5 Hz (the same cadence as the
+telemetry line), wire key `"servo_mode"`. The real sight never leaves
+the ASP-17 field.
 
-**A second feed from `CockpitSwitchState`, deliberately** (the plan's own
-"Departure, stated"): that feed is change-gated, and the servo's status
-changes every frame under the per-frame value-change mechanism (dither/
-flicker) -- a different rate class that would otherwise flood the
-change-gated line with the servo's own internal churn.
+**A separate feed from the change-gated watched-args line, deliberately**:
+the servo's status changes every frame under the per-frame value-change
+mechanism (dither/flicker) -- a different rate class that would
+otherwise flood a change-gated line with the servo's own internal churn.
 
 This layer carries the raw values and decides nothing, the same rule
 every other schema here follows: `mode` is one of `Export.lua`'s own six
-strings (`"off"`/`"caged"`/`"hold"`/`"homing"`/`"closed"`/`"hands_off"` --
-v3 renamed `"open"` to `"homing"`, its meaning changed with it, see the
-plan's "Merged mode"; `"hands_off"` added by
-`plans/9k113-hands-off-switch/implementation.md` for manual sight
-calibration), passed through verbatim, no enum validation added;
+strings (`"off"`/`"caged"`/`"hold"`/`"homing"`/`"closed"`/`"hands_off"`
+-- `"hands_off"` is for manual sight calibration), passed through
+verbatim, no enum validation added;
 `mark_azimuth_deg`/`mark_elevation_deg`/`error_azimuth_deg`/
 `error_elevation_deg` are `None` whenever the mark was not valid that
 frame (homing/hold/caged/off). `field_target_azimuth_deg`/
-`field_target_elevation_deg` (v3, new) are the setpoint radially
-projected onto the inset ASP-17 field -- what the closed loop actually
-tracks, `None` whenever no setpoint is being tracked that frame
-(hold/caged/off); `mark_clipped` (v3, new) is whether the mark's own raw
-reading is at or beyond its clip edge that frame."""
+`field_target_elevation_deg` are the setpoint radially projected onto
+the inset ASP-17 field -- what the closed loop actually tracks, `None`
+whenever no setpoint is being tracked that frame (hold/caged/off);
+`mark_clipped` is whether the mark's own raw reading is at or beyond its
+clip edge that frame."""
 
 from __future__ import annotations
 

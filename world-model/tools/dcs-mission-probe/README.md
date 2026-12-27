@@ -33,8 +33,8 @@ See each script's header comment for exact trigger wiring and known caveats
   DEM (SRTM). **Prerequisite (probe-only, one-time manual step, never for
   pipeline code): uncomment the `io`/`lfs` lines in the installed
   `Scripts/MissionScripting.lua`** — user-authorized for investigation
-  probes specifically (see `world-model/research/2026-09-03-m4-elevation-recon.md`
-  and `plans/m4-dcs-elevation/plan.md`). Unlike `coord_probe.lua`, this probe
+  probes specifically (see `world-model/research/2026-09-03-m4-elevation-recon.md`).
+  Unlike `coord_probe.lua`, this probe
   writes its own dedicated output file (`elevation_probe_output.jsonl`) via
   `io.open` directly, rather than relying on `net.log`/`dcs.log` — no grep
   step needed, collect the file directly via
@@ -60,8 +60,8 @@ See each script's header comment for exact trigger wiring and known caveats
   `io`/`lfs`-sandbox prerequisite as `elevation_probe.lua`. `land.
   getSurfaceType` has **never been called against this install before** —
   documented-only (Hoggit: `LAND=1, SHALLOW_WATER=2, WATER=3, ROAD=4,
-  RUNWAY=5`), same status `getHeight` held before M4 Stage 1 (see
-  `plans/m5-first-persistent-model/plan.md` Finding C). Output is
+  RUNWAY=5`), same status `getHeight` held before its first smoke test.
+  Output is
   `terrain_probe_output.jsonl`; collect via
   `world-model/tools/wsl/collect_terrain_probe_log.sh` (one run per rung —
   each script overwrites the same output filename, so collect before

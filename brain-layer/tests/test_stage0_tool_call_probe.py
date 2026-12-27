@@ -1,5 +1,5 @@
-"""Tests for `tools/stage0_tool_call_probe.py` -- `plans/brain-tool-calls/
-plan.md` Stage 0. Loaded dynamically via `importlib` (mirroring `body-
+"""Tests for `tools/stage0_tool_call_probe.py` (`plans/brain-tool-calls/
+plan.md`). Loaded dynamically via `importlib` (mirroring `body-
 layer/tests/test_generate_effector_registry.py`'s own pattern for a
 `tools/` script) since `tools/` is not on this subproject's `pythonpath`
 (`pyproject.toml`'s `[tool.pytest.ini_options]` only lists `src`).
@@ -357,7 +357,7 @@ def test_run_case_once_grammar_form_call_then_final(
     assert result.rounds[0].kind == "tool_call"
     assert result.rounds[0].step_matched_expected is True
     assert result.rounds[1].kind == "final"
-    # BR-2 Stage 3 (`final_reply.final_to_dict`): `target`/`because` are
+    # `final_reply.final_to_dict`: `target`/`because` are
     # popped out of the raw JSON object into their own dedicated fields
     # rather than left duplicated inside `slots` -- `slots` holds only
     # whatever else the model tried to fill (nothing, here).

@@ -1,0 +1,16 @@
+# BL-B175 Stage 4 (U1): letter commands for the second-pass bench.
+# Every IRSA letter appears once; digits vary in form (with and without "dash").
+# Record with tools/record_corpus.py --phrases-file <this file>, 3 takes each.
+set mark snail alpha zulu one
+set mark snail bravo yankee two nine
+set mark snail charlie xray five dash one dash six
+set mark snail delta whiskey three
+set mark snail echo victor four four
+set mark snail foxtrot uniform seven one three
+set mark snail golf tango eight
+set mark snail hotel sierra three dash two
+set mark snail india romeo six six two
+set mark snail juliett quebec nine
+set mark snail kilo papa two dash five
+set mark snail lima oscar one one
+set mark snail mike november seven

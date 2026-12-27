@@ -1,5 +1,4 @@
-"""Tests for `belief.altimeter_qnh_sync` -- BL-B118 (`plans/
-bl16-qnh-mission-start/plan.md`, Stage 2). Every terminal phase against a
+"""Tests for `belief.altimeter_qnh_sync`. Every terminal phase against a
 fake `AircraftLayerClient` double, no network/live DCS -- same posture as
 `test_effector_engine.py`'s own `_FakeAircraftClient`."""
 
@@ -147,10 +146,9 @@ def test_converges_with_inverted_gain_sign() -> None:
 
 
 def test_non_responding_knob_fails_no_response() -> None:
-    """The knob never moves (e.g. written from the pilot seat, the
-    plan's own named risk) -- `ALTIMETER_QNH_NO_RESPONSE_STRIKES`
-    consecutive non-responses trips `failed_no_response`, not a silent
-    hang."""
+    """The knob never moves (e.g. written from the pilot seat) --
+    `ALTIMETER_QNH_NO_RESPONSE_STRIKES` consecutive non-responses trips
+    `failed_no_response`, not a silent hang."""
     fake = _FakeAircraftClient(initial_arg=0.0, respond=_ignores_writes)
     state = start_altimeter_qnh_sync(790.0, now_wall=0.0)
 
@@ -184,10 +182,10 @@ def test_one_noisy_non_response_does_not_trip_failure() -> None:
 
 def test_oscillating_response_fails_timeout() -> None:
     """A response that bears no stable relationship to the commanded
-    delta (the plan's "pathological response curve" risk -- a dead
-    zone, or a gain that flips sign mid-range) never lets the secant
-    estimate converge, but moves enough each step that no-response never
-    trips either -- bounded by `ALTIMETER_QNH_MAX_ITERATIONS`/
+    delta (a pathological response curve -- a dead zone, or a gain that
+    flips sign mid-range) never lets the secant estimate converge, but
+    moves enough each step that no-response never trips either --
+    bounded by `ALTIMETER_QNH_MAX_ITERATIONS`/
     `ALTIMETER_QNH_MAX_DURATION_S` instead, catching this as
     `failed_timeout`, not a silent hang."""
     state_box = {"flip": False}

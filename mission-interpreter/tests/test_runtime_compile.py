@@ -1,18 +1,13 @@
-"""Tests for `runtime.compile.compile_current_mission` --
-`plans/mi6-runtime-compilation/plan.md`, Implementation Plan stage 3.
+"""Tests for `runtime.compile.compile_current_mission`.
 
-`plans/mi-briefing-reading/plan.md` Stage 5 replaced the separate
-`purpose`/`task` reconciliation with one `narrative` reconciliation
-(`_reconcile_narrative`, mirroring the original mechanism exactly but
-collapsed to one question/one dataclass type). Stages 3/4/6 added
-`type_prior`/`briefing_facts`/`territory` passthrough -- see
-`plans/mi-briefing-reading/implementation.md`'s "Stages 5-7" section for
-why this was added here rather than left only on `MissionUnderstanding`.
+`narrative` has one reconciliation (`_reconcile_narrative`, one
+question/one dataclass type); `type_prior`/`briefing_facts`/`territory`
+pass through.
 
 Mirrors `test_schema_understanding.py`'s pattern: build a
 `MissionUnderstanding` by hand (no `.miz`/HTTP pipeline needed at this
 layer), compile it, assert the compact shape -- including the
-player-intent reconciliation rules that are this stage's actual
+player-intent reconciliation rules that are this module's actual
 substantive work.
 """
 
@@ -301,7 +296,7 @@ def test_key_locations_keyed_by_id_with_place_name() -> None:
 def test_priorities_and_intended_plan_and_role_keying_are_absent() -> None:
     """No producer exists for `priorities`/`intended_plan` anywhere in the
     pipeline, and no semantic-role classifier exists for `key_locations`
-    (keyed by `ImportantLocation.id` instead) -- MI-6 must not fabricate
+    (keyed by `ImportantLocation.id` instead) -- compilation must not fabricate
     either rather than leave a documented gap."""
     understanding = _base_understanding()
 
@@ -317,12 +312,10 @@ def test_priorities_and_intended_plan_and_role_keying_are_absent() -> None:
 
 
 def test_type_prior_briefing_facts_territory_pass_through_unmodified() -> None:
-    """`plans/mi-briefing-reading/plan.md`'s "How far Petrovich's data
-    travels" section: these three reach `RuntimeMissionUnderstanding`
-    exactly as `MissionUnderstanding` carried them -- no reconciliation,
-    nothing in `player_intent` answers them directly (territory's own
-    legend join already happened upstream, in `player_intent.main.
-    interpret`)."""
+    """These three reach `RuntimeMissionUnderstanding` exactly as
+    `MissionUnderstanding` carried them -- no reconciliation, nothing in
+    `player_intent` answers them directly (territory's legend is chosen
+    on the brief page, not here)."""
     type_prior = (
         Tagged(
             value=CoalitionTypePrior(side="red", categories=("OP_ARMORED",)),

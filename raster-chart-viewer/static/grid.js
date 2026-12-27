@@ -1,21 +1,13 @@
-// RC-3 map tool: MGRS grid overlay (U50, user 2026-12-10, DCS World video game add-on):
-//
-//   "Add one map tool: MGRS grid overlay
-//    * 100 km x 100 km rectangle with horizontal and vertical grid line every 10 km. lines are
-//      labeled.
-//    * black lines
-//    * no UI finesse yet
-//    * keeps it 100 km x 100 km size *always*
-//    * can be rotated
-//    function: I align it with one MGRS grid, this overlay helps me see where a value reading *is*
-//    on the map."
+// Map tool: MGRS grid overlay (DCS World video game add-on). The player aligns it with one MGRS
+// grid square on the chart; it then shows where a grid reading *is* on the map.
 //
 // A transparent square, 100 km a side at the 32m tier's measured scale, with black lines every
 // 10 km labelled 00..90 (the first two digits of a 5-digit MGRS easting/northing; the far edge is
 // the next square's 00). Eastings run along the bottom edge left to right, northings up the left
-// edge, as on the chart (U52: on all four sides, 2.5 km tall on the chart). A press within a few
-// screen px of an edge grabs it (U52); the inner lines never do, so drawing over them works. A drag moves it, Shift-drag (or a right-button
-// drag, U47) turns it about the corner opposite the press (U51). Its size never changes.
+// edge, as on the chart (on all four sides, 2.5 km tall on the chart). A press within a few
+// screen px of an edge grabs it; the inner lines never do, so drawing over them works. A drag
+// moves it, Shift-drag (or a right-button drag) turns it about the corner opposite the press. Its
+// size never changes.
 (function () {
   "use strict";
 
@@ -26,22 +18,21 @@
   var GRID_SIDE_PX = GRID_SIDE_KM * CHART_PX_PER_KM;
   // A press this close to the frame (screen px) grabs the overlay.
   var GRAB_SCREEN_PX = 6;
-  // U53 (user, 2026-12-11: "style the grid tool like the rose tool. Give it edges outside the grid
-  // square that can be used for dragging and rotating."): a celluloid frame this wide round the
-  // square, carrying the labels; the frame is what grabs.
+  // Styled like the rose: a celluloid frame this wide round the square, carrying the labels; the
+  // frame is what grabs (drags and turns).
   var FRAME_KM = 5;
   var FRAME_PX = FRAME_KM * CHART_PX_PER_KM;
-  // U55: edge ticks into the frame, this long (km on the chart); a first cut sized to stay clear
+  // Edge ticks into the frame, this long (km on the chart); a first cut sized to stay clear
   // of the labels centred in the frame (FRAME_KM / 2 +- LABEL_SIZE_KM / 2 = 1.25 km from the edge
   // at the nearest, and labels sit only at the 10 km lines anyway).
   var TICK_LONG_KM = 1.5;
   var TICK_SHORT_KM = 0.7;
   var TICK_MIN_SCREEN_PX = 3;
-  // U57: the snail variant's divisions per side -- 3 major (thick) x 3 sub (thin).
+  // The snail variant's divisions per side -- 3 major (thick) x 3 sub (thin).
   var SNAIL_DIVISIONS = 9;
-  // U52 (user, 2026-12-10: "map-fixed font size for grid labels, km-scale. 2.5 km initially"):
-  // the numbers are this tall on the chart, so they scale with the map like the printed grid's.
-  // Left out when that is under LABEL_MIN_SCREEN_PX on screen (ruler.js/rose.js use the same 6).
+  // Map-fixed label size: the numbers are this tall on the chart, so they scale with the map like
+  // the printed grid's. Left out when that is under LABEL_MIN_SCREEN_PX on screen (ruler.js/rose.js
+  // use the same 6).
   var LABEL_SIZE_KM = 2.5;
   var LABEL_MIN_SCREEN_PX = 6;
   var ROTATE_MIN_RADIUS_PX = 1e-6;
@@ -77,7 +68,7 @@
     return { x: rx + GRID_SIDE_PX / 2, y: GRID_SIDE_PX / 2 - ry };
   }
 
-  // U52/U53: a press grabs the overlay only on its frame -- the band FRAME_PX wide outside the
+  // A press grabs the overlay only on its frame -- the band FRAME_PX wide outside the
   // square, its edge line included -- give or take `grabChartPx`. Null inside the square, so the
   // map underneath, the inner lines included, stays free for panning and drawing.
   function hitTestGrid(point, center, angleDeg, grabChartPx) {
@@ -110,11 +101,10 @@
     });
   }
 
-  // U51 (user, 2026-12-10: "grid overlay rotation: rotation point - opposite corner"): Shift-drag
-  // turns the overlay about the corner farthest from where it was grabbed, so the corner the
-  // player lined up stays put while the far side swings. The start records that pivot, the
-  // centre's offset from it, and the angle relative to the pivot-to-pointer direction, so the
-  // turn starts without a jump. Null for a press on the pivot or non-finite input.
+  // Shift-drag turns the overlay about the corner farthest from where it was grabbed, so the corner
+  // the player lined up stays put while the far side swings. The start records that pivot, the
+  // centre's offset from it, and the angle relative to the pivot-to-pointer direction, so the turn
+  // starts without a jump. Null for a press on the pivot or non-finite input.
   function shiftRotateStart(center, angleDeg, pointerPoint) {
     if (!isFinitePoint(center) || !isFinitePoint(pointerPoint) || !isFiniteNumber(angleDeg)) {
       return null;
@@ -183,11 +173,9 @@
   if (typeof document !== "undefined" && typeof window !== "undefined") {
     // Wires the overlay onto the viewer and the chart-tools manager, as rose.js does:
     // `options` = {viewer, manager}. Returns {drawPreview(canvas), onTierOpened(terrain, tier)}.
-    // U57 (user, 2026-12-11: "add another grid overlay tool: take the MGRS grid tool, copy and modify
-    // to fix the soviet snail grid system ... use MGRS squares as the basis, split them into 9 major
-    // squares, split each major square into 9 sub-squares ... thick guidelines divide section into 3
-    // parts, thin guidelines divide into 9 parts ... no labels"): `options.variant === "snail"`
-    // makes the same 100 km tool (frame, grab, turn; no edge ticks, U58) with thick lines at thirds and
+    // The Soviet "snail" grid on an MGRS square: 9 major squares, each split into 9 sub-squares,
+    // no labels. `options.variant === "snail"`
+    // makes the same 100 km tool (frame, grab, turn; no edge ticks) with thick lines at thirds and
     // thin lines at ninths, unlabelled, as kind "snail". Built as a variant, not a copy, so the
     // two cannot drift apart.
     core.createController = function (options) {
@@ -196,11 +184,11 @@
       var snail = options.variant === "snail";
       var kind = snail ? "snail" : "grid";
       var enabled = false; // 32m tier only, like the other tools: its size is set in km
-      var INK = "rgba(0, 0, 0, 0.9)"; // the grid lines stay black (U50)
-      // U59 (user, 2026-12-11, on the snail grid: "make the guidelines red so they stand out"):
-      // the snail's inner lines, thick and thin, in red; its square edge stays black.
+      var INK = "rgba(0, 0, 0, 0.9)"; // the grid lines stay black
+      // The snail's inner lines, thick and thin, in red so they stand out; its square edge stays
+      // black.
       var SNAIL_INK = "rgba(205, 20, 20, 0.95)";
-      // U53: the rose's aged amber celluloid (rose.js T24) for the frame, a faint tint inside.
+      // The rose's aged amber celluloid (rose.js) for the frame, a faint tint inside.
       var FRAME_FILL = "rgba(232, 200, 120, 0.42)";
       var SQUARE_FILL = "rgba(232, 200, 120, 0.08)";
       var RIM_STROKE = "rgba(130, 92, 32, 0.9)";
@@ -249,15 +237,14 @@
             ctx.translate(c.x, c.y);
             ctx.rotate((tool.angleDeg * Math.PI) / 180);
             ctx.translate(-S / 2, -S / 2); // local origin: the north-west corner, y down
-            // U53: the frame -- an amber celluloid band round the square, as the rose.
+            // The frame -- an amber celluloid band round the square, as the rose.
             var F = FRAME_PX * scale;
             ctx.beginPath();
             ctx.rect(-F, -F, S + 2 * F, S + 2 * F);
             ctx.rect(S, 0, -S, S); // the square, wound the other way: a hole
             ctx.fillStyle = FRAME_FILL;
             ctx.fill("nonzero");
-            // U54 (user, 2026-12-11: "the weathering and wear and tear effect in it moves when
-            // zooming -> remove the wear and tear effect"): plain celluloid, no wear pattern.
+            // Plain celluloid, no wear pattern (a wear texture would move when zooming).
             var wear = typeof window !== "undefined" ? window.PetrobrainWear : null; // lettering only
             ctx.fillStyle = SQUARE_FILL;
             ctx.fillRect(0, 0, S, S);
@@ -291,12 +278,12 @@
             }
             ctx.lineWidth = 2;
             ctx.strokeRect(0, 0, S, S);
-            // U55 (user, 2026-12-11: "add tick marks to the scale at the edges. long tick every 5 km,
-            // short every 1 km. No grid lines for them."): ticks from the square's edge out into the
+            // Edge scale ticks, long every 5 km, short every 1 km, no grid lines for them: ticks
+            // from the square's edge out into the
             // frame on all four sides; none at the 10 km lines (those carry a line and a label).
             // Left out when 1 km is under TICK_MIN_SCREEN_PX on screen.
             var kmPx = CHART_PX_PER_KM * scale;
-            // U58 (user, 2026-12-11, on the snail grid: "no tick marks at the edges").
+            // The snail grid has no edge ticks.
             if (!snail && kmPx >= TICK_MIN_SCREEN_PX) {
               ctx.strokeStyle = INK;
               ctx.lineWidth = 1;
@@ -318,9 +305,9 @@
               }
               ctx.stroke();
             }
-            // U52 (user, 2026-12-10: "line labels (numbers) on all sides"): eastings in the frame's
+            // Line labels on all sides: eastings in the frame's
             // north and south bands, northings in its west and east bands, LABEL_SIZE_KM tall on
-            // the chart, in the rose's ink and lettering (U53).
+            // the chart, in the rose's ink and lettering.
             var labelPx = LABEL_SIZE_KM * CHART_PX_PER_KM * scale;
             if (!snail && labelPx >= LABEL_MIN_SCREEN_PX && !scaleOverride) {
               ctx.fillStyle = ENGRAVING;

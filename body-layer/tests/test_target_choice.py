@@ -1,6 +1,6 @@
-"""`[[BL-B168]]` Stages 2-3 (`plans/bl-b168-target-selection/plan.md`):
-group first, then the believed most dangerous unit; the "Which one?"
-question and "group N"; the mark frame, the spoken range, the asks.
+"""Target selection: group first, then the believed most dangerous unit;
+the "Which one?" question and "group N"; the mark frame, the spoken range,
+the asks.
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World
 flight-simulation video game; targets are simulated mission units.
@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from shipped_rules import install_rules
 
 import belief.crew_console as crew_console_module
 from belief.contacts import ContactStore
@@ -199,6 +200,7 @@ def _mixed(monkeypatch: pytest.MonkeyPatch) -> _Console:
 class TestQuestion:
     def test_asks_and_group_n_selects(self, monkeypatch: pytest.MonkeyPatch) -> None:
         console = _mixed(monkeypatch)
+        install_rules(console)
         lines = console.handle_command("select_target", 10.0, slots={"clock": 12})
         assert lines[0].startswith("Which one? Group 1, ")
         assert (
@@ -214,6 +216,7 @@ class TestQuestion:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         console = _mixed(monkeypatch)
+        install_rules(console)
         console.handle_command("select_target", 10.0, slots={"clock": 12})
         assert console.handle_command("choose_group", 12.0, slots={"option": 3}) == [
             "Say again?"
@@ -225,18 +228,21 @@ class TestQuestion:
 
     def test_group_n_with_no_question(self, monkeypatch: pytest.MonkeyPatch) -> None:
         console = _mixed(monkeypatch)
+        install_rules(console)
         assert console.handle_command("choose_group", 1.0, slots={"option": 1}) == [
             "Say again?"
         ]
 
     def test_other_command_drops_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
         console = _mixed(monkeypatch)
+        install_rules(console)
         console.handle_command("select_target", 10.0, slots={"clock": 12})
         console.handle_command("report_all", 11.0)
         assert console._pending_target_choice is None
 
     def test_expiry_is_silent(self, monkeypatch: pytest.MonkeyPatch) -> None:
         console = _mixed(monkeypatch)
+        install_rules(console)
         console.handle_command("select_target", 10.0, slots={"clock": 12})
         pending = console._pending_target_choice
         assert pending is not None
@@ -250,6 +256,7 @@ class TestQuestion:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         console = _mixed(monkeypatch)
+        install_rules(console)
         question = console.handle_command("select_target", 10.0, slots={"clock": 12})
         first = console._pending_target_choice
         assert first is not None
@@ -259,6 +266,7 @@ class TestQuestion:
 
     def test_disregard_drops_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
         console = _mixed(monkeypatch)
+        install_rules(console)
         console.handle_command("select_target", 10.0, slots={"clock": 12})
         lines = console.handle_transcript(
             "disregard", 0.9, "cancel_nevermind", 1.0, True, False, 12.0
@@ -275,6 +283,7 @@ class TestQuestion:
             {"zsu": 2500.0},
             monkeypatch,
         )
+        install_rules(console)
         assert console.handle_command("select_target", 10.0, slots={"clock": 12}) == [
             "Target zsu."
         ]
@@ -290,6 +299,7 @@ class TestWhere:
             {},
             monkeypatch,
         )
+        install_rules(console)
         assert console.handle_command(
             "select_target", 10.0, slots={"clock": 12, "range_km": 2}
         ) == ["Target fits."]
@@ -298,6 +308,7 @@ class TestWhere:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         console = _Console([_facts("far", 9000.0)], {}, {}, monkeypatch)
+        install_rules(console)
         lines = console.handle_command(
             "select_target", 10.0, slots={"clock": 12, "range_km": 2}
         )
@@ -319,6 +330,7 @@ class TestWhere:
             {},
             monkeypatch,
         )
+        install_rules(console)
         console.mark_position = lambda n: (0.0, 0.0) if n == 3 else None
         assert console.handle_command(
             "select_target", 10.0, slots={"mark": 3, "mark_sector": "northeast"}
@@ -326,6 +338,7 @@ class TestWhere:
 
     def test_unknown_mark(self, monkeypatch: pytest.MonkeyPatch) -> None:
         console = _Console([_facts("ne", 6000.0)], {}, {}, monkeypatch)
+        install_rules(console)
         console.mark_position = lambda n: None
         assert console.handle_command(
             "select_target", 10.0, slots={"mark": 7, "mark_sector": "northeast"}
@@ -341,6 +354,7 @@ class TestAsks:
         self, unheard: str, line: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         console = _mixed(monkeypatch)
+        install_rules(console)
         assert console.handle_command(
             "select_target", 10.0, slots={"clock": 12, "unheard": unheard}
         ) == [line]
@@ -354,6 +368,7 @@ def test_question_and_readback_are_each_spoken_once(
     returns -- the question must not be spoken twice, and the readback after
     "group N" must be spoken at all."""
     console = _mixed(monkeypatch)
+    install_rules(console)
     question = console.handle_command("select_target", 10.0, slots={"clock": 12})[0]
     console.handle_command("choose_group", 12.0, slots={"option": 2})
     assert isinstance(console.output, io.StringIO)

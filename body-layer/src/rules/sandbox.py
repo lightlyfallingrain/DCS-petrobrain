@@ -1,5 +1,4 @@
-"""The one module in this codebase that imports `lupa` (`plans/
-speech-rules/plan.md` Stage 1b item 2/3). Everything this module exposes
+"""The one module in this codebase that imports `lupa`. Everything this module exposes
 to the rest of `rules/` is a plain Python type (`str`, `int`, `bool`,
 `None`, or a thin wrapper) -- no `lupa` type ever crosses this module's
 boundary, so a caller never needs its own `# type: ignore[import-untyped]`.
@@ -19,7 +18,7 @@ g["string"]` then pruning `env["string"]["dump"]` mutates the one shared
 table every runtime user sees).
 
 The instruction-count cap (`run_with_budget`) is this project's named stop
-condition for a runaway rule (R1): a Lua `debug.sethook` count hook,
+condition for a runaway rule: a Lua `debug.sethook` count hook,
 armed from this **trusted** module before any restricted `_ENV` is built
 (the hook attaches to the Lua state itself, not to any environment table,
 so it still fires for sandboxed chunks that have no `debug` global of
@@ -43,8 +42,8 @@ logger = logging.getLogger(__name__)
 #: action namespaces/API functions a caller layers on top (`engine.py`
 #: does that). Deliberately excludes `io`/`os`/`debug`/`require`/
 #: `package`/`load`/`loadfile`/`dofile`/`loadstring`/`collectgarbage`/
-#: `coroutine` -- D7/Stage 1b item 3's denylist -- by never copying them
-#: in, not by deleting them from anywhere.
+#: `coroutine` -- by never copying them in, not by deleting them from
+#: anywhere.
 _SAFE_GLOBAL_NAMES: tuple[str, ...] = (
     "print",
     "pairs",

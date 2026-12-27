@@ -1,16 +1,8 @@
-"""The generic cockpit-arg readback channel -- `plans/effector-sequences/
-plan.md` Stage 4, both its "readback by need" revision (option B) and the
-still-valid mechanism from the first, superseded spec it carries over
-(S4.4/section 4.2-4.5).
-
-**Replaces `schema.cockpit_switch.CockpitSwitchState` outright** (decided,
-explore-notes "Stage 4 decisions, 2026-10-24", item 6: "remove"). That
-feed's nine fixed args leave `Export.lua`'s per-frame work entirely; this
-module covers the two read paths that take over:
+"""The generic cockpit-arg readback channel. Two read paths:
 
 - **Continuous** (`WatchedArgsState`, this class): a small, config-driven
-  set of args `Export.lua` polls at its existing 5 Hz export tick and sends
-  only on change, wire key `"watch_id"`. `body-layer/src/belief/
+  set of args `Export.lua` polls at its 5 Hz export tick and sends only on
+  change, wire key `"watch_id"`. `body-layer/src/belief/
   effector_registry.load_polled_config` + `sight_effector.
   REQUIRED_POLLED_ARGS` decide the set; this schema only carries whatever
   set body-layer last asked for.
@@ -21,18 +13,15 @@ module covers the two read paths that take over:
   the broker returns `(t, values)` directly (`collector.arg_read_broker.
   ArgReadResult`) -- but the reply's `"values"` map is validated by the
   exact same rules as `WatchedArgsState.from_dict`'s `"watched"` map, so
-  `parse_arg_values` is factored out once and called by both: this
-  module's own `from_dict` and `collector.arg_read_broker.ArgReadBroker`'s
-  `"read_id"` line parser (security plan review, `plans/effector-sequences/
-  security-stage4-plan.md`, required change 1 -- the same finiteness/type
-  guard the continuous feed already had was missing from the one-shot
-  path, and is now shared rather than duplicated).
+  `parse_arg_values` is shared by this module's own `from_dict` and
+  `collector.arg_read_broker.ArgReadBroker`'s `"read_id"` line parser:
+  both paths get the same finiteness/type guard.
 
-**Raw values, body-layer decides.** `Export.lua` used to threshold
-898/960/962 to booleans before sending; it now sends every watched/read arg
-raw (`%.3f`), same precedent as the PTT feed (`schema.ptt.PttSample`) --
-`belief.sight_effector.refresh_readback` applies the `>= 0.5` threshold on
-the body-layer side now, where it can be tested without a redeploy."""
+**Raw values, body-layer decides.** `Export.lua` sends every watched/read
+arg raw (`%.3f`), same precedent as the PTT feed (`schema.ptt.PttSample`)
+-- `belief.sight_effector.refresh_readback` applies the `>= 0.5`
+threshold on the body-layer side, where it can be tested without a
+redeploy."""
 
 from __future__ import annotations
 
@@ -61,7 +50,7 @@ class WatchedArgsParseError(ValueError):
 def parse_arg_values(raw: Any) -> dict[int, float]:
     """The one shared validator for an arg->value map arriving over the
     wire, on **either** read path (continuous `"watched"` or one-shot
-    `"values"`) -- security plan review required change 1.
+    `"values"`).
 
     `raw` must be a JSON object; at most `MAX_WATCHED_ARGS` keys; every key
     a decimal string in `0..MAX_WATCHED_ARG_NUMBER` (`^\\d{1,4}$`, so no
@@ -159,11 +148,9 @@ class WatchedArgsState:
         )
 
     def to_api_dict(self) -> dict[str, Any]:
-        """What `GET /watched_args/latest` answers with. `"args"` matches
-        Stage 2's own `{"<arg>": <raw>}` shape (`schema.cockpit_switch.
-        CockpitSwitchState.to_api_dict`'s precedent) so `belief.
-        effector_engine.observed_value`/`advance` do not have to change
-        their readback-map shape to consume this feed instead."""
+        """What `GET /watched_args/latest` answers with: an
+        `{"args": {"<arg>": <raw>}}` map, the readback-map shape
+        `belief.effector_engine.observed_value`/`advance` consume."""
         return {
             "t": self.dcs_model_time_s,
             "received_wall_clock_s": self.received_wall_clock_s,

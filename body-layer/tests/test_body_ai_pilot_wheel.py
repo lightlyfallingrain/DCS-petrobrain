@@ -1,36 +1,30 @@
-"""`body._apply_ai_pilot_wheel_goal` -- BL-16 mode 2 Stage P2a/P2b/P3+P4
-(`plans/flight-control/plan.md`, "Stage P2 ready to build", "Revised
-2026-11-18 -- Stages P3+P4 ready to build"): the glue between
-`CrewConsole`'s one-shot transition fields and the goal-channel/CBTM
-wire writes (`AircraftLayerClient.write_ai_pilot_goal`). The rotation
+"""`body._apply_ai_pilot_wheel_goal` -- mode 2: the glue between
+`CrewConsole`'s one-shot transition fields and the goal-channel/CBTM wire
+writes (`AircraftLayerClient.write_ai_pilot_goal`). The rotation
 mechanism/actions themselves are `belief.ai_pilot_wheel`'s own tested
 surface (`test_ai_pilot_wheel.py`); these tests exercise only the
 composition `body.py` adds on top: applying a transition, running
 `decide_ai_pilot_wheel`, and deciding whether/what to send.
 
-**Review fix (`plans/flight-control/review-p3p4.md` Required Fix 1):**
-the Stage P3+P4 classes below (`TestCbtmTransitions`,
+The CBTM classes below (`TestCbtmTransitions`,
 `TestFlightCommandEndsAlignment`, `TestLevelFlightAbortRecovery`,
-`TestRecoveryTriggerWiring`) cover the composition the pure-function
-tests in `test_ai_pilot_wheel.py` cannot reach: a CBTM one-shot
-transition actually landing on `align_phase`/`cbtm_action_sent` and a
-correctly-bumped `cbtm_seq` wire send, F-P6's "any voice command ends
-alignment" branch, the F-P8/Q0 `level_flight` abort, and `agl_m`/
-`ias_kmh`/`payload_count_dropped` actually reaching `decide_ai_pilot_
-wheel` from `runner`'s own live state rather than a test passing them
-in directly.
+`TestRecoveryTriggerWiring`) cover the composition the pure-function tests
+in `test_ai_pilot_wheel.py` cannot reach: a CBTM one-shot transition
+actually landing on `align_phase`/`cbtm_action_sent` and a
+correctly-numbered `cbtm_seq` wire send, the "any voice command ends
+alignment" branch, the `level_flight` abort, and `agl_m`/`ias_kmh`/
+`payload_count_dropped` actually reaching `decide_ai_pilot_wheel` from
+`runner`'s own live state rather than a test passing them in directly.
 
-**Every CBTM-transition call below also sends an ordinary goal
-message** -- a pre-existing behaviour this round found, not introduced
-by it (`_apply_ai_pilot_wheel_goal` always writes `goal=goal` back onto
+**Every CBTM-transition call below also sends an ordinary goal message**
+(`_apply_ai_pilot_wheel_goal` always writes `goal=goal` back onto
 `runner.parked_flight_state` before computing `final_goal`, so a fresh,
 all-`None` `AiPilotWheelGoal()` differs from `runner.ai_pilot_goal_
 last_sent_seq`'s initial `None` and is sent once, harmlessly, on the
 first poll of any activation with no goal yet). Tests below that care
 only about the CBTM send filter `client.ai_pilot_goal_calls` down to
 the one entry whose `cbtm_action` (index 8) is not `None`, rather than
-asserting a single-call count that this pre-existing behaviour would
-break."""
+asserting a single-call count."""
 
 from __future__ import annotations
 
@@ -61,10 +55,10 @@ class _FakeAircraftClient:
         self.ai_pilot_goal_kwargs.append(kwargs)
 
     def write_flight(self, *args: Any) -> None:
-        """BL-16 Stage 3's own dual-write (`plans/flight-desired-state/
-        plan.md`, "Every mode-2 voice goal also writes a set") -- a
-        `set` request alongside the `ai_pilot_goal` send above, recorded
-        but not otherwise asserted on by most tests in this file."""
+        """The mode-2 dual-write ("every mode-2 voice goal also writes a
+        set") -- a `set` request alongside the `ai_pilot_goal` send above,
+        recorded but not otherwise asserted on by most tests in this
+        file."""
         self.flight_calls.append(args)
 
 
@@ -98,11 +92,11 @@ class TestApplyAiPilotWheelGoal:
         assert goal.heading_target_deg == 90.0
         assert console.ai_pilot_goal_transition is None
         assert len(client.ai_pilot_goal_calls) == 1
-        # `[[BL-B141]]`: the wire value is minted from the one shared
-        # counter, not `goal.goal_seq` (the internal version) -- `1` is
-        # this poll's first draw (the mode-2 dual-write onto the
-        # `flight` channel draws a second, `2`, right after it, since
-        # `_runner`'s default `last_t_sim` makes that send fire too).
+        # The wire value is minted from the one shared counter, not
+        # `goal.goal_seq` (the internal version) -- `1` is this poll's first
+        # draw (the mode-2 dual-write onto the `flight` channel draws a
+        # second, `2`, right after it, since `_runner`'s default
+        # `last_t_sim` makes that send fire too).
         assert client.ai_pilot_goal_calls[0][0] == 1
         assert client.ai_pilot_goal_calls[0][1] == "heading"
 
@@ -122,18 +116,17 @@ class TestApplyAiPilotWheelGoal:
         assert goal.speed_target_kmh == 150.0
         assert console.ai_pilot_level_flight_transition is False
         # One promoted (active), the other two queued -- all three
-        # requested in one poll (plan's own "interleaved" design).
+        # requested in one poll (interleaved).
         assert goal.active_param is not None
         assert len(goal.pending_order) == 2
 
     def test_the_dual_write_s_staged_readback_is_queued_against_its_seq(
         self,
     ) -> None:
-        """BL-16 Stage 3b (section 3a, U1) -- the ordinary mode-2 voice
-        goal's own readback (staged by `handle_command`) is paired with
-        the exact `seq` the dual-write onto the numbered `flight`
-        channel just sent, so it waits for that `seq`'s own `fd_acks`
-        entry rather than speaking immediately."""
+        """The ordinary mode-2 voice goal's own readback (staged by
+        `handle_command`) is paired with the exact `seq` the dual-write onto
+        the numbered `flight` channel just sent, so it waits for that
+        `seq`'s own `fd_acks` entry rather than speaking immediately."""
         runner, client = _runner()
         console = CrewConsole(store=ContactStore())
         console.ai_pilot_goal_transition = AiPilotGoalRequest(
@@ -214,13 +207,12 @@ class TestApplyAiPilotWheelGoal:
         assert client.ai_pilot_goal_calls == []
 
     def test_hvrt_step_always_sends_with_a_freshly_minted_wire_seq(self) -> None:
-        """`[[BL-B141]]`: the wire value is minted from the one shared
-        counter (here starting at 0, so `1`), not `goal.goal_seq + 1` --
-        and the internal version (`goal.goal_seq`) and `runner.ai_pilot_
-        goal_last_sent_seq` are left untouched by this one-shot send
-        (only the "set" branch writes that cursor now; there is nothing
-        left to keep in sync between the internal version and the wire
-        value once they are decoupled)."""
+        """The wire value is minted from the one shared counter (here
+        starting at 0, so `1`), not `goal.goal_seq + 1` -- and the internal
+        version (`goal.goal_seq`) and `runner.ai_pilot_goal_last_sent_seq`
+        are left untouched by this one-shot send (only the "set" branch
+        writes that cursor; the internal version and the wire value are
+        decoupled)."""
         goal = AiPilotWheelGoal(
             heading_target_deg=90.0, active_param="heading", goal_seq=3
         )
@@ -256,10 +248,9 @@ class TestApplyAiPilotWheelGoal:
         assert client.ai_pilot_goal_calls == []
 
     def test_unparking_also_clears_a_captured_break_entry_heading(self) -> None:
-        """Mode-1 batch, Decision 32 -- a stale break entry heading
-        from a previous session must not survive into a later unpark,
-        the same leak class `cbtm_action_sent` itself already guards
-        against."""
+        """A stale break entry heading from a previous session must not
+        survive into a later unpark, the same leak class
+        `cbtm_action_sent` itself guards against."""
         runner, client = _runner(
             cbtm_action_sent="break_left",
             cbtm_break_entry_heading_deg=123.0,
@@ -273,18 +264,12 @@ class TestApplyAiPilotWheelGoal:
         assert runner.parked_flight_state.cbtm_break_entry_heading_deg is None
 
     def test_unparking_clears_every_stranded_ai_pilot_one_shot(self) -> None:
-        """BL-16 mode 1's Co-moving row 11 fix (`plans/flight-control/
-        plan.md`, "Revised 2026-11-18"): previously the three `ai_
-        pilot_*` one-shot transition fields persisted while unparked
-        (this function returned before ever reaching their clear) --
-        harmless while `CrewState.has_controls == parked_active` (the
-        gate refused every flight action while unparked, so nothing
-        could ever set one), but a latent leak once mode 1 widens `has_
-        controls`: an overlay command spoken just before an unpark is
-        now a realistic way to strand one, to fire on the next park.
-        All three must be `None`/`False` after this call, not just the
-        `goal`/`ai_pilot_goal_last_sent_seq` the pre-existing test above
-        already covers."""
+        """The three `ai_pilot_*` one-shot transition fields are cleared
+        while unparked: `CrewState.has_controls` includes mode 1's axes
+        phase, so an overlay command spoken just before an unpark is a
+        realistic way to strand one, to fire on the next park. All three
+        must be `None`/`False` after this call, not just the
+        `goal`/`ai_pilot_goal_last_sent_seq` the test above covers."""
         runner, client = _runner(parked_active=False)
         console = CrewConsole(store=ContactStore())
         console.ai_pilot_goal_transition = AiPilotGoalRequest(
@@ -319,9 +304,8 @@ class TestApplyAiPilotWheelGoal:
 
 
 class TestHvrtArbitration:
-    """Review fix (BL-16 Stage P2): the goal channel vs. HVRT translate
-    arbitration end to end through `_apply_ai_pilot_wheel_goal` -- the
-    required test sequence named in the review-fix round."""
+    """The goal channel vs. HVRT translate arbitration end to end through
+    `_apply_ai_pilot_wheel_goal`."""
 
     def test_a_goal_active_then_left_stops_the_goal_and_runs_the_translate(
         self,
@@ -414,20 +398,19 @@ def _cbtm_send(client: _FakeAircraftClient) -> tuple[Any, ...]:
 
 
 class TestCbtmTransitions:
-    """Review fix (`plans/flight-control/review-p3p4.md` Required Fix 1):
-    each of the four `cbtm_*` one-shot transitions actually reaching
-    `align_phase`/`cbtm_action_sent` and a correctly-bumped `cbtm_seq`
-    wire send, through `_apply_ai_pilot_wheel_goal` itself -- not just
-    the underlying `belief.ai_pilot_wheel.cbtm_apply_align`/`cbtm_apply_
-    align_for_launch` pure functions (`test_ai_pilot_wheel.py`'s own
-    surface)."""
+    """Each of the four `cbtm_*` one-shot transitions actually reaching
+    `align_phase`/`cbtm_action_sent` and a correctly-numbered `cbtm_seq`
+    wire send, through `_apply_ai_pilot_wheel_goal` itself -- not just the
+    underlying `belief.ai_pilot_wheel.cbtm_apply_align`/
+    `cbtm_apply_align_for_launch` pure functions
+    (`test_ai_pilot_wheel.py`'s own surface)."""
 
     def test_align_starts_a_plain_alignment_and_sends_a_minted_cbtm_seq(self) -> None:
-        """`[[BL-B141]]`: the ordinary goal "set" send (this module's own
-        docstring: every CBTM-transition call also sends one, on the
-        first poll of any activation) draws `1` from the shared counter
-        first, so the CBTM send itself draws `2` -- not its own
-        independent `1`-based space any more."""
+        """The ordinary goal "set" send (this module's own docstring: every
+        CBTM-transition call also sends one, on the first poll of any
+        activation) draws `1` from the shared counter first, so the CBTM
+        send itself draws `2` -- not its own independent `1`-based
+        space."""
         runner, client = _runner()
         console = CrewConsole(store=ContactStore())
         console.ai_pilot_cbtm_transition = "align"
@@ -512,10 +495,10 @@ class TestCbtmTransitions:
         assert sent[9] == 2  # 1 goes to the same-poll ordinary goal send
 
     def test_break_left_captures_the_held_heading_at_the_press(self) -> None:
-        """Mode-1 batch, Decision 32 -- the held heading right at this
-        instant (before anything else this poll can move it) is
-        captured onto `cbtm_break_entry_heading_deg`, for a later
-        unpark-take to seed its own heading goal from."""
+        """The held heading right at this instant (before anything else
+        this poll can move it) is captured onto
+        `cbtm_break_entry_heading_deg`, for a later unpark-take to seed its
+        own heading goal from."""
         runner, client = _runner(held_heading=123.0)
         console = CrewConsole(store=ContactStore())
         console.ai_pilot_cbtm_transition = "break_left"
@@ -539,12 +522,10 @@ class TestCbtmTransitions:
     def test_a_second_cbtm_transition_draws_the_next_shared_counter_value(
         self,
     ) -> None:
-        """`[[BL-B141]]` superseded the old independent per-channel
-        `cbtm_seq` space with the one shared body-side counter -- a
-        CBTM send draws the next number from whatever the shared
-        counter already is (simulated here by other commands having
-        already advanced `runner.command_seq`), not its own `+1`-from-
-        its-own-last-value space."""
+        """A CBTM send draws the next number from the one shared body-side
+        counter, whatever it already is (simulated here by other commands
+        having already advanced `runner.command_seq`), not an independent
+        per-channel `+1`-from-its-own-last-value space."""
         runner, client = _runner()
         runner.command_seq = 5
         console = CrewConsole(store=ContactStore())
@@ -558,11 +539,11 @@ class TestCbtmTransitions:
         assert runner.command_seq == 7
 
     def test_the_same_poll_goal_send_and_cbtm_send_share_one_counter(self) -> None:
-        """`[[BL-B141]]`'s own worked case: this module's docstring notes
-        every CBTM-transition call also sends an ordinary goal message
-        in the same poll. Both draw from the one shared counter, never
-        collide, and the two wire values are adjacent -- not drawn from
-        two independent per-channel spaces that could coincide."""
+        """This module's docstring notes every CBTM-transition call also
+        sends an ordinary goal message in the same poll. Both draw from the
+        one shared counter, never collide, and the two wire values are
+        adjacent -- not drawn from two independent per-channel spaces that
+        could coincide."""
         runner, client = _runner()
         console = CrewConsole(store=ContactStore())
         console.ai_pilot_cbtm_transition = "align"
@@ -582,12 +563,11 @@ class TestCbtmTransitions:
     def test_cbtm_seq_well_after_a_mid_session_reset_is_never_the_lua_floor(
         self,
     ) -> None:
-        """AC-B22's own worry, mechanically closed: `runner.command_seq`
-        is never reset by `/command/reset` (only a fresh process starts
-        it at 0 -- its own field docstring), so a CBTM send well into a
-        session always carries a value Lua's freshly-zeroed `ai_pilot_
-        cbtm.seq` cannot already hold (`0`), unlike the old independent
-        per-channel `+1`-from-`None` restart behaviour this replaces."""
+        """`runner.command_seq` is never reset by `/command/reset` (only a
+        fresh process starts it at 0 -- its own field docstring), so a CBTM
+        send well into a session always carries a value Lua's
+        freshly-zeroed `ai_pilot_cbtm.seq` cannot already hold (`0`) --
+        a per-channel counter restarting from `None` could."""
         runner, client = _runner()
         runner.command_seq = 500  # well into a session; a reset already happened
         console = CrewConsole(store=ContactStore())
@@ -601,13 +581,12 @@ class TestCbtmTransitions:
 
 
 class TestLatestCommandAlwaysWinsAgainstABreak:
-    """2026-11-20 rework (`docs/acceptance/2026-11-20-sortie-feedback.md`,
-    "Mode 2 root cause and the 'latest wins' direction"): the two
-    end-to-end cases through `_apply_ai_pilot_wheel_goal` itself, each
-    simulating a prior poll's own break/heading via `_runner`'s state
-    fields rather than two real calls (the same pattern `test_a_second_
-    cbtm_transition_bumps_its_own_seq_space_again` above already uses
-    for "something already happened on an earlier poll")."""
+    """The "latest wins" rule: the two end-to-end cases through
+    `_apply_ai_pilot_wheel_goal` itself, each simulating a prior poll's own
+    break/heading via `_runner`'s state fields rather than two real calls
+    (the same pattern `test_a_second_cbtm_transition_bumps_its_own_seq_
+    space_again` above uses for "something already happened on an earlier
+    poll")."""
 
     def test_a_heading_commanded_after_an_already_running_break_is_sent(self) -> None:
         """A break was sent on an earlier poll (`cbtm_action_order=1`,
@@ -664,12 +643,11 @@ class TestLatestCommandAlwaysWinsAgainstABreak:
 
 
 class TestFlightCommandEndsAlignment:
-    """F-P6 (`plans/flight-control/plan.md`, "Stage P3+P4 ready to
-    build"): a fresh voice heading/altitude/speed command always ends
-    whichever `align_phase` is running (`"aligning"`/`"launch_aligned"`,
-    never `"recovering"` -- that case is `TestApplyAiPilotWheelGoal`'s
-    own "latest wins" path, unaffected by this branch) and is always
-    flown, never queued behind it."""
+    """A fresh voice heading/altitude/speed command always ends whichever
+    `align_phase` is running (`"aligning"`/`"launch_aligned"`, never
+    `"recovering"` -- that case is `TestApplyAiPilotWheelGoal`'s own
+    "latest wins" path, unaffected by this branch) and is always flown,
+    never queued behind it."""
 
     def test_a_heading_command_during_aligning_ends_it_and_still_flies(self) -> None:
         runner, client = _runner(align_phase="aligning")
@@ -751,13 +729,11 @@ class TestFlightCommandEndsAlignment:
 
 
 class TestLevelFlightAbortRecovery:
-    """F-P8/Q0 (`plans/flight-control/plan.md`, "Follow-up on the goal
-    check's own open assumptions"): "level off"/"level flight" spoken
-    while `"launch_aligned"` with a captured snapshot enters
-    `"recovering"` and seeds the recovery queue from the snapshot
-    (`seed_recovery_goal`), heading frozen at its current *held* value
-    -- never the snapshot's own heading, matching the reviewed "keep
-    aligned heading" reading (Fix 2) extended to this abort path."""
+    """A "level off"/"level flight" command spoken while `"launch_aligned"` with a
+    captured snapshot enters `"recovering"` and seeds the recovery queue
+    from the snapshot (`seed_recovery_goal`), heading frozen at its current
+    *held* value -- never the snapshot's own heading ("keep aligned
+    heading", extended to this abort path)."""
 
     def test_launch_aligned_abort_enters_recovering_seeded_from_the_snapshot(
         self,
@@ -904,10 +880,9 @@ class TestRecoveryTriggerWiring:
         assert runner.parked_flight_state.align_phase == "launch_aligned"
 
     def test_a_recovery_trip_sends_wake_true(self) -> None:
-        """`[[BL-B139]]` -- entering `"recovering"` this same poll must
-        mark the goal message `wake=True`, so `Export.lua` knows a
-        value already matching the target needs the one-step kick
-        rather than settling silently."""
+        """Entering `"recovering"` this same poll must mark the goal message
+        `wake=True`, so `Export.lua` knows a value already matching the
+        target needs the one-step kick rather than settling silently."""
         runner, client = _runner(
             align_phase="launch_aligned", pre_align_snapshot=self._SNAPSHOT
         )

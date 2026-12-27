@@ -1,18 +1,12 @@
-"""`--group-trace PATH`, the sortie-observable half of `BL-12`'s amendment
-A4: one JSONL row per `belief.groups.GroupStore.reconcile` resolution
+"""`--group-trace PATH`: one JSONL row per `belief.groups.GroupStore.reconcile` resolution
 outcome (`phase` in `overlap`/`property`/`found`), plus one per group that
 actually expires that call (`phase = "expired"`).
 
-Until this existed, a live sortie produced zero evidence of a phase-2
-property match ever having happened — the trace fields
-(`GroupStore.reconcile`'s `trace_sink` keyword, built in Stage 1) were real
-and tested, but nothing on the CLI side called them. That left D5's rarity
-claim ("it's the unusual occurrence") and `BL-B50`'s lapse condition
-("blocking-priority if a sortie log shows membership flipping on
-consecutive ticks") both unevaluable from an actual flight — the only
-available evidence was a wrong spoken line in the cockpit, which is exactly
-the failure class this project tries to catch from a log instead
-(`plans/group-contact-identity/plan.md` amendment A4, reasons 1/3/4).
+Without it a live sortie gives no evidence of how often a phase-2 property
+match happens (expected to be rare) or whether membership flips on
+consecutive ticks (`BL-B50`) -- the only evidence would be a wrong spoken
+line in the cockpit, the failure class this project tries to catch from a
+log instead.
 
 Sits beside `body.py` rather than inside `belief/`, the same placement
 and for the same reason as `speech_log.py`/`detection_trace_writer.py`: no
@@ -63,8 +57,8 @@ class GroupTraceLogWriter:
         keeps its sim clock still).
 
         **A write failure is reported once, then this writer gives up for
-        the rest of the run** (`BL-11` Stage 5's policy, applied here to a
-        fourth writer). `ContactStore.tick`'s `group_trace_sink` call is
+        the rest of the run** (the policy every per-run log writer
+        follows). `ContactStore.tick`'s `group_trace_sink` call is
         not wrapped in a caller-side try/except the way `CrewConsole.
         _log_transcript` wraps `SpeechLogWriter`, so this writer must not
         let a failed write propagate into the poll loop -- a logging

@@ -1,11 +1,9 @@
 """Loads the per-aircraft ATGM data file (`config/sequences/<aircraft-dir>/
-atgm.toml`) -- `[[BL-B67]]` Stage 5/6 (`plans/bl-b67-atgm-run/plan.md`,
-Affected Modules: "aircraft data... because it is aircraft-specific like
-effectors.toml"). Pure, startup-time loading, mirroring `effector_registry.
-load_polled_config`'s own shape: a bad or missing file is never fatal (D5's
-own posture, restated for this file) -- `load_atgm_config` always returns a
-usable `AtgmConfig`, falling back to this module's own code defaults
-(unconfirmed-guess values, pre-existing before this file existed) for
+atgm.toml`) -- aircraft data, aircraft-specific like `effectors.toml`.
+Pure, startup-time loading, mirroring `effector_registry.
+load_polled_config`'s own shape: a bad or missing file is never fatal --
+`load_atgm_config` always returns a usable `AtgmConfig`, falling back to
+this module's own code defaults (unconfirmed-guess values) for
 whichever part of the TOML is missing or malformed, and collects every
 finding rather than raising.
 
@@ -25,7 +23,7 @@ from typing import Final
 
 from belief.effector_registry import DEFAULT_SEQUENCES_DIR, RegistryError
 
-#: Stage 0 sortie Q6 (`docs/acceptance/2026-11-27-bl-b67-stage0-probe-
+#: Probe sortie Q6 (`docs/acceptance/2026-11-27-bl-b67-stage0-probe-
 #: feedback.md`): "guided filter category == 1 and guidance == 8" --
 #: the code default `load_atgm_config` falls back to when `atgm.toml`
 #: is missing/malformed/absent its own `[guided_filter]` table.
@@ -36,7 +34,7 @@ DEFAULT_GUIDED_GUIDANCE: Final[int] = 8
 #: a 1:1 identity mapping, the code default for `knob_steps`.
 DEFAULT_KNOB_STEPS: Final[Mapping[int, int]] = {n: n for n in range(1, 9)}
 
-#: Q2 (exclusion only), confirmed live, Stage 0 sortie.
+#: Exclusion only; confirmed live in the probe sortie (Q2, same note).
 DEFAULT_OWN_WEAPON_OBJECT_NAMES: Final[frozenset[str]] = frozenset(
     {"Ataka_9M120", "AT_6", "C_8CM", "C_8"}
 )
@@ -44,7 +42,7 @@ DEFAULT_OWN_WEAPON_OBJECT_NAMES: Final[frozenset[str]] = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class AtgmConfig:
-    """The resolved ATGM data (plan's own three affected-modules items) --
+    """The resolved ATGM data --
     `knob_steps` is knob step -> payload station index; `own_weapon_
     object_names` is the exclusion set `naked_eye_source` drops before a
     candidate can become a contact."""

@@ -1,7 +1,7 @@
 """`build_mission_understanding`: the mechanical, no-judgment mapping from
-an `EnrichedMission` (MI-2's output) to a `MissionUnderstanding` -- see the
-plan's "Field mappings MI-3 populates" section, mirrored field-by-field
-below. No model/LLM involved -- deterministic mapping only.
+an `EnrichedMission` (the world-enriched mission) to a
+`MissionUnderstanding`. No model/LLM involved -- deterministic mapping
+only.
 
 Player-slot resolution (`find_ownship`) is the one piece of real logic
 here: DCS marks the player's own aircraft via `unit.skill in ("Player",
@@ -10,17 +10,16 @@ here: DCS marks the player's own aircraft via `unit.skill in ("Player",
 one" is unverified in general, so 0 or >=2 matches both resolve to
 `UNKNOWN` rather than guessing the first match. `find_ownship` is public
 and typed over plain `miz.tree.Group` (not `EnrichedGroup`) specifically
-so `runtime.route_read`'s model-free route read (`plans/bl15-mission-start/
-plan-stage2.md` Stage 1) can call the exact same resolver over
+so `runtime.route_read`'s model-free route read can call the exact same
+resolver over
 `filter.crew_available.CrewAvailableMission`'s raw groups, rather than a
 second, independently-maintained copy of the same "exactly one Player/
 Client-skill unit" rule.
 
-`find_ownship_side` (`plans/mi-briefing-reading/plan.md` Stage 2) reuses
-`find_ownship` the same way to resolve which coalition side is the
-player's own, over `RawMission` directly (before `filter.crew_available`
-has run at all -- that filter now needs this result as an input, to know
-which side is "own")."""
+`find_ownship_side` reuses `find_ownship` the same way to resolve which
+coalition side is the player's own, over `RawMission` directly (before
+`filter.crew_available` has run at all -- that filter needs this result as
+an input, to know which side is "own")."""
 
 from __future__ import annotations
 
@@ -43,7 +42,7 @@ from world_enrich.schema import EnrichedGroup, EnrichedMission, EnrichedRoutePoi
 #: see `mission-interpreter/research/
 #: 2026-09-12-miz-validation-against-real-sample.md`). Any other value
 #: (including `"Turning Point"`, the only other confirmed value) is not a
-#: phase boundary MI-3 can derive without judgment.
+#: phase boundary derivable without judgment.
 _TAKEOFF_TYPE_PREFIX = "TakeOff"
 _LAND_TYPE = "Land"
 
@@ -61,8 +60,7 @@ class OwnshipMatch:
 
 def find_ownship_side(mission: RawMission) -> str | None:
     """Resolves which `Coalition.side` contains the player's own aircraft
-    (`plans/mi-briefing-reading/plan.md` Stage 2) -- walks `mission.
-    coalitions` and reuses `find_ownship`, no second resolver. `None`
+    -- walks `mission.coalitions` and reuses `find_ownship`, no second resolver. `None`
     whenever `find_ownship` itself would return `None` (0 or >=2
     Player/Client-skill units found across every side), the same
     cardinality posture every other stage uses."""
@@ -200,11 +198,10 @@ def _build_mission_phases(
 def _build_important_locations(
     enriched: EnrichedMission,
 ) -> tuple[Tagged[ImportantLocation], ...]:
-    # Trigger zones only. A unit group is never world data (user,
-    # 2026-12-07: "A group of units can be important information, but it
-    # is never *world* data. It cannot be queried from world model."), so
-    # it is never a world-model-matched location; its importance lives in
-    # mission data (`briefing_facts`' friendly flights).
+    # Trigger zones only. A group of units can be important information,
+    # but it is never *world* data and cannot be queried from the world
+    # model, so it is never a world-model-matched location; its importance
+    # lives in mission data (`briefing_facts`' friendly flights).
     locations: list[Tagged[ImportantLocation]] = []
     for zone in enriched.trigger_zones:
         if zone.world_ref.name_matches:

@@ -1,9 +1,8 @@
-"""Perception-level resolution clustering -- `plans/group-contact-model/
-plan.md` Stage 2, reworked by Stage 3b-i (an ellipse) and then Stage 3b-i
-rev.2 (below, current) into a true angular-separability predicate.
+"""Perception-level resolution clustering: a true angular-separability
+predicate.
 
-**The honest resolution boundary, stated as this module's own invariant**
-(plan's own framing): belief never holds a position finer than a cluster.
+**The honest resolution boundary, stated as this module's own invariant**:
+belief never holds a position finer than a cluster.
 `NakedEyePerceptionSource` (`naked_eye_source.py`) is this module's one
 caller: instead of emitting one `Observation` per visible object, it groups
 its per-poll candidates through `cluster_candidates` and emits one
@@ -16,23 +15,18 @@ angularly resolve them apart -- never because they share a class.
 Classification only feeds the *aggregate* label a cluster reports (identical
 class across every member keeps that class; anything else degrades to the
 presence root, "something is there"), never whether the cluster forms in the
-first place. Composition (Stage 5, not built here) is what eventually lets a
-mixed cluster say more than that.
+first place. Composition (not built) is what would let a mixed cluster say
+more than that.
 
 ---
 
-### Stage 3b-i rev.2: separability is angular, full stop
+### Separability is angular, full stop
 
 **Whether two candidates are one blob or two is a question about the 3D
 angle subtended at the observer, compared against the candidates' own
-apparent angular size -- not a world-space ellipse.** This replaces
-Stage 3b-i's anisotropic ellipse (`EllipseRadii`, cross-/down-range radii,
-`los_components_m`, `within_ellipse`) entirely; see
-`plans/group-contact-model/plan.md`'s "Correction (user, 2026-09-18):
-separability is angular, full stop" and "Stage 3b-i rev.2" sections for the
-full derivation. The ellipse was an approximation of exactly this, computed
-by hand for two axes instead of directly in angle -- computing the true
-angle (in 3D, including the observer's own altitude) reproduces the same
+apparent angular size -- not a world-space ellipse** (user's rule). A
+world-space ellipse only approximates this by hand for two axes; computing
+the true angle (in 3D, including the observer's own altitude) gives the
 anisotropy for free, because Petrovich is airborne and a down-range pair
 separates by *depression angle*, which shrinks with range, while a
 cross-range pair separates by the full bearing angle.
@@ -45,8 +39,8 @@ Two candidates `a`, `b` seen from an `observer` are **separable** when:
     theta_sep * M >= RESOLUTION_ANGULAR_RADIUS_RAD                           ... (A)
 
 where `M` is the *active optic's* `presence_range_mult` (`cluster_
-candidates`' own parameter, module docstring's "The clustering floor is no
-longer benign" section below), not a hardcoded constant.
+candidates`' own parameter, "The floor follows the active optic" below),
+not a hardcoded constant.
 
 **(S) is the two-apples criterion, derived not tuned**: two discs of angular
 diameter `d_a`, `d_b` visually overlap exactly when their centre separation
@@ -56,9 +50,8 @@ same optic.
 
 **(A) is a named floor, slack for anything the channel actually detected
 *at the same optic's own presence multiplier and admission threshold*,
-and no longer for granted across every optic (slice 2A fix) or every
-admission path (`plans/group-detectability/plan.md` Stage 1 fix, see
-both sections below)**: `visibility.py` admits a candidate exactly when
+not for granted across every optic or every admission path (both
+sections below)**: `visibility.py` admits a candidate exactly when
 `theta_size * M >= RESOLUTION_ANGULAR_RADIUS_RAD` (a group-admitted
 candidate) or the tighter `theta_size * M >= LOWRES_ANGULAR_RADIUS_RAD`
 (a lone one) -- either way, `theta_size * M >= RESOLUTION_ANGULAR_
@@ -71,48 +64,32 @@ that same `M` -- kept anyway, as a one-line self-consistency check (see
 `test_clustering.py`'s own tests for it), not because it ever fires for
 the optic/threshold pair that did the detecting.
 
-### The clustering floor is no longer benign (slice 2A fix)
+### The floor follows the active optic
 
-Before slice 2A this module hardcoded `M = BINOCULAR_RANGE_MULTIPLIER`
-(4.0) in (A), regardless of which optic actually admitted the candidates
-being clustered. The self-consistency proof above only holds while
-`M <= 4.0` -- and slice 2A's own decisions doc records a 9K113 narrow-sight
-`presence_range_mult` of 5.81 (deliberately not wired in as a selectable
-optic this slice, `optics.py`'s own docstring, but its number is real and
-already measured). At `M = 5.81` the floor stops being slack: two
-genuinely separable contacts could be silently merged into one cluster,
-exactly the defect this module exists to avoid. The fix is the one
-parameter change the proof calls for -- `cluster_candidates`/`_separable`
-take the active optic's own `presence_range_mult` instead of importing the
-binocular constant, which makes (A) slack **by construction for every
-optic**, present and future, rather than true only for the ones examined
-so far. `naked_eye_source.py`, the only caller, passes `UNAIDED_OPTIC.
-presence_range_mult` today (no optic-selection mechanism exists until
-slice 2B) -- the parameterisation itself is what future-proofs this
-against the day a narrower sight is actually selectable.
+A fixed `M` in (A) (e.g. the binocular 4.0) breaks the self-consistency
+proof above for any optic with a larger multiplier (the 9K113's measured
+`presence_range_mult` is 5.81): two genuinely separable contacts could be
+silently merged into one cluster, exactly the defect this module exists to
+avoid. So `cluster_candidates`/`_separable` take the active optic's own
+`presence_range_mult`, which makes (A) slack **by construction for every
+optic**, present and future.
 
-### Group-detectability: the floor must use the loosest admission threshold
+### The floor must use the loosest admission threshold
 
-`plans/group-detectability/plan.md` Stage 1 fixes a second, concrete
-instance of the same class of defect. `perception.group_salience` lets
+`perception.group_salience` lets
 `visibility.check_visibility` admit a group-salient candidate at
 `RESOLUTION_ANGULAR_RADIUS_RAD` instead of the tighter
 `LOWRES_ANGULAR_RADIUS_RAD` (see that module's docstring, and
-`visibility.py`'s own "Resolution vs. salience" section). (A)'s
-slack-by-construction proof, as it stood before this fix, assumed every
-admission happened at `LOWRES_ANGULAR_RADIUS_RAD` -- a group-admitted
+`visibility.py`'s own "Resolution vs. salience" section). A group-admitted
 pair can satisfy `theta_sep * M >= RESOLUTION_ANGULAR_RADIUS_RAD` while
 failing `theta_sep * M >= LOWRES_ANGULAR_RADIUS_RAD`, so checking (A)
-against `LOWRES_ANGULAR_RADIUS_RAD` would have silently merged two
-genuinely separable, group-admitted contacts -- the exact defect this
-module exists to prevent, and not theoretical: this is the third time
-this floor has needed attention (the slice 2A hardcoded-constant defect
-above, a since-expired slackness premise this docstring warned about,
-now this). Pointing (A) at `RESOLUTION_ANGULAR_RADIUS_RAD` -- the
-loosest presence threshold *any* admission path can use, group-salient or
-not -- restores the theorem for every path, present and future, the same
-"parameterise against the loosest bound, not the one path examined so
-far" fix slice 2A already applied to the optic multiplier.
+against `LOWRES_ANGULAR_RADIUS_RAD` would silently merge two genuinely
+separable, group-admitted contacts. Pointing (A) at
+`RESOLUTION_ANGULAR_RADIUS_RAD` -- the loosest presence threshold *any*
+admission path can use, group-salient or not -- keeps the theorem for
+every path, present and future: parameterise against the loosest bound,
+not the one path examined so far. This floor has broken this way more
+than once; keep it tied to the loosest bound.
 
 Two candidates merge into one cluster when either (S) or (A) fails.
 
@@ -128,11 +105,8 @@ same disc geometry as (S), read as an extent instead of a pairwise test.
 two-member cluster always reports `OP_1UNIT`" a **theorem** of the merge
 criterion (two candidates only merge when their separation is under one
 mean unit width, so `floor(<1) + 1 == 1` always), not an artefact of one
-test's numbers the way the ellipse's grid-binning replacement was. This
-removes the grid-binning mechanism entirely (`_count_cross_range_
-subclusters` and its free bin-width parameter are gone) -- see the plan
-section above for the worked twelve-object table, including why the
-along-line-of-sight case reporting `OP_1UNIT` at 9 km is the *correct*
+test's numbers; there is no grid binning and no free bin-width parameter.
+The along-line-of-sight case reporting `OP_1UNIT` at 9 km is the *correct*
 answer, not a shortfall: at that range twelve nose-to-tail vehicles really
 do subtend less than one vehicle-width, and the model says so at full
 confidence rather than hedging.
@@ -141,7 +115,7 @@ confidence rather than hedging.
 own ED vocabulary for a count of `n`. Its intervals are a non-overlapping
 partition by construction (`n=5` always resolves to `OP_5TO7UNITS`) --
 deliberately narrower than `belief.cardinality`'s own bucket *definitions*,
-which keep the plan's literal, overlapping `OP_TO5UNITS (4,5)` /
+which keep the literal, overlapping `OP_TO5UNITS (4,5)` /
 `OP_5TO7UNITS (5,7)` boundary intact for `fold_cardinality`'s containment
 math (see that module's docstring). This module states the bucket names
 directly as bare strings rather than importing
@@ -150,17 +124,12 @@ states the ED vocabulary directly, belief owns the type" convention
 `naked_eye_source.py`'s own `_CLASSIFICATION_LEVEL_CLASS`/`_TYPE` bare-int
 mirrors already established.
 
-### What moved out
+### Not here: reporting quantisation
 
 The naked-eye channel's *reporting*-quantisation uncertainty (the
-association gate's per-percept radius) is no longer the same number as this
-module's cluster predicate -- Stage 3b-i's "same numbers by construction"
-argument is retired along with Decision 7; see
-`belief.association_over_time`'s own docstring. This module's old
-`_RANGE_BUCKETS_M`/bucket-width helpers, which existed here only to feed
-that shared radius, moved back to `belief.association_over_time` (their
-pre-Stage-3b-i home) -- this module has no use for a reporting quantisation
-of its own any more.
+association gate's per-percept radius) is a different number from this
+module's cluster predicate and lives in `belief.association_over_time`
+(see its docstring); this module has no reporting quantisation of its own.
 """
 
 from __future__ import annotations
@@ -174,10 +143,8 @@ from perception.geometry import GeoPosition
 from perception.visibility import RESOLUTION_ANGULAR_RADIUS_RAD
 
 #: `perception.naked_eye_source._CLASSIFICATION_LEVEL_CLASS`'s twin for the
-#: presence level (1) -- unreachable from that module's own bare-int mirror
-#: comment (level 1 was "not named" there since it was unreachable before
-#: Stage 7 of `plans/classification-refinement/plan.md`); this module is
-#: the first to need it, for a mixed-class cluster's degraded label.
+#: presence level (1), needed here for a mixed-class cluster's degraded
+#: label.
 _CLASSIFICATION_LEVEL_PRESENCE: Final[int] = 1
 
 
@@ -226,14 +193,12 @@ def _separable(
 ) -> bool:
     """Whether `a` and `b` are angularly separable at `observer` -- both
     (S) and (A) from the module docstring must hold. `presence_range_mult`
-    is the active optic's own `optics.Optic.presence_range_mult` (slice
-    2A's floor fix, module docstring's "The clustering floor is no longer
-    benign" section) -- (A) is slack for anything the channel actually
+    is the active optic's own `optics.Optic.presence_range_mult` (module
+    docstring's "The floor follows the active optic") -- (A) is slack for anything the channel actually
     detected under that same optic; kept as a named, explicit check rather
     than assumed. (A) is checked against `RESOLUTION_ANGULAR_RADIUS_RAD`,
-    not `LOWRES_ANGULAR_RADIUS_RAD` (`plans/group-detectability/plan.md`
-    Stage 1, module docstring's "Group-detectability: the floor must use
-    the loosest admission threshold" section below) -- a group-admitted
+    not `LOWRES_ANGULAR_RADIUS_RAD` (module docstring's "The floor must
+    use the loosest admission threshold") -- a group-admitted
     candidate can be admitted at `RESOLUTION_ANGULAR_RADIUS_RAD`, a
     smaller angle than `LOWRES_ANGULAR_RADIUS_RAD`, so checking (A)
     against the tighter constant would no longer be slack for it."""
@@ -268,8 +233,7 @@ class ClusterCandidate:
     classification_level: int
     #: The candidate's domain (`perception.domain.surface_domain`'s
     #: result) -- `True` surface, `False` air, `None` unknown (treated as
-    #: air by every caller, `plans/bl-b104-ground-contacts-on-ground/
-    #: plan.md` Stage 1). Carried through only so `Cluster.is_surface` can
+    #: air by every caller). Carried through only so `Cluster.is_surface` can
     #: report it; clustering's own separability predicate never looks at
     #: it -- callers cluster each domain's candidates in a separate
     #: `cluster_candidates` call and concatenate the results, so a cluster
@@ -282,8 +246,8 @@ class ClusterCandidate:
 class Cluster:
     """One resolution cluster: the members folded into it, their centroid
     (ground-truth bookkeeping, `naked_eye_source.py`'s `derived_world_
-    position` becomes this rather than any one member's own position -- see
-    the plan's Risks section), and the aggregate classification/count_bucket
+    position` becomes this rather than any one member's own position), and
+    the aggregate classification/count_bucket
     the whole cluster reports as one `Observation`. `count_bucket` comes
     from the cluster's angular extent over its members' mean angular unit
     size (module docstring), not `len(members)`."""
@@ -291,17 +255,12 @@ class Cluster:
     members: tuple[ClusterCandidate, ...]
     centroid_x: float
     centroid_z: float
-    #: Mean of the members' own `ClusterCandidate.alt_m` (`plans/
-    #: attack-run/plan.md` Decision 4 REVISED/16) -- the cluster's real
-    #: altitude, carried the same way `centroid_x`/`centroid_z` already
-    #: are. Until this field existed, every caller substituted `ownship_
-    #: state.alt_m` instead (`naked_eye_source._build_observation`'s own
-    #: "target at observer's own altitude" convention) -- the flat
-    #: projection Decision 4's finding is about. This field does not
-    #: change that convention by itself (`derived_world_position` still
-    #: uses it); it only makes the real per-unit altitude available to a
-    #: caller that wants it, starting with the ownship-relative
-    #: observation channel.
+    #: Mean of the members' own `ClusterCandidate.alt_m` -- the cluster's
+    #: real altitude, carried the same way `centroid_x`/`centroid_z` are.
+    #: `naked_eye_source._build_observation`'s `derived_world_position`
+    #: still uses the flat "target at observer's own altitude" convention;
+    #: this field makes the real altitude available to callers that need
+    #: it, such as the ownship-relative observation channel.
     centroid_alt_m: float
     classification_raw: str
     classification_level: int
@@ -322,12 +281,11 @@ def cluster_candidates(
     """Single-link angular clustering over `candidates` at `observer` (module
     docstring's (S)/(A) predicate). `presence_range_mult` is the active
     optic's own `optics.Optic.presence_range_mult` -- threaded through to
-    (A)'s floor check in `_separable` (slice 2A's floor fix); the caller is
+    (A)'s floor check in `_separable`; the caller is
     responsible for passing the multiplier of whichever optic actually
     admitted `candidates`. Single-link (a chain of pairwise-close
     candidates all end up in one cluster even if the two ends are far apart)
-    -- the known chaining risk the plan documents and defers to a later
-    calibration pass, not fixed here. Cluster order is not defined;
+    -- a known chaining risk, deferred to calibration, not handled here. Cluster order is not defined;
     `naked_eye_source.py` does not rely on it."""
     n = len(candidates)
     parent = list(range(n))
@@ -393,7 +351,7 @@ def _build_cluster(members: list[ClusterCandidate], observer: GeoPosition) -> Cl
         classification_level = first.classification_level
     else:
         # Mixed cluster -- no single class is honestly claimable without
-        # composition (Stage 5, not built here). Degrade to the presence
+        # composition (not built). Degrade to the presence
         # root, mirroring `naked_eye_source._classification_for_tier`'s own
         # `lowres` degradation for an individually-unresolvable candidate.
         classification_raw = _PRESENCE_CLASS_FALLBACK

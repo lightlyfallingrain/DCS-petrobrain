@@ -1,8 +1,7 @@
-"""`rules.sandbox.RuleSandbox` -- the sandbox must hold (`plans/
-speech-rules/plan.md` Stage 1b item 3): no `io`/`os`/`require`/`debug`/
-`load`/`string.dump`, a per-file environment, and an instruction-count
-cap that actually aborts a runaway loop and a memory cap that actually
-fires."""
+"""`rules.sandbox.RuleSandbox` -- the sandbox must hold: no `io`/`os`/
+`require`/`debug`/`load`/`string.dump`, a per-file environment, and an
+instruction-count cap that actually aborts a runaway loop and a memory cap
+that actually fires."""
 
 from __future__ import annotations
 

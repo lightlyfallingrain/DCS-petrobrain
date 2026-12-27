@@ -1,21 +1,20 @@
 "use strict";
 
-// RC-3: the harppi, a drawing compass over the chart. Video game add-on context -- this is a
+// The harppi, a drawing compass over the chart. Video game add-on context -- this is a
 // browser measuring/drawing tool over DCS World's own RasterCharts, nothing here touches real
 // hardware.
 //
 // The harppi is a chart tool (static/chart-tools.js owns the shared handling: the instance
-// registry, gesture state machine and press-priority arbitration, plan U17/U22). It lies on the
-// chart (U20), like the ruler, so its position/spread hold their ground size through pan and zoom
-// (H1); see plans/rc3-chart-measuring/harppi-spec.md for the full user-decision trail (H1, H3-H8;
-// H2 is superseded by H7, the wheel is no longer used per H5/U18).
+// registry, gesture state machine and press-priority arbitration). It lies on the chart, like the
+// ruler, so its position/spread hold their ground size through pan and zoom. The wheel is not
+// used.
 //
 // Geometry: a needle point (fixed on the chart while swinging), a marker point, and a hinge above
 // the needle-marker line -- an isoceles triangle with two equal arms (needle-to-hinge,
 // marker-to-hinge) of a *fixed* length, and the needle-marker distance (the "spread", read in km)
 // as the triangle's base. Persisted the same way a ruler is (chart-tools.js's generic
 // {center, angleDeg, lengthPx} triple): `center` is the needle (dragging it moves the whole
-// harppi, keeping spread and bearing, H6 -- exactly chart-tools.js's existing "body" gesture, no
+// harppi, keeping spread and bearing -- exactly chart-tools.js's existing "body" gesture, no
 // new mechanism); `angleDeg` is the needle-to-marker bearing; `lengthPx` is the spread, in chart
 // px -- reusing the ruler's own storage slot for a different quantity, the same way every chart
 // tool supplies its own meaning for the three generic fields. The marker and hinge are never
@@ -33,32 +32,31 @@
 // tick list already lives with) is picked up the same way the ruler's ticks already are, rather
 // than only ever reflecting whatever config happened to be in effect when this instance was last
 // constructed. Only the spread itself (`lengthPx`) is instance-owned and persisted, the same way
-// the ruler's own length is -- "existing rulers keep their own length and take the new ticks"
-// (U27), applied here as "existing harppis keep their own spread and take the new arm length."
+// the ruler's own length is: existing harppis keep their own spread and take the new arm length.
 //
-// Hit zones are the drawn parts themselves (H20, no handle circles since H19), most specific
+// Hit zones are the drawn parts themselves (no handle circles), most specific
 // first (hitTestHarppiParts): the pen (swings about the needle and draws in the selected colour;
 // Shift changes nothing), the hinge block and grip (swing, no drawing), the metal scale band
-// ("body", moves only, Shift refused -- H24), the needle arm ("body": chart-tools.js's generic
+// ("body", moves only, Shift refused), the needle arm ("body": chart-tools.js's generic
 // move; with Shift the pen point stays fixed), and the pen arm (swings; with Shift the needle
 // stays fixed). Every drag is grab-relative. The Shift drags solve for the spread and bearing that
-// keep the grabbed arm spot under the cursor (solveArmSpotDrag, H21) -- the arms keep their
+// keep the grabbed arm spot under the cursor (solveArmSpotDrag) -- the arms keep their
 // length, so a uniform scale would let that spot drift. chart-tools.js passes the handlers the
 // pressed zone, the live Shift state and the press point (handleDrag(zone, point, mods),
 // handleDragStart(zone, mods, point), shiftDragStart(point, zone)), and applies any `lengthPx` a
 // drag returns.
 //
-// Drawing while dragging the marker: the "narrow interface into drawing.js" the plan asked for
-// (not reaching into drawing.js's own stroke/layer internals) is three functions passed in by the
+// Drawing while dragging the marker: a narrow interface into drawing.js (not reaching into
+// drawing.js's own stroke/layer internals) -- three functions passed in by the
 // page (createController's own `options.beginStroke`/`extendStroke`/`endStroke`), each a thin
 // pass-through to drawing.js's own `beginExternalStroke`/`extendExternalStroke`/`endExternalStroke`
 // -- see that module's own comment. A marker drag only draws while a marker colour is selected
 // (`options.isMarkerActive()`, the same query chart-tools.js's own snap-priority carve-out
 // already uses); in hand mode the marker end still swings the harppi, it just never opens a
-// stroke (the task's own "in hand mode a marker-end drag only swings").
+// stroke.
 //
-// H3 (two-finger touch spread), built 2026-12-12 (user: "With harppi pressing on left and right
-// arm lets user adjust range freely"): chart-tools.js turns a second finger on the same tool into
+// Two-finger touch spread (pressing on the left and right arm adjusts the range freely):
+// chart-tools.js turns a second finger on the same tool into
 // a two-finger gesture, and this kind's own twoFingerStart/twoFingerDrag keep a spot on each arm
 // under its finger, which sets the spread (`solveTwoSpotDrag`).
 //
@@ -75,23 +73,19 @@
   var CHART_M_PER_PX = 32;
   var CHART_PX_PER_KM = 1000 / CHART_M_PER_PX;
 
-  // The built-in harppi (task brief first cuts: "max 40 km, step 0.5 km"). The harppi actually
-  // used comes from the first entry of static/tools-config.json's new "harppis" list (H8); this
-  // is the fallback when that file is missing or its first harppi is invalid.
-  // armLengthKm and bowRadiusKm (user, 2026-12-09: "make the tool size (=dimensions)
-  // configurable") are optional in the config. Left out, the arm is maxSpreadKm /
+  // The built-in harppi (first cuts: max 40 km, step 0.5 km). The harppi actually used comes from
+  // the first entry of static/tools-config.json's "harppis" list; this is the fallback when that
+  // file is missing or its first harppi is invalid. armLengthKm and bowRadiusKm (the tool's
+  // dimensions) are optional in the config. Left out, the arm is maxSpreadKm /
   // ARM_LENGTH_SPREAD_MARGIN and the bow radius BOW_RADIUS_ARM_FRACTION of the arm -- 25 km and
-  // 8.75 km for the default 40 km harppi.
-  // Minor and major ticks (user, 2026-12-09: "harppi need minor and major ticks as well. numbers
-  // for major ticks only"), kept apart from the snap step (user, 2026-12-09: "minor tick is now
-  // also step. Separate them."): spreadStepKm is what the spread snaps to, minorTickKm the short
-  // drawn tick, majorTickKm the numbered tick (default HARPPI_MAJOR_TICK_STEP_COUNT minor ticks).
+  // 8.75 km for the default 40 km harppi. Minor and major ticks (numbers on major ticks only), kept
+  // apart from the snap step: spreadStepKm is what the spread snaps to, minorTickKm the short drawn
+  // tick, majorTickKm the numbered tick (default HARPPI_MAJOR_TICK_STEP_COUNT minor ticks).
   var DEFAULT_HARPPI_SPEC = {
     maxSpreadKm: 40,
     spreadStepKm: 0.5,
-    // U41 (user, 2026-12-10: "small ticks every .5 of large ticks - use freed space for larger
-    // numbers"): one short tick halfway between long ones; numbers 1.0 km (were 0.6), taking the
-    // band width the shorter ticks gave up.
+    // One short tick halfway between long ones; numbers 1.0 km, taking the band width the shorter
+    // ticks free up.
     minorTickKm: 2.5,
     majorTickKm: 5,
     labelSizeKm: 1.0,
@@ -102,8 +96,8 @@
   // maximum spread, or the hinge flattens onto the needle-marker line at full spread.
   var HARPPI_MIN_ARM_SPREAD_RATIO = 0.55;
 
-  // Bow number height on the map, in km (user, 2026-12-09: "make the text (number) size
-  // configurable"): tools-config.json's optional `label_size_km`. The text scales with the map
+  // Bow number height on the map, in km (configurable): tools-config.json's optional
+  // `label_size_km`. The text scales with the map
   // like the rest of the harppi. Bounds keep a typo sane.
   var HARPPI_LABEL_SIZE_MIN_KM = 0.05;
   var HARPPI_LABEL_SIZE_MAX_KM = 20;
@@ -133,7 +127,7 @@
   // The bow's own radius, drawn between the two arms near the hinge -- smaller than the arm
   // length, so it reads as a part fixed to the hinge end of the arms, not the arms themselves.
   var BOW_RADIUS_ARM_FRACTION = 0.35;
-  // H17 look (user, 2026-12-09, a photo of a metal school compass): all as fractions of the arm
+  // The look of a metal school compass: all as fractions of the arm
   // length, so the drawing scales with zoom. ARM_WIDTH: the flat bar's width at the hinge (it
   // tapers to ARM_TIP_WIDTH_RATIO of that); NEEDLE_STEP_AT: where the needle arm steps down to the
   // steel point; PEN_CLAMP_AT / PEN_START_AT: where the pen arm's clamp sits and the pen begins;
@@ -144,17 +138,14 @@
   var PEN_CLAMP_AT = 0.68;
   var PEN_START_AT = 0.6;
   var GRIP_LENGTH_ARM_FRACTION = 0.22;
-  // U39 (user, 2026-12-10: "harppi needs to be visually smaller, lighter. Still have the same
-  // reach, but narrower parts."): the drawn bars, grip and hinge block are slimmer than the grab
-  // areas above (ARM_WIDTH / GRIP_LENGTH), which stay as they were so it is no harder to pick up.
+  // Visually light, same reach, narrow parts: the drawn bars, grip and hinge block are slimmer
+  // than the grab areas above (ARM_WIDTH / GRIP_LENGTH), so it is no harder to pick up.
   var ARM_DRAW_WIDTH_ARM_FRACTION = 0.032;
   var GRIP_DRAW_LENGTH_ARM_FRACTION = 0.15;
-  // Shortened (user, 2026-12-09: "Shorten the ticks.") from 1/6 and 1/3 of the bow radius.
-  // U39 ("narrower parts"): shortened again, from 1/12 and 1/6, for a slimmer scale band.
-  // U41 (user, 2026-12-10: "tick length *=.3"): 0.3 x those.
+  // 0.3 x 1/12 and 1/6 of the bow radius: short ticks, for a slim scale band.
   var TICK_LEN_BOW_FRACTION = 0.3 / 20;
   var MAJOR_TICK_LEN_BOW_FRACTION = 0.3 / 10;
-  // Bow numbers (H10, user 2026-12-09: "the numbers are way too large"): their height is the
+  // Bow numbers: their height is the
   // configured label_size_km, drawn outside the bow, not capped by the tick spacing, and
   // hidden below LABEL_MIN_SCREEN_PX. Minor ticks closer than MIN_TICK_SPACING_SCREEN_PX are not
   // drawn.
@@ -181,7 +172,7 @@
   // `point` (chart px, same frame as `center`) rotated into a local frame centred on `center`
   // with local +x along `angleDeg` -- duplicated from ruler.js's own toLocalFrame (self-contained
   // convention). Used here to read the needle-marker line's own perpendicular coordinate (local
-  // y) for the hinge-drag-sets-spread mapping (H5) -- the needle-marker line is exactly local
+  // y) for the hinge-drag-sets-spread mapping -- the needle-marker line is exactly local
   // y = 0 in this frame, since both the needle (the origin) and the marker (at local (spreadPx,
   // 0), see markerPoint below) lie on it by construction.
   function toLocalFrame(point, center, angleDeg) {
@@ -297,7 +288,7 @@
     return Math.atan2(-side.y, -side.x);
   }
 
-  // H20: the harppi's parts in the frame of `center` (chart px), for hit-testing -- the same
+  // The harppi's parts in the frame of `center` (chart px), for hit-testing -- the same
   // proportions draw() paints with (ARM_WIDTH_ARM_FRACTION etc.): needle, marker (pen tip),
   // hinge, the grip's far end, where the pen begins on the pen arm, and the arm width. Returns
   // null for degenerate or non-finite input.
@@ -333,17 +324,16 @@
     return Math.sqrt(qx * qx + qy * qy);
   }
 
-  // U43 (user, 2026-12-10: texture files for the harppi in static/textures/harppi/ -- "left_arm,
-  // right_arm, head, arc, pen_red, pen_blue, pen_black. left_arm, right_arm and head have a white
-  // round dot for alignment. That dot is the connection/rotation point, align the images by that.
-  // I will later remove the white dot, so save the coordinate."). The geometry of each picture,
-  // in its own pixels, measured from the files as delivered (the dots' centroids; tips and ends
-  // from the alpha mask; the arc's centre from a circle fitted to the band's midline):
+  // Texture files for the harppi in static/textures/harppi/: left_arm, right_arm, head, arc,
+  // pen_red, pen_blue, pen_black. left_arm, right_arm and head were delivered with a white round
+  // dot at the connection/rotation point, which the images are aligned by. The geometry of each
+  // picture, in its own pixels, measured from the files as delivered (the dots' centroids; tips and
+  // ends from the alpha mask; the arc's centre from a circle fitted to the band's midline):
   var HARPPI_TEXTURES = {
     leftArm: { file: "left_arm.png", dot: { x: 79, y: 53 }, tip: { x: 75.5, y: 1752 } }, // needle arm
     rightArm: { file: "right_arm.png", dot: { x: 68, y: 48 }, end: { x: 74, y: 857 } }, // pen arm, collar at `end`
-    // U44: head.png is now the user's head_no_dot.png -- the same picture without the dot,
-    // re-saved ~1% larger (opaque 178x406+1+2 -> 180x409+1+0); the dot mapped across by that.
+    // head.png is the head picture without the dot, re-saved ~1% larger (opaque 178x406+1+2 ->
+    // 180x409+1+0); the dot mapped across by that.
     head: { file: "head.png", dot: { x: 91, y: 320 }, top: { x: 93, y: 0 } },
     // Pens: top centre and tip; the top sits PEN_IN_COLLAR px up inside the pen arm's collar.
     pens: {
@@ -373,9 +363,9 @@
     }
   };
 
-  // H24: the scale band's extent, chart px, for a bow of `bowRadiusPx` (the scale line's radius):
-  // U43: the textured arc's own inner and outer edge, scaled with it. `padRad` is kept for the
-  // vector fallback drawn until the pictures have loaded. `labelSizePx` is no longer used.
+  // The scale band's extent, chart px, for a bow of `bowRadiusPx` (the scale line's radius): the
+  // textured arc's own inner and outer edge, scaled with it. `padRad` is kept for the vector
+  // fallback drawn until the pictures have loaded. `labelSizePx` is unused.
   function bowBandExtent(bowRadiusPx, labelSizePx) {
     if (!isFiniteNumber(bowRadiusPx) || bowRadiusPx <= 0) {
       return null;
@@ -388,7 +378,7 @@
     };
   }
 
-  // U43: the textured arc's metal past both ends of the scale, as scale angles (radians), for a
+  // The textured arc's metal past both ends of the scale, as scale angles (radians), for a
   // scale spanning `spanMaxRad`: the picture is bent to fit, so its ends scale with it.
   function arcEndPadsRad(spanMaxRad) {
     var a = HARPPI_TEXTURES.arc;
@@ -399,8 +389,8 @@
     };
   }
 
-  // U42 (user, 2026-12-10: "harppi scale arc - fix 0 at the sharp arm - do not draw arc towards
-  // negative values"): the scale is fixed to the needle arm, like the arc riveted to one leg of
+  // The scale's 0 is fixed at the needle arm and no arc is drawn towards negative values: the
+  // scale is fixed to the needle arm, like the arc riveted to one leg of
   // real dividers. Spread s is engraved at 2 x apexHalfAngleRad(s) from the needle arm, towards
   // the pen arm -- so the pen arm always points at the current reading -- and the arc runs from 0
   // to the maximum only. `needleRad`: the hinge->needle direction; `dir` (+1/-1): which way
@@ -420,18 +410,18 @@
     return { needleRad: needleRad, dir: d < 0 ? -1 : 1 };
   }
 
-  // The angle from the needle arm at which spread `spreadPx` is engraved (U42); null if out of reach.
+  // The angle from the needle arm at which spread `spreadPx` is engraved; null if out of reach.
   function bowScaleAngleRad(spreadPx, armLengthPx) {
     var half = apexHalfAngleRad(spreadPx, armLengthPx);
     return half === null ? null : 2 * half;
   }
 
-  // U42: the end padding of the band past 0 -- a little, so the 0 and its number sit on metal,
+  // The end padding of the band past 0 -- a little, so the 0 and its number sit on metal,
   // but not a stretch of arc towards negative values.
   var BOW_ZERO_PAD_FRACTION = 0.5;
 
-  // H24: is `point` on the scale band? `bow`: {radiusPx, labelPx, maxSpreadPx}, chart px. U42:
-  // the band runs from the needle arm (0) to the maximum, so it follows the arms.
+  // Is `point` on the scale band? `bow`: {radiusPx, labelPx, maxSpreadPx}, chart px. The band
+  // runs from the needle arm (0) to the maximum, so it follows the arms.
   function onBowBand(point, hinge, needle, marker, armLengthPx, bow) {
     if (!bow) {
       return false;
@@ -450,15 +440,15 @@
     }
     var d = frame.dir * (Math.atan2(dy, dx) - frame.needleRad);
     d = Math.atan2(Math.sin(d), Math.cos(d)); // wrap to (-pi, pi]
-    var pads = arcEndPadsRad(spanMax); // U43: the textured arc's own ends
+    var pads = arcEndPadsRad(spanMax); // the textured arc's own ends
     return d >= -pads.start && d <= spanMax + pads.end;
   }
 
-  // H20 hit test: which part of the harppi `point` is on, most specific first --
+  // Hit test: which part of the harppi `point` is on, most specific first --
   //   the pen (body, clamp and tip)            -> {zone: "handle", part: "marker"}  (draws)
-  //   the hinge block and grip ("head")        -> {zone: "body", part: "pivot"}   (moves; H26)
-  //   the scale band (H24, when `bow` is given) -> {zone: "body", part: "band"}  (moves; right
-  //                                                drag or touch drag sets the spread, H27)
+  //   the hinge block and grip ("head")        -> {zone: "body", part: "pivot"}   (moves)
+  //   the scale band (when `bow` is given) -> {zone: "body", part: "band"}  (moves; right
+  //                                                drag or touch drag sets the spread)
   //   the needle arm, bar and point            -> {zone: "body"}  (moves; Shift: about the pen)
   //   the pen arm, hinge to pen                -> {zone: "handle", part: "penArm"} (swings;
   //                                                Shift: rotate-and-scale about the needle)
@@ -494,8 +484,8 @@
     return null;
   }
 
-  // H27 (user, 2026-12-12: "the scale arc - mouse right click&drag = change scale - touch ui press
-  // and drag = change scale"): a drag along the scale band sets the spread. The reading follows
+  // A drag along the scale band (right-button drag with a mouse, press-and-drag on touch) sets
+  // the spread. The reading follows
   // the pointer round the arc: the turn of the pointer about the hinge since the press (in the
   // frame taken at the press, so the hinge moving as the spread changes cannot feed back) is
   // added to the engraved angle of the spread at the press. The needle and the bearing stay put;
@@ -537,8 +527,8 @@
     return Math.min(maxSpreadPx, Math.max(minSpreadPx, spread));
   }
 
-  // H20: the turn (and distance ratio) that carry `grab` to `point` about `pivot`. The plain
-  // swings use the turn; the Shift drags solve for the spread instead (solveArmSpotDrag, H21),
+  // The turn (and distance ratio) that carry `grab` to `point` about `pivot`. The plain
+  // swings use the turn; the Shift drags solve for the spread instead (solveArmSpotDrag),
   // because the arms keep their length and a uniform scale would let the grabbed spot drift.
   // Returns {dAngleDeg, scale}, or null when either point sits on the pivot or input is
   // non-finite (sane values: keep the last pose).
@@ -564,7 +554,7 @@
     return { dAngleDeg: (d * 180) / Math.PI, scale: pl / gl };
   }
 
-  // H21: a spot on one arm, in the harppi's own local frame (origin at the needle, +x toward the
+  // A spot on one arm, in the harppi's own local frame (origin at the needle, +x toward the
   // pen point, the hinge on the -y side), for a spread `spreadPx` and arm length `armPx`.
   // `arm` is "pen" (hinge to pen point) or "needle" (hinge to needle); `f` is the fraction along
   // that arm from the hinge, `l` the offset across it (along the arm's left normal). Returns null
@@ -582,7 +572,7 @@
     return { x: hinge.x + f * (end.x - hinge.x) - l * uy, y: hinge.y + f * (end.y - hinge.y) + l * ux };
   }
 
-  // H21: where `point` sits on `arm` of the harppi at center/angleDeg/spreadPx -- {f, l} as
+  // Where `point` sits on `arm` of the harppi at center/angleDeg/spreadPx -- {f, l} as
   // armSpotLocal reads them. Returns null for degenerate or non-finite input.
   function armSpotOf(arm, point, center, angleDeg, spreadPx, armPx) {
     var local = toLocalFrame(point, center, angleDeg);
@@ -598,7 +588,7 @@
     return { f: (dx * ux + dy * uy) / armPx, l: -dx * uy + dy * ux };
   }
 
-  // H21: the spread and bearing that put the recorded arm spot `spot` ({arm, f, l}) under
+  // The spread and bearing that put the recorded arm spot `spot` ({arm, f, l}) under
   // `pointer`, with `pivot` held fixed -- the needle (pivotIsNeedle) or the pen point. The spot's
   // distance from the pivot depends only on the spread; it is matched by a coarse scan over
   // [minSpreadPx, maxSpreadPx] refined by bisection, then the bearing turns the spot onto the
@@ -681,8 +671,7 @@
     return { angleDeg: normalizeAngleDeg((angleRad * 180) / Math.PI), spreadPx: best };
   }
 
-  // Two-finger touch (user, 2026-12-12: "With harppi pressing on left and right arm lets user
-  // adjust range freely" -- H3, now built): one finger holds a spot on the needle arm, the other a
+  // Two-finger touch: one finger holds a spot on the needle arm, the other a
   // spot on the pen arm, and both spots stay under their fingers. The distance between the two
   // spots depends only on the spread (each spot is fixed on its own arm, `armSpotLocal`), so the
   // spread is the one that matches the fingers' distance -- a coarse scan over
@@ -815,7 +804,7 @@
     return Math.max(minPx, Math.min(maxSpreadKm * CHART_PX_PER_KM, spreadPx));
   }
 
-  // H17 drawing helpers (screen px, pure). `pointAlong(a, b, t)`: the point a + t (b - a).
+  // Drawing helpers (screen px, pure). `pointAlong(a, b, t)`: the point a + t (b - a).
   // `taperedQuad(a, b, widthA, widthB)`: the four corners of a flat bar from `a` to `b`, `widthA`
   // wide at `a` and `widthB` at `b`, in order a-left, b-left, b-right, a-right. Both return null
   // for non-finite input or a zero-length bar (sane values: draw nothing rather than NaN).
@@ -872,12 +861,12 @@
   }
 
   // The bow's engraved scale: one entry per round `tickStepPx` of spread from 0 to `maxSpreadPx`,
-  // each carrying the apex half-angle (radians) a harppi of `armLengthPx` would have at that
-  // spread -- draw() places each tick at bisectorAngleRad +/- this angle, so the current marker
-  // arm (whose own angle is exactly apexHalfAngleRad(currentSpread, armLengthPx) from the
-  // bisector) always points at the tick matching its own reading, the same way a real compass's
-  // engraved bow shows the opening against a fixed scale. `major` every `majorStepPx` of spread
-  // (optional; default HARPPI_MAJOR_TICK_STEP_COUNT steps), by the same tolerance-based test ruler.js's own
+  // each carrying the apex half-angle (radians) a harppi of `armLengthPx` would have at that spread
+  // -- draw() places each tick at bisectorAngleRad +/- this angle, so the current marker arm (whose
+  // own angle is exactly apexHalfAngleRad(currentSpread, armLengthPx) from the bisector) always
+  // points at the tick matching its own reading, the same way a real compass's engraved bow shows
+  // the opening against a fixed scale. `major` every `majorStepPx` of spread (optional; default
+  // HARPPI_MAJOR_TICK_STEP_COUNT steps), by the same tolerance-based test ruler.js's own
   // buildTickList uses (so a float step still lands exactly). Degenerate/non-finite input, or more
   // than HARPPI_MAX_TICKS, returns [] rather than NaN (sane values).
   function quadrantTickList(armLengthPx, maxSpreadPx, tickStepPx, majorStepPx) {
@@ -926,7 +915,7 @@
     return String(km === 0 ? 0 : km);
   }
 
-  // The harppi spec to use from a parsed tools-config.json object (H8: "first entry is used").
+  // The harppi spec to use from a parsed tools-config.json object (the first entry is used).
   // Returns {spec, error}: config.harppis[0] as {maxSpreadKm, spreadStepKm} when valid, else
   // DEFAULT_HARPPI_SPEC with `error` saying why, for the page to log -- the same shape and the
   // same validation posture as ruler.js's own rulerSpecFromConfig.
@@ -942,7 +931,7 @@
       return fallback("first harppi is not an object");
     }
     var maxSpreadKm = h.max_spread_km;
-    // The snap step and the minor tick are separate settings (H14); either may be left out and
+    // The snap step and the minor tick are separate settings; either may be left out and
     // then takes the other's value, so at least one of them is needed.
     var spreadStepKm = h.spread_step_km === undefined ? h.minor_tick_km : h.spread_step_km;
     var minorTickKm = h.minor_tick_km === undefined ? h.spread_step_km : h.minor_tick_km;
@@ -997,10 +986,8 @@
     };
   }
 
-  // U38 (user, 2026-12-10: tool size "a certain (configurable) proportion of screen width. Set
-  // itinial value as .6 for ruler and harppi", set "At take-out"): a harppi taken out of the box
-  // opens at most to this share of the view's width. 0.4 since U40 (user, 2026-12-10: "set
-  // default size to .4").
+  // Tool size is a configurable share of the screen width, set at take-out: a harppi taken out of
+  // the box opens at most to this share of the view's width (user's choice).
   var DEFAULT_SCREEN_FRACTION = 0.4;
   var SCREEN_FRACTION_MIN = 0.05;
   var SCREEN_FRACTION_MAX = 1;
@@ -1039,7 +1026,7 @@
     return best;
   }
 
-  // U38: the harppi spec for one opening at most `maxSpreadKm`, shaped like `template` (the
+  // The harppi spec for one opening at most `maxSpreadKm`, shaped like `template` (the
   // configured harppi): arm, bow and number size scale with it; the numbered step scales and is
   // rounded to a nice step, the short step divides it as the template's does (to the nearest of
   // 2, 4, 5, 10); the snap step follows the short step. Held to HARPPI_MIN_SPREAD_KM ..
@@ -1135,21 +1122,21 @@
     //                       button.
     //   isMarkerActive   -- `() => boolean`, true while drawing.js has a marker colour selected
     //                       (not "hand" mode) -- read once at the start of a marker-end drag, to
-    //                       decide whether that drag draws (H6) or only swings (the task's own "in
-    //                       hand mode a marker-end drag only swings").
+    //                       decide whether that drag draws or only swings (in hand mode a
+    //                       marker-end drag only swings).
     //   selectedColor    -- `() => string | null`, the currently selected marker colour (for the
-    //                       marker tip's own look, H4) or null in hand mode.
+    //                       marker tip's own look) or null in hand mode.
     //   beginStroke/extendStroke/endStroke -- the narrow interface onto drawing.js's own
     //                       beginExternalStroke/extendExternalStroke/endExternalStroke (that
     //                       module's own comment), each taking/returning what those do.
-    // Returns a controller with `setConfig(config)` (H8) and `onTierOpened(terrainKey, tier)`
-    // (U1, the same convention every RC-3 module uses).
+    // Returns a controller with `setConfig(config)` and `onTierOpened(terrainKey, tier)` (the
+    // same convention every chart tool module uses).
     core.createController = function (options) {
       var viewer = options.viewer;
       var manager = options.manager;
       var toolbarContainer = options.toolbarContainer;
 
-      var enabled = false; // U1: tier === "32m"
+      var enabled = false; // tier === "32m"
       var spec = DEFAULT_HARPPI_SPEC;
 
       // Same measurement ruler.js's own screenPxPerChartPx makes: distance between two chart
@@ -1191,14 +1178,13 @@
         }
       }
 
-      // A flat metal bar with a soft sheen across it (H17).
+      // A flat metal bar with a soft sheen across it.
       function fillMetalBar(ctx, quad) {
         if (!quad) {
           return;
         }
-        // T24 (user, 2026-12-10: "make the tools themselvel look 70's soviet and
-        // used/weathered"): old nickel-plated drafting-set steel -- duller, a little warm, with
-        // scratches and tarnish fixed to the arm.
+        // The tools look 70s Soviet and used/weathered: old nickel-plated drafting-set steel --
+        // duller, a little warm, with scratches and tarnish fixed to the arm.
         var mid0 = core.pointAlong(quad[0], quad[3], 0.5);
         var g = ctx.createLinearGradient(quad[0].x, quad[0].y, quad[3].x, quad[3].y);
         g.addColorStop(0, "rgba(128, 126, 118, 0.96)");
@@ -1208,7 +1194,7 @@
         wearMetal(ctx, quad[0], quad[1]);
       }
 
-      // T24: tarnish and scratches on the current path, in a frame running from `a` to `b`.
+      // Tarnish and scratches on the current path, in a frame running from `a` to `b`.
       function wearMetal(ctx, a, b) {
         var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
         if (!wear || !a || !b) {
@@ -1223,12 +1209,12 @@
         wear.fillPath(ctx, "metal", a.x, a.y, Math.atan2(dy, dx), len * 0.9, 0.85);
       }
 
-      // H17: the compass itself, in screen px -- two flat tapered arms from the hinge, the
+      // The compass itself, in screen px -- two flat tapered arms from the hinge, the
       // needle arm stepping down to a steel point at the needle, the pen arm holding a pen (in
       // the marker colour) in a dark clamp with its tip at the marker, a dark hinge block, and a
       // black grip above the hinge. `armS` is the arm length in screen px.
       function drawCompassBody(ctx, needleS, markerS, hingeS, armS, markerColor) {
-        var w = armS * ARM_DRAW_WIDTH_ARM_FRACTION; // U39: slimmer than the grab width
+        var w = armS * ARM_DRAW_WIDTH_ARM_FRACTION; // slimmer than the grab width
         var wTip = w * ARM_TIP_WIDTH_RATIO;
         var dark = "rgba(24, 24, 28, 0.95)";
 
@@ -1259,7 +1245,7 @@
         var wClamp = w + (wTip - w) * PEN_CLAMP_AT;
         fillMetalBar(ctx, core.taperedQuad(hingeS, clamp, w, wClamp));
         var penW = wClamp * 0.75;
-        // T25: the same worn Soviet pencil as the pointer pen (drawing.js drawPenAt).
+        // The same worn Soviet pencil as the pointer pen (drawing.js drawPenAt).
         fillPolygon(ctx, core.taperedQuad(penStart, coneStart, penW, penW), markerColor, "rgba(30, 30, 30, 0.8)");
         fillPolygon(ctx, core.taperedQuad(penStart, coneStart, penW, penW), "rgba(120, 95, 55, 0.3)", null);
         var wearP = typeof window !== "undefined" ? window.PetrobrainWear : null;
@@ -1292,13 +1278,13 @@
       // degrees) -- a stored `lengthPx` (a harppi restored from session storage) is kept if finite
       // and positive, clamped to what the live config's arm length can reach (clampSpreadPx); a
       // new harppi (no stored length) opens to half the configured maximum spread.
-      // U38: each harppi is the configured one (`spec`, the template) scaled to its own maximum
+      // Each harppi is the configured one (`spec`, the template) scaled to its own maximum
       // spread, kept as `tool.sizePx`. While the harppi is built and whenever one of its methods
       // runs, `spec` is that harppi's own spec, so the geometry code below is unchanged.
       var screenFraction = DEFAULT_SCREEN_FRACTION;
 
-      // U43: the harppi's pictures, loaded once from static/textures/harppi/. Until all have
-      // loaded (or if one fails) the harppi is drawn as before, in vector shapes.
+      // The harppi's pictures, loaded once from static/textures/harppi/. Until all have loaded
+      // (or if one fails) the harppi is drawn in vector shapes.
       var textures = { ready: false, failed: false, img: {} };
       (function loadTextures() {
         if (typeof Image === "undefined") {
@@ -1356,10 +1342,10 @@
         ctx.restore();
       }
 
-      // U43: the harppi assembled from its pictures, like the reference photo: pen, pen arm,
-      // needle arm, the arc riveted to the needle arm with the km scale drawn on it, the head on
-      // top. Geometry (hinge, needle, marker; the scale's angles) is exactly the vector harppi's,
-      // so every grab, drag and reading behaves as before; only the look changes.
+      // The harppi assembled from its pictures, like the reference photo: pen, pen arm, needle
+      // arm, the arc riveted to the needle arm with the km scale drawn on it, the head on top.
+      // Geometry (hinge, needle, marker; the scale's angles) is exactly the vector harppi's, so
+      // every grab, drag and reading behaves the same; only the look differs.
       function drawTexturedHarppi(ctx, hingeS, needleS, markerS, armPx, scale, colorName) {
         var T = HARPPI_TEXTURES;
         var img = textures.img;
@@ -1462,7 +1448,7 @@
 
       // The km scale engraved on the arc: a line near its inner edge, ticks outward (long at the
       // numbered step, short halfway), numbers beyond them, upright when read from the hinge;
-      // crowded numbers thinned evenly (U41). The red reading mark on the pen arm (H18).
+      // crowded numbers thinned evenly. The red reading mark on the pen arm.
       function drawArcScale(ctx, hingeS, frame, armPx, bowRadiusPx, scale, markerS) {
         var a = HARPPI_TEXTURES.arc;
         var k = bowRadiusPx / a.lineR;
@@ -1546,7 +1532,7 @@
             ctx.restore();
           }
         }
-        // H18: the reading mark, on the pen arm's line across the scale.
+        // The reading mark, on the pen arm's line across the scale.
         var dx = markerS.x - hingeS.x;
         var dy = markerS.y - hingeS.y;
         var len = Math.hypot(dx, dy);
@@ -1597,20 +1583,20 @@
       }
 
       function buildTool(initial) {
-        var markerDrawActive = false; // a pen stroke is open right now (H20: pen drags draw)
-        // H25: this pen drag began with Shift held, so it rotates and scales like a Shift drag on
+        var markerDrawActive = false; // a pen stroke is open right now (pen drags draw)
+        // This pen drag began with Shift held, so it rotates and scales like a Shift drag on
         // the pen arm and never draws; decided at the press, Shift later changes nothing.
         var penShiftScale = false;
-        // Whether a handle drag on `zone` rotates and scales (H21/H25) rather than swings.
+        // Whether a handle drag on `zone` rotates and scales rather than swings.
         function shiftScaling(zone, mods) {
           if (zone.part === "marker") {
             return penShiftScale;
           }
           return Boolean(mods && mods.shiftKey) && zone.part === "penArm";
         }
-        // The grab reference of the current handle drag (H20: every drag is grab-relative, so
-        // pressing anywhere on a part causes no jump). `shift` records the mode the reference was
-        // taken in; a Shift press or release mid-drag (U31-style live switching) re-takes it.
+        // The grab reference of the current handle drag (every drag is grab-relative, so pressing
+        // anywhere on a part causes no jump). `shift` records the mode the reference was taken
+        // in; a Shift press or release mid-drag (live switching) re-takes it.
         var grabRef = null;
 
         var defaultSpreadPx = (spec.maxSpreadKm * CHART_PX_PER_KM) / 2;
@@ -1629,7 +1615,7 @@
           };
         }
 
-        // The Shift drags' spread range, chart px (H20/H21: unsnapped, 0.05 km .. max).
+        // The Shift drags' spread range, chart px (unsnapped, 0.05 km .. max).
         function freeSpreadRange() {
           return {
             lo: core.clampFreeSpreadPx(0, spec.maxSpreadKm),
@@ -1647,7 +1633,7 @@
           center: { x: initial.center.x, y: initial.center.y },
           angleDeg: normalizeAngleDeg(initial.angleDeg),
           lengthPx: core.clampSpreadPx(storedSpreadPx, spec.maxSpreadKm),
-          // H20: the parts themselves are the grab targets (see hitTestHarppiParts).
+          // The parts themselves are the grab targets (see hitTestHarppiParts).
           hitTest: function (point) {
             var spreadPx = core.clampSpreadPx(tool.lengthPx, spec.maxSpreadKm);
             return core.hitTestHarppiParts(point, tool.center, tool.angleDeg, spreadPx, currentArmLengthPx(), {
@@ -1656,11 +1642,11 @@
               maxSpreadPx: spec.maxSpreadKm * CHART_PX_PER_KM
             });
           },
-          // H20 handle drags (the needle arm is the "body" zone: chart-tools.js moves it, and
+          // Handle drags (the needle arm is the "body" zone: chart-tools.js moves it, and
           // calls shiftDragStart/shiftDrag below while Shift is held):
           //   pen ("marker")   -- swings about the needle and draws; Shift pressed during the
           //                       drag changes nothing. Shift held at the press: rotate-and-scale
-          //                       as for the pen arm, no drawing (H25).
+          //                       as for the pen arm, no drawing.
           //   hinge/grip       -- swings about the needle, no drawing.
           //   pen arm          -- swings about the needle; with Shift, rotate-and-scale about the
           //                       needle so the grabbed spot follows the pointer.
@@ -1671,7 +1657,7 @@
               return null;
             }
             if (shift) {
-              // H21: the spot of the pen arm where Shift engaged stays under the cursor; the
+              // The spot of the pen arm where Shift engaged stays under the cursor; the
               // needle stays fixed.
               var range = freeSpreadRange();
               var solved = core.solveArmSpotDrag(grabRef.spot, true, grabRef.center, point, currentArmLengthPx(), range.lo, range.hi);
@@ -1692,20 +1678,21 @@
             }
             return { center: tool.center, angleDeg: angle };
           },
-          // H20: Shift + drag on the needle arm -- the pen point stays fixed, the grabbed spot
-          // follows the pointer (rotate-and-scale about the pen point). chart-tools.js calls these
-          // while Shift is held during a body drag, as for the ruler (U31).
-          // H27: on a touch screen a drag on the scale band sets the spread (there is no right
+          // Shift + drag on the needle arm -- the pen point stays fixed, the grabbed spot follows
+          // the pointer (rotate-and-scale about the pen point). chart-tools.js calls these while
+          // Shift is held during a body drag, as for the ruler.
+          // On a touch screen a drag on the scale band sets the spread (there is no right
           // button); chart-tools.js asks this at the press.
           touchDragIsShift: function (zone) {
             return Boolean(zone && zone.part === "band");
           },
           shiftDragStart: function (point, zone) {
             if (zone && zone.part === "pivot") {
-              return null; // H26: the head only moves the harppi, Shift or not
+              return null; // the head only moves the harppi, Shift or not
             }
             if (zone && zone.part === "band") {
-              // H27: a right drag (or a touch drag, `touchDragIsShift`) on the scale sets the spread.
+              // A right drag (or a touch drag, `touchDragIsShift`) on the scale sets the
+              // spread.
               var scaleState = core.scaleDragStart(
                 point,
                 tool.center,
@@ -1729,7 +1716,7 @@
               var spreadPx = core.scaleDragSpread(state.scale, point, currentArmLengthPx(), range.lo, range.hi);
               return spreadPx === null ? null : { center: tool.center, angleDeg: tool.angleDeg, lengthPx: spreadPx };
             }
-            // H21: the spot of the needle arm where Shift engaged stays under the cursor; the pen
+            // The spot of the needle arm where Shift engaged stays under the cursor; the pen
             // point stays fixed.
             var solved = core.solveArmSpotDrag(state.spot, false, state.marker, point, currentArmLengthPx(), range.lo, range.hi);
             if (!solved) {
@@ -1764,7 +1751,7 @@
             }
           },
           // Fires once as a handle drag ends (release, cancel, or abandoned by a second pointer).
-          // Two-finger touch (H3): one finger on each arm sets the spread, both grabbed spots
+          // Two-finger touch: one finger on each arm sets the spread, both grabbed spots
           // following their fingers (`solveTwoSpotDrag`). Two fingers on one arm, or on the hinge
           // or scale band, return null here, and chart-tools.js moves the harppi rigidly instead.
           twoFingerStart: function (pointA, zoneA, pointB, zoneB) {
@@ -1807,9 +1794,9 @@
           // Paints the instance onto chart-tools.js's shared canvas: the two arms (needle-to-hinge,
           // marker-to-hinge), the fixed engraved bow between them with its km scale (the current
           // marker arm's own angle, by construction, points at the tick matching its reading --
-          // see quadrantTickList's own comment), drawn as a real compass (H17) with the reading
-          // index on the pen arm (H18); no handle circles (H19).
-          // `scaleOverride` (screen px per chart px) is for the toolbox picture (T8), drawn at
+          // see quadrantTickList's own comment), drawn as a real compass with the reading
+          // index on the pen arm; no handle circles.
+          // `scaleOverride` (screen px per chart px) is for the toolbox picture, drawn at
           // its own size rather than the map's zoom.
           draw: function (ctx, project, scaleOverride) {
             var scale = scaleOverride || screenPxPerChartPx();
@@ -1829,15 +1816,14 @@
             var hingeS = project(hinge);
 
             if (textures.ready) {
-              // U43: the pictures; the vector drawing below is the fallback until they load.
+              // The pictures; the vector drawing below is the fallback until they load.
               drawTexturedHarppi(ctx, hingeS, needleS, markerS, armPx, scale, options.selectedColor && options.selectedColor());
               return;
             }
 
             ctx.save();
-            // H17: the compass body first; the bow scale is drawn on top of the arms (user,
-            // 2026-12-09: "arc on top of the arms").
-            // Marker colour: the selected toolbar colour (H4); a neutral grey while no colour is
+            // The compass body first; the bow scale is drawn on top of the arms.
+            // Marker colour: the selected toolbar colour; a neutral grey while no colour is
             // selected (hand mode) -- there is nothing to "load" the pen with yet.
             var markerColor = (options.selectedColor && options.selectedColor()) || "rgba(130, 130, 130, 0.9)";
             drawCompassBody(ctx, needleS, markerS, hingeS, armPx * scale, markerColor);
@@ -1846,7 +1832,7 @@
             // The bow: a fixed arc (the physical scale is always printed in full -- the arms'
             // *current* angle shows the reading against it, the bow itself never resizes).
             var spanMaxRad = core.bowScaleAngleRad(spec.maxSpreadKm * CHART_PX_PER_KM, armPx);
-            var frame = core.bowFrame(hingeS, needleS, markerS); // U42: the scale rides the needle arm
+            var frame = core.bowFrame(hingeS, needleS, markerS); // the scale rides the needle arm
             if (spanMaxRad !== null && frame) {
               var dir = frame.dir;
               var at = function (scaleRad) {
@@ -1857,10 +1843,9 @@
               var majorTickLenPx = Math.max(bowRadiusPx * MAJOR_TICK_LEN_BOW_FRACTION, 4);
               var bandLabelPx = spec.labelSizeKm * CHART_PX_PER_KM * scale;
 
-              // H23 (user, 2026-12-09: "make the km arc have a background, like it's a metallic arc
-              // with scale and number on it"): a brushed-metal band behind the arc, its ticks and
-              // its numbers, a little longer than the scale at both ends.
-              // Same extent the hit test grabs (bowBandExtent, H24), in screen px.
+              // A brushed-metal band behind the arc, its ticks and its numbers, a little longer
+              // than the scale at both ends, so the km arc reads as a metal arc.
+              // Same extent the hit test grabs (bowBandExtent), in screen px.
               var band = core.bowBandExtent(bowRadiusPx, bandLabelPx) || { inner: bowRadiusPx, outer: bowRadiusPx + 4, padRad: 0 };
               var bandInner = band.inner;
               var bandOuter = band.outer;
@@ -1880,7 +1865,7 @@
               ctx.lineWidth = 1;
               ctx.strokeStyle = "rgba(52, 50, 46, 0.9)";
               ctx.stroke();
-              wearMetal(ctx, hingeS, { x: hingeS.x + bandOuter, y: hingeS.y }); // T24
+              wearMetal(ctx, hingeS, { x: hingeS.x + bandOuter, y: hingeS.y });
 
               ctx.strokeStyle = "rgba(40, 30, 10, 0.85)";
               ctx.beginPath();
@@ -1893,11 +1878,10 @@
                 spec.minorTickKm * CHART_PX_PER_KM,
                 spec.majorTickKm * CHART_PX_PER_KM
               );
-              // The configured label_size_km wins (user, 2026-12-09: "I don't see the label size
-              // setting having any effect"): an earlier cap at half the tightest major gap
-              // (~0.44 km for the default harppi) always undercut the configured size, so the
-              // setting did nothing. Overlap at a large size is the config's call now; below
-              // LABEL_MIN_SCREEN_PX the numbers are unreadable and are not drawn.
+              // The configured label_size_km wins: a cap at half the tightest major gap (~0.44 km
+              // for the default harppi) would always undercut the configured size. Overlap at a
+              // large size is the config's call; below LABEL_MIN_SCREEN_PX the numbers are
+              // unreadable and are not drawn.
               var labelHeightPx = spec.labelSizeKm * CHART_PX_PER_KM * scale;
               // Screen spacing along the bow between neighbouring minor ticks at their tightest
               // (the scale is non-linear in angle).
@@ -1914,17 +1898,17 @@
                 ctx.textAlign = "center";
                 ctx.textBaseline = "middle";
               }
-              // U41: the larger numbers crowd where the scale is tight (near 0); collected here,
+              // The larger numbers crowd where the scale is tight (near 0); collected here,
               // then drawn every n-th (the smallest n with no two running into each other).
               var labels = [];
               ticks.forEach(function (tick) {
                 if (!tick.major && !drawMinor) {
                   return;
                 }
-                // Ticks on the marker side only (user, 2026-12-09: "we do'nt need ticks on the
-                // negatice numbers, but keep the arc"); the bow arc itself stays full width.
+                // Ticks on the marker side only (none on negative numbers); the bow arc itself
+                // stays full width.
                 [-1].forEach(function (sign) {
-                  var angle = at(2 * tick.angleRad); // U42: from the needle arm
+                  var angle = at(2 * tick.angleRad); // from the needle arm
                   var innerR = bowRadiusPx - (tick.major ? majorTickLenPx : tickLenPx);
                   var cosA = Math.cos(angle);
                   var sinA = Math.sin(angle);
@@ -1967,10 +1951,9 @@
                 }
               }
 
-              // H18: the reading index -- a mark on the pen arm's centre line where it crosses
-              // the bow (user, 2026-12-09: "a center mark on the pen arm for the arc so that value
-              // can be read precicely"). By construction the pen arm's axis points at the tick
-              // matching the current spread, so the mark sits exactly on the reading.
+              // The reading index -- a mark on the pen arm's centre line where it crosses the bow,
+              // so the value can be read precisely. By construction the pen arm's axis points at
+              // the tick matching the current spread, so the mark sits exactly on the reading.
               var penDx = markerS.x - hingeS.x;
               var penDy = markerS.y - hingeS.y;
               var penLen = Math.sqrt(penDx * penDx + penDy * penDy);
@@ -1988,9 +1971,8 @@
               }
             }
 
-            // H19: no handle circles are drawn (user, 2026-12-09: "remove the yellow (and other)
-            // circles from harppi, I'll guide click redesign"). The hit zones are unchanged and
-            // invisible until that redesign.
+            // No handle circles are drawn; the hit zones are the invisible parts listed in the
+            // module comment.
             ctx.restore();
           }
         };
@@ -2001,8 +1983,8 @@
         (core.armLengthKmFromMaxSpread(DEFAULT_HARPPI_SPEC.maxSpreadKm) || 1) * CHART_PX_PER_KM;
 
 
-      // T8 (user, 2026-12-09: "At bottom of tool box, put image of rose and above it harppi. Fit
-      // to tool box width with same margin as buttons have."): draws this tool into `canvas` at
+      // The toolbox picture (above the rose, at the bottom of the tool box, fitted to its width
+      // with the buttons' margin): draws this tool into `canvas` at
       // the canvas's CSS width, with the tool's own draw code, and sets the canvas height to fit.
       function sizePreview(canvas, widthPx, heightPx) {
         var dpr = window.devicePixelRatio || 1;
@@ -2029,7 +2011,7 @@
           return;
         }
         var pts = [parts.needle, parts.marker, parts.hinge, parts.gripEnd];
-        // U43: the textured arc reaches further out than the arms; its outer edge counts too.
+        // The textured arc reaches further out than the arms; its outer edge counts too.
         var frame = core.bowFrame(parts.hinge, parts.needle, parts.marker);
         var span = core.bowScaleAngleRad(spreadPx, armPx);
         var band = core.bowBandExtent(spec.bowRadiusKm * CHART_PX_PER_KM, 0);
@@ -2069,8 +2051,7 @@
           manager.addInstance("harppi");
         }
       });
-      // T12 (user, 2026-12-09: "remove button for: ruler, harppi, rose. Keep images and their
-      // functionality"): the button is only shown when the page gives a toolbar for it; the
+      // The button is only shown when the page gives a toolbar for it; the
       // toolbox picture (drawPreview + chart-tools addSpawnSource) takes tools out instead.
       if (toolbarContainer) {
         toolbarContainer.appendChild(harppiButton);
@@ -2079,7 +2060,7 @@
       manager.registerKind("harppi", factory, harppiButton);
 
       return {
-        // Apply a parsed tools-config.json object (H8). An invalid or missing first harppi keeps
+        // Apply a parsed tools-config.json object. An invalid or missing first harppi keeps
         // the built-in default; the reason is logged to the console, like ruler.js's own
         // setConfig. Existing harppis keep their own spread and take the new arm length/scale
         // (module comment above).
@@ -2089,7 +2070,7 @@
             console.warn("tools-config.json: " + result.error + "; using the built-in 40 km harppi");
           }
           spec = result.spec;
-          var fraction = core.screenFractionFromConfig(config); // U38
+          var fraction = core.screenFractionFromConfig(config);
           if (fraction.error) {
             console.warn("tools-config.json: " + fraction.error + "; using " + DEFAULT_SCREEN_FRACTION);
           }
@@ -2097,7 +2078,7 @@
           manager.redraw();
         },
         drawPreview: drawPreview,
-        // Call on every terrain/tier open (U1), the same convention every RC-3 module uses.
+        // Call on every terrain/tier open, the same convention every chart tool module uses.
         onTierOpened: function (terrainKey, tier) {
           enabled = tier === "32m";
           harppiButton.disabled = !enabled;

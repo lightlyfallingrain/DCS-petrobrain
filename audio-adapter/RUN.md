@@ -25,7 +25,10 @@ and that machine can be **either the Mac or the Windows box** (`AA-6`):
 | **capture** (`python -m audio_adapter.capture`) | wherever the microphone is — the Windows box in flight | records the headset while the talk control is held |
 
 Petrovich's voice is the Piper voice `en_GB-northern_english_male-medium` on
-both machines. The server's own code is stdlib only; Piper is an external
+both machines. The wingmen's radio readbacks use `en_US-ryan-medium`
+(`--wingman-voice`); download it next to Petrovich's (below), or their
+readbacks fail and are logged. With `--ptt dcs` the trigger's intercom stop
+talks to Petrovich and its radio stop to the wingmen. The server's own code is stdlib only; Piper is an external
 process in a venv of its own, so it never becomes a dependency of the adapter.
 
 For the design see `CLAUDE.md`; for milestone status see
@@ -50,7 +53,7 @@ Mac:
 ```zsh
 python3.12 -m venv ~/piper-venv
 ~/piper-venv/bin/pip install 'piper-tts[http]'
-~/piper-venv/bin/python -m piper.download_voices en_GB-northern_english_male-medium --download-dir ~/piper-voices
+~/piper-venv/bin/python -m piper.download_voices en_GB-northern_english_male-medium en_US-ryan-medium --download-dir ~/piper-voices
 ```
 
 Windows (`cmd`, or prefix with `cmd.exe /c` from WSL):
@@ -58,7 +61,7 @@ Windows (`cmd`, or prefix with `cmd.exe /c` from WSL):
 ```bat
 python -m venv %USERPROFILE%\piper-venv
 %USERPROFILE%\piper-venv\Scripts\pip install "piper-tts[http]"
-%USERPROFILE%\piper-venv\Scripts\python -m piper.download_voices en_GB-northern_english_male-medium --download-dir %USERPROFILE%\piper-voices
+%USERPROFILE%\piper-venv\Scripts\python -m piper.download_voices en_GB-northern_english_male-medium en_US-ryan-medium --download-dir %USERPROFILE%\piper-voices
 ```
 
 Then tell the run scripts where they are, in that machine's
@@ -183,6 +186,7 @@ first.
 | `--port` | `7795` | listener port |
 | `--target` | `local` | `local` plays on this machine (`afplay` on macOS, `winsound` on Windows); `aircraft-layer` POSTs the WAV to the collector, which plays it on the DCS box |
 | `--aircraft-layer-url` | — | collector base URL; required with `--target aircraft-layer` |
+| `--body-layer-url` | — | body-layer event listener (`http://<body-IP>:7806`); each spoken line's end and each recognised command are pushed there (`POST /audio/events`); a failed command push falls back to `GET /transcripts/poll`. Absent: no push |
 | `--piper-url` | `http://127.0.0.1:7800` | Piper's `piper.http_server` |
 | `--piper-voice` | `en_GB-northern_english_male-medium` | voice name sent with every request. Must be a model in Piper's `--data-dir` |
 | `--whisper-model` | none | model file path. Omitted: no recogniser — `/transcribe` answers `503` and `/transcripts/poll` is always empty |

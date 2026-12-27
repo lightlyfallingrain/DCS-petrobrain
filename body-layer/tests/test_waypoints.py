@@ -1,7 +1,7 @@
-"""Tests for `belief.waypoints` -- `plans/waypoints/plan.md` Stage 1. Pure
-data and parsing, no live DCS session (body-layer `CLAUDE.md`'s hard design
-requirement); the thread-safety surface is exercised by its own calls under
-the lock, not by racing threads."""
+"""Tests for `belief.waypoints`. Pure data and parsing, no live DCS session
+(body-layer `CLAUDE.md`'s hard design requirement); the thread-safety
+surface is exercised by its own calls under the lock, not by racing
+threads."""
 
 from __future__ import annotations
 

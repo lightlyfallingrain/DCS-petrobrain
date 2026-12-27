@@ -28,7 +28,7 @@
   optional refinement fixed in the tip commit. Performance/Security skipped by user direction
   (small change, two constants, no new code path). **Milestone-completion note**: this does not
   change what BL-B80's next step should be — it is the correction the hands-off-switch entry below
-  called for, closing the scale-vs-boresight ambiguity that entry named. **`#needs-flight`**: the
+  called for, closing the scale-vs-boresight ambiguity that entry named. **live check not recorded**: the
   fit is statistically strong against a recorded trace (not a live observation) — whether the real
   ATGM cross now visibly sits on the target in actual flight is unconfirmed, and batches with the
   hands-off-switch calibration flight already outstanding immediately below (one sortie clears
@@ -49,7 +49,7 @@
   ASP-17 alignment"*. Reviewer's one required fix (close the generic `cockpit_switch` channel
   against the same AI-axis commands) was **declined by the user** — *"just let it be, this is
   testing aid"* — recorded as accepted residual risk in `review.md`'s Disposition section, not an
-  open item. Performance/Security passes skipped by user direction (small change). `#needs-flight`:
+  open item. Performance/Security passes skipped by user direction (small change). live check not recorded:
   the switch itself is untested live — the calibration flight it enables is the next sortie, and its
   two depression-angle readings are what will actually settle the scale-vs-boresight question above.
   Card: `docs/acceptance/2026-10-30-9k113-hands-off-calibration.md`,
@@ -63,7 +63,7 @@
 
   **Elevation clip-edge probe merged 2026-10-27 (`d641ca3b`)**: `aircraft-layer/dcs-export/Export.probe-9k113-hud-elevation-limits.lua`,
   card `docs/acceptance/2026-10-27-9k113-hud-elevation-limits-probe.md`, ~1 min. Its `EDGE UP`/`EDGE DOWN`
-  555 values set `ASP17_FIELD_EL_HALF_DEG` and the margin. `#needs-flight`
+  555 values set `ASP17_FIELD_EL_HALF_DEG` and the margin. live check not recorded
 
   **Elevation field measured in flight 2026-10-28, `fix/9k113-el-field-measured`, merged
   `23d436eb`.** *Superseded on merge: scale shipped as 1/0.037 (gimbal-derived), field ≈ +4.6°/−14.9°,
@@ -78,11 +78,11 @@
   gained a signature split (one elevation bound → up/down). Discovery: the measured down bound
   exceeds the sight's own gimbal down limit (−15°), so only the up side is ever reachable through
   the normal setpoint path — see `plans/9k113-sight-pointing/implementation.md`'s matching entry.
-  `#needs-flight` still applies: this closes the elevation-calibration gap the previous entry
+  live check not recorded still applies: this closes the elevation-calibration gap the previous entry
   flagged, but the edge-park behaviour itself (does the real mark visibly sit at the new bounds,
   does continuous tracking look right against them) is unconfirmed live.
 
-  ## v3 Stage 6 DoD-passed 2026-10-26 (`f65f0ce0`, merged `d763ab20`) — `#needs-flight`
+  ## v3 Stage 6 DoD-passed 2026-10-26 (`f65f0ce0`, merged `d763ab20`) — live check not recorded
 
   `plans/9k113-sight-pointing/plan.md` v3 Stage 6 — the ASP-17 edge-park fix for the
   `docs/acceptance/2026-10-26-sortie-feedback.md` §2 symptom (real mark moving inside the HUD
@@ -106,7 +106,7 @@
   all clean; no debug output/TODO markers/error suppression in touched files; tree clean. No
   body-layer code-quality gate run — no body-layer source changed.
 
-  **`#needs-flight`**: `ASP17_FIELD_EL_HALF_DEG`/`ASP17_FIELD_MARGIN_DEG` remain guesses per the
+  **live check not recorded**: `ASP17_FIELD_EL_HALF_DEG`/`ASP17_FIELD_MARGIN_DEG` remain guesses per the
   user's own 2026-10-26 ANSWERED decision ("Elevation - measure in flight") — the build carries
   the per-frame raw-555/raw-566 trace (`push_slew_trace`, behind the `aircraft_layer_slew_debug.flag`
   touch-file) specifically so the next sortie can read the real elevation clip edges off it. Test
@@ -181,7 +181,7 @@
   new edge-tracking state so a mission restart cannot replay a stale edge. Reviewer and Security
   both APPROVED, no required fixes. This is the only change on that branch — no change to
   `sight_ready()`, the servo's on-path proportional loop, or anything else this entry's v2 design
-  touches. `#needs-flight` — fixture-verified only; whether `SetCommand(..., 0.0)` actually
+  touches. live check not recorded — fixture-verified only; whether `SetCommand(..., 0.0)` actually
   recentres the real gimbal, or merely halts it where it was, needs the live check in that sortie-
   feedback entry. Does not change what Flight A/B above should observe (neither flight's card
   exercises an OBSERV-off transition).
@@ -229,9 +229,9 @@
 
   **Per root `CLAUDE.md`'s standing direction, live acceptance does not gate other work starting**
   — but per the plan's own words above, Flight A's cold-start half specifically gates *this merge*,
-  which is a plan-stated condition, not this DoD pass inventing one. Not tagged `#needs-flight`:
+  which is a plan-stated condition, not this DoD pass inventing one. Not tagged live check not recorded:
   that tag is for a shipped, merged change awaiting its sortie (`docs/TAGS.md`); this entry has not
-  merged, so `#status/in-progress` ([~]) stays correct. Add `#needs-flight` only if a future
+  merged, so `#status/in-progress` ([~]) stays correct. Add live check not recorded only if a future
   decision merges this ahead of Flight A/B (would need the 960 risk separately accepted).
 
   **What Stage 4/Flight B must still verify, not yet checked by anything automated** — this

@@ -1,8 +1,7 @@
 """Tests for `expected_area_log.ExpectedAreaLogWriter` -- the
-`--expected-area-log` writer (`plans/expected-area-look/plan.md` Pass 3).
-Mirrors `test_group_trace_log.py`'s own tests (same unbuffered-write/
-disable-after-first-failure shape, same "closest existing pattern" the
-module's own docstring names)."""
+`--expected-area-log` writer. Mirrors `test_group_trace_log.py`'s own
+tests (same unbuffered-write/disable-after-first-failure shape, same
+"closest existing pattern" the module's own docstring names)."""
 
 from __future__ import annotations
 

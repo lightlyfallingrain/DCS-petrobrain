@@ -37,7 +37,7 @@ DCS World video game add-on (Mi-24P), single-player; nothing here touches real h
   mid-session by an API safety stop and will finish in a separate session; per root `CLAUDE.md`,
   a blocked stage is not waited for, so this milestone's own scope (Stages 1-4) closes now.
 
-  **Stage 6 (two-device LAN acceptance, overall) `#needs-flight`.** Not performed by the user yet.
+  **Stage 6 (two-device LAN acceptance, overall) live check not recorded.** Not performed by the user yet.
   Until `[[MI-10]]` lands, mission mode is testable by hand: open the chart viewer on two devices
   with the identical `?mission=<12 lowercase hex characters>` URL (anything matching that pattern
   works — the server creates the store on first write) and confirm a stroke/layer drawn on one

@@ -1,15 +1,13 @@
 """Parses DCS mission-probe JSON-lines output files into dataclasses.
 
 Uses stdlib `json` only -- no new dependency. `parse_probe_output` handles
-`elevation_probe.lua`'s M4 format: one JSON object per line,
+`elevation_probe.lua`'s format: one JSON object per line,
 `{"name": ..., "x": ..., "z": ..., "height_m": ...}`, where `height_m` is
 `null` if `land.getHeight` failed (pcall error or nil return) for that
-point. `parse_terrain_probe_output` handles M5 Stage 3's combined format
+point. `parse_terrain_probe_output` handles the combined format
 (`tools/dcs-mission-probe/terrain_probe_*.lua`): the same shape plus a
 `surface_type` field from one `land.getSurfaceType` call per point (enum
-`LAND=1, SHALLOW_WATER=2, WATER=3, ROAD=4, RUNWAY=5`, per Finding C in
-`plans/m5-first-persistent-model/plan.md` -- documented-only until this
-probe's live run, exactly the status `getHeight` held before M4 Stage 1).
+`LAND=1, SHALLOW_WATER=2, WATER=3, ROAD=4, RUNWAY=5`).
 Both surface `ValueError` rather than silently dropping a failed point,
 since a failed extraction call is exactly what each probe's smoke test
 exists to catch.

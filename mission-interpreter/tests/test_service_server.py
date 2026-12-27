@@ -1,5 +1,5 @@
-"""Tests for `service.server.MissionInterpreterServer` (BL-15 Stage 2,
-`plans/bl15-mission-start/plan-stage2.md`) -- the HTTP surface end to end,
+"""Tests for `service.server.MissionInterpreterServer` -- the HTTP surface
+end to end,
 against the fake Ollama/world-model doubles in `conftest.py`. Covers: the
 route-read `PUT`, idempotency, key trusted as given (not re-derived from
 the uploaded bytes' hash), size cap, a non-finite route point, the
@@ -245,10 +245,9 @@ def test_put_is_idempotent_does_not_reparse(
 def test_put_accepts_a_key_that_does_not_match_the_uploaded_bytes_hash(
     running_server: tuple[str, ReadingStore, RunManager], synthetic_miz_bytes: bytes
 ) -> None:
-    """Revised 2026-12-04 (plan: "Amended ... later the same day"): the
-    uploaded bytes are always DCS's re-serialised temp copy, while `key`
-    is a hash over the *original* file's tables (the collector's job,
-    Stage 4) -- the two legitimately never match, even for an unchanged
+    """The uploaded bytes are always DCS's re-serialised temp copy, while
+    `key` is a hash over the *original* file's tables (the collector's
+    job) -- the two legitimately never match, even for an unchanged
     mission, so this is the **expected shape of every normal upload**,
     not an edge case. `key` is trusted as given; nothing here re-derives
     or checks it against the body."""
@@ -350,8 +349,7 @@ def test_mission_start_and_reused_reading_are_printed_to_the_console(
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
 ) -> None:
-    """User, 2026-12-07: the MI terminal is the one place the reading is
-    visible, so every mission start says so and a reused reading prints
+    """The MI terminal shows the reading, so every mission start says so and a reused reading prints
     the same briefing a fresh run does."""
     base_url, _, manager = running_server
     output = manager._output()
@@ -372,7 +370,7 @@ def test_mission_start_and_reused_reading_are_printed_to_the_console(
     text = output.getvalue()
     assert "saved reading on file" in text
     assert f"=== using saved reading, key {synthetic_key[:12]}... ===" in text
-    # The fixed-template Stage 7 brief (`service.briefing_text.
+    # The fixed-template brief (`service.briefing_text.
     # render_pilot_briefing`), built from the stored `understanding.json`'s
     # `briefing_facts`/`narrative` -- `HAPPY_OLLAMA_RESPONSE` (conftest.py)
     # is what the fake Ollama server always returns.
@@ -488,7 +486,7 @@ def test_put_bad_mission_file_is_400_not_a_crash(
 def test_put_oversized_mission_member_is_400_bad_mission_file(
     running_server: tuple[str, ReadingStore, RunManager],
 ) -> None:
-    """[[MI-B5]]: a `mission` zip member over `miz.reader.
+    """A `mission` zip member over `miz.reader.
     MAX_LUA_MEMBER_BYTES` must classify the same way every other
     malformed mission file does on this route -- `400 bad mission
     file`, via `read_route`'s `read_miz` call raising `MizParseError` --
@@ -610,7 +608,7 @@ def test_put_non_finite_route_point_is_400_bad_mission_file(
     assert get_status == 404
 
 
-# -- pilot brief page (`plans/mi-brief-prose/plan.md` Stage 6) ----------
+# -- pilot brief page -----------------------------------------------------
 
 
 def test_brief_current_before_any_mission_is_404(
@@ -654,7 +652,7 @@ def test_brief_current_after_full_run_returns_the_page_json(
     assert body["key"] == synthetic_key
     assert body["flight"]["side"] == "blue"
     assert body["images"] == []
-    # BL-B12: the questions box's drawn rows (none in the synthetic
+    # The questions box's drawn rows (none in the synthetic
     # mission) and whether Send is still open.
     assert body["area_questions"] == {"drawn_areas": [], "drawn_lines": []}
     assert body["airborne"] is False
@@ -667,8 +665,7 @@ def test_brief_current_run_id_bumps_on_every_put_of_the_same_key(
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
 ) -> None:
-    """`plans/mi-brief-nav-edit/plan.md`, Decision U1 -- `run_id` is the
-    signal the page's own `localStorage` keys on, so a re-`PUT` of the
+    """`run_id` is the signal the page's own `localStorage` keys on, so a re-`PUT` of the
     *same* key (reused or new, hot or cold) must bump it even though the
     mission key itself doesn't change."""
     base_url, _, _ = running_server
@@ -688,7 +685,7 @@ def test_brief_current_run_id_bumps_on_every_put_of_the_same_key(
     assert second["run_id"] == first_run_id + 1
 
 
-# -- mission start by key (MI-B14) ----------------------------------------
+# -- mission start by key -------------------------------------------------
 
 
 def test_start_on_unknown_key_is_404_and_announces_nothing(
@@ -716,10 +713,9 @@ def test_start_on_a_stored_mission_in_a_fresh_process_sets_the_current_mission(
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
 ) -> None:
-    """MI-B14's defect: an MI restarted against a mission it read before
-    never learned the current mission, because body-layer skipped the
-    `PUT`. The start call alone now sets it, and returns what `PUT`
-    would."""
+    """An MI restarted against a mission it read before must still learn
+    the current mission, though body-layer skips the `PUT`: the start
+    call alone sets it, and returns what `PUT` would."""
     first = _running_server(
         tmp_path, fake_world_model_server, "happy-model", fake_ollama_server
     )
@@ -765,7 +761,7 @@ def test_start_clears_the_airborne_lock(
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
 ) -> None:
-    """BL-B12's questions-box lock resets on every mission start, not only
+    """The questions-box lock resets on every mission start, not only
     on a `PUT`."""
     base_url, _, _ = running_server
     _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
@@ -785,7 +781,7 @@ def test_start_with_rebuild_clears_the_stored_mission_and_is_404(
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
 ) -> None:
-    """`--rebuild` fires on the start call (MI-B14): the old reading is
+    """`--rebuild` fires on the start call: the old reading is
     cleared, the answer is `404`, and the follow-up `PUT` re-reads the
     mission -- the clear does not repeat on that `PUT`."""
     old_dir = tmp_path / "readings" / synthetic_key
@@ -830,8 +826,7 @@ def test_nav_recompute_before_full_run_is_404(
     synthetic_key: str,
 ) -> None:
     """A route-only `PUT` has no theatre known yet -- `understanding.json`
-    (the full run's own result) is what tags `theatre`, see `plans/
-    mi-brief-nav-edit/plan.md`'s "Mission-interpreter plumbing" section."""
+    (the full run's own result) is what tags `theatre`."""
     base_url, _, _ = running_server
     _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
 
@@ -850,8 +845,8 @@ def test_nav_recompute_invalid_key_format_is_400(
 
 @pytest.fixture
 def test_theatre_projected(monkeypatch: pytest.MonkeyPatch) -> None:
-    """MGRS <-> position is converted in-process by `dcs_coords` (user,
-    2026-12-11), which needs a registered projection; the synthetic
+    """MGRS <-> position is converted in-process by `dcs_coords`, which
+    needs a registered projection; the synthetic
     mission's `TestTheatre` borrows Syria's for these tests."""
     from dcs_coords.projections import THEATRE_PROJECTIONS
 
@@ -910,7 +905,7 @@ def test_nav_recompute_rejects_an_oversized_waypoint_array(
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
 ) -> None:
-    """[[MI-B9]]: a waypoint array above `_MAX_NAV_EDIT_WAYPOINTS` is
+    """A waypoint array above `_MAX_NAV_EDIT_WAYPOINTS` is
     rejected with `400` before `recompute_nav_table` ever makes a
     per-row world-model call."""
     base_url, _, _ = running_server
@@ -933,9 +928,8 @@ def test_nav_recompute_asks_world_model_for_no_coordinates(
     synthetic_key: str,
 ) -> None:
     """WP0's MGRS (and every row's) is converted in-process by
-    `dcs_coords` now (user, 2026-12-11) -- a recompute with no rows to
-    name makes no world-model call at all; the per-run WP0 cache stays
-    but no longer saves a round trip."""
+    `dcs_coords` -- a recompute with no rows to name makes no world-model
+    call at all."""
     from conftest import _WorldModelHandler
 
     base_url, _, _ = running_server
@@ -1029,7 +1023,7 @@ def _rebuild_miz_with_image_member(source: Path, dest: Path, image_data: bytes) 
 def test_brief_image_oversized_member_is_404_not_a_crash(
     running_server: tuple[str, ReadingStore, RunManager], tmp_path: Path
 ) -> None:
-    """[[MI-B6]]: an oversized briefing-image zip member (over
+    """An oversized briefing-image zip member (over
     `miz.reader.MAX_IMAGE_MEMBER_BYTES`) must `404` like a missing
     image -- never decompress unbounded, never escape as a raw
     exception."""
@@ -1058,7 +1052,7 @@ def test_brief_image_oversized_member_is_404_not_a_crash(
 def test_brief_image_unsupported_compression_method_is_404_not_a_crash(
     running_server: tuple[str, ReadingStore, RunManager], tmp_path: Path
 ) -> None:
-    """[[MI-B6]]: a briefing-image entry whose compression-method byte is
+    """A briefing-image entry whose compression-method byte is
     patched to an unsupported value opens and lists cleanly, and only
     raises `NotImplementedError` once `ZipFile.open(...).read(...)`
     actually tries to decompress it -- the widened `except` in
@@ -1125,7 +1119,7 @@ def test_put_with_rebuild_clears_the_old_reading_once(
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
 ) -> None:
-    """`--rebuild` (user, 2026-12-09): the first `PUT` of a key in this
+    """`--rebuild`: the first `PUT` of a key in this
     process deletes the old stored reading and re-reads the route; a
     second `PUT` of the same key stays idempotent."""
     old_dir = tmp_path / "readings" / synthetic_key
@@ -1154,7 +1148,7 @@ def test_put_with_rebuild_clears_the_old_reading_once(
         servers.close()
 
 
-# -- send-waypoints (`plans/waypoints/plan.md` Stage 2) ---------------------
+# -- send-waypoints -----------------------------------------------------------
 
 
 @pytest.fixture
@@ -1320,7 +1314,7 @@ def test_send_waypoints_body_layer_down_is_502(
         servers.close()
 
 
-# -- draw-route (`plans/mi-b10-draw-route/plan.md`) -------------------------
+# -- draw-route ---------------------------------------------------------------
 
 
 @pytest.fixture
@@ -1490,7 +1484,7 @@ def test_draw_route_viewer_refusal_is_502_with_its_reason(
         servers.close()
 
 
-# -- draw-allied (`plans/mi-b13-draw-allied/plan.md`) -----------------------
+# -- draw-allied --------------------------------------------------------------
 
 
 def _plant_allied_facts(

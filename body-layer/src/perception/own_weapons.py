@@ -1,5 +1,4 @@
-"""`OwnWeaponTracker` -- `[[BL-B67]]` Stage 5 (`plans/bl-b67-atgm-run/
-plan.md`, "Own-weapon channel, end to end"). Reads `GET /firing/latest`'s
+"""`OwnWeaponTracker` -- the own-weapon channel. Reads `GET /firing/latest`'s
 `"own_weapons"` key (`aircraft-layer`'s `OwnWeaponLedger.snapshot`) each
 poll and diffs it against what it has already seen, producing exactly one
 poll's worth of events: a confirmed launch, a failed launch, whether the
@@ -12,15 +11,12 @@ through the sight, and this module is where that perception is built.
 The Hook's own `seq` counter is an opaque, per-shot identifier, never a
 DCS object id, but it is still **never allowed to leave this module**:
 `OwnWeaponEvents` carries only `belief.atgm_run.LaunchEvent`/`FailedLaunch`
-(no `seq` field at all) plus two plain booleans. `belief/atgm_run.py`
-declared those two event types first, as the input shape this module's
-real producer would eventually fill (that module's own docstring) --
-reusing them here, rather than declaring a second pair, is what keeps
-`atgm_run.py`'s own shape unchanged now that a real producer exists.
+(no `seq` field at all) plus two plain booleans -- `atgm_run.py`'s own input
+types, reused rather than declaring a second pair.
 
 **A new `seq` is a launch only if it is both a guided weapon and existed
-at shot time.** The guided-missile filter (`category`/`guidance`) is
-Stage 0's own confirmed values (`category == 1 and guidance == 8`,
+at shot time.** The guided-missile filter (`category`/`guidance`) uses
+the probe-confirmed values (`category == 1 and guidance == 8`,
 `docs/acceptance/2026-11-27-bl-b67-stage0-probe-feedback.md` Q6) --
 passed in by the caller (`body.py`, from `atgm.toml`) rather than
 hardcoded here, so a second aircraft's own filter is a config change, not
@@ -55,9 +51,8 @@ from belief.atgm_run import FailedLaunch, LaunchEvent
 
 @dataclass(frozen=True, slots=True)
 class OwnWeaponEvents:
-    """One poll's own-weapon events (plan: `OwnWeaponEvents(launch,
-    failed_launch, missile_gone, own_feed_fresh, t_sim)`) -- `t_sim` is
-    deliberately not carried here; the caller already has its own poll
+    """One poll's own-weapon events -- `t_sim` is deliberately not carried
+    here; the caller already has its own poll
     time and `belief.atgm_run.AtgmInputs.now_sim` is where it belongs."""
 
     launch: LaunchEvent | None = None

@@ -1,14 +1,14 @@
-"""Stage 0 part 3 benchmark -- `plans/movement-detection/plan.md`.
+"""Transport cost benchmark for movement detection.
 
-The only part of the transport's cost question answerable on the Mac today
-(no DCS, no mission-scripting sandbox -- Stage 0 parts 1/2 are answered by
-prior production use and by the Hook script's own `os.clock()`
-self-measurement respectively, not by this test): parse -> join -> early-out
--> gate at a realistic N=300, synthesised end to end through the exact
-functions `NakedEyePerceptionSource.poll` calls, not a hand-rolled stand-in.
+The only part of the transport's cost question answerable without DCS (no
+mission-scripting sandbox -- the rest is answered by production use and by
+the Hook script's own `os.clock()` self-measurement): parse -> join ->
+early-out -> gate at a realistic N=300, synthesised end to end through the
+exact functions `NakedEyePerceptionSource.poll` calls, not a hand-rolled
+stand-in.
 
 This is a regression ceiling, not a precision timing tool (`pytest`'s own
-wall-clock timing is noisy) -- the plan's expectation was that this cost is
+wall-clock timing is noisy) -- the expectation is that this cost is
 "irrelevant next to the existing per-candidate `check_visibility` cost";
 this test confirms that rather than assuming it, with a generous bound
 (500 ms) well above any plausible real cost, so it fails loudly only on a

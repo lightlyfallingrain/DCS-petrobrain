@@ -1,22 +1,20 @@
 """The brief page's "Anything else" box, read by the model into the same
-entries the typed boxes take -- `plans/bl-b12-iff/plan.md` Stage 3
-(BL-B12). DCS World video game add-on; the areas are simulated mission
-ground.
+entries the typed boxes take. DCS World video game add-on; the areas are
+simulated mission ground.
 
 **The model only rewrites; code decides.** The model turns the pilot's
-own words (*"CU 5 is friendly, CU 6-1-3 has enemy units"*, user, explore
-round 6) into entry lines per box, in the syntax the typed boxes use
+own words (*"CU 5 is friendly, CU 6-1-3 has enemy units"*) into entry
+lines per box, in the syntax the typed boxes use
 (`line(...)`, `polygon(...)`, `area(...)`, a bare snail square, a point
 for a known enemy location). Then two checks, both code:
 
 1. every grid reference in an entry must appear in the pilot's text
    (spaces and case aside) -- the model may not invent or "correct" a
-   place (root `CLAUDE.md`: *"models interpret facts, they never invent
-   them"*);
+   place (models interpret facts, they never invent them);
 2. the surviving entries go through `schema.area_picture.parse_box` like
    any typed entry, so a reference that does not resolve is refused there.
 
-Nothing here draws on the map (user, U13 correction, 2026-12-16).
+Nothing here draws on the map.
 """
 
 from __future__ import annotations

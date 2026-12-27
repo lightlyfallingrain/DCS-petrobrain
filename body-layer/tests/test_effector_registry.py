@@ -1,7 +1,6 @@
-"""`belief.effector_registry` -- `plans/effector-sequences/plan.md`
-Stage 1, D5. Every bad-content case is entry- or file-scoped and
-collected rather than raised; the real committed files are the
-round-trip fixture."""
+"""`belief.effector_registry`. Every bad-content case is entry- or
+file-scoped and collected rather than raised; the real committed files are
+the round-trip fixture."""
 
 from __future__ import annotations
 
@@ -16,11 +15,10 @@ from belief.effector_registry import (
     load_registry,
 )
 
-#: Frozen copy of `config/sequences/` (2026-10-30). Tests that pin the
-#: shipped effector names, sequences or rows read this, not the real
-#: files, so editing the shipped sequences cannot break them (user
-#: direction, 2026-10-30). The raw dump stays the real one: it is
-#: generated from DCS, not hand-edited.
+#: Frozen copy of `config/sequences/`. Tests that pin the shipped effector
+#: names, sequences or rows read this, not the real files, so editing the
+#: shipped sequences cannot break them (user's rule). The raw dump stays
+#: the real one: it is generated from DCS, not hand-edited.
 _FIXTURE_SEQUENCES_DIR = Path(__file__).parent / "fixtures" / "effector_config"
 _DEFAULT_CURATED_PATH = _FIXTURE_SEQUENCES_DIR / "mi-24p" / "effectors.toml"
 _DEFAULT_RAW_DUMP_PATH = DEFAULT_RAW_DUMP_DIR / "mi-24p.toml"
@@ -119,9 +117,8 @@ def test_unverified_flag_carried_through(tmp_path: Path) -> None:
 
 
 def test_blind_write_flag_carried_through(tmp_path: Path) -> None:
-    """Debug 2026-11-29 (`plans/flight-lift-vector/debug-2026-11-29.md`,
-    defect 4) -- `blind_write` defaults `False` and is carried through
-    like `unverified` above."""
+    """`blind_write` defaults `False` and is carried through like
+    `unverified` above."""
     curated = _write(
         tmp_path / "curated.toml",
         _GOOD_CURATED.replace(
@@ -207,9 +204,9 @@ def test_index_out_of_range_drops_only_that_entry(tmp_path: Path) -> None:
 
 
 def test_colliding_device_cmd_arg_first_wins(tmp_path: Path) -> None:
-    """R13 (user: "keep first"), superseding Stage 1's "drop both" --
-    the entry declared earlier in the curated TOML file survives; the
-    later one is dropped and reported, naming the winner."""
+    """User's rule, "keep first": the entry declared earlier in the
+    curated TOML file survives; the later one is dropped and reported,
+    naming the winner."""
     curated = _write(
         tmp_path / "curated.toml",
         _GOOD_CURATED

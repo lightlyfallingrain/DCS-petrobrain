@@ -1,22 +1,19 @@
 --[[
 Petrobrain / effectors -- the generic cockpit-arg channel (watch_args/
-read_args) and the unrestricted cockpit-switch write. `AC-B12`
-(`plans/ac-b12-export-modules/plan.md`): one of the `dofile`-loaded
-module chunks `Export.lua` (the loader) composes. Depends only on `core`
-(loaded first), read as bare globals.
+read_args) and the unrestricted cockpit-switch write. One of the
+`dofile`-loaded module chunks `Export.lua` (the loader) composes. Depends
+only on `core` (loaded first), read as bare globals.
 --]]
 
 local M = {}
 
--- The generic cockpit-arg readback (`plans/effector-sequences/plan.md`
--- Stage 4, "readback by need" option B) -- replaces the old
--- `push_cockpit_switch_state` whole (decided, "remove"). Two classes,
+-- The generic cockpit-arg readback ("readback by need"). Two classes,
 -- never mixed on the wire:
 --
 -- - **Continuous (`watch_args`/this module's own per-tick push,
 --   `push_watched_args_state` below)**: a small, body-layer-declared set
---   of args, read at the existing 5 Hz export tick, sent only on change,
---   wire key `"watch_id"`.
+--   of args, read at the 5 Hz export tick, sent only on change, wire key
+--   `"watch_id"`.
 -- - **One-shot (`read_args`, `handle_read_args_command` below)**: any
 --   args a sequence trigger needs, read once on request and answered on
 --   the *same frame*, on the existing TCP connection (no new socket) --
@@ -29,10 +26,9 @@ local WATCHED_ARG_EPSILON = 0.01
 --: `aircraft-layer/src/schema/watched_args.py`'s own copies by
 --: `tests/test_export_lua_constants_parity.py`. `MAX_WATCHED_ARGS`
 --: bounds how large a single `watch_id`/`read_id` install can be (a
---: `SequenceFile.read_args` set exceeding it is a load-time D5 error on
---: the body-layer side); `MAX_WATCHED_ARG_NUMBER` is the Mi-24P dump's
---: own highest arg number with generous headroom (the dump's args run
---: 0-1034, per the first Stage 4 spec's own measurement).
+--: `SequenceFile.read_args` set exceeding it is a load-time error on the
+--: body-layer side); `MAX_WATCHED_ARG_NUMBER` is the Mi-24P dump's own
+--: highest arg number with generous headroom (the dump's args run 0-1034).
 local MAX_WATCHED_ARGS = 64
 local MAX_WATCHED_ARG_NUMBER = 4095
 
@@ -57,16 +53,15 @@ local watched_last_sent = {}
 local watched_force_send = false
 
 -- Parses an `"args":[...]` field shared by both `watch_args` and
--- `read_args` -- not a general JSON array parser (this project's
--- existing "hand-roll only what the fixed wire schema needs" policy),
--- since the only shape either op's `args` field ever carries is a flat
--- list of small non-negative integers. Returns the sorted, deduplicated
--- list of integers, or `nil` on any violation -- an invalid token, a
--- value over `MAX_WATCHED_ARG_NUMBER`, or more than `MAX_WATCHED_ARGS`
--- distinct values after dedup -- so the caller rejects the **whole** op
--- rather than silently truncating or dropping just the bad entry (a
--- truncated set would look installed while silently missing args). `[]`
--- (an empty array) is valid and returns `{}`.
+-- `read_args` -- not a general JSON array parser (hand-roll only what the
+-- fixed wire schema needs), since the only shape either op's `args` field
+-- ever carries is a flat list of small non-negative integers. Returns the
+-- sorted, deduplicated list of integers, or `nil` on any violation -- an
+-- invalid token, a value over `MAX_WATCHED_ARG_NUMBER`, or more than
+-- `MAX_WATCHED_ARGS` distinct values after dedup -- so the caller rejects
+-- the **whole** op rather than silently truncating or dropping just the
+-- bad entry (a truncated set would look installed while silently missing
+-- args). `[]` (an empty array) is valid and returns `{}`.
 local function parse_arg_list(json_text)
     local list_text = json_text:match('"args"%s*:%s*%[([^%]]*)%]')
     if list_text == nil then
@@ -134,7 +129,7 @@ end
 -- {"t":...,"watch_id":"...","watched":{"<arg>":<raw>,...}}. `args` gives
 -- the key order (ascending, since `parse_arg_list`/`handle_watch_args_
 -- command` already sorted it); an arg whose read failed is **omitted**
--- from `values`, never sent as 0 -- absent means unknown, the D3 posture
+-- from `values`, never sent as 0 -- absent means unknown, the posture
 -- this wire format exists to preserve.
 local function encode_watched_args_line(t, watch_id, args, values)
     local parts = {}
@@ -174,10 +169,9 @@ end
 -- invalid op (bad/missing id, bad/oversized `args`) leaves whatever set
 -- was already installed untouched and logs the rejection -- same
 -- "reject the whole op, never partially apply it" rule `handle_cockpit_
--- switch_command` below already follows for its own fields. Unchanged
--- `(data)` signature -- `commands.lua`'s dispatch table calls every
--- handler as `handler(data, t)` uniformly; Lua drops the extra `t`
--- argument here same as it always has.
+-- switch_command` below follows for its own fields. `(data)` signature --
+-- `commands.lua`'s dispatch table calls every handler as `handler(data,
+-- t)` uniformly; Lua drops the extra `t` argument here.
 local function handle_watch_args_command(data)
     local watch_id_value = extract_json_id_field(data, "watch_id")
     local args = parse_arg_list(data)
@@ -229,23 +223,19 @@ local function handle_read_args_command(data, t)
     end
 end
 
--- Writes *any* clickable cockpit control the caller names
--- (plans/9k113-effectors/plan.md, BL-B66 Stage 1) -- GetDevice(device):
--- performClickableAction(cmd, value), no allow-list of which
--- device/cmd pairs are accepted. **Deliberate, user direction 2026-10-21,
--- overriding the security plan review's required fix**: "Allow any
--- cockpit switch. That gives us much more freedom later and even now
--- with experimenting. This is LAN only and switch behaviour is limited
--- to DCS." See aircraft-layer/CLAUDE.md's "What this is" section for the
+-- Writes *any* clickable cockpit control the caller names --
+-- GetDevice(device):performClickableAction(cmd, value), no allow-list of
+-- which device/cmd pairs are accepted. **Deliberate, by user direction,
+-- overriding a security review's allow-list fix**: "Allow any cockpit
+-- switch. That gives us much more freedom later and even now with
+-- experimenting. This is LAN only and switch behaviour is limited to
+-- DCS." See aircraft-layer/CLAUDE.md's "What this is" section for the
 -- full quote and the standing invariant this is a named departure from.
 -- Validated for *shape* only -- device/cmd must be integers, value a
 -- finite number -- never for *which* switch. Every write is debug-logged
--- (flag-gated, this project's existing convention), so a stray/careless
--- write is at least diagnosable after the fact even though it is not
--- prevented. Extraction moved inside the handler itself (`AC-B12`,
--- normalizing to the `(data, t)` shape every `commands.lua` handler
--- uses) -- same validation/semantics as before, only where the
--- extraction happens moved; `t` is unused here.
+-- (flag-gated), so a stray/careless write is at least diagnosable after
+-- the fact even though it is not prevented. Uses the `(data, t)` shape
+-- every `commands.lua` handler uses; `t` is unused here.
 local function handle_cockpit_switch_command(data, t)
     local device = extract_json_number_field(data, "device")
     local cmd = extract_json_number_field(data, "cmd")
@@ -272,13 +262,12 @@ local function handle_cockpit_switch_command(data, t)
     end)
 end
 
--- Sends the continuous watched-args feed's own change-gated line
--- (`plans/effector-sequences/plan.md` Stage 4) -- called inside the 5 Hz
--- export section, *after* the telemetry line's own send has succeeded
--- (so `client` is alive and `LoGetSelfData` worked, meaning we are
--- actually in the cockpit, not the briefing screen). A true no-op when
--- no set has been installed yet (`#watched_args == 0`), the ordinary
--- state before body-layer's first `watch_args` POST lands.
+-- Sends the continuous watched-args feed's own change-gated line --
+-- called inside the 5 Hz export section, *after* the telemetry line's own
+-- send has succeeded (so `client` is alive and `LoGetSelfData` worked,
+-- meaning we are actually in the cockpit, not the briefing screen). A true
+-- no-op when no set has been installed yet (`#watched_args == 0`), the
+-- ordinary state before body-layer's first `watch_args` POST lands.
 local function push_watched_args_state(t)
     if client == nil then
         return
@@ -314,24 +303,21 @@ local function push_watched_args_state(t)
     watched_force_send = false
 end
 
--- `plans/effector-sequences/plan.md` Stage 4: a (re)connect means the
--- export script just lost whatever it last sent -- force a full
--- watched-args snapshot on the next tick rather than waiting for a value
--- to change. Called by the loader on both of `core`'s connect/reconnect
--- paths (`LuaExportStart`, and the mid-tick reconnect inside
--- `LuaExportAfterNextFrame`), mirroring the single-file version's two
--- `watched_force_send = true` call sites exactly.
+-- A (re)connect means the export script just lost whatever it last sent
+-- -- force a full watched-args snapshot on the next tick rather than
+-- waiting for a value to change. Called by the loader on both of `core`'s
+-- connect/reconnect paths (`LuaExportStart`, and the mid-tick reconnect
+-- inside `LuaExportAfterNextFrame`).
 local function force_resend()
     watched_force_send = true
 end
 
 local function on_stop()
-    -- `plans/effector-sequences/plan.md` Stage 4: "a stale X must never
-    -- survive" (this project's own convention). The collector clears its
-    -- own cache on the matching `export_version` line either way, but
-    -- resetting here too means a reconnect to the *same* collector
-    -- process (no export_version re-send) still starts from an empty
-    -- set rather than one that belonged to the mission that just ended.
+    -- "A stale X must never survive". The collector clears its own cache
+    -- on the matching `export_version` line either way, but resetting here
+    -- too means a reconnect to the *same* collector process (no
+    -- export_version re-send) still starts from an empty set rather than
+    -- one that belonged to the mission that just ended.
     watched_args = {}
     watched_id = nil
     watched_last_sent = {}

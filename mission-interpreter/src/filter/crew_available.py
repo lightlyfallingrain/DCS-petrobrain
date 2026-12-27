@@ -1,17 +1,16 @@
 """Produces the "crew-available" subset of a parsed mission: `RawMission`
 in, `CrewAvailableMission` out.
 
-**Side-aware since `plans/mi-briefing-reading/plan.md` Stage 2.** A group
-is "known" iff it is on the player's own side (`own_side`, resolved by
-the caller via `schema.build.find_ownship_side`) **and** not
-`late_activation` -- `hidden`/`hidden_on_planner`/`hidden_on_mfd` no
-longer exclude an own-side group (user, explore notes: "location of own
-coalition units is known, they would report to HQ and a briefing would
-have them"). Every group on any other side is excluded regardless of its
-flags, full stop -- enemy/neutral positions wait for the fog-of-war stage
-(deferred). `own_side=None` (0 or >=2 Player/Client-skill units found)
-excludes every group: with no side resolved as "own," nothing qualifies,
-the same deny-by-default posture this module always had.
+**Side-aware.** A group is "known" iff it is on the player's own side
+(`own_side`, resolved by the caller via
+`schema.build.find_ownship_side`) **and** not `late_activation` --
+`hidden`/`hidden_on_planner`/`hidden_on_mfd` do not exclude an own-side
+group (own coalition units would report to HQ and a briefing would have
+them). Every group on any other side is excluded regardless of its
+flags, full stop -- enemy/neutral positions wait for a fog-of-war
+mechanism. `own_side=None` (0 or >=2 Player/Client-skill units found)
+excludes every group: with no side resolved as "own," nothing qualifies
+(deny by default).
 
 `CrewAvailableMission` deliberately does **not** carry a raw-passthrough
 field the way `miz.tree.RawMission` does (`RawMission.raw`/`trig_raw`) --
@@ -34,8 +33,8 @@ from dataclasses import dataclass
 
 from miz.tree import BriefingText, Coalition, Country, Group, RawMission, TriggerZone
 
-#: `RawMission.briefing_images`' side-letter keys, by coalition-side name
-#: -- `plans/mi-brief-prose/plan.md` Stage 1. The only place this mapping
+#: `RawMission.briefing_images`' side-letter keys, by coalition-side name.
+#: The only place this mapping
 #: exists; `RawMission.briefing_images` itself is keyed by letter only
 #: (real `pictureFileName<R|B|N>` field names), never by side name.
 _SIDE_LETTERS: dict[str, str] = {"red": "R", "blue": "B", "neutrals": "N"}
@@ -45,10 +44,9 @@ _SIDE_LETTERS: dict[str, str] = {"red": "R", "blue": "B", "neutrals": "N"}
 class CrewAvailableMission:
     """The subset of a parsed mission a crew could plausibly know about
     before any model-based interpretation happens. Still deterministic,
-    filtered output -- not yet a Mission Understanding (that schema is a
-    later stage, not built yet).
+    filtered output -- not a Mission Understanding (`schema`).
 
-    `briefing_images` (Stage 1) carries only `own_side`'s own entry from
+    `briefing_images` carries only `own_side`'s own entry from
     `RawMission.briefing_images` -- own-side-only, the same posture every
     other side-dependent field on this dataclass already has (unlike
     `kneeboard_images`, which is a flat zip-path list with no side

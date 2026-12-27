@@ -1,88 +1,50 @@
 """Run the collector process: Export.lua listener + Mac-facing LAN API.
 
 Both `CollectorServer` (loopback push from Export.lua) and `TelemetryAPIServer`
-(LAN-reachable poll API, plan stage 4) run in this one process, sharing a
-single `TelemetryCache` instance. Before stage 4, this only dumped the latest
-sample to stdout for manual verification (plan stage 2); that dump is kept
-(`--dump-interval`) since it's still useful for watching the pipeline without
-a separate HTTP client.
+(LAN-reachable poll API) run in this one process, sharing the caches.
+`--dump-interval` prints the latest sample to stdout, for watching the
+pipeline without a separate HTTP client.
 
-A `CommandSender` (BL-6, `plans/bl6-commands-inspect-adapt/plan.md`) is
-constructed here and handed to `TelemetryAPIServer` for `POST /command/
-petrovich_search`, this pipeline's first inbound/write path (`BL-B96`
-removed the original first, `TextOverlaySender`/`POST /text/push`).
+Write paths (collector -> DCS or this box), each handed to
+`TelemetryAPIServer`:
 
-An `AudioPlaybackSender` (BL-10 first slice, `plans/tts-voice-output/
-plan.md`) is constructed the same way as `command_sender`
-for `POST /audio/play`, this pipeline's second inbound/write path -- unlike
-that one, it has no host/port (it plays audio directly on this box via
-`winsound`, no loopback UDP peer involved).
+- `CommandSender` -- `Export.lua`'s inbound UDP listener (`POST
+  /command/*`, also the install side of watched args).
+- `AudioPlaybackSender` -- `POST /audio/play`; plays audio directly on this
+  box via `winsound`, no loopback peer. Its gate/volume provider is
+  `Spu8Cache.gate_state`. With `--playback-events-url`, each line's end
+  goes to audio-adapter through `PlaybackEventSender`.
+- With `--body-events-url`, cockpit events (`collector.cockpit_events`)
+  go to body-layer through a `JsonEventSender`.
+- `LookDirectionSender` -- the LOS Hook script's own inbound listener
+  (`land.*`/`world.*` are only reachable from the mission-scripting state,
+  not Export's).
 
-A `UnitVelocityReceiver` (`plans/movement-detection/plan.md` Stage 1) is
-opened and run on its own background thread the same way, feeding a
-`UnitVelocityCache` that `GET /unit_velocity/latest` reads -- the first
-channel running the opposite direction (Hook script -> collector, not
-collector -> Hook/Export.lua).
+Hook -> collector receivers, each opened and run on its own background
+thread:
 
-A `LineOfSightReceiver` (`plans/dcs-driven-los/plan.md`, X-B29) is opened and
-run on its own background thread the same way as `unit_velocity_receiver`,
-feeding a `LineOfSightCache` that `GET /line_of_sight/latest` reads -- the
-second channel running the Hook-to-collector direction. A `LookDirectionSender`
-is constructed the same way as `command_sender` for `POST /command/
-look_direction`, this pipeline's fifth inbound/write path -- unlike
-`command_sender` (which targets `Export.lua`'s inbound listener), this one
-targets the LOS Hook script's own inbound listener (`land.*`/`world.*` are
-only reachable from the mission-scripting state, not Export's).
+- `UnitVelocityReceiver` -> `UnitVelocityCache` (`GET /unit_velocity/latest`).
+- `LineOfSightReceiver` -> `LineOfSightCache` (`GET /line_of_sight/latest`).
+- `FiringEventsReceiver` -> `EmitterTracker` (`GET /firing/latest`): not a
+  `*Cache` but a small stateful machine that latches/watchdogs raw
+  `S_EVENT_SHOOTING_START`/`_END` events into "who is currently firing" --
+  see that module's own docstring.
+- `MissionStartReceiver` -> `MissionStartCache` (`GET
+  /mission_start/latest`), plus its own `file_cache` (a `MissionFileCache`,
+  constructed inside the receiver) holding the current event's temp-copy
+  bytes + reuse key, served by `GET /mission_start/miz`.
 
-A `FiringEventsReceiver`/`EmitterTracker` pair (`plans/emitter-visibility/
-plan.md` Stage B, `AC-B8`) is opened and run on its own background thread
-the same way as `line_of_sight_receiver` -- the third channel running the
-Hook-to-collector direction. Unlike every other feed above, the thing fed
-by the receiver is not a `*Cache` but a small stateful machine
-(`collector.firing_receiver.EmitterTracker`) that latches/watchdogs raw
-`S_EVENT_SHOOTING_START`/`_END` events into "who is currently firing" --
-see that module's own docstring. `GET /firing/latest` reads its
-`snapshot()`.
+Export.lua-fed caches (via `CollectorServer`): telemetry, world objects,
+Petrovich indication/wheel, PTT, SPU-8 (`/spu8/state`, also gating
+`/ptt/state`'s `"intercom"` field), sight servo, payload, AI-pilot wheel,
+flight control, flight desired, and `WatchedArgsCache`.
 
-A `Spu8Cache` (`plans/spu8-intercom/plan.md`) is constructed the same way
-as `ptt_cache` -- fed by `CollectorServer` from Export.lua's "net1" lines,
-served by `GET /spu8/state`, and consumed by `_handle_ptt_state` to gate
-`/ptt/state`'s own `"intercom"` field (Stage 2). Its `gate_state` method is
-also handed to `AudioPlaybackSender` as the gate/volume provider consulted
-before each queued line plays (Stage 3).
-
-A `MissionStartReceiver` (`plans/bl15-mission-start/plan.md`, BL-15 Stage 1)
-is opened and run on its own background thread the same way as
-`unit_velocity_receiver` -- the fourth channel running the Hook-to-collector
-direction, feeding a `MissionStartCache` that `GET /mission_start/latest`
-reads. **BL-15 Stage 2** (`plans/bl15-mission-start/plan-stage2.md`, Stage
-4) gives it a second cache of its own: `mission_start_receiver.file_cache`
-(a `MissionFileCache`, constructed inside the receiver, not here) holds
-the current event's temp-copy bytes + reuse key, read on each datagram and
-served by `GET /mission_start/miz`.
-
-A `PayloadCache` (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md` Stage 4) is
-constructed the same way as `sight_servo_cache` -- fed by `CollectorServer`
-from Export.lua's "stations" lines, served by `GET /payload/latest`.
-
-An `AiPilotWheelCache` (`plans/flight-control/plan.md`, BL-16 mode 2, Stage
-P1) is constructed the same way again -- fed by `CollectorServer` from
-Export.lua's "apw_parked_active" lines, served by
-`GET /ai_pilot_wheel/latest`.
-
-A `WatchedArgsCache` + `ArgReadBroker` pair (`plans/effector-sequences/
-plan.md` Stage 4) replaces the former `CockpitSwitchCache` (decided,
-"remove"). `WatchedArgsCache` is constructed the same way as `spu8_cache`
--- fed by `CollectorServer` from Export.lua's "watch_id" lines, served by
-`GET /watched_args/latest`; its install side (`POST /command/watch_args`)
-reuses `command_sender` (above). `ArgReadBroker` is different in kind from
-every cache here: it is not fed by `CollectorServer` passively, it *drives*
-a UDP send (also via `command_sender`) and then blocks the calling
-`POST /query/read_args` HTTP handler thread until `CollectorServer`'s own
-connection thread calls `handle_reply_line` on the matching "read_id" TCP
-reply -- so both halves of this request/reply pair, and the single
-`ArgReadBroker` instance connecting them, are shared between the collector
-and API server exactly as `WatchedArgsCache` is.
+`ArgReadBroker` is different in kind from every cache: it is not fed by
+`CollectorServer` passively, it *drives* a UDP send (via `command_sender`)
+and then blocks the calling `POST /query/read_args` HTTP handler thread
+until `CollectorServer`'s own connection thread calls `handle_reply_line`
+on the matching "read_id" TCP reply -- so the one instance is shared
+between the collector and API server.
 
 Usage: python -m collector [--host HOST] [--port PORT] [--api-host HOST]
        [--api-port PORT]
@@ -126,13 +88,17 @@ from collector.command_sender import DEFAULT_PORT as COMMAND_DEFAULT_PORT
 from collector.command_sender import (
     LOOK_DIRECTION_DEFAULT_HOST,
     LOOK_DIRECTION_DEFAULT_PORT,
+    WINGMAN_DEFAULT_HOST,
+    WINGMAN_DEFAULT_PORT,
     CommandSender,
     LookDirectionSender,
+    WingmanSender,
 )
 from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import DEFAULT_HOST as FIRING_DEFAULT_HOST
 from collector.firing_receiver import DEFAULT_PORT as FIRING_DEFAULT_PORT
 from collector.firing_receiver import EmitterTracker, FiringEventsReceiver
+from collector.json_event_sender import JsonEventSender
 from collector.line_of_sight_receiver import DEFAULT_HOST as LOS_DEFAULT_HOST
 from collector.line_of_sight_receiver import DEFAULT_PORT as LOS_DEFAULT_PORT
 from collector.line_of_sight_receiver import LineOfSightReceiver
@@ -143,6 +109,7 @@ from collector.mission_start_receiver import (
     DEFAULT_PORT as MISSION_START_DEFAULT_PORT,
 )
 from collector.mission_start_receiver import MissionStartReceiver
+from collector.playback_events import PlaybackEventSender
 from collector.server import DEFAULT_HOST, DEFAULT_PORT, CollectorServer
 from collector.unit_velocity_receiver import DEFAULT_HOST as UNIT_VELOCITY_DEFAULT_HOST
 from collector.unit_velocity_receiver import DEFAULT_PORT as UNIT_VELOCITY_DEFAULT_PORT
@@ -208,6 +175,17 @@ def main() -> None:
         help="line-of-sight Hook script's inbound command listener port",
     )
     parser.add_argument(
+        "--wingman-host",
+        default=WINGMAN_DEFAULT_HOST,
+        help="mission-start Hook script's inbound wingman listener host (loopback)",
+    )
+    parser.add_argument(
+        "--wingman-port",
+        type=int,
+        default=WINGMAN_DEFAULT_PORT,
+        help="mission-start Hook script's inbound wingman listener port",
+    )
+    parser.add_argument(
         "--mission-start-host",
         default=MISSION_START_DEFAULT_HOST,
         help="mission-start Hook script's UDP sender host (loopback)",
@@ -234,6 +212,22 @@ def main() -> None:
         type=float,
         default=1.0,
         help="seconds between stdout dumps of the latest sample",
+    )
+    parser.add_argument(
+        "--playback-events-url",
+        default=None,
+        help=(
+            "audio-adapter's POST /playback/events URL; report when each "
+            "spoken line ends (off when absent)"
+        ),
+    )
+    parser.add_argument(
+        "--body-events-url",
+        default=None,
+        help=(
+            "body-layer's POST /aircraft/events URL; push cockpit events such "
+            "as launch_authorized (off when absent)"
+        ),
     )
     parser.add_argument(
         "--debug-api",
@@ -297,6 +291,8 @@ def main() -> None:
         host=args.look_direction_host, port=args.look_direction_port
     )
     look_direction_sender.open()
+    wingman_sender = WingmanSender(host=args.wingman_host, port=args.wingman_port)
+    wingman_sender.open()
     emitter_tracker = EmitterTracker()
     firing_events_receiver = FiringEventsReceiver(
         emitter_tracker, host=args.firing_host, port=args.firing_port
@@ -312,43 +308,38 @@ def main() -> None:
     ptt_cache = PttCache()
 
     # Same shape as ptt_cache above, plus `AudioPlaybackSender`'s gate/
-    # volume provider (`plans/spu8-intercom/plan.md` Stage 3) -- real
-    # wiring passes `spu8_cache.gate_state` (fail-safe-closed when no SPU-8
-    # sample has arrived yet, matching Stage 2's capture-gating default),
-    # unlike `AudioPlaybackSender`'s own constructor default (`_always_open`)
-    # which exists only for pre-existing call sites/tests.
+    # volume provider -- real wiring passes `spu8_cache.gate_state`
+    # (fail-safe-closed when no SPU-8 sample has arrived yet), unlike
+    # `AudioPlaybackSender`'s own constructor default (`_always_open`).
     spu8_cache = Spu8Cache()
-    audio_sender = AudioPlaybackSender(gate_state=spu8_cache.gate_state)
+    playback_events: PlaybackEventSender | None = None
+    if args.playback_events_url is not None:
+        playback_events = PlaybackEventSender(args.playback_events_url)
+        playback_events.open()
+    audio_sender = AudioPlaybackSender(
+        gate_state=spu8_cache.gate_state,
+        on_event=playback_events.emit if playback_events is not None else None,
+    )
     audio_sender.open()
 
-    # `plans/effector-sequences/plan.md` Stage 4 -- replaces the former
-    # cockpit_switch_cache. Reuses command_sender (above) for the install
-    # side (POST /command/watch_args); the one-shot read side
+    # Reuses command_sender (above) for the install side
+    # (POST /command/watch_args); the one-shot read side
     # (POST /query/read_args) is arg_read_broker below, which also drives
     # command_sender directly (its own send_read_args).
     watched_args_cache = WatchedArgsCache()
     arg_read_broker = ArgReadBroker(command_sender)
-    # `[[BL-B80]]` v2 -- the DCS-slave servo's own status feed, a second
-    # cache from watched_args_cache above (see `schema.sight_servo`'s
-    # own "Departure, stated").
+    # The DCS-slave servo's own status feed, separate from
+    # watched_args_cache above (see `schema.sight_servo`).
     sight_servo_cache = SightServoCache()
-    # `[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md` Stage 4 -- the ownship
-    # loadout feed, same "latest of one, fed on change" shape as every
-    # cache above.
+    # The ownship loadout feed, same "latest of one, fed on change" shape
+    # as every cache above.
     payload_cache = PayloadCache()
-    # `plans/flight-control/plan.md`, BL-16 mode 2, Stage P1 -- the
-    # AI-pilot-wheel status feed, same "latest of one" shape as
-    # sight_servo_cache above (a per-frame feed, constructed the same way).
+    # The AI-pilot-wheel status feed, a per-frame "latest of one" like
+    # sight_servo_cache above.
     ai_pilot_wheel_cache = AiPilotWheelCache()
-    # `plans/flight-control/plan.md`, BL-16 mode 1, Stage M1 -- the
-    # flight-control status feed, same "latest of one" shape as
-    # ai_pilot_wheel_cache above (a per-frame feed, constructed the same
-    # way).
+    # The mode-1 flight-control status feed, per-frame "latest of one".
     flight_control_cache = FlightControlCache()
-    # `plans/flight-desired-state/plan.md`, BL-16 Stages 1-2 -- the
-    # flight-desired status feed, same "latest of one" shape as
-    # flight_control_cache above (a per-frame feed, constructed the
-    # same way).
+    # The flight-desired status feed, per-frame "latest of one".
     flight_desired_cache = FlightDesiredCache()
 
     debug_buffer = DebugBuffer() if args.debug_api else None
@@ -356,6 +347,10 @@ def main() -> None:
         logger.info(
             "debug API on: /debug/trace, /debug/acks, /debug/pulse, /debug/profile"
         )
+    body_events: JsonEventSender | None = None
+    if args.body_events_url is not None:
+        body_events = JsonEventSender(args.body_events_url, "body event")
+        body_events.open()
     collector = CollectorServer(
         cache,
         world_objects_cache,
@@ -371,6 +366,7 @@ def main() -> None:
         flight_control_cache=flight_control_cache,
         flight_desired_cache=flight_desired_cache,
         debug_buffer=debug_buffer,
+        on_cockpit_event=body_events.send if body_events is not None else None,
         host=args.host,
         port=args.port,
     )
@@ -403,6 +399,7 @@ def main() -> None:
         flight_control_cache=flight_control_cache,
         flight_desired_cache=flight_desired_cache,
         debug_buffer=debug_buffer,
+        wingman_sender=wingman_sender,
     )
     api.open()
     api_thread = threading.Thread(target=api.serve_forever, daemon=True)
@@ -420,9 +417,14 @@ def main() -> None:
         collector.close()
         command_sender.close()
         audio_sender.close()
+        if playback_events is not None:
+            playback_events.close()
+        if body_events is not None:
+            body_events.close()
         unit_velocity_receiver.close()
         line_of_sight_receiver.close()
         look_direction_sender.close()
+        wingman_sender.close()
         firing_events_receiver.close()
         mission_start_receiver.close()
 

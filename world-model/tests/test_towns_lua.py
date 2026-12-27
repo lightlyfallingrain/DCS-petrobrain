@@ -10,9 +10,8 @@ Provenance: `world-model/research/2026-09-03-m5-nodes-lua-probe.txt`
 (`map/towns.lua` grep-pass section, `20260903T204237Z`), plus the raw copy
 staged at `world-model/data/raw/dcs/syria/map/towns.lua` (gitignored). The
 three "Yeniyurt" lines are real, distinct entries (different coordinates)
-confirmed by re-parsing the full 1,182-entry dump -- see
-`plans/m5-first-persistent-model/plan.md`'s towns.py spec ("31 entries have
-duplicate names").
+confirmed by re-parsing the full 1,182-entry dump (31 entries have
+duplicate names).
 """
 
 from pathlib import Path

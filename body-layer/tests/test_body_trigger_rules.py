@@ -1,7 +1,7 @@
-"""The poll loop's half of `plans/lua-trigger-rules/plan.md` Stage 3: a
-trigger fired in the real poll loop runs the rules bound to it, a table a
-rule executes is enqueued, and the engine writes it (review R1). Reuses
-`test_body.py`'s seat-change poll-loop harness."""
+"""The poll loop's half of the Lua trigger rules: a trigger fired in the
+real poll loop runs the rules bound to it, a table a rule executes is
+enqueued, and the engine writes it. Reuses `test_body.py`'s seat-change
+poll-loop harness."""
 
 from __future__ import annotations
 

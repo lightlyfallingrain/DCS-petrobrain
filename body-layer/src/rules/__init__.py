@@ -1,4 +1,4 @@
-"""Spoken commands as Lua rules (`plans/speech-rules/plan.md`, BL-17).
+"""Spoken commands as Lua rules.
 
 `sandbox.py` is the only module here (or anywhere in this codebase) that
 imports `lupa`. `loader.py` reads `config/rules/*.lua`; `engine.py` turns

@@ -1,5 +1,4 @@
-"""The one-shot read path's collector-side correlation point -- `plans/
-effector-sequences/plan.md` Stage 4, S4.2 ("readback by need", option B).
+"""The one-shot read path's collector-side correlation point.
 
 **Synchronous at the collector, not an async ticket.** `POST
 /query/read_args` blocks the HTTP worker thread for up to
@@ -11,13 +10,12 @@ the correlation belongs here rather than in body-layer (which would need
 its own async polling) or in `Export.lua` (which cannot address a specific
 HTTP caller). An async design (mint a request id now, poll for the reply
 later) would delay a single-row "Observ on" switch flip by one full
-body-layer poll (about 1 s) past today's timing -- see the plan's own
-"Synchronous, not an async ticket" rationale.
+body-layer poll (about 1 s).
 
 `read_id` is minted by this broker itself (`secrets.token_hex(6)`, a
 CSPRNG, not `random` -- good practice for a correlation key even though it
-is never attacker-influenced here, per the security plan review), never
-taken from the caller -- a LAN actor cannot predict or collide one."""
+is never attacker-influenced here), never taken from the caller -- a LAN
+actor cannot predict or collide one."""
 
 from __future__ import annotations
 
@@ -127,7 +125,7 @@ class ArgReadBroker:
         """Called by `collector.server.CollectorServer._handle_line` for a
         `"read_id"` line. Validates `"values"` with the same
         `schema.parse_arg_values` the continuous feed's `WatchedArgsState.
-        from_dict` uses (security plan review required change 1) --
+        from_dict` uses --
         a malformed reply is dropped at WARNING, and the waiting `read()`
         call times out to `ArgReadTimeout` rather than ever seeing a bad
         value. A reply for an unknown or already-timed-out `read_id` is

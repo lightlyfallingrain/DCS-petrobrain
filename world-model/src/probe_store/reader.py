@@ -6,10 +6,9 @@ connection (as `test_probe_store.py` uses throughout), or the alias a
 caller `ATTACH`ed the probe store under on an existing connection (e.g.
 `query.describe.describe_position` attaches it as `"probe"` so it can read
 both the base store's `main` schema and the probe store's `probe` schema on
-one `sqlite3.Connection`, per the plan's ATTACH-based read integration).
-This is the one design choice that keeps `store/reader.py` completely
-unmodified: nothing here ever needs the base store's reader to become
-schema-aware.
+one `sqlite3.Connection`). This keeps `store/reader.py` schema-unaware:
+nothing here ever needs the base store's reader to know about attached
+databases.
 """
 
 import sqlite3
@@ -155,23 +154,11 @@ def load_chunk_elevation_window(
     chunk_iz)` plus a **1-cell border on every side**, from the `"elevation"`
     grid -- or `None` if no `"elevation"` grid exists in this store at all.
 
-    The border originally existed so the old per-cell discrete-Laplacian
-    `terrain.curvature.classify_curvature`'s full-4-neighbour-window rule
-    gave every one of the chunk's own cells a verdict without a feature
-    ever bleeding from one chunk's classification into another's stored
-    rows (that rule excluded a grid's outermost ring; a 1-cell border made
-    the chunk's own interior exactly the classifiable region).
-
-    `terrain-feature-probing`'s marker-controlled-watershed mechanism
-    (`build.ingest_terrain.ingest_terrain_chunk`, since removed) replaced
-    that per-cell rule and had no equivalent single-ring edge-exclusion
-    guarantee. `landform-geomorphons` removed chunk-scoped ridge/valley
-    extraction from `build.pipeline.add_probe_chunk` entirely -- its own
-    processing unit is a whole SRTM tile with a multi-kilometre margin, not
-    a chunk-sized window -- so this function no longer has a terrain
-    consumer at all; it is kept as a general-purpose local elevation-
-    window accessor (still exercised directly by `tests/test_probe_store.py`)
-    in case a future chunk-scoped consumer needs one.
+    The border lets a neighbourhood operation give every one of the
+    chunk's own cells a verdict without a result bleeding from one chunk
+    into another's. No production code calls this (terrain extraction runs
+    per SRTM tile, not per chunk); it is a general-purpose local
+    elevation-window accessor exercised by `tests/test_probe_store.py`.
 
     Border cells that fall in a chunk nobody has probed yet come back as
     `None` samples, same as any other unsampled cell -- never fabricated

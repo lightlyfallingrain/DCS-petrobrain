@@ -1,11 +1,11 @@
 # BL-B78 — `speech.py`'s module docstring still documents the pre-brevity hedge register
 
-- [ ] **BL-B78 — The "Stage 4b — the count clause" section of `body-layer/src/belief/speech.py`'s
+- [x] **BL-B78 — The "Stage 4b — the count clause" section of `body-layer/src/belief/speech.py`'s
   module docstring describes `_cardinality_phrase` as returning phrases *with* an article and
   connector — *"a handful of trucks"*, *"a couple of armor"*, and literally **"`_cardinality_phrase`
   returns `'a handful of'`"** — plus a paragraph headed *"The phrase carries its own connector"*.
   The function returns bare stems and has since the 2026-09-23 brevity conversion. Documentation
-  only; no behaviour.** #status/open
+  only; no behaviour.** #status/done · Closed 2026-12-23 by user direction: the module docstring already describes bare stems (`"handful trucks"`, no article or connector); nothing left to change.
 
   Found by the Reviewer during `[[BL-B77]]` (`plans/contacts-callout/review-bl-b77.md`), raised
   explicitly as optional and out of that item's stated scope, and filed rather than folded in so

@@ -1,5 +1,5 @@
-"""`schema.area_picture` -- the pilot's area entries (BL-B12, DCS World video
-game add-on). Resolvers are fakes: names map to DCS `(x, z)`."""
+"""`schema.area_picture` -- the pilot's area entries (DCS World video game
+add-on). Resolvers are fakes: names map to DCS `(x, z)`."""
 
 from __future__ import annotations
 

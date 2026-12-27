@@ -1,6 +1,5 @@
-"""Tests for `perception.emitters` -- `burning_emitters` (`plans/
-emitter-visibility/plan.md`, `BL-B72` Stage A) and `firing_emitters`/
-`resolve_emitters` (Stage B, `BL-B73`)."""
+"""Tests for `perception.emitters` -- `burning_emitters`,
+`firing_emitters` and `resolve_emitters`."""
 
 from __future__ import annotations
 
@@ -165,7 +164,7 @@ def test_unit_with_no_matching_active_entry_is_not_firing() -> None:
 
 def test_a_non_firing_kind_in_the_active_map_is_ignored() -> None:
     """`EmitterTracker` is the only producer of this map and never emits
-    anything but `"firing"` today, but `firing_emitters` checks the kind
+    anything but `"firing"`, but `firing_emitters` checks the kind
     explicitly rather than trusting every entry -- defensive against a
     future `LAUNCH_SMOKE` entry (`[[BL-B74]]`) landing in the same map and
     being misread as gun fire."""
@@ -185,9 +184,9 @@ def test_firing_non_unique_unit_name_drops_to_unresolved() -> None:
 
 
 def test_resolve_emitters_firing_wins_over_burning_for_the_same_unit() -> None:
-    """The plan's "Co-moving Fields" table, last row: a unit both burning
-    and firing resolves to `FIRING` for wording priority -- resolved once,
-    in `resolve_emitters`, never in two places."""
+    """A unit both burning and firing resolves to `FIRING` for wording
+    priority -- resolved once, in `resolve_emitters`, never in two
+    places."""
     raw_objects = [_object(1, "Unit_1")]
     samples = {"Unit_1": _sample(life=0.5, life0=1.0)}  # burning
     active = {"Unit_1": _firing_active("Unit_1")}  # also firing
@@ -224,7 +223,7 @@ def _launch_flash_active(name: str) -> dict[str, object]:
 
 
 def test_launch_flash_unit_resolves_to_an_emitter() -> None:
-    """`BL-B124` Stage 5 -- `launch_flash_emitters`' own sibling tests to
+    """`launch_flash_emitters`' own sibling tests to
     `test_firing_unit_resolves_to_an_emitter` above."""
     raw_objects = [_object(1, "Unit_1")]
     active = {"Unit_1": _launch_flash_active("Unit_1")}

@@ -1,5 +1,5 @@
 """`tools/navaid_beacons.py` -- the narrow, independent `beacons.lua`
-reader the navaid gate (Stage 2.5, U15) uses for each candidate's real
+reader the navaid gate uses for each candidate's real
 DCS position. The `_WORLD_ENTRY`/`_AIRFIELD_ENTRIES` fixtures below are
 the same verbatim Syria `beacons.lua` text `world-model/tests/
 test_beacons_lua.py` already pins (provenance there), reused here rather

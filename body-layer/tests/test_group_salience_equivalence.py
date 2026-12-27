@@ -1,28 +1,25 @@
-"""`group_salient_ids` output equality across `BL-11` Stage 2's hoist.
+"""`group_salient_ids` output equality against a per-pair reference.
 
-Stage 2 removed recomputation only -- the four per-candidate quantities the
-pre-change cohesion test recomputed per *pair* of an O(n^2) loop are now
-computed once per candidate in the `_resolvable_terms` pass and carried in
-parallel lists
+Production computes the four per-candidate quantities once per candidate in
+the `_resolvable_terms` pass and carries them in parallel lists, instead of
+recomputing them per *pair* of an O(n^2) loop
 (`body-layer/research/2026-10-05-performance-review.md` finding 1, measured
-215 -> 27 ms at n=440). **So the acceptance test is output equality against
-the pre-change implementation, not a timing assertion** -- the returned
+215 -> 27 ms at n=440). **So the test is output equality against the
+per-pair implementation, not a timing assertion** -- the returned
 `frozenset[int]` must be bit-identical at every scale, and a difference at
 any `n` means the hoist is wrong, not that the threshold moved. Timing is
 deliberately not asserted here: it is noise in CI, and the measurement that
-justified the change lives in the research note.
+justified the hoist lives in the research note.
 
-`_reference_group_salient_ids` below is the pre-change loop verbatim: the
+`_reference_group_salient_ids` below is the per-pair loop: the
 resolvability filter plus one cohesion test per pair. **Its gate and its
-predicate are this module's own copies of the pre-change bodies
-(`_reference_resolvable`, `_reference_cohesive`), deliberately not imported
-from `group_salience`.** Importing them made the file tautological: Stage 2
-turned the gate into a wrapper over `_resolvable_terms` and made the
-cohesion test delegate to `_cohesive_from_terms`, both of which
-production's own loop uses -- so a change to the gate or the formula moved
-both sides of every equality together and the file still passed. (Both
-wrappers were deleted once these copies replaced their only use, so the
-`_terms` functions are now production's only statement of either.)
+predicate are this module's own copies (`_reference_resolvable`,
+`_reference_cohesive`), deliberately not imported from `group_salience`.**
+Importing a gate or predicate that delegates to `_resolvable_terms`/
+`_cohesive_from_terms` -- which production's own loop uses -- would make
+the file tautological: a change to the gate or the formula would move both
+sides of every equality together and the file would still pass. The
+`_terms` functions are production's only statement of either.
 
 **What this file does and does not share with production, and why the line
 falls there.** Shared: the tuning constants
@@ -31,17 +28,15 @@ falls there.** Shared: the tuning constants
 and a second copy would only make this file fail whenever the tuning moved;
 and four leaf geometry primitives -- `object_model.profile_for`,
 `clustering.angular_separation_rad`, `clustering.angular_size_rad` and
-`geometry.range_m`. Those four are shared on purpose: the pre-change code
-called exactly them, and a private copy of trigonometry in a test file would
-be strictly worse than importing the one production uses. (Stage 2 *did*
-touch one of the four -- it put `@cache` on `profile_for`. That cannot make
-an equality here tautological: memoising a pure function of one `str` that
-returns a frozen dataclass changes when the value is computed, never which
-value it is. The safety argument is the leaf-ness, not an untouched-ness
-that is simply not true.) **What must never be shared here is `_resolvable_terms`
-and `_cohesive_from_terms`**, because those two are what Stage 2 changed --
-importing either is what makes an equality in this file compare the hoist
-against itself.
+`geometry.range_m`. Those four are shared on purpose: the per-pair code
+calls exactly them, and a private copy of trigonometry in a test file would
+be strictly worse than importing the one production uses. (`profile_for`
+carries `@cache`. That cannot make an equality here tautological:
+memoising a pure function of one `str` that returns a frozen dataclass
+changes when the value is computed, never which value it is. The safety
+argument is the leaf-ness.) **What must never be shared here is
+`_resolvable_terms` and `_cohesive_from_terms`** -- importing either is
+what makes an equality in this file compare the hoist against itself.
 
 Scenes are built deterministically (a fixed-seed `random.Random`) over mixed
 object types and a range spread that straddles
@@ -89,22 +84,19 @@ _OBJECT_TYPES = ("T-72B", "Ural-375", "Infantry AK")
 def _reference_resolvable(
     candidate: WorldObjectCandidate, observer: GeoPosition, optic: Optic
 ) -> bool:
-    """`group_salience`'s pre-Stage-2 resolvability gate (then a predicate
-    named `_resolvable`), copied here rather than imported -- including the
+    """`group_salience`'s per-pair resolvability gate, copied here rather
+    than expressed through `_resolvable_terms` -- including the
     `presence_range_mult` factor.
 
-    **The copy is the point.** Importing that predicate made this file
-    tautological for the gate: Stage 2 turned it into a wrapper over
-    `_resolvable_terms`, so both sides of every equality below went through
-    the *same* gate and a change to it moved them together. Verified by
-    mutation -- dropping `* optic.presence_range_mult` from
-    `group_salience.py` left this file passing 15/15 while the imports were
-    in place, and fails it now.
+    **The copy is the point.** A gate that went through `_resolvable_terms`
+    would put both sides of every equality below through the *same* gate,
+    so a change to it would move them together. Verified by mutation --
+    dropping `* optic.presence_range_mult` from `group_salience.py` passes
+    15/15 with a shared gate, and fails with this copy.
 
-    The wrapper itself was deleted once this copy replaced its only use
-    (round-2 review ruling), so this body is now the only statement of the
-    pre-change gate anywhere in the tree -- which is why it is spelled out
-    rather than expressed in terms of `_resolvable_terms`."""
+    This body is the only per-pair statement of the gate anywhere in the
+    tree -- which is why it is spelled out rather than expressed in terms
+    of `_resolvable_terms`."""
     profile = object_model.profile_for(candidate.object_type)
     target = GeoPosition(x=candidate.x, z=candidate.z, alt_m=candidate.alt_m)
     slant_range_m = range_m(observer, target)
@@ -118,17 +110,14 @@ def _reference_cohesive(
     observer: GeoPosition,
     optic: Optic,
 ) -> bool:
-    """`group_salience`'s pre-Stage-2 cohesion predicate (then a
-    two-candidate function named `_cohesive`), copied here rather than
-    imported -- for the same reason as `_reference_resolvable` above: Stage
-    2 made it delegate its arithmetic to `_cohesive_from_terms`, which
-    production's own pair loop also calls, so importing it could not pin
-    the formula. It too was deleted once this copy replaced its only use.
+    """`group_salience`'s per-pair cohesion predicate, copied here rather
+    than expressed through `_cohesive_from_terms` -- for the same reason as
+    `_reference_resolvable` above: production's own pair loop calls
+    `_cohesive_from_terms`, so sharing it could not pin the formula.
 
-    **`BL-B108` Stage 3** added a second, along-line test to the same
-    predicate (`group_salience._cohesive_from_terms`'s own docstring) --
-    mirrored here, per-pair and unhoisted, rather than imported, for the
-    same reason the angular test's own copy exists: this file pins the
+    It includes the along-line test (`group_salience._cohesive_from_terms`'s
+    own docstring), mirrored here per-pair and unhoisted, for the same
+    reason the angular test's own copy exists: this file pins the
     *formula*, independent of production's hoisted-terms optimisation.
 
     `GROUP_COHESION_GAP_UNIT_WIDTHS`, `RANGE_RELATIVE_SHARE`, `look_sigma_m`
@@ -164,10 +153,9 @@ def _reference_group_salient_ids(
     observer: GeoPosition,
     optic: Optic,
 ) -> frozenset[int]:
-    """The pre-`BL-11`-Stage-2 implementation, verbatim: filter by the
-    resolvability gate, then apply the cohesion predicate once per pair --
-    both from this module's own copies above, not from the module under
-    test."""
+    """The per-pair implementation: filter by the resolvability gate, then
+    apply the cohesion predicate once per pair -- both from this module's
+    own copies above, not from the module under test."""
     resolvable = [c for c in candidates if _reference_resolvable(c, observer, optic)]
     n = len(resolvable)
     parent = list(range(n))

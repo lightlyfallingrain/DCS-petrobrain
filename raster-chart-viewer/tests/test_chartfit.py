@@ -157,7 +157,7 @@ def test_multiple_pieces_each_own_region() -> None:
     )  # second piece
 
 
-# --- poly_piece_basis / PolyPiece (Stage 2.5, U20) -----------------------
+# --- poly_piece_basis / PolyPiece ------------------------------------------
 
 
 def test_poly_piece_basis_ascends_by_total_degree_then_i() -> None:
@@ -373,7 +373,7 @@ def test_chartfit_shared_edge_resolves_to_the_first_piece_in_order() -> None:
     left = _square_poly_piece(0.0, 10.0, 100.0)
     right = _square_poly_piece(10.0, 20.0, 200.0)
     # Both pieces' own (inclusive) polygon test claims x=10 -- proving
-    # the plan's "a point on a seam maps to exactly one piece" rests on
+    # "a point on a seam maps to exactly one piece" rests on
     # `ChartFit`'s fixed piece order, not on either polygon being
     # secretly half-open.
     assert left.contains_xz(10.0, 5.0) is True
@@ -495,7 +495,7 @@ def test_load_fit_missing_file_raises_oserror(tmp_path: Path) -> None:
         load_fit(tmp_path / "does-not-exist.json")
 
 
-# --- load_fit: "kind": "poly" pieces (Stage 2.5, U20) ---------------------
+# --- load_fit: "kind": "poly" pieces ----------------------------------------
 
 
 def _poly_piece_json(**overrides: object) -> dict[str, object]:

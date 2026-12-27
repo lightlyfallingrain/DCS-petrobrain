@@ -1,7 +1,7 @@
-"""Tests for `perception.naked_eye_source._resolve_los_by_unit_name` --
-`plans/dcs-driven-los/plan.md` (X-B29). Mirrors the join-logic coverage
-this module's own `_resolve_velocity_by_object_id` sibling is exercised
-by (`test_motion_benchmark.py`), as a direct unit test rather than only
+"""Tests for `perception.naked_eye_source._resolve_los_by_unit_name`.
+Mirrors the join-logic coverage this module's own
+`_resolve_velocity_by_object_id` sibling is exercised by
+(`test_motion_benchmark.py`), as a direct unit test rather than only
 through the full `poll()` pipeline."""
 
 from __future__ import annotations

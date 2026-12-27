@@ -1,4 +1,4 @@
-// RC-3 (U29): unit tests for config-comments.js -- comment stripping for tools-config.json.
+// Unit tests for config-comments.js -- comment stripping for tools-config.json.
 // Video game add-on context -- a browser viewer for DCS World's own RasterCharts.
 //
 // Run with: node --test raster-chart-viewer/tests/js/*.test.mjs

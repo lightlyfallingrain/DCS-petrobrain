@@ -1,11 +1,10 @@
-"""Tests for the player bubble (`todo/todo.md`, "Player bubble: 10 km,
-settled 2026-09-28") at the level where it actually matters: a running
-`NakedEyePerceptionSource`/`HybridPerceptionSource` poll, not just
-`association.filter_player_bubble`'s own pure boundary logic (covered in
-`test_association.py`).
+"""Tests for the player bubble (10 km) at the level where it actually
+matters: a running `NakedEyePerceptionSource`/`HybridPerceptionSource`
+poll, not just `association.filter_player_bubble`'s own pure boundary logic
+(covered in `test_association.py`).
 
-Three things this file exists to pin, each named in the todo item as a
-misreading that would be expensive if missed:
+Three things this file exists to pin, each a misreading that would be
+expensive if missed:
 
 1. A candidate beyond the bubble is never handed to `check_visibility` at
    all -- it gets exactly one `PLAYER_BUBBLE` trace row, not a
@@ -20,16 +19,14 @@ misreading that would be expensive if missed:
 Fixture/monkeypatch posture mirrors `test_naked_eye_source.py`/
 `test_emission_pipeline.py`: `association.wgs84_to_dcs` is identity-mapped
 so `lat_deg`/`lon_deg` pass straight through as DCS-native x/z. Gate 4 of
-`visibility.check_visibility` is fail-closed as of `plans/
-bl11-stage4-fail-closed/plan.md` (`BL-11` Stage 4) -- world-model's offline
-`line_of_sight_clear` primitive is never consulted from the live path any
-more, so `FakeAircraftClient.get_line_of_sight_latest` below synthesizes a
-real live-LOS join (every object gets a `unit_name`, resolving "clear" by
-default) instead of the old blanket monkeypatch, which is what used to
-need no real world-model `.sqlite` -- same fix as `test_naked_eye_source.
-py`'s `FakeAircraftClient`, duplicated here rather than shared (this file
-has its own independent copy of the fake-client pattern; see that file's
-docstring for why that duplication is left as-is).
+`visibility.check_visibility` is fail-closed -- world-model's offline
+`line_of_sight_clear` primitive is never consulted from the live path, so
+`FakeAircraftClient.get_line_of_sight_latest` below synthesizes a real
+live-LOS join (every object gets a `unit_name`, resolving "clear" by
+default), so no real world-model `.sqlite` is needed -- same as
+`test_naked_eye_source.py`'s `FakeAircraftClient`, duplicated here rather
+than shared (this file has its own independent copy of the fake-client
+pattern).
 """
 
 from __future__ import annotations
@@ -59,10 +56,9 @@ def _world_object(object_id: int, *, range_m: float) -> dict[str, Any]:
     # Dead ahead (lon_deg=0) so the default scan plan's dead-ahead gaze
     # cone never interferes with this file's own concern (the bubble, not
     # gaze) -- same placement choice test_emission_pipeline.py makes.
-    # `unit_name` (`plans/bl11-stage4-fail-closed/plan.md` step 4): the
-    # live-LOS join key -- every object in this file gets one so
-    # `FakeAircraftClient.get_line_of_sight_latest` below can mark it
-    # clear and the fail-closed gate admits it, same as before this plan.
+    # `unit_name`: the live-LOS join key -- every object in this file gets
+    # one so `FakeAircraftClient.get_line_of_sight_latest` below can mark
+    # it clear and the fail-closed gate admits it.
     return {
         "object_id": object_id,
         "object_type": "Infantry",
@@ -91,10 +87,10 @@ class FakeAircraftClient:
         return None
 
     def get_line_of_sight_latest(self) -> dict[str, Any] | None:
-        # `plans/bl11-stage4-fail-closed/plan.md` step 4: every object
-        # present in `_world_objects` resolves "clear" by default -- see
-        # `test_naked_eye_source.py`'s `FakeAircraftClient` for the full
-        # reasoning (duplicated here, not shared; module docstring).
+        # Every object present in `_world_objects` resolves "clear" by
+        # default -- see `test_naked_eye_source.py`'s `FakeAircraftClient`
+        # for the full reasoning (duplicated here, not shared; module
+        # docstring).
         if self._world_objects is None:
             return None
         objects = self._world_objects.get("objects", [])
@@ -111,9 +107,8 @@ class FakeAircraftClient:
         }
 
     def get_firing_latest(self) -> dict[str, Any]:
-        # `plans/emitter-visibility/plan.md` Stage B -- nobody-firing
-        # default, same reasoning as `test_naked_eye_source.py`'s
-        # `FakeAircraftClient.get_firing_latest`.
+        # Nobody-firing default, same reasoning as
+        # `test_naked_eye_source.py`'s `FakeAircraftClient.get_firing_latest`.
         t_sim = (
             self._world_objects.get("dcs_model_time_s", 0.0)
             if self._world_objects is not None

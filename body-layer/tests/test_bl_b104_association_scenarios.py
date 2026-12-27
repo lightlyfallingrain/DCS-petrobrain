@@ -1,13 +1,11 @@
-"""BL-B104 Stage 4 -- association still holds one unit as one and two as
-two, verified against the real perception estimator and the real gate,
-not assumed (`plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 4).
+"""Association still holds one unit as one and two as two, verified against
+the real perception estimator and the real gate, not assumed.
 
-Gating itself (`belief.association_over_time.passes_gate`) is untouched by
-this plan -- these scenarios exist to *measure* that the new, generally
-tighter `sigma_down_m` (`perception.estimation.surface_range_estimate`)
-does not change the gate's own behaviour at the ranges/altitudes that
-matter: a stationary group re-seen on a closing run must stay one contact,
-and two groups on the same bearing must stay two, across many different
+These scenarios *measure* that the surface range estimate's generally
+tight `sigma_down_m` (`perception.estimation.surface_range_estimate`) keeps
+the gate's behaviour right at the ranges/altitudes that matter: a
+stationary group re-seen on a closing run must stay one contact, and two
+groups on the same bearing must stay two, across many different
 per-object-id systematic-bias draws (the hash seed), not just one lucky
 draw.
 
@@ -39,7 +37,7 @@ from perception.source import (
     PositionUncertainty,
 )
 
-#: Scenario runs, ~9.5 s each: full suite (DoD) only, not the fast set (2026-11-16).
+#: Scenario runs, ~9.5 s each: full suite (DoD) only, not the fast set.
 pytestmark = pytest.mark.slow
 
 _CLASSIFICATION_RAW = "OP_ARMORED"
@@ -233,11 +231,10 @@ def _observation_at_declared_geometry(
     """One look reported at *exactly* `bearing_deg`/`range_m` -- no
     perturbation draw -- with the declared sigma `perception.estimation.
     look_sigma_m`/`RANGE_FRACTIONAL_SIGMA` would give that range. Used only
-    by the E1 fold worked-check below, which needs the plan's own exact
-    numbers (`plan.md` Stage 2, "Worked check"), not one hash realisation
-    of the random field -- `perception.estimation`'s own field model is
-    exercised elsewhere (`test_estimation.py`'s property tests); this test
-    is about the *gate*, not the draw."""
+    by the fold worked-check below, which needs exact worked numbers, not
+    one hash realisation of the random field -- `perception.estimation`'s
+    own field model is exercised elsewhere (`test_estimation.py`'s
+    property tests); this test is about the *gate*, not the draw."""
     _sigma_cross_m, sigma_down_m = look_sigma_m(range_m, UNAIDED_OPTIC)
     return Observation(
         id=observation_id,
@@ -262,25 +259,18 @@ def _observation_at_declared_geometry(
 
 
 def test_far_group_seen_alone_then_near_group_appears_stays_two_contacts() -> None:
-    """`BL-B108` Stage 0/Stage 2's own "Worked check" -- the exact fold
-    `explore-notes.md` recorded in the post-merge 1 s analysis of
-    `BL-B104`'s own scenario flights: a contact founded from a single
-    look at 4.6 km, then a second look at 2.4 km (the real range of a
-    *different* object, same bearing) six seconds later. Declared
-    geometry, not a perturbed draw (`_observation_at_declared_geometry`),
-    so this is a test of the **gate**, not of one hash realisation.
+    """The worked fold check: a contact founded from a single look at
+    4.6 km, then a second look at 2.4 km (the real range of a *different*
+    object, same bearing) six seconds later. Declared geometry, not a
+    perturbed draw (`_observation_at_declared_geometry`), so this is a
+    test of the **gate**, not of one hash realisation.
 
-    **Confirmed xfail (strict) against Stage 0/1 alone, before Stage 2
-    landed**: today's isotropic/absolute gate budgeted the two looks'
-    sigmas independently -- `sqrt(782^2 + 409^2) * 3 ~= 2646 m`,
-    comfortably wider than the 2.2 km real separation, so the look
-    merged (the bug). **Stage 2's correlated gate fixes it** -- the
-    `xfail` marker was removed once this test started passing (confirmed
-    by running it: it reported `XPASS(strict)` the moment `belief.
-    association_over_time.passes_gate` started routing through
-    `belief.position_belief.correlated_innovation`), matching the plan's
-    own worked numbers (`S along ~= (410 m)^2`, "the 2.2 km offset is
-    about 5 sigma")."""
+    An isotropic/absolute gate budgeting the two looks' sigmas
+    independently -- `sqrt(782^2 + 409^2) * 3 ~= 2646 m`, comfortably wider
+    than the 2.2 km real separation -- would merge them. The correlated
+    gate (`belief.association_over_time.passes_gate` routing through
+    `belief.position_belief.correlated_innovation`) keeps them apart:
+    `S along ~= (410 m)^2`, "the 2.2 km offset is about 5 sigma"."""
     store = ContactStore()
     ownship = OwnshipState(t_sim=0.0, x=0.0, z=0.0, alt_m=0.0, heading_true_deg=0.0)
     far_look = _observation_at_declared_geometry(
@@ -309,8 +299,7 @@ def test_far_group_seen_alone_then_near_group_appears_stays_two_contacts() -> No
 
 def test_two_groups_on_one_bearing_stay_two_contacts_on_a_closing_run() -> None:
     """(c): the same two groups (3 km / 4.5 km separation) at 300 m AGL
-    during a closing run -- the steeper, chaining-prone geometry the
-    plan's own alignment finding 4 is about."""
+    during a closing run -- the steeper, chaining-prone geometry."""
     n_polls = 10
     successes = 0
     for seed in range(_SEED_COUNT):

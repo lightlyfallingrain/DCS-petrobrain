@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""osm-classified-cache Implementation Plan step 6: performance sanity for
-the cache-hit fast path's batched-copy loop -- **not** a real `syria-full`
-build (per the plan's Execution boundary, that stays the user's own job, see
-`docs/M9_OSM_RUN_INSTRUCTIONS.md`'s precedent).
+"""Performance sanity for the OSM cache-hit fast path's batched-copy loop --
+**not** a real `syria-full` build (only the user runs real full-theatre
+builds; see `docs/M9_OSM_RUN_INSTRUCTIONS.md`).
 
 Builds a synthetic ~100k-row OSM cache (entirely local and disposable, a
 `tempfile.TemporaryDirectory`) via the real `osm_cache.writer` primitives,

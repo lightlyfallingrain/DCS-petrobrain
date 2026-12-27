@@ -1,7 +1,7 @@
 """Tests for `server.BrainLayerServer` -- structurally a copy of
 `audio-adapter/tests/test_server.py`'s real-loopback-server pattern.
 
-The two tests most tied to the plan's own Stage 1 acceptance criteria are
+The two tests most tied to the plan's own acceptance criteria are
 `test_escalate_returns_202_immediately_even_with_a_slow_decider` (the POST
 itself must never block, regardless of `Decider.decide`'s own latency) and
 `test_superseded_job_reply_is_discarded_not_delivered` (D3's newest-wins,
@@ -67,9 +67,8 @@ def _post_raw_content_length(
     """POST with a hand-set (possibly malformed) `Content-Length` header --
     `urllib.request.Request` always computes a correct one from `data`, so
     reaching `_read_body`'s own header-parsing guard needs a lower-level
-    client. `content_length=None` omits the header entirely. Ported from
-    `audio-adapter/tests/test_server.py`'s own helper of the same name
-    (`[[BR-B2]]`)."""
+    client. `content_length=None` omits the header entirely. Same as
+    `audio-adapter/tests/test_server.py`'s own helper of the same name."""
     conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
     try:
         conn.putrequest("POST", path)
@@ -250,13 +249,13 @@ def test_superseded_job_reply_is_discarded_not_delivered() -> None:
         thread.join(timeout=5)
 
 
-# -- Content-Length guard (`[[BR-B2]]`, security review) -------------------
+# -- Content-Length guard ----------------------------------------------------
 #
-# A non-numeric or negative header used to raise `ValueError` straight out of
-# `do_POST` (`ThreadingHTTPServer` isolates that to a stray traceback on one
-# connection, not a crash, but it should be a clean 400 instead). An
-# oversized declared length must also be rejected before `rfile.read` is
-# ever called, rather than reading an arbitrarily large body into memory.
+# A non-numeric or negative header must be a clean 400, not a `ValueError`
+# out of `do_POST` (`ThreadingHTTPServer` would isolate that to a stray
+# traceback on one connection). An oversized declared length must also be
+# rejected before `rfile.read` is ever called, rather than reading an
+# arbitrarily large body into memory.
 
 
 def test_escalate_non_numeric_content_length_returns_400_without_raising(

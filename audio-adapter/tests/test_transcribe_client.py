@@ -75,10 +75,22 @@ def test_transcribe_sends_nothing_else(
     server_and_received: tuple[HTTPServer, list[dict[str, object]]],
 ) -> None:
     """Capture knows nothing about recognition -- no model name, no
-    engine, no urgency. One field is the whole contract."""
+    engine, no urgency. The clip and its talk channel are the whole
+    contract."""
     httpd, received = server_and_received
     TranscribeClient(f"http://127.0.0.1:{httpd.server_port}").transcribe(b"x")
-    assert list(received[0]) == ["wav_b64"]
+    assert received[0]["channel"] == "ics"
+    assert sorted(received[0]) == ["channel", "wav_b64"]
+
+
+def test_transcribe_sends_the_radio_channel(
+    server_and_received: tuple[HTTPServer, list[dict[str, object]]],
+) -> None:
+    httpd, received = server_and_received
+    TranscribeClient(f"http://127.0.0.1:{httpd.server_port}").transcribe(
+        b"x", channel="radio"
+    )
+    assert received[0]["channel"] == "radio"
 
 
 def test_non_2xx_raises(

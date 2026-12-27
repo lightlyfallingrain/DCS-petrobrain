@@ -3,9 +3,6 @@
 Video game add-on context: Petrobrain is a hobby add-on for the DCS World flight-simulation
 video game; targets are simulated mission units, nothing here touches real hardware.
 
-Branch: **`feature/bl-b172-boresight`** (checkout in the repo root, or fly from the worktree).
-Plan: `plans/bl-b172-boresight/plan.md` — the five settled decisions are in its D1–D5.
-
 ## Setup (Mac)
 - Restart **audio-adapter** and **body-layer** as usual (launcher, or `./run-audio-adapter.sh`,
   `./run-body-layer.sh` from `run-scripts/`).
@@ -34,7 +31,7 @@ Plan: `plans/bl-b172-boresight/plan.md` — the five settled decisions are in it
    you manoeuvre gently?
 7. **Pitched nose.** In a shallow dive toward a group, *"target boresight."* The group low
    ahead in the HUD should still count (elevation is nose-relative, down to −14.9°).
-8. **15-second window feel.** Block 1 again after the flight: was F2's 15 s too short/long
+8. **15-second window feel.** Block 1 again after the flight: was the 15 s window too short/long
    while holding the nose on? (Tunable: `belief.boresight.BORESIGHT_TARGET_SCAN_TIMEOUT_S`.)
 
 ## Bring back

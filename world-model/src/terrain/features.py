@@ -1,27 +1,15 @@
-"""Pure-geometry wrapping for geomorphons-derived ridge/valley lines --
-Stage C of `plans/landform-geomorphons/plan.md`.
+"""Pure-geometry wrapping for geomorphons-derived ridge/valley lines.
 
-Everything basin-specific from the retired marker-controlled-watershed
-mechanism is gone: `grow_basins`, `qualifying_ridges`/`qualifying_valleys`,
-`_connected_components`, `_principal_axis`, `_seed_groups`,
-`_basin_boundaries`, `_saddle_elevations`, `_minor_axis_extent_m`,
-`_axis_sliced_line`, `_build_component`, `extract_components`, `Basin`,
-`GridCell` -- a geomorphons line has no basin to belong to, so there is
-nothing left for any of them to operate over. `TerrainComponent` keeps only
-what a traced skeleton line actually has: its grid-index cells, its real
-DCS x/z points, and its sampled elevation range.
+`TerrainComponent` holds what a traced skeleton line has: its grid-index
+cells, its real DCS x/z points, and its sampled elevation range -- a
+geomorphons line has no basin to belong to.
 
-`_chaikin_smooth`/`_smooth_for_storage` are ported verbatim (not merged --
-see `plans/landform-geomorphons/plan.md`'s "Affected modules" note on why)
-from `feature/landform-curve-smoothing` (commit `ecdf3e2`): a pure function
-over `list[Point]` with no basin dependency, so it carries across this
-rewrite unchanged. `to_stored_features` keeps the same `StoredFeature`
-wrapping convention (`provenance={"geometry": "dcs_derived"}`,
-`confidence={"geometry": "low"}`) and the `orientation_deg`/
-`elevation_range_m` tags `query.describe`'s `NearbyTerrainFeature` already
-reads -- `basin_width_m` is gone (no basin, no width gate); `cell_count`
-now counts a traced line's own skeleton cells rather than a basin
-component's.
+`_chaikin_smooth`/`_smooth_for_storage` are pure functions over
+`list[Point]`. `to_stored_features` wraps each line as a `StoredFeature`
+(`provenance={"geometry": "dcs_derived"}`, `confidence={"geometry":
+"low"}`) with the `orientation_deg`/`elevation_range_m` tags
+`query.describe`'s `TerrainLineInfo` reads; `cell_count` counts a
+traced line's own skeleton cells.
 """
 
 import math
@@ -47,13 +35,11 @@ _MAX_SMOOTHING_DEVIATION_FRACTION = 0.5
 # staircase comfortably inside the half-cell deviation cap).
 DEFAULT_CHAIKIN_ITERATIONS = 4
 
-# `fix/landform-relief-gate` defect 1 -- there was no relief gate at all,
-# and the retired marker-controlled-watershed mechanism's own
-# `relief_threshold_m` (100.0) had no geomorphons equivalent, which is why
-# the first geomorphons pass stored 89%/92% of ridges/valleys under 50 m
-# of relief and classified the Bekaa floor as a valley (measured on the
-# real `syria-full` build; see `plans/terrain-feature-probing/
-# explore-notes.md`).
+# Geomorphons classifies a cell purely from its local line-of-sight pattern,
+# with no notion of how much the terrain actually rises, so a relief gate is
+# needed: without one, 89%/92% of stored ridges/valleys had under 50 m of
+# relief and the Bekaa floor classified as a valley (measured on the real
+# `syria-full` build).
 #
 # The user's own criterion is "maskable-behind: sharp and/or high", worked
 # out as a range-independent LOS-masking height against a 200 m AGL
@@ -67,14 +53,13 @@ DEFAULT_CHAIKIN_ITERATIONS = 4
 # -- including close to the target, where even 50-100 m of relief still
 # breaks LOS. Picking 100 m (the band's middle) would additionally drop
 # every 50-100 m feature, discarding exactly the near-target cover/
-# exposure information the explore-notes call out as the tactically
-# important regime. Below 50 m, nothing in the stated band ever masks.
+# exposure information that is tactically important. Below 50 m, nothing
+# in the stated band ever masks.
 DEFAULT_MIN_RELIEF_M = 50.0
 
-# `fix/landform-relief-gate` defect 2 -- stored geometry was ~16x denser
-# than the source DEM supports (four Chaikin passes multiply point count
-# ~16x; the median line carried one point per 5.6 m on a 90 m DEM). This
-# is the `simplify_polyline` tolerance `_decimate_for_storage` runs on the
+# Undecimated geometry is ~16x denser than the source DEM supports (four
+# Chaikin passes multiply point count ~16x; the median line carried one
+# point per 5.6 m on a 90 m DEM). This is the `simplify_polyline` tolerance `_decimate_for_storage` runs on the
 # *smoothed* curve, expressed (like `_MAX_SMOOTHING_DEVIATION_FRACTION`)
 # as a fraction of `position_uncertainty_m`: a quarter of a grid cell,
 # deliberately well inside the half-cell smoothing cap so decimation's
@@ -144,10 +129,8 @@ def filter_by_relief(
     components: list[TerrainComponent], min_relief_m: float = DEFAULT_MIN_RELIEF_M
 ) -> list[TerrainComponent]:
     """Drop traced lines whose own `elevation_range_m` span (max - min
-    over the component's sampled cells) is below `min_relief_m` -- the
-    relief gate the retired watershed mechanism had
-    (`relief_threshold_m = 100.0`) and the first geomorphons pass shipped
-    with no equivalent of (see `DEFAULT_MIN_RELIEF_M`'s docstring).
+    over the component's sampled cells) is below `min_relief_m` (see
+    `DEFAULT_MIN_RELIEF_M`'s comment).
 
     Applied over the whole component's elevation span, not per vertex or
     per adjacent-cell step: geomorphons classifies a cell purely from its
@@ -192,17 +175,17 @@ def _chaikin_smooth(points: list[Point], iterations: int) -> list[Point]:
 def _chaikin_smooth_with_support(
     points: list[Point], iterations: int
 ) -> tuple[list[Point], list[tuple[int, int]]]:
-    """Same construction as `_chaikin_smooth` (kept separate rather than
-    merged so `_chaikin_smooth`'s own existing tests stay exercising the
-    plain function), but also tracks, for every output point, the
+    """Same construction as `_chaikin_smooth` (kept separate so
+    `_chaikin_smooth`'s own tests exercise the plain function), but also
+    tracks, for every output point, the
     inclusive `(lo, hi)` range of *original* `points` indices whose convex
     combination produced it.
 
     This is what lets `_smooth_for_storage`'s deviation check compare each
     smoothed point against only its own local slice of the original
     polyline instead of scanning the whole thing -- the O(line_length^2)
-    cost `plans/landform-geomorphons/performance.md` measured at 92% of
-    per-tile time (`distance_point_polyline` called against every original
+    whole-line scan measured at 92% of per-tile time
+    (`distance_point_polyline` called against every original
     segment, for every one of the ~16x as many smoothed points, for every
     line). A Chaikin point is always a convex combination of a small,
     iteration-bounded window of consecutive original points -- each pass
@@ -245,16 +228,14 @@ def _decimate_for_storage(
     via Douglas-Peucker (`geometry.simplify_polyline`), without ever
     letting the final line's deviation from the real sampled
     `original_points` exceed `cap_m` -- the same half-cell bound
-    `_smooth_for_storage`'s own fallback already enforces, now checked
-    again on the *decimated* geometry rather than assumed to still hold
-    once points are removed.
+    `_smooth_for_storage`'s own fallback enforces, checked again on the
+    *decimated* geometry rather than assumed to still hold once points are
+    removed.
 
     **Why this checks every original point against the whole decimated
-    polyline, not a windowed per-segment slice** (an earlier version of
-    this function tried exactly that, using `_chaikin_smooth_with_support`'s
-    support windows the way `_smooth_for_storage`'s own check does, and it
-    was wrong -- caught on real traced lines, not reasoned away). That
-    check only bounds how far each *smoothed* point sits from its
+    polyline, not a windowed per-segment slice** (using
+    `_chaikin_smooth_with_support`'s support windows the way
+    `_smooth_for_storage`'s own check does). A windowed check only bounds how far each *smoothed* point sits from its
     *nearest* original point in its support window
     (`distance_point_polyline` finds the closest point on a short
     polyline, not a per-point correspondence) -- it says nothing about
@@ -274,8 +255,8 @@ def _decimate_for_storage(
     polyline is unconditionally correct instead, and still cheap: the
     decimated line is always short (that is the point of decimating),
     so this is O(len(original_points) * len(decimated)), far below the
-    O(line_length^2) cost `plans/landform-geomorphons/performance.md`
-    already ruled out for the *smoothed* line (thousands of points) --
+    O(line_length^2) cost ruled out for the *smoothed* line (thousands of
+    points) --
     here the larger operand is the raw cell count, typically tens to a
     few hundred per traced line."""
     if len(smoothed) < 3:

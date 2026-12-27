@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prompting recorder for Stage 1's bench corpus.
 
-The bench (`tools/stt_bench.py`) reads `<corpus-dir>/<token>/*.wav`.
+The bench (`tools/phrase_bench.py`) reads `<corpus-dir>/<phrase>/*.wav`.
 Building that by hand means 34 phrasings times several repetitions --
 well over a hundred separate files, each named and filed correctly. The
 predictable failure of doing that in a GUI recorder is not that it is
@@ -24,18 +24,20 @@ this subproject is stdlib-only (`audio-adapter/CLAUDE.md`).
     set PYTHONPATH=src
     python tools\\record_corpus.py --corpus-dir <dir>
 
-**A custom phrase list, instead of `vocabulary.PHRASES`** (added for BL-17 Stage 3c,
-`plans/speech-rules/plan.md`'s corpus step -- the new flight-command number-word/
-state-dependent forms are rule patterns now, never entries in `vocabulary.PHRASES`, so the
-default loop above cannot reach them at all): pass `--phrases-file <path>`, one phrase per
-line, `#`-comments and blank lines skipped. `--list-prompts` prints every phrase that would
-be recorded (from either source) and exits -- no `--corpus-dir`, no `sox`, same way it is
-used below.
+**What is recorded comes from the rule files.** By default every sample
+`rule_patterns.generate_samples` makes from the rules JSON (`--rules-json`,
+default the shipped-rules fixture `tests/fixtures/shipped_rules.json`, which
+body-layer's `tools/check_rules.py --dump-rules` refreshes), plus the routing
+words, each phrase in its own directory -- the layout `phrase_bench.py`
+reads. `--phrases-file <path>` records a hand-written list instead (one
+phrase per line, `#`-comments and blank lines skipped). `--list-prompts`
+prints the phrases and exits; with `--corpus-dir` it prints only those
+still short of `--takes` recordings, so a changed or new rule says what to
+record.
 
-    PYTHONPATH=src .venv/bin/python tools/record_corpus.py --list-prompts \\
-        --phrases-file tests/fixtures/corpus/bl17-stage3c-phrases.txt
-    PYTHONPATH=src .venv/bin/python tools/record_corpus.py --corpus-dir <dir> \\
-        --phrases-file tests/fixtures/corpus/bl17-stage3c-phrases.txt
+    PYTHONPATH=src .venv/bin/python tools/record_corpus.py --list-prompts \
+        --corpus-dir <dir>
+    PYTHONPATH=src .venv/bin/python tools/record_corpus.py --corpus-dir <dir>
 
 **Record on the box whose headset you actually fly with.** For this
 project that means Windows, even though the bench that consumes the
@@ -44,14 +46,8 @@ recognition are separate steps joined only by a directory of `.wav`
 files, so they need not happen on the same machine, and the microphone,
 its preamp and the headset's own response are part of what the bench is
 measuring. A corpus captured through a different microphone would score
-a signal chain that never flies.
-
-Recording on the box you fly from is still the point: the microphone, its
-preamp and the headset's own response are part of what the bench measures.
-(An earlier note here promised a fair engine comparison by benching the same
-corpus on both machines. That is gone with the Windows recognizer, removed
-2026-09-19 -- see `stt_engine.py`. Recognition now happens on the Mac
-regardless of where the audio was captured.)
+a signal chain that never flies. Recognition happens on the Mac
+regardless of where the audio was captured (`stt_engine.py`).
 
 **Space is the push-to-talk key**: press it to start the take, say the
 phrase, press it again to stop. Single keypresses, no Enter. `r` redoes
@@ -82,6 +78,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import shutil
 import subprocess
 import sys
@@ -90,6 +87,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import vocabulary
+from rule_patterns import CompiledPattern, CompiledRule, generate_samples, parse_pattern
 
 DEFAULT_TAKES = 4
 DEFAULT_SECONDS = 2.5
@@ -227,10 +225,10 @@ def _clip_stats(path: Path) -> tuple[float, float] | None:
 def _clip_warning(path: Path) -> str | None:
     """A human-readable problem with the take just recorded, or None.
 
-    Two checks, both learned the expensive way. The first corpus was lost
-    to clips cut mid-word, and nothing noticed until bench time -- by
-    which point the session was over and the truncations arrived looking
-    like recognition failures rather than recording ones. Checking here
+    Two checks, both learned the expensive way. Clips cut mid-word go
+    unnoticed until bench time -- by which point the session is over and
+    the truncations arrive looking like recognition failures rather than
+    recording ones (a whole corpus was lost that way). Checking here
     costs milliseconds and catches it while the speaker is still sitting
     at the keyboard.
 
@@ -402,18 +400,34 @@ def _slug(phrase: str) -> str:
     return phrase.replace(" ", "_")
 
 
-def _load_phrase_groups(phrases_file: Path | None) -> list[tuple[str, Sequence[str]]]:
-    """(token, [phrasings]) pairs to record.
+#: The shipped rules, as body-layer's `check_rules.py --dump-rules` writes them.
+SHIPPED_RULES_FIXTURE = (
+    Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "shipped_rules.json"
+)
 
-    `vocabulary.PHRASES` by default (Stage 1's own 34-phrasing corpus). When
-    `phrases_file` is given (BL-17 Stage 3c, `plans/speech-rules/plan.md`'s
-    corpus step -- the flight commands' new number-word/state-dependent
-    forms are rule patterns now, not entries in `vocabulary.PHRASES`, so the
-    fixed-vocabulary loop below cannot reach them at all), one phrase per
-    non-blank, non-`#`-comment line, each its own token (slugged for the
-    directory name, since a free-form list has no shared grouping the way
-    `vocabulary.PHRASES` does). The same wording may deliberately appear on
-    more than one line (plan.md's Stage 3c list says "turn left thirty"
+
+def _rule_phrases(rules_json: Path) -> list[str]:
+    """The routing words, then every rule's generated samples, in order."""
+    phrases = [p for phrasings in vocabulary.PHRASES.values() for p in phrasings]
+    for raw in json.loads(rules_json.read_text()):
+        rule = CompiledRule(
+            id=raw["id"],
+            patterns=tuple(
+                CompiledPattern(p, parse_pattern(p)) for p in raw["patterns"]
+            ),
+        )
+        phrases += generate_samples(rule)
+    return phrases
+
+
+def _load_phrase_groups(
+    phrases_file: Path | None, rules_json: Path = SHIPPED_RULES_FIXTURE
+) -> list[tuple[str, Sequence[str]]]:
+    """(directory, [phrase]) pairs to record: the rule phrases
+    (`_rule_phrases`) by default, else one phrase per non-blank,
+    non-`#`-comment line of `phrases_file`. Each phrase is its own
+    directory (its slug). The same wording may deliberately appear on
+    more than one line (the plan's corpus list has "turn left thirty"
     twice -- once to say normally, once as a refusal case in a different
     aircraft state) -- a repeat's token gets a numbered suffix so the two
     takes land in different directories rather than one recording session
@@ -421,13 +435,16 @@ def _load_phrase_groups(phrases_file: Path | None) -> list[tuple[str, Sequence[s
     identical slug.
     """
     if phrases_file is None:
-        return list(vocabulary.PHRASES.items())
+        lines = _rule_phrases(rules_json)
+    else:
+        lines = [
+            stripped
+            for raw_line in phrases_file.read_text().splitlines()
+            if (stripped := raw_line.strip()) and not stripped.startswith("#")
+        ]
     groups: list[tuple[str, Sequence[str]]] = []
     seen: dict[str, int] = {}
-    for raw_line in phrases_file.read_text().splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
+    for line in lines:
         slug = _slug(line)
         seen[slug] = seen.get(slug, 0) + 1
         token = slug if seen[slug] == 1 else f"{slug}-{seen[slug]}"
@@ -448,14 +465,19 @@ def main() -> int:
         type=Path,
         default=None,
         help="one phrase per line (# comments/blank lines skipped) to record "
-        "instead of vocabulary.PHRASES -- e.g. plans/speech-rules/plan.md's "
-        "Stage 3c corpus list",
+        "instead of the rule phrases",
+    )
+    parser.add_argument(
+        "--rules-json",
+        type=Path,
+        default=SHIPPED_RULES_FIXTURE,
+        help="rules to generate phrases from (default: the shipped-rules fixture)",
     )
     parser.add_argument(
         "--list-prompts",
         action="store_true",
-        help="print every phrase that would be recorded (from vocabulary.PHRASES, "
-        "or --phrases-file if given) and exit -- no --corpus-dir or sox needed",
+        help="print every phrase that would be recorded and exit; with "
+        "--corpus-dir, only those still short of --takes -- no sox needed",
     )
     parser.add_argument(
         "--takes",
@@ -504,9 +526,15 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    groups = _load_phrase_groups(args.phrases_file, args.rules_json)
     if args.list_prompts:
-        for token, phrases in _load_phrase_groups(args.phrases_file):
+        for token, phrases in groups:
             for phrase in phrases:
+                if args.corpus_dir is not None and (
+                    _existing_takes(args.corpus_dir / token, _slug(phrase))
+                    >= args.takes
+                ):
+                    continue
                 print(f'{token}: "{phrase}"')
         return 0
 
@@ -525,7 +553,7 @@ def main() -> int:
         return 1
 
     work: list[tuple[str, str, int]] = []
-    for token, phrases in _load_phrase_groups(args.phrases_file):
+    for token, phrases in groups:
         for phrase in phrases:
             done = _existing_takes(args.corpus_dir / token, _slug(phrase))
             for take in range(done, args.takes):

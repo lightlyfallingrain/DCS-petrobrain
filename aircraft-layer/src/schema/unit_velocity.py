@@ -1,44 +1,36 @@
-"""Unit-velocity wire format -- `plans/movement-detection/plan.md` Stage 1.
+"""Unit-velocity wire format.
 
 `petrobrain-mission-telemetry-hook.lua` polls `Object.getVelocity()` for
 every unit and static object, once a second, via `net.dostring_in(
-"scripting", ...)` -- the same bridge `petrobrain-f10-commands-hook.lua`
-(the F10 command channel's Hook script, retired by `BL-B96`) had
-polled at 1 Hz since 2026-09-13 (`aircraft-layer/research/
+"scripting", ...)` (`aircraft-layer/research/
 2026-09-22-mission-bridge-already-shipping.md`). `dostring_in` can only
-return one simple scalar across the Hook/mission-scripting boundary (the
-same constraint that script's own `POLL_CODE` worked
-around), so the mission-scripting snippet packs everything into one compact
-string:
+return one simple scalar across the Hook/mission-scripting boundary, so
+the mission-scripting snippet packs everything into one compact string:
 
     "<unit_count>|<dcs_model_time_s>|<unit_name>:<vx>:<vy>:<vz>:<life>:<life0>;..."
 
-`unit_count` is the snippet's own count, first field, per `plans/
-movement-detection/plan.md` Stage 0 part 2's self-measurement design.
+`unit_count` is the snippet's own count, first field (self-measurement).
 `dcs_model_time_s` is stamped **inside the scripting state** via
-`timer.getTime()`, never in the Hook via `DCS.getRealTime()` -- the plan's
-sharpest replay-determinism risk (see that plan's "Risks & Unknowns"). Empty
-population still returns a well-formed string (`"0|<t>|"`, entries empty).
+`timer.getTime()`, never in the Hook via `DCS.getRealTime()` -- replay
+determinism depends on it. Empty population still returns a well-formed
+string (`"0|<t>|"`, entries empty).
 
-**`life`/`life0` (`AC-B7`, `plans/emitter-visibility/plan.md` Stage A) are
-the two trailing fields**, added to this same entry rather than a new feed
-or endpoint (user decision 1: ride the existing feed, since it is already
-"per-unit mission-scripting state joined by `unit_name`" and only its
-*name* says velocity). Each is either a float or the literal string
-`"nil"` (the Hook's own `getLife()`/`getLife0()` `pcall` failed or returned
-a non-number) -- `UnitVelocitySample.life`/`life0` are `None` in that case,
-never a guessed `0.0`, the same tri-state discipline `WorldObjectCandidate.
-heading_true_deg` already uses on the body-layer side.
+**`life`/`life0` are the two trailing fields**, riding this feed because
+it is already "per-unit mission-scripting state joined by `unit_name`";
+only its *name* says velocity. Each is either a float or the literal
+string `"nil"` (the Hook's own `getLife()`/`getLife0()` `pcall` failed or
+returned a non-number) -- `UnitVelocitySample.life`/`life0` are `None` in
+that case, never a guessed `0.0`, the same tri-state discipline
+`WorldObjectCandidate.heading_true_deg` uses on the body-layer side.
 
-**Entries without the trailing pair still parse, for backward
-compatibility with a Hook that predates this field** (`_parse_entry`'s own
-docstring has the disambiguation rule): a legacy, 4-field
-`"<unit_name>:<vx>:<vy>:<vz>"` entry is accepted exactly as before, with
+**Entries without the trailing pair still parse**, for a deployed Hook
+that lags the repo (`_parse_entry`'s own comment has the disambiguation
+rule): a 4-field `"<unit_name>:<vx>:<vy>:<vz>"` entry is accepted with
 `life`/`life0` both `None`.
 
 The Hook script wraps that string plus its own `os.clock()`-measured
-`bridge_call_ms` (the per-call bridge cost -- unmeasurable from the Mac side,
-Stage 0 part 2) into one JSON UDP datagram to
+`bridge_call_ms` (the per-call bridge cost, unmeasurable from the Mac
+side) into one JSON UDP datagram to
 `collector.unit_velocity_receiver.UnitVelocityReceiver`:
 
     {"payload": "<compact string above>", "bridge_call_ms": <float>}
@@ -53,18 +45,17 @@ handles), `x`/`z` the north-like/east-like horizontal axes. Passed through
 unconverted; unit conversion (if any) is `perception.motion`'s job on the
 consuming side, not this schema's.
 
-`samples` is keyed by `unit_name` -- the join key `plans/movement-detection/
-plan.md` Decision 1 settles on, since `LoGetWorldObjects` and the
-mission-scripting environment share no other identifier. Built from the wire
-string's semicolon-separated entries; **a duplicate `unit_name` within one
-poll is resolved last-entry-wins at this parsing step** (a `dict` has no
-other way to hold two values under one key) -- this is a different, cheaper
-concern from the "non-unique `UnitName`" collision the plan's Risks section
-flags for `perception.association`'s join: that one is about two
-*world-object* candidates sharing a name and needing both dropped to `None`,
-which requires the candidate pool this module never sees. A duplicate
-purely within the velocity feed itself (two Mission-Scripting units sharing
-a name) is a rarer, DCS-mission-authoring-level oddity, not something this
+`samples` is keyed by `unit_name`, since `LoGetWorldObjects` and the
+mission-scripting environment share no other identifier. Built from the
+wire string's semicolon-separated entries; **a duplicate `unit_name`
+within one poll is resolved last-entry-wins at this parsing step** (a
+`dict` has no other way to hold two values under one key) -- a different,
+cheaper concern from the "non-unique `UnitName`" collision in
+`perception.association`'s join: that one is about two *world-object*
+candidates sharing a name and needing both dropped to `None`, which
+requires the candidate pool this module never sees. A duplicate purely
+within the velocity feed itself (two Mission-Scripting units sharing a
+name) is a rarer, mission-authoring-level oddity, not something this
 schema can raise past without breaking `from_wire`'s single-pass parse."""
 
 from __future__ import annotations
@@ -81,10 +72,10 @@ class UnitVelocityParseError(ValueError):
 @dataclass(frozen=True, slots=True)
 class UnitVelocitySample:
     """One unit's velocity vector for one poll, DCS-native m/s, plus its
-    optional life/life0 pair (`AC-B7`) -- see module docstring. `life`/
-    `life0` are `None` when the wire entry carried no life fields at all
-    (a legacy 4-field entry) or when the Hook's own read failed (the wire's
-    `"nil"` literal) -- never a guessed `0.0`."""
+    optional life/life0 pair -- see module docstring. `life`/`life0` are
+    `None` when the wire entry carried no life fields at all (a 4-field
+    entry) or when the Hook's own read failed (the wire's `"nil"` literal)
+    -- never a guessed `0.0`."""
 
     unit_name: str
     vx: float
@@ -95,9 +86,9 @@ class UnitVelocitySample:
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"vx": self.vx, "vy": self.vy, "vz": self.vz}
-        # Omitted, not `null`, when absent -- keeps every pre-`AC-B7` reader
-        # of this dict (and the shape `test_to_dict_round_trips_samples`
-        # pins) byte-for-byte unchanged when no life data was carried.
+        # Omitted, not `null`, when absent -- keeps readers of this dict
+        # (and the shape `test_to_dict_round_trips_samples` pins)
+        # byte-for-byte stable when no life data was carried.
         if self.life is not None:
             data["life"] = self.life
         if self.life0 is not None:
@@ -109,8 +100,8 @@ class UnitVelocitySample:
 class UnitVelocitySnapshot:
     """All unit velocities from one mission-scripting poll, plus that poll's
     dual-clock timestamps -- mirrors `WorldObjectsSnapshot`'s provenance
-    shape -- and the Stage 0 part 2 self-measurement diagnostics
-    (`unit_count`, `bridge_call_ms`)."""
+    shape -- and the self-measurement diagnostics (`unit_count`,
+    `bridge_call_ms`)."""
 
     dcs_model_time_s: float
     received_wall_clock_s: float
@@ -188,19 +179,17 @@ def _parse_entry(entry: str) -> UnitVelocitySample:
     # stray colon in the name from misaligning the trailing numeric fields
     # -- a defensive posture toward untrusted Hook-side strings.
     #
-    # **Format disambiguated by field count, not by a version marker**
-    # (`AC-B7`). Try the new 6-field shape first (`rsplit(":", 5)`): it
-    # produces exactly 6 parts only when the entry carries at least 5
-    # colons, which a legacy 4-field entry (at most 3 colons added by this
-    # schema, plus however many are inside the name) cannot exceed by
-    # accident for the one real test case this module pins (a name itself
-    # containing a colon, `test_unit_name_containing_colon_is_handled_via_
-    # rsplit`) -- that entry has exactly 4 colons, so `rsplit(":", 5)`
-    # yields 5 parts, not 6, and correctly falls through to the legacy
-    # parse below. A pathological name with 5+ colons of its own could in
-    # principle still collide; this module already accepted that class of
-    # risk for the legacy format (same rsplit-by-count approach) rather
-    # than inventing a field-count prefix on the wire.
+    # **Format disambiguated by field count, not by a version marker.** Try
+    # the 6-field shape first (`rsplit(":", 5)`): it produces exactly 6
+    # parts only when the entry carries at least 5 colons, which a 4-field
+    # entry (at most 3 colons added by this schema, plus however many are
+    # inside the name) cannot exceed by accident for the one real test case
+    # this module pins (a name itself containing a colon, `test_unit_name_
+    # containing_colon_is_handled_via_rsplit`) -- that entry has exactly 4
+    # colons, so `rsplit(":", 5)` yields 5 parts, not 6, and correctly falls
+    # through to the 4-field parse below. A pathological name with 5+
+    # colons of its own could in principle still collide; that class of
+    # risk is accepted rather than adding a field-count prefix on the wire.
     six_fields = entry.rsplit(":", 5)
     if len(six_fields) == 6:
         unit_name, vx_str, vy_str, vz_str, life_str, life0_str = six_fields

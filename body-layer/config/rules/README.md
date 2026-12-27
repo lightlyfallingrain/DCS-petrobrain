@@ -4,6 +4,38 @@ Every spoken command is a Lua rule: a fixed-wording pattern with typed slots, pl
 that calls exposed actions and writes its own readback. `plans/speech-rules/plan.md` has the
 full design; this page is the one-page reference for writing/editing a rule.
 
+## Scans and reports
+
+Speech and trigger handlers can call `scan.relative("left")` with `"left"`, `"right"`, `"ahead"` or `"full"`. The action registers a scan without speaking. Call `say(...)` after success for a readback. A ground refusal ends the handler.
+
+`scan.sector("northeast")` takes one of the eight compass words. `scan.bearing(315)` takes compass degrees from 0 to 359 and returns the nearest compass word in `direction`. `scan.clock(2)` takes a forward clock hour (8 through 12 or 1 through 4). `scan.boresight()` searches the HUD box. All four register silent scans and supersede a previous look.
+
+`report.contacts(descriptor, clock, sector, relative, band)` accepts optional filters. Pass nil for omitted fields. `report.bearing(315)` selects the nearest compass sector. Both read current belief and return a summary in `text`. Speak it only when present. A busy channel defers the query and the scheduler speaks the updated answer later.
+
+## Crew actions
+
+`crew.stop_talking()` interrupts the current speech. `crew.silence()` acknowledges once and suppresses further speech until the next command.
+
+`crew.launch()` presses the operator's Fire Shturm button and returns its lines like the `target.*` actions below.
+
+`crew.observ_on()` and `crew.observ_off()` require the copilot seat. Turning OBSERV on also requires guidance readiness. `crew.weapons_armed()` and `crew.weapons_safe()` request the safety switch transition. The equipment sequences speak on success, so omit a second readback.
+
+## Watch and targeting actions
+
+`target.*` wraps the existing watch, follow, target selection, identification,
+stepping and engagement handlers. Each action runs under its matching speech-command ID. Dispatch applies the
+crew and task guards before invoking Lua. Responses
+carry a count and numbered text keys so Lua can speak each line in order.
+Deferred positional replies still use the console scheduler.
+`target.where_is_it(descriptor, clock, referent)` returns no lines; the
+answer is spoken once the poll loop has the run state.
+
+`task.cancel_task()`, `task.cancel_scan()` and `task.cancel_watch()` end
+every standing mode, scans only, or watches only. `point.look(relative,
+clock, sector, distance_km)` is the explicit 9K113 look. Both follow the
+`target.*` shape: each runs only under its own command id (`point` for
+`point.look`) and returns numbered lines.
+
 ## Reloading
 
 Rule files reload at every **mission (re)start** — restart the DCS mission to pick up an edit,
@@ -74,6 +106,28 @@ when.speech("turn_heading_relative", "turn <direction:left|right> [<degrees:angl
   see "Failures" below.
 - `handler(s)` — called with one table `s`, keyed by each slot's own name. Calls `say`/`unable`
   to speak, and whatever actions it needs.
+- Optional last argument `{ aircraft = { "Mi-24P", ... } }` — the aircraft the rule serves (see
+  "Aircraft" below). Left out, the rule serves every aircraft.
+
+### Aircraft
+
+A rule serves every aircraft unless its last argument names some:
+
+```lua
+when.speech("sau_check", "check the SAU", "always", function() ... end,
+  { aircraft = { "Mi-24P" } })
+```
+
+- The names are aircraft types as DCS gives them (`Mi-24P`), each with a configuration in
+  `config/sequences/<type>/aircraft.toml`. Any other name is a load error for that rule.
+- On another aircraft a filtered speech rule answers "Unable." without running; a filtered
+  trigger rule does not run. Neither runs before the mission's aircraft is known.
+- A rule for every aircraft may still call an action whose equipment the aircraft lacks (the
+  9K113, Mode 1 flying, the AI-pilot wheel): that action answers "Unable.". Effector names are
+  per aircraft (`config/sequences/<type>/effectors.toml`): a rule writing switches belongs to the
+  aircraft that has them.
+- `tools/check_rules.py` dry-runs every rule on each configured aircraft and on one unconfigured
+  aircraft, so a rule for every aircraft that writes a switch only one aircraft has is reported.
 
 ## Categories
 
@@ -90,6 +144,7 @@ gate already works for scan/watch commands.
 | `flight_control_speed` | same shape, for a held speed |
 | `flight_control_altitude` | same shape, for a held altitude |
 | `flight_control_any` | same shape, but passes once **any one** of held heading/altitude/speed is known (`level_flight`'s own "partial knowledge still freezes what is known" rule) |
+| `wingman` | always runs — radio commands to the wingmen (WB-4). Spoken on the **radio** (the stick trigger's full press), matched only against radio calls, never run by Petrovich or his brain; may share a wording with an intercom rule. The wingmen answer: see "Wingman actions" |
 
 Every `flight_control*` category answers "unable, not flying" immediately if Petrovich has no
 controls at all; the four finer ones additionally hold briefly (never refuse) during the
@@ -104,6 +159,24 @@ still validate its *arguments* (D5), but the category already owns the seat/flig
 precondition, so an action extracted from a ported handler should not re-check it. A genuinely
 *finer*, rule-specific precondition that is not a property of the whole category (HVRT's own
 "is the AI actually in hover" check) stays inside that rule's own action instead.
+
+**A category also gives its rules a crew mode, which shapes what whisper is primed to hear**
+(`[[BL-B175]]`, `rules/gates.py` `CATEGORY_MODE`). Every `flight_control*` category is mode
+`flying`; `always` and `flight_handover` have no mode. Whisper's prompt holds at most ~220 tokens;
+when a rule set's words do not fit, words used only by rules of a mode Petrovich is not in now are
+left out first. Words of modeless rules are never left out, so the handover commands are always
+primed. Today every word fits, so the mode changes nothing yet. A new category needs an entry in
+`CATEGORY_MODE` too; a test fails until it has one.
+
+## The brain runs rules too
+
+"Petrovich, …" goes to the brain, which may run a rule by its **id and parameters**
+(`belief/brain_commands.py`), never by its wording. A rule is offered to the brain when its
+category is `always` and its id is not fixed-phrase only (`BRAIN_FIXED_ONLY_RULE_IDS`: weapons,
+the sight, `launch`, the fence calls). Its parameters are the slot fields its handler reads,
+derived from the pattern's slot types. A new slot type must be added there too, or the rule is
+left out of the brain's list with a warning at load. The brain's command runs through the same
+handler as the spoken one, with the same gates and readback.
 
 ## Pattern grammar
 
@@ -127,8 +200,7 @@ precondition, so an action extracted from a ported handler should not re-check i
 | `distance` | a digit run (digit-by-digit, concatenated — "1 5" is 15, not 1+5) or a composed number word, optionally followed by a decimal fraction (the spoken word "point", or a literal "." between two digits — both read as "point", "3.5" and "three point five" are the same 3.5), then a required unit word (`kilometer(s)`/`kilometre(s)`/`km` or `meter(s)`/`metre(s)`/`m`) | int metres | **this is the one slot in this grammar where "the digits spoken" is not "the digits summed"**; "k"/"klicks" are not accepted unit words (non-match, not a guessed unit); capped at `MARK_MAX_DISTANCE_M`; a literal "." is read as a decimal only when it sits between exactly one digit run on each side — a dotted multi-digit chain like "1.8.0" (the pre-existing way a bearing's three digits are sometimes written back) is left alone and still concatenates, not misread as a decimal (`vocabulary.normalize_for_match`'s own comment) |
 | `snail_digits` | 1–4 digits, each 1–9 (not 0), optionally joined by the word "dash" ("five dash one dash six", "five one six", "2 9"; a joined numeral "29" reads as its digits) | str, dash-joined ("5-1-6") | a 0 or a 5th digit is simply where the slot stops consuming — the pattern's own full-consumption rule turns the remainder into a non-match |
 
-`bearing` is **not built yet** — the bearing/heading rename is paused (see
-`body-layer/ROADMAP/BL-17.md`); do not write a rule that assumes it exists.
+The `bearing` slot accepts a three-digit compass bearing in five-degree steps. The `report_filters` slot passes the parsed qualifiers directly as `s.descriptor`, `s.clock`, `s.sector`, `s.relative` and `s.band`. Only one of clock, sector and relative can be supplied.
 
 A slot that fails to parse means the rule did not match on this utterance — not an error, just
 a non-match (the same "say again" fallthrough any unmatched command gets).
@@ -166,8 +238,9 @@ the raw cyclic/collective/pedal axes (unparked, mode 1). The wording and readbac
 same in either mode; which underlying body actually runs is decided once, in code
 (`CrewConsole.flight_mode()`), never by the rule. `turn_continuous` has no mode-2 counterpart at
 all (there is no "continuous turn" concept on the AI-pilot wheel) and answers `unable("AI_
-OVERLAY")` there; the HVRT actions have no mode-1 counterpart (mode 1 is forward flight only)
-and answer `unable("NOT_READY")` there.
+OVERLAY")` there; the HVRT actions are ED's own and answer `unable("NOT_READY")` in mode 1. The
+`flight.hover_*` actions are their mode-1 counterparts; the rule chooses by `param.flight_mode()`
+and answers `unable("AI_OVERLAY")` in mode 2.
 
 **A rule never checks whether an action worked.** When one fails, the handler stops there and
 Petrovich says `unable(reason)`, e.g. "Unable, not flying." Anything the handler already said
@@ -189,6 +262,9 @@ Rules cannot catch the failure themselves.
 | `flight.hvrt_translate_left/right/forward/back()` | — | cycles the AI wheel into HVRT (from hover) and presses the named direction |
 | `flight.hvrt_hold()` | — | clears an outstanding HVRT translate press |
 | `flight.hvrt_step_up/down()` | — | the 2 m HVRT altitude tap |
+| `flight.hover_move(direction, kmh)` | `direction` `"left"`/`"right"`/`"forward"`/`"back"`; `kmh` int, 1..25 | mode 1 at hover: slides on the nose at `kmh` over the ground, heading and height held. Ends on "hold", another direction, a speed, park/unpark or a handover |
+| `flight.hover_vertical(direction, mps, stop_m)` | `direction` `"up"`/`"down"`; `mps` int, 1..5; `stop_m` int 0..1000, optional | mode 1 at hover: climbs or sinks at `mps` on the spot (a climb slows as right pedal runs out). A move down started above `stop_m` AGL stops itself there and fires `hover-stop` (`param.hover_end() == "floor"`). Ends on "hold", an altitude, park/unpark or a handover |
+| `flight.hover_hold()` | — | mode 1: comes to rest, then keeps that spot, heading and height; ends any slide or move up/down |
 | `flight.turn_continuous(sign)` | int, −1..1 | "turn left/right" with no degrees heard — mode 1: starts a continuous turn at the fixed bank angle, in the named direction; mode 2: `unable("AI_OVERLAY")` |
 | `flight.take_controls(says)` | string | "you have controls" — refuses `unable("ON_GROUND"\|"ATTACK_RUN_ENGAGED")`; while flying through the AI overlay, a silent no-op (`r.acted == false`); otherwise takes the raw axes at any airspeed (BL-16 lift-vector law, Stage LV-1: no `"TOO_SLOW"` any more), and `says` is spoken once the aircraft layer confirms the take, not when this call returns |
 | `flight.release_controls()` | — | "i have controls" — while flying through the AI overlay, `unable("AI_OVERLAY")` (U9: not remembered — the player gets the stick back by unparking, then saying it again); while flying on the axes, hands back at once (`r.acted == true`); otherwise a silent no-op (`r.acted == false`, the player already has the controls) |
@@ -199,6 +275,7 @@ Rules cannot catch the failure themselves.
 | `mark.exists(index)` | int, 1..9999 | `r.found`: whether `index` names a real mark — always `ok=true`, so the rule can speak a dynamic "unable, no mark N" itself |
 | `mark.from_mark(origin_index, bearing_deg, distance_m)` | ints — `origin_index` 1..9999, `bearing_deg` 0..359, `distance_m` 0..100000000 (the real ceiling is the audio-adapter grammar's own `MARK_MAX_DISTANCE_M`) | marks the point `distance_m` along `bearing_deg` (grid north of the origin mark's own UTM zone, D4) from mark `origin_index`; `unable("OFF_MAP")` if the result falls outside the loaded theatre |
 | `mark.from_waypoint(origin_index, bearing_deg, distance_m)` | ints — `origin_index` **0**..9999, the rest as `mark.from_mark` | marks the point `distance_m` along `bearing_deg` from mission waypoint `origin_index` (`[[BL-B143]]`); `unable("NO_SUCH_WAYPOINT")` if there is no such waypoint, `unable("OFF_MAP")` if the result is outside the loaded theatre |
+| `mark.from_here(bearing_deg, distance_m)` | ints, as `mark.from_mark` | marks the point `distance_m` along `bearing_deg` from ownship where he was at PTT release (live ownship if no sample; `[[BL-B167]]`); `unable("OFF_MAP")` if the result is outside the loaded theatre |
 | `mark.snail(letter1, letter2, digits)` | `letter1`/`letter2`: strings, one letter A–Z each (what an `IRSA` slot gives); `digits`: string, dash-joined | marks the named snail cell's centre, tried across every UTM zone the loaded theatre spans (D7 REVISED); `unable("NOT_ON_MAP")` if no candidate is in bounds |
 | `mark.add(coord, label)` | `coord`: a coordinate from any `coord.*` constructor; `label` optional string | marks `coord` (anchor `"rule"`), the same write as a spoken mark; `r.index` is the new mark's number. Its DCS ground height is asked for at once and added when DCS answers (~1–2 s). `unable("OFF_MAP")` outside the loaded theatre |
 | `mark.get(index)` | int, 1..9999 | `nil` if there is no such mark, else `{index, coord, altitude, label, anchor}` — `coord` a coordinate object, `altitude` DCS's ground height in metres above sea level (`nil` until DCS has answered) |
@@ -207,7 +284,37 @@ Rules cannot catch the failure themselves.
 | `waypoint.count()` | — | how many waypoints Petrovich holds (a number) |
 | `waypoint.fly_to(index)` | int, 0..9999 | turns toward the waypoint (heading only, any flight mode) and keeps steering until it is overflown, then says "Over waypoint N." and holds that heading — never goes on to the next waypoint. `r.heading_deg` is the first heading, `r.already_there` true if it is already within the overflight radius. Same steering as "fly to mark N"; keeps the point it started with if the list changes. `unable("NO_SUCH_WAYPOINT")` if there is no such waypoint |
 | `point.scan(x, z, alt_m, radius_m)` | ints, metres — `x`/`z` DCS coordinates ±2,000,000, `alt_m` the point's altitude above sea level −500..9000, `radius_m` 1..50000 | naked eye + binoculars on a ground point: the eye stares at it, and with nothing worth a closer look the binoculars sweep the box point ±`radius_m` across and ±`radius_m` along the line of sight, rebuilt every poll as the aircraft moves; with OBSERV on and the gyros aligned the 9K113 sweeps the same box too, where its gimbal reaches (like every scan command, it is not used for a box it cannot reach). A **standing** scan — ends on "cancel scan"/"cancel task" or a newer scan command; an engaged attack run still takes the gaze first. `unable("ON_GROUND")` on the ground, like every scan command. Like every scan command it also **stops a running 9K113 look** — so a rule that wants both calls `point.scan` *before* `point.sight`. `r.task_id` is the task. Coordinates must come from the pilot or his own belief (a mark, a slot), never DCS truth |
+| `point.scan_line(x1, z1, alt1_m, x2, z2, alt2_m, half_width_m)` | two ground points as `point.scan`'s `x`/`z`/`alt_m`; `half_width_m` 1..50000, optional (default: the body's corridor tunable) | a line scan: the eye stares at the line's midpoint, binoculars and the 9K113 sweep the corridor ±`half_width_m` either side of it, rebuilt every poll. Otherwise exactly `point.scan`: standing, `unable("ON_GROUND")`, stops a 9K113 look |
+| `point.scan_from_here(x, z, alt_m, half_width_m)` | one ground point; `half_width_m` as above | `point.scan_line` from ownship's own ground point, re-read every poll: the corridor still ahead to the point |
 | `point.sight(x, z, alt_m, radius_m, label)` | the same four ints; `label` optional string (default `"point"`) | the 9K113 on the same box: a bounded sight look, two sweeps then "<label>, clear." — the same mechanism as "look two o'clock". `unable("PILOT_SEAT")` from the pilot seat, `unable("ATTACK_RUN_ENGAGED")` during an attack run, `unable("GUIDANCE_NOT_READY")` unless OBSERV is already on (no "need observ, confirm?" here). Only the part of the box inside the sight's ±60° field of regard is swept. Call it *after* `point.scan` when using both (see above) |
+
+### Wingman actions
+
+On radio, `wingman.set_target(descriptor, clock, sector, relative, band, referent, range_km, mark, mark_sector, unheard, wingman)` resolves the player's contact and returns its readback in `text`. Both targeting actions return `queued` and give a `reason` on refusal. Ambiguity requires a repeat. `wingman.engage(weapon, wingman)` attacks successive members with the optional guns, rockets or missiles. Rejoin cancels the attack and keeps the selection. Completion clears it and fires `wingman-target-destroyed`.
+
+`wingman.*` flies the AI wingmen of the player's flight (WB-3, `plans/wb-3-flight-control/plan.md`).
+Each call is queued and returns at once; the wingman acts within about a second. `wingman` is the
+flight number (2 for "two"); left out (`nil`), every AI wingman. Every other parameter may be `nil`
+too: a left-out value keeps the wingman's current fly goal, else its present heading, speed or
+altitude. `ref` is `"agl"` or `"msl"`; an `altitude_m` without it takes Petrovich's default (radar,
+`agl`, below the 700 m cap `AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M`, barometric at or above) and the
+result's `barometric` says which; a `ref` without `altitude_m` is a rule error. A command lasts until
+the next one or `wingman.rejoin`. Values outside what the wingman's aircraft can fly are clamped by
+the aircraft layer. `unable("NO_WINGMAN")` with no AI wingman flying, `unable("NO_SUCH_WINGMAN")` for
+a number that is not one.
+
+**Who answers (WB-4).** In a `wingman`-category rule, the wingmen the handler's `wingman.*` calls
+reached answer in the wingman voice: the first says the handler's lines with its number first
+("Two, Heading 3 2 0."), each other its number ("Three."). A command that reached no wingman — none
+in the flight, or the handler returned first — gets no answer. In a `wingman`-role trigger,
+`wingman.*` without a number goes to that trigger's wingman, and that wingman speaks the lines.
+
+| call | params | effect |
+|---|---|---|
+| `wingman.fly(heading_deg, speed_kmh, altitude_m, ref, wingman)` | ints: `heading_deg` 0..359 (true), `speed_kmh` 0..2000, `altitude_m` 0..20000; `ref` string; `wingman` 1..16 | leaves formation and flies that heading, speed and altitude |
+| `wingman.fly_to(x, z, then, speed_kmh, altitude_m, ref, wingman)` | `x`/`z` DCS metres ±2,000,000; `then` `"hold"` or `"rejoin"` (default); the rest as `fly` | flies to the point, then holds there or rejoins the formation |
+| `wingman.hold(x, z, wingman)` | `x`/`z` as `fly_to`, both or neither | holds at the point, or where it is: a helicopter hovers, an aircraft circles |
+| `wingman.rejoin(wingman)` | `wingman` 1..16 | back to formation |
 
 ### Coordinates
 
@@ -261,11 +368,23 @@ when.trigger("controls-to-player", "any", function()
 end)
 ```
 
-- `when.trigger(trigger, role, handler)` — `role` is the seat Petrovich is in when the trigger
+- `when.trigger(trigger, role, handler [, { aircraft = {...} }])` — `aircraft` as for
+  `when.speech` (see "Aircraft"). `role` is the seat Petrovich is in when the trigger
   fires, the same meaning as a sequence file's `petrovich-role`: `pilot`, `copilot` or `any`.
   For a `seat-*` trigger that is the seat **after** the change. Several handlers may bind one
   trigger; they run in file-name order, then the order the file declares them, once per firing.
   The handler gets no arguments; it reads state through `param.*`.
+- **Wingman triggers** (WB-4) bind role `wingman`, and role `wingman` binds only them. Each fires
+  for the one wingman it happened to, after the wingbrains' tick; `param.wingman()` is its flight
+  number:
+
+  | trigger | fires when |
+  |---|---|
+  | `wingman-start` | its wingbrain starts: at mission start, or when the wingman appears later |
+  | `wingman-arrived` | it reaches a `wingman.fly_to` point, after switching to hold or rejoin; a command from the handler replaces that |
+  | `wingman-damaged` | its damage level drops; at most once per `DAMAGED_COOLDOWN_S` (tuning, 30 s) |
+  | `wingman-separated` | flying formation, it is farther than `SEPARATED_M` (tuning, 3 km) from you; again only after it came back within `REJOINED_M` (2 km) |
+  | `wingman-lost` | its unit is destroyed or removed, not at mission end. Petrovich speaks the lines, and `wingman.*` without a number goes to every remaining wingman |
 - `effector.sequence([{ step_delay_s = n }])` — a new, empty table. `step_delay_s` (0–10 s) is
   the gap after each write, as the `.md` header; left out, it is the tunable
   `EFFECTOR_SEQUENCE_STEP_DELAY_S`.
@@ -289,9 +408,15 @@ end)
 | `param.flight_mode()` | `1`, `2`, or `nil` when Petrovich is not flying |
 | `param.player_seat()` | `"pilot"` or `"operator"`. Every mission starts with you in the pilot seat. |
 | `param.observ()` | `"off"`, `"aligning"` (OBSERV on or just commanded, gyros still aligning — about 10–13 s) or `"ready"` (the 9K113 can be used). |
+| `param.ground_speed_kmh()` | ground speed in whole km/h, or `nil` before the first reading |
+| `param.hover()` | `"moving"` while a mode-1 slide or move up/down runs, `"holding"` while he keeps a spot after "hold", else `nil` |
+| `param.hover_end()` | why the last mode-1 hover goal ended without a command: `"floor"` (a move down reached its stop), `"pedal"` (the speed-up for control), `"mode"` (park, unpark or a handover), or `nil` |
+| `param.mission_phase()` | `"departure"` (reached the takeoff waypoint) or `"return"` (reached the landing waypoint after leaving the start), from the mission file's route. `nil` before the first phase, and always on an air start or adopted mission: those load the route only, without phases. Fires `mission-phase-change` on each new value. |
+| `param.wingman()` | in a `wingman`-role trigger, that wingman's flight number; else `nil` |
+| `param.waypoint_reached()` | last index reached on the waypoint list he holds (`waypoint.get`'s numbering), or `nil`. Reached = within `WAYPOINT_CAPTURE_RADIUS_M` (tuning); later points count only after leaving WP0's radius. Resets to `nil` when a Send replaces the list. Fires `waypoint-reached` on each new value. |
 
 `check_rules.py` dry-runs every trigger handler with you in each seat, for each of you flying,
-Petrovich in mode 1 and Petrovich in mode 2.
+Petrovich in mode 1 and Petrovich in mode 2; a `wingman`-role handler once, for wingman 2.
 
 ## Failures
 
@@ -304,8 +429,8 @@ per-cause spoken description; the log is where the detail lives.
 
 - A Lua syntax error, or an error in a file's own top-level code, discards **that file's**
   rules only — other files are unaffected.
-- A bad `when.trigger` call (unknown trigger or role, wrong argument count) disables that one
-  binding. A trigger handler that errors says "Action file error."; the other handlers bound to
+- A bad `when.trigger` call (unknown trigger or role, a wingman trigger without role `wingman` or
+  the reverse, wrong argument count) disables that one binding. A trigger handler that errors says "Action file error."; the other handlers bound to
   the same trigger still run, and any table it already executed still runs.
 - A duplicate rule id — within one file or across two — disables **every** rule carrying it.
 - Two rules that could both match the same wording, or a rule that collides with an existing

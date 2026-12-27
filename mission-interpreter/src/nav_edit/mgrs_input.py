@@ -1,5 +1,5 @@
-"""Shorthand MGRS completion for the pilot brief page's nav-edit field
-(`plans/mi-brief-nav-edit/plan.md`): the pilot may omit the zone+band
+"""Shorthand MGRS completion for the pilot brief page's nav-edit field:
+the pilot may omit the zone+band
 and/or the 100 km square, exactly as read off DCS's own F10 map at
 varying zoom, and the omitted part is filled in from `context_mgrs` --
 itself always a complete, previously-resolved MGRS string (the nearest
@@ -7,14 +7,13 @@ preceding row that resolved successfully in `service.nav_edit.
 recompute_nav_table`'s walk, or the stored route's own WP0 position for
 the very first row).
 
-**Only 5+5-digit forms are accepted** (goal-check answer 6 / Decision
-U3): a 4/6/8-digit form, a missing space, or anything else this module
+**Only 5+5-digit forms are accepted** (user's choice): a 4/6/8-digit form, a missing space, or anything else this module
 doesn't recognise returns `None` -- refused, never guessed-at ("sane
 values, always": a wrong zone/square/precision silently assumed would
 put the point hundreds of metres to kilometres away with a
 confident-looking course and distance). A wrong result from a short
-form that *does* parse is the pilot's own responsibility (explore
-notes, goal-check answer 6) -- this module only refuses a shape it
+form that *does* parse is the pilot's own responsibility -- this
+module only refuses a shape it
 cannot read at all, it never second-guesses a context row's own
 correctness."""
 

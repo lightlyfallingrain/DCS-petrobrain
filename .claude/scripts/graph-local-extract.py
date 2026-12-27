@@ -5,10 +5,9 @@ Petrobrain is a hobby add-on for the DCS World flight-simulation video game. Som
 flight-test documents trip the safety filter of the model /graph-refresh uses for semantic
 extraction, so those files are listed in graph-local-extract.txt and never sent there. This
 script extracts them with a local Ollama model instead and saves each result to graphify's
-semantic cache under the SAME prompt fingerprint /graph-refresh checks, so the next refresh
-sees the file as cached and merges it like any other. (X-B45; user, 2026-12-02: "If the local
-model does this at night time, that'd be okay. We only really need to do it for the
-files/batches Claude refuses.")
+sees the file as cached and merges it like any other. (User's rule: "If the local model does
+this at night time, that'd be okay. We only really need to do it for the files/batches Claude
+refuses.")
 
 What it does, in order:
   1. Takes a lock (one run at a time) and exits quietly outside the time window (02:00-09:00).
@@ -64,8 +63,8 @@ DIRECTIONS = (
     "its own node with file_type \"rationale\", labelled with the user's own phrase where there is "
     "one (e.g. a bold slogan), with a `rationale` attribute summarising what it requires and why.\n\n"
 )
-SECONDS_PER_KB = 60  # measured 2026-12-02: qwen3.6:27b took 5-10 min on 4-13 KB files;
-# inkling-2-mini took 3-6 min on 6-13 KB (2026-12-04), so this stays a safe over-estimate
+SECONDS_PER_KB = 60  # measured: inkling-2-mini took 3-6 min on 6-13 KB files, so this stays a
+# safe over-estimate
 
 
 def log(msg: str) -> None:
@@ -254,14 +253,14 @@ def save(path: str, result: dict, before: str, cache_root: Path | None) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    # inkling-2-mini replaced qwen3.6:27b on 2026-12-04 (X-B45 bake-off: half the time, as many
-    # or more nodes, directions as their own nodes); qwen's cached entries are kept.
+    # inkling-2-mini: half the time of qwen3.6:27b in a bake-off, as many or more nodes, and
+    # directions as their own nodes; qwen's cached entries are kept.
     ap.add_argument("--model", default="inkling-2-mini:latest")
     ap.add_argument("--url", default="http://localhost:11434")
     ap.add_argument("--window", default="02:00-09:00", help="local time, HH:MM-HH:MM")
     ap.add_argument("--anytime", action="store_true", help="ignore the window (manual run)")
-    # 16: the tested configuration (2026-12-02) was a whole 13 KB file in one call, which caught
-    # every user direction; files up to 16 KB go whole, larger ones split at '## ' headings.
+    # 16: the tested configuration was a whole 13 KB file in one call, which caught every user
+    # direction; files up to 16 KB go whole, larger ones split at '## ' headings.
     ap.add_argument("--part-kb", type=int, default=16, help="max size of one model call's input")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per model call")
     ap.add_argument("--dry-run", action="store_true")

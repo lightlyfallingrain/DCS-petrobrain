@@ -72,16 +72,15 @@ WATCHED_SAMPLES: tuple[tuple[str, str, str, tuple[int, float] | None], ...] = (
     ("WATCHED singular", "T-72", "type", (1, 1)),
 )
 
-#: (label, facts) -- the 2026-09-19 "Contact report fine tuning" roadmap
-#: item's cheap wording changes: spelled-out units, "very close" under
-#: half a kilometre, per-token TTS respelling (a known designation, and the
-#: "SAM" exception), and `enrichment.py`'s new "on"/"next to" short-range
-#: feature wording (both bare, from a raw `SemanticFact.text`, and rounded
-#: for the pre-existing "near X (Nm)" shape once past those two bands).
-#: `build_facts` can't express clock/range/semantic fragments (its tuple
-#: shape is cardinality-only), so these are hand-built `facts` dicts
-#: instead, exercised through the same `_contact_report_text` every other
-#: row here goes through.
+#: (label, facts) -- contact-report wording: spelled-out units, "very
+#: close" under half a kilometre, per-token TTS respelling (a known
+#: designation, and the "SAM" exception), and `enrichment.py`'s "on"/"next
+#: to" short-range feature wording (both bare, from a raw
+#: `SemanticFact.text`, and rounded for the "near X (Nm)" shape once past
+#: those two bands). `build_facts` can't express clock/range/semantic
+#: fragments (its tuple shape is cardinality-only), so these are
+#: hand-built `facts` dicts instead, exercised through the same
+#: `_contact_report_text` every other row here goes through.
 WORDING_SAMPLES: tuple[tuple[str, dict[str, object]], ...] = (
     (
         "range spelled out",

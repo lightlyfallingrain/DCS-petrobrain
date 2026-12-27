@@ -1,12 +1,10 @@
 """Tests for `service.runs.RunManager` against a pre-`SCHEMA_VERSION`-bump
-stored reading (review fix, `plans/mi-briefing-reading/
-review-stages5-7.md` Required Fix 1): before the fix, `ReadingStore.
-has_reading` was a bare `Path.exists()` check with no schema-version
-awareness, so `RunManager.state_of`/`request_full` reported a stale
-reading as "done" forever and never queued a fresh run. Neither
+stored reading: `ReadingStore.has_reading` must be schema-version aware,
+or `RunManager.state_of`/`request_full` would report a stale reading as
+"done" forever and never queue a fresh run. Neither
 `test_service_store.py` (which only exercises `ReadingStore` in
 isolation) nor `test_service_server.py` (which never stores a reading
-under anything but the current `SCHEMA_VERSION`) covered this path."""
+under anything but the current `SCHEMA_VERSION`) covers this path."""
 
 from __future__ import annotations
 
@@ -25,12 +23,11 @@ _VALID_KEY = "a" * 64
 
 def _stale_reading_store(tmp_path: Path) -> ReadingStore:
     """A store holding a stored route plus a hand-built pre-bump reading
-    -- `schema_version: 1` (this plan's own Stage 1 bumped it to 2), none
-    of the keys Stage 7's fixed-template renderer needs. Written directly
-    to disk, not via `ReadingStore.save_reading`, since that method always
-    stamps the *current* `SCHEMA_VERSION` -- the whole point here is a
-    reading from a build that predates it, which can only arise from an
-    on-disk leftover."""
+    -- `schema_version: 1`, none of the keys the fixed-template renderer
+    needs. Written directly to disk, not via `ReadingStore.save_reading`,
+    since that method always stamps the *current* `SCHEMA_VERSION` -- the
+    whole point here is a reading from a build that predates it, which
+    can only arise from an on-disk leftover."""
     store = ReadingStore(tmp_path)
     store.save_route(_VALID_KEY, RouteRead(route=(), start_kind="cold"))
     key_dir = tmp_path / _VALID_KEY
@@ -72,9 +69,10 @@ def test_request_full_queues_a_fresh_run_for_a_stale_reading(
     store = _stale_reading_store(tmp_path)
     manager = _manager(store)
 
-    # Before the fix: `has_reading` saw the leftover file, `request_full`
-    # returned "done" immediately and never queued anything -- the
-    # service would serve this near-empty stale reading forever.
+    # A version-blind `has_reading` would see the leftover file,
+    # `request_full` would return "done" immediately and never queue
+    # anything -- the service would serve this near-empty stale reading
+    # forever.
     state = manager.request_full(_VALID_KEY)
     assert state == "queued"
 
@@ -82,8 +80,8 @@ def test_request_full_queues_a_fresh_run_for_a_stale_reading(
 def test_run_never_asks_questions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BL-B12 (2026-12-16): the console is retired -- a run calls
-    `interpret` with no console or question arguments at all."""
+    """There is no console -- a run calls `interpret` with no console or
+    question arguments at all."""
     from service import runs
 
     seen: list[dict[str, object]] = []
@@ -118,9 +116,9 @@ def _rebuild_manager(store: ReadingStore, *, rebuild: bool) -> RunManager:
 
 
 def test_rebuild_clears_the_stored_reading_once_per_key(tmp_path: Path) -> None:
-    """`--rebuild` (user, 2026-12-09): the first mission start of a key in
-    this process deletes everything stored for it; a later start of the
-    same key in the same process keeps what was rebuilt."""
+    """`--rebuild`: the first mission start of a key in this process
+    deletes everything stored for it; a later start of the same key in
+    the same process keeps what was rebuilt."""
     store = _stale_reading_store(tmp_path)
     manager = _rebuild_manager(store, rebuild=True)
 
@@ -148,9 +146,8 @@ def test_rebuild_on_unknown_key_is_harmless(tmp_path: Path) -> None:
 
 
 def test_wp0_mgrs_resolves_once_then_reuses_the_cached_value(tmp_path: Path) -> None:
-    """Performance review finding 1: WP0 cannot change for the life of a
-    run, so a second `wp0_mgrs` call for the same key must not call the
-    resolver again."""
+    """WP0 cannot change for the life of a run, so a second `wp0_mgrs`
+    call for the same key must not call the resolver again."""
     store = ReadingStore(tmp_path)
     manager = _manager(store)
     calls: list[int] = []
@@ -169,8 +166,8 @@ def test_wp0_mgrs_resolves_once_then_reuses_the_cached_value(tmp_path: Path) -> 
 
 def test_wp0_mgrs_re_resolves_after_a_new_run_of_the_same_key(tmp_path: Path) -> None:
     """A new `PUT` of the same mission key (`announce_mission_start`) is
-    a new run per Decision U1 -- the cached WP0 value from the previous
-    run must not leak into it."""
+    a new run -- the cached WP0 value from the previous run must not leak
+    into it."""
     store = ReadingStore(tmp_path)
     manager = _manager(store)
     calls: list[str] = []

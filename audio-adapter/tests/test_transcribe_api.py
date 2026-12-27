@@ -17,9 +17,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from shipped_rules import DIRECTIONS
 
 from clip_log import ClipLogWriter
 from latency_log import LatencyLogWriter
+from rule_patterns import RuleRegistry
 from server import TTSAdapterServer
 from stt_engine import STTRecognitionError, Transcript
 from transcript_queue import TranscriptQueue
@@ -45,7 +47,7 @@ class _FakeSTTEngine:
 
     def __init__(
         self,
-        text: str = "scan left",
+        text: str = "scan north",
         confidence: float = 0.9,
         should_fail: bool = False,
     ) -> None:
@@ -54,7 +56,7 @@ class _FakeSTTEngine:
         self.should_fail = should_fail
         self.requested_wav: list[bytes] = []
 
-    def transcribe(self, wav: bytes) -> Transcript:
+    def transcribe(self, wav: bytes, prompt: str | None = None) -> Transcript:
         self.requested_wav.append(wav)
         if self.should_fail:
             raise STTRecognitionError("recognition failed (test double)")
@@ -72,6 +74,7 @@ def _make_server(
         port=0,
         stt_engine=stt_engine,
         transcript_queue=queue,
+        rule_registry=RuleRegistry(rules=DIRECTIONS),
     )
     return server, queue
 
@@ -148,8 +151,8 @@ def test_transcribe_then_poll_round_trips_a_matched_command(
     assert isinstance(body, list)
     assert len(body) == 1
     event = body[0]
-    assert event["transcript"] == "scan left"
-    assert event["token"] == "scan_left"
+    assert event["transcript"] == "scan north"
+    assert event["token"] == "scan_bearing_n"
     assert event["verb_anchored"] is True
     assert event["ambiguous"] is False
     assert isinstance(event["match_ratio"], float)
@@ -174,19 +177,21 @@ def test_transcribe_then_poll_round_trips_a_matched_command(
         "t_ptt_release_wall",
         # `[[BL-B171]]`: which matching step resolved the token.
         "match_step",
+        # `[[WB-4]]`: the talk channel.
+        "channel",
     }
     assert event["match_step"] == "exact"
+    assert event["channel"] == "ics"
 
 
 def test_transcribe_carries_a_parsed_bearing_through_to_poll(
     running_server_with_stt: tuple[TTSAdapterServer, _FakeSTTEngine],
 ) -> None:
-    """`plans/voice-command-completeness/plan.md` Stage 3's own regression
-    guard: `MatchResult.slots` (formerly `bearing_degrees`) used to be
-    computed by `command_matcher.match_transcript` and then dropped at this
-    exact wire (`TranscriptEvent` carried seven fields, not eight). A legal,
-    resolved bearing must now survive `POST /transcribe` -> `GET /transcripts/
-    poll` intact, inside the `slots` dict."""
+    """`plans/voice-command-completeness/plan.md`'s regression guard:
+    `MatchResult.slots` computed by `command_matcher.match_transcript` must
+    not be dropped at this wire. A legal, resolved bearing survives
+    `POST /transcribe` -> `GET /transcripts/poll` intact, inside the
+    `slots` dict."""
     server, engine = running_server_with_stt
     engine.text = "scan bearing three two zero"
     status, body = _post(server, "/transcribe", {"wav_b64": _wav_b64()})
@@ -248,11 +253,10 @@ def test_non_command_speech_enqueues_with_null_token(
         assert status == 200
         assert isinstance(body, list)
         assert body[0]["token"] is None
-        # `verb_anchored` is no longer asserted `False` here as of
-        # `BL-B66`'s "weapons armed"/"weapons safe" vocabulary addition
-        # (`vocabulary.py`'s own comment on the pair) -- "weapons" is a
-        # measured false anchor against "tanks" (`ratio == VERB_FLOOR`
-        # exactly), so this transcript now anchors, but the
+        # `verb_anchored` is not asserted `False` here: "weapons" (the
+        # "weapons armed"/"weapons safe" pair, `vocabulary.py`'s own
+        # comment) is a measured false anchor against "tanks" (`ratio ==
+        # VERB_FLOOR` exactly), so this transcript anchors, but the
         # phrase-sequence score (the module's own "real defence") still
         # rejects it: `token` stays `None`, which is this test's actual
         # regression guard.
@@ -557,6 +561,7 @@ def _post_with_clip_log(
         port=0,
         stt_engine=engine,
         clip_log=clip_log,
+        rule_registry=RuleRegistry(rules=DIRECTIONS),
         prompt_info=lambda: {"prompt": "scan left right", "prompt_removed": ["romeo"]},
     )
     server.open()
@@ -580,16 +585,39 @@ def test_transcribe_keeps_the_clip_with_transcript_match_and_prompt(
 ) -> None:
     """`[[BL-B175]]` D: the WAV is kept and its row says what was heard,
     what it matched, and which prompt it was decoded with."""
-    clip_log = _post_with_clip_log(tmp_path, _FakeSTTEngine(text="scan left"), 200)
+    clip_log = _post_with_clip_log(tmp_path, _FakeSTTEngine(text="scan north"), 200)
 
     (row,) = _read_jsonl(clip_log.directory / "clips.jsonl")
     assert row["outcome"] == "ok"
     assert row["correlation_id"] == "corr-clip"
-    assert row["transcript"] == "scan left"
+    assert row["transcript"] == "scan north"
     assert row["token"] is not None
     assert row["prompt"] == "scan left right"
     assert row["prompt_removed"] == ["romeo"]
+    assert row["channel"] == "ics"
     assert (clip_log.directory / str(row["wav"])).read_bytes() == b"CLIP-AUDIO"
+
+
+def test_transcribe_on_the_intercom_channel_is_accepted(
+    running_server_with_stt: tuple[TTSAdapterServer, _FakeSTTEngine],
+) -> None:
+    server, _engine = running_server_with_stt
+    status, _ = _post(server, "/transcribe", {"wav_b64": _wav_b64(), "channel": "ics"})
+    assert status == 200
+
+
+def test_transcribe_on_an_unknown_channel_is_a_400(
+    running_server_with_stt: tuple[TTSAdapterServer, _FakeSTTEngine],
+) -> None:
+    """`[[BL-B175]]` A/E10 -- only the intercom and (`[[WB-4]]`) the radio
+    have a rule set."""
+    server, engine = running_server_with_stt
+    status, body = _post(
+        server, "/transcribe", {"wav_b64": _wav_b64(), "channel": "satcom"}
+    )
+    assert status == 400
+    assert isinstance(body, dict) and "channel" in str(body["error"])
+    assert engine.requested_wav == []
 
 
 def test_transcribe_failure_still_keeps_the_clip(tmp_path: Path) -> None:
@@ -621,12 +649,11 @@ def test_transcribe_negative_content_length_returns_400(
     running_server_with_stt: tuple[TTSAdapterServer, _FakeSTTEngine],
 ) -> None:
     """See `test_server.test_speak_negative_content_length_returns_400`'s
-    docstring: the status-only assertion this test used to make also
-    passes against the pre-fix `server.py` (`2802c4f`), for the same
-    reason -- the pre-fix `length > 0` read guard already kept a negative
-    length from ever reaching `rfile.read`, landing on `400` via the
-    JSON-validation path instead of a header guard. Asserting the guard's
-    own error message distinguishes the two, confirmed empirically."""
+    docstring: a status-only assertion also passes without the header
+    guard, for the same reason -- a `length > 0` read guard alone keeps a
+    negative length from ever reaching `rfile.read`, landing on `400` via
+    the JSON-validation path instead. Asserting the guard's own error
+    message distinguishes the two, confirmed empirically."""
     server, engine = running_server_with_stt
     body = json.dumps({"wav_b64": _wav_b64()}).encode("utf-8")
     status, resp_body = _post_raw_content_length(

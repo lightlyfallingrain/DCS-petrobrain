@@ -1,7 +1,7 @@
-"""`plans/waypoints/plan.md` Stage 3 (`[[BL-B143]]`) -- `body.py`'s
-waypoint closures over `runner.waypoints`: `waypoint.get/count/fly_to` and
-the real `mark.from_waypoint`; and the fly-to goal's arrival line naming a
-waypoint. DCS World video game add-on; waypoints are in-game positions."""
+"""`body.py`'s waypoint closures over `runner.waypoints`:
+`waypoint.get/count/fly_to` and the real `mark.from_waypoint`; and the
+fly-to goal's arrival line naming a waypoint. DCS World video game add-on;
+waypoints are in-game positions."""
 
 from __future__ import annotations
 

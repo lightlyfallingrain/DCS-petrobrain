@@ -2,14 +2,13 @@
 discipline.
 
 `PROBE_SCHEMA_VERSION` is a separate counter from `store.schema.
-SCHEMA_VERSION` -- the two files have different lifecycles (see
-`plans/m8-incremental-store/plan.md`'s "Storage architecture: two stores"),
-so a DDL change to one must never be conflated with a version bump to the
+SCHEMA_VERSION` -- the two files have different lifecycles (the base store
+is rebuilt from raw data; the probe store is not rebuildable), so a DDL
+change to one must never be conflated with a version bump to the
 other.
 
 Every table is generic-by-`kind` -- no table or column is named after
-elevation, `surface_type`, ridge or valley (see the plan's "Extensibility"
-section). A new probe-tier data type is one new `grid` row (raster-shaped)
+elevation, `surface_type`, ridge or valley. A new probe-tier data type is one new `grid` row (raster-shaped)
 or a batch of new `feature` rows (vector-shaped) plus an ingest function; it
 never requires `ALTER TABLE`.
 
@@ -17,10 +16,9 @@ never requires `ALTER TABLE`.
 because it is a probe-store-specific concept the base store's chunk lattice
 (`store.chunks.CHUNK_SIZE_M`) has no reason to know about. The assertion
 below -- chunk size must be an integer multiple of probe spacing, so every
-chunk edge lands exactly on a probe grid cell boundary -- is exactly the
-"assert this, don't assume it" instruction from the plan's locked
-parameters table; it runs at import time, once, rather than being re-
-verified (or silently trusted) at every chunk write.
+chunk edge lands exactly on a probe grid cell boundary -- is asserted, not
+assumed; it runs at import time, once, rather than being re-verified (or
+silently trusted) at every chunk write.
 """
 
 import sqlite3
@@ -173,10 +171,8 @@ def check_probe_paired_with_base(
     `schema_version`.
 
     This is the **read-path** counterpart to `writer.open_probe_store`'s
-    drift-detection contract -- the plan's "Risks & Unknowns" names
-    "opening a mismatched pair" as the main new risk the two-store split
-    introduces and requires it to "fail loudly", but `open_probe_store`'s
-    check only runs when a probe store is opened directly (i.e. the write
+    drift-detection contract -- opening a mismatched pair must fail loudly,
+    but `open_probe_store`'s check only runs when a probe store is opened directly (i.e. the write
     path, `build.pipeline.add_probe_chunk`). `query.describe.
     describe_position`'s `ATTACH` never goes through `open_probe_store`, so
     without this separate check a probe store built for a *different*

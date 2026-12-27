@@ -1,6 +1,4 @@
-"""Tests for `service.briefing_text` -- Stage 7's fixed-template pilot's
-brief (`plans/mi-briefing-reading/plan.md`), replacing the original
-generic `render_briefing` key-value dump.
+"""Tests for `service.briefing_text` -- the fixed-template pilot's brief.
 
 The Rescue Angels worked numbers below are the same ones
 `test_schema_briefing_facts.py` reproduces from the real file -- this
@@ -70,7 +68,7 @@ _RESCUE_ANGELS_FACTS: dict[str, object] = {
         "1": {"channels": {"1": 40.150, "2": 122.800}},
         "2": {"channels": {"1": 251.700, "2": 4.625}},
     },
-    "friendly_flights": [{"callsign": "241"}],  # present, never rendered (U3)
+    "friendly_flights": [{"callsign": "241"}],  # present, never rendered
 }
 
 _RESCUE_ANGELS_NARRATIVE: dict[str, object] = {
@@ -90,10 +88,9 @@ def test_rescue_angels_worked_example_sections_in_order() -> None:
     lines = text.splitlines()
 
     assert lines[0] == "Mission: CSAR, rescue ejected Su-24 pilots near Reyhanli."
-    # "Flight:" is printed once, in the side/flight/task block (2026-12-07).
+    # "Flight:" is printed once, in the side/flight/task block.
     assert lines[1] == "Route:"
-    # 2026-12-08 brief-route-loadout feedback: "always WP<N>", with the
-    # qualifying place name appended -- never a place name standing in
+    # Always "WP<N>", with the qualifying place name appended -- never a place name standing in
     # for the waypoint index.
     assert "WP0 Taftanaz -> 326°, 37.9 km -> WP1 Reyhanli area" in lines[2]
     assert lines.count("Flight: Mi-8MT x1 callsign 800") == 1
@@ -162,8 +159,8 @@ def test_no_bullseye_name_omits_the_bullseye_line() -> None:
 
 
 def test_friendly_flights_present_on_facts_but_never_rendered() -> None:
-    """U3: `friendly_flights` is carried on `BriefingFacts` for later
-    use, never rendered into the printed brief this pass."""
+    """`friendly_flights` is carried on `BriefingFacts` but never
+    rendered into the printed brief."""
     text = render_pilot_briefing(_RESCUE_ANGELS_FACTS, _RESCUE_ANGELS_NARRATIVE)
 
     assert "friendly_flights" not in text
@@ -207,15 +204,9 @@ def test_answers_from_understanding_reads_stored_json_and_skips_junk() -> None:
 
 
 def test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind() -> None:
-    """User, 2026-12-07: "need proper weapon names"; the 8000 m wind and
-    the "meteo" word are gone. Pylons from the Syria mission flown that
-    day (stations 1..6).
-
-    **Plan `mi-brief-prose` Stage 5 (2026-12-08)** switched this
-    renderer from `miz.weapon_names.weapon_name` (the long name) to
-    `miz.weapon_short_names.short_weapon_name` (count + designation
-    only) -- this test's own expected strings are updated to match that
-    planned behaviour change, per the Implementer's report."""
+    """Proper weapon names (`miz.weapon_short_names.short_weapon_name`:
+    count + designation only); no 8000 m wind and no "meteo" word.
+    Pylons from a real Syria mission (stations 1..6)."""
     facts = {
         "weather": {
             "wind": [
@@ -242,8 +233,7 @@ def test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind() -> None:
     assert "8000 m" not in text
     assert "meteo" not in text
     assert "    - at GRND 3 m/s, 300°" in text.splitlines()
-    # 2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
-    # stations": no halving, for any aircraft -- 3 Shturm hardpoints is
+    # No halving, for any aircraft -- 3 Shturm hardpoints is
     # 2 * 3 == 6 missiles; rockets are one launcher per pylon
     # (20 * 2 pylons == 40 rounds, not 20). No `ownship_unit_type` here,
     # so pylon numbers print verbatim.
@@ -253,8 +243,7 @@ def test_loadout_prints_weapon_names_with_pylons_and_no_8000m_wind() -> None:
 
 
 def test_loadout_prints_mi24_missile_stations_when_ownship_is_mi24() -> None:
-    """2026-12-08 brief-route-loadout feedback, "Hardpoints, pylons,
-    stations": `ownship_unit_type` on `facts` gates the Mi-24-specific
+    """`ownship_unit_type` on `facts` gates the Mi-24-specific
     renumbering -- the "Springfield" mission's own worked example."""
     facts = {
         "ownship_unit_type": "Mi-24P",
@@ -274,8 +263,8 @@ def test_loadout_prints_mi24_missile_stations_when_ownship_is_mi24() -> None:
 
 
 def test_r863_and_r828_presets_use_cockpit_numbering_from_zero() -> None:
-    """User, 2026-12-07: both R-863 and R-828 count from 0, in every
-    aircraft that has them. The CSAR mission's own text gives Volga
+    """Both R-863 and R-828 count from 0, in every aircraft that has
+    them. The CSAR mission's own text gives Volga
     119.700 MHz as CHANNEL 9 -- the file's 10th preset. An aircraft whose
     radios are not mapped keeps the file's numbering."""
     presets = {
@@ -298,8 +287,9 @@ def test_r863_and_r828_presets_use_cockpit_numbering_from_zero() -> None:
 
 
 def test_console_brief_strips_leading_epistemic_tag() -> None:
-    """Review round 8: the EVACUATION reading's console brief printed
-    "Mission: INFERENCE: ..." -- the same tag the LAN page strips."""
+    """The console brief strips a leading "INFERENCE:" tag (the
+    EVACUATION reading printed "Mission: INFERENCE: ...") -- the same tag
+    the LAN page strips."""
     text = render_pilot_briefing(
         {},
         {

@@ -1,16 +1,15 @@
-"""Cross-channel fusion validation -- `plans/pb2-contact-memory/plan.md`
-Stage 5. Validation-only: no new `belief/`/`perception/` production code.
-Builds `Observation`s shaped like each concrete source's real output
-(`HybridPerceptionSource`'s free-text `classification_raw`,
-`NakedEyePerceptionSource`'s `OP_*`-bucketed `classification_raw`) and feeds
-them through the real `ContactStore.ingest`, mirroring `test_contacts.py`'s
-and `test_association_over_time.py`'s fixture style.
+"""Cross-channel fusion validation. Validation-only: no `belief/`/
+`perception/` production code. Builds `Observation`s shaped like each
+concrete source's real output (`HybridPerceptionSource`'s free-text
+`classification_raw`, `NakedEyePerceptionSource`'s `OP_*`-bucketed
+`classification_raw`) and feeds them through the real `ContactStore.ingest`,
+mirroring `test_contacts.py`'s and `test_association_over_time.py`'s fixture
+style.
 
-Covers the plan's Stage 5 acceptance criteria: same-poll fusion, adjacent-poll
-fusion, what "certainty reflects the better observation" actually means given
-`decay.py`'s current (purely recency-driven) implementation, a negative case
-of two genuinely distinct objects, and the Risks section's cross-channel
-class-compatibility-is-weak note.
+Covers same-poll fusion, adjacent-poll fusion, what "certainty reflects the
+better observation" actually means given `decay.py`'s implementation, a
+negative case of two genuinely distinct objects, and the known weakness of
+cross-channel class compatibility.
 """
 
 from __future__ import annotations
@@ -132,10 +131,10 @@ def test_same_poll_both_channels_on_same_object_merge_into_one_contact() -> None
 def test_adjacent_polls_staggered_channels_merge_not_duplicate() -> None:
     """Naked-eye observes the object at t=0 (poll N); the scope channel
     observes the same object one poll later at t=1 (poll N+1), fed through a
-    *second*, separate `ingest()` call -- staggered, not simultaneous, per
-    the plan's "same and in adjacent polls" wording. `association_over_time`'s
-    spatial gate radius grows with elapsed time, so a one-second gap well
-    within either channel's uncertainty must still merge."""
+    *second*, separate `ingest()` call -- staggered, not simultaneous ("same
+    and in adjacent polls"). `association_over_time`'s spatial gate radius
+    grows with elapsed time, so a one-second gap well within either
+    channel's uncertainty must still merge."""
     store = ContactStore()
     naked_eye_obs = _observation(
         obs_id="NAKEDEYE_OBS_1",
@@ -176,29 +175,28 @@ def test_certainty_tracks_recency_of_last_contributing_observation_not_quality()
     None
 ):
     """What "certainty reflects the better of the two observations" actually
-    means given `decay.certainty_of`'s current implementation: `certainty_of`
-    is a pure function of elapsed time since `contact.last_seen_sim`
-    (`decay.py`'s own docstring/module comment) -- it has no notion of which
-    *source* or which observation's `uncertainty_radius_m` was tighter.
-    "Better" therefore collapses to "more recent" in the current
-    implementation, not "higher precision": whichever channel observed most
-    recently determines the contact's certainty, even if that channel's own
-    positional uncertainty (see `association_over_time.uncertainty_radius_m`)
-    is *wider* than the other channel's.
+    means given `decay.certainty_of`: it reads elapsed time since
+    `contact.last_seen_sim` and the contact's plausible displacement since
+    then (`decay.py`'s own docstrings) -- it has no notion of which *source*
+    or which observation's `uncertainty_radius_m` was tighter. "Better"
+    therefore collapses to "more recent", not "higher precision": whichever
+    channel observed most recently determines the contact's certainty, even
+    if that channel's own positional uncertainty (see
+    `association_over_time.uncertainty_radius_m`) is *wider* than the other
+    channel's.
 
     Demonstrated here: naked-eye observes at t=0 (uncertainty_radius_m ~=
     277m at this range/bearing -- see
     `test_association_over_time.test_naked_eye_uncertainty_derived_from_
     quantisation_buckets`, tighter than the scope channel's fixed
-    `SCOPE_UNCERTAINTY_M`=300m). Left alone, the contact decays past
-    `POSITION_HALF_LIFE_S` into "estimated" by t=40. A *second* observation
-    from the scope channel at t=40 -- source-wise the "worse" (wider,
-    unquantised) reading -- immediately restores certainty to "observed",
-    because `certainty_of` only asks "how long since last_seen_sim", not
-    "was this contributor's own uncertainty tighter than the last one's".
-    This is a documented finding, not an assertion the plan requires: Stage 5
-    validates what is actually true of `decay.py` today rather than forcing
-    a quality-driven assertion that does not hold."""
+    `SCOPE_UNCERTAINTY_M`=300m). Left alone, the contact is "estimated" by
+    t=40. A *second* observation from the scope channel at t=40 --
+    source-wise the "worse" (wider, unquantised) reading -- immediately
+    restores certainty to "observed", because `certainty_of` only asks
+    about time and displacement since `last_seen_sim`, not "was this
+    contributor's own uncertainty tighter than the last one's". This
+    validates what is actually true of `decay.py` rather than forcing a
+    quality-driven assertion that does not hold."""
     store = ContactStore()
     naked_eye_obs = _observation(
         obs_id="NAKEDEYE_OBS_1",
@@ -211,8 +209,10 @@ def test_certainty_tracks_recency_of_last_contributing_observation_not_quality()
     store.ingest([naked_eye_obs], now_sim=0.0)
     contact = store.contacts[0]
 
-    # Left alone (no second observation), certainty decays to "estimated"
-    # once past POSITION_HALF_LIFE_S (30s) but before LOST_THRESHOLD_S (120s).
+    # Left alone (no second observation), certainty decays to "estimated":
+    # a truck's plausible displacement by t=40 (15 m/s * 40 s = 600 m) is
+    # past LAST_I_SAW_GROWTH_THRESHOLD_M, still before LOST_THRESHOLD_S
+    # (120 s).
     assert certainty_of(contact, now_sim=40.0) == "estimated"
 
     # A second observation from the *wider-uncertainty* scope channel,
@@ -277,14 +277,13 @@ def test_two_distinct_nearby_objects_stay_two_contacts() -> None:
 
 
 def test_unresolvable_scope_class_text_does_not_block_spatially_close_merge() -> None:
-    """Per the plan's Risks & Unknowns note ("cross-channel class
-    compatibility is weak ... `'SA-3 launcher'` does not resolve to an
-    `op_class` ... contained by the three-valued gate"): a scope-channel
-    observation whose free text `object_model.profile_for` cannot map
-    (confirmed directly against the real keyword table: `profile_for(
-    "SA-3 launcher")` falls back to `DEFAULT_OP_CLASS`) must resolve to
-    `unknown`, not `incompatible` -- and `unknown` must not block a
-    spatially-compatible merge against a naked-eye percept from an
+    """Cross-channel class compatibility is weak (`'SA-3 launcher'` does
+    not resolve to an `op_class`), contained by the three-valued gate: a
+    scope-channel observation whose free text `object_model.profile_for`
+    cannot map (confirmed directly against the real keyword table:
+    `profile_for("SA-3 launcher")` falls back to `DEFAULT_OP_CLASS`) must
+    resolve to `unknown`, not `incompatible` -- and `unknown` must not
+    block a spatially-compatible merge against a naked-eye percept from an
     unrelated bucket. This is the gate's designed failure mode: under-merge
     into duplicate contacts is acceptable, a *blocked* legitimate merge from
     a false "incompatible" is not."""
@@ -316,14 +315,13 @@ def test_unresolvable_scope_class_text_does_not_block_spatially_close_merge() ->
     }
 
 
-# --- 6. Cross-channel classification refinement (BL-2.6 Stage 2) -----------
+# --- 6. Cross-channel classification refinement ------------------------------
 
 
 def test_naked_eye_class_then_scope_type_refines_the_contact_classification() -> None:
-    """A real cross-channel refinement sequence
-    (`plans/classification-refinement/plan.md`'s worked example): naked-eye
-    observes a class-level `OP_ARMORED` contact, then the scope channel
-    observes the same spatial contact at type level (`"T-72"`, which
+    """A real cross-channel refinement sequence: naked-eye observes a
+    class-level `OP_ARMORED` contact, then the scope channel observes the
+    same spatial contact at type level (`"T-72"`, which
     `object_model.profile_for` resolves back to `OP_ARMORED`) -- the folded
     `Contact.classification` must refine to type, not just overwrite
     `last_class_raw` (which, per `Contact.record`'s own docstring, still

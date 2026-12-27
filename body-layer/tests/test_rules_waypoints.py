@@ -1,6 +1,6 @@
-"""`rules.actions.WAYPOINT_ACTIONS` (`plans/waypoints/plan.md` Stage 3)
--- the read-only `waypoint` Lua namespace, through the real sandbox
-with a fake ops object (the real closures come in S3-P3)."""
+"""`rules.actions.WAYPOINT_ACTIONS` -- the read-only `waypoint` Lua
+namespace, through the real sandbox with a fake ops object (the real
+closures are built in `body.py`)."""
 
 from __future__ import annotations
 

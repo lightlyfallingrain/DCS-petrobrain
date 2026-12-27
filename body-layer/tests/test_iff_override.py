@@ -1,11 +1,12 @@
-"""BL-B12 Stage 8 -- the pilot sets a side by voice (`plans/bl-b12-iff/
-plan.md`; DCS World video game add-on, simulated units). "set
-identification <what> <where> is friendly|enemy|neutral" -> readback; the
-side sticks (Q3); contrary evidence is told once, the side unchanged."""
+"""The pilot sets a side by voice (DCS World video game add-on, simulated
+units). "set identification <what> <where> is friendly|enemy|neutral" ->
+readback; the side sticks; contrary evidence is told once, the side
+unchanged."""
 
 from __future__ import annotations
 
 import pytest
+from shipped_rules import install_rules
 from test_crew_console import _enrichment_context, _observation_for_follow
 from test_iff import _contact, _context, _group
 
@@ -40,8 +41,8 @@ def test_a_pilot_enemy_can_still_be_hostile() -> None:
 
 
 def test_the_pilots_friendly_wins_over_hostile_and_is_contradicted() -> None:
-    # U16/U17: the pilot's side wins; hostile stays underneath, and his own
-    # "enemy" is the contradiction told once.
+    # The pilot's side wins; hostile stays underneath, and his own "enemy"
+    # is the contradiction told once.
     shooter = _contact("C1", 5000, -3000)
     shooter.firing_targets_ownship = True
     result = evaluate_iff(_context(), [shooter], [], pilot_set={"C1": "friendly"})
@@ -188,6 +189,7 @@ def test_set_identification_sets_the_side_and_reads_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     console, store = _console(monkeypatch)
+    install_rules(console)
     lines = console.handle_command(
         "set_identification",
         now_sim=0.0,
@@ -202,6 +204,7 @@ def test_set_identification_without_a_side_or_a_target_says_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     console, store = _console(monkeypatch)
+    install_rules(console)
     missing_side = console.handle_command(
         "set_identification", now_sim=0.0, slots={"descriptor": "truck"}
     )
@@ -219,6 +222,7 @@ def test_set_identification_with_nothing_to_set_says_no_contact(
     console = CrewConsole(
         store=ContactStore(), enrichment=_enrichment_context(monkeypatch)
     )
+    install_rules(console)
     console.on_ground = False
     lines = console.handle_command(
         "set_identification",
@@ -239,7 +243,7 @@ def _facts() -> dict[str, object]:
 
 
 def test_readback_and_contradiction_wording() -> None:
-    # U7: "Copy, <what> <clock> <IFF>".
+    # Readback: "Copy, <what> <clock> <IFF>".
     assert render_iff_readback(_facts(), "neutral").text == (
         "Copy, truck 2 o'clock neutral."
     )

@@ -1,4 +1,4 @@
-"""Reading the printed graticule off a picture (U20 correction 6), on charts
+"""Reading the printed graticule off a picture, on charts
 drawn here with Pillow: a wrong starting point, decoy lines, paper borders,
 minute ticks and a cut through the picture. No DCS data: this is a DCS World
 video game add-on's chart calibration."""

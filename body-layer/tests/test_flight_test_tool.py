@@ -35,7 +35,7 @@ def test_with_ias_falls_back_to_the_measured_speed() -> None:
 
 
 def test_with_ias_reads_the_measured_speed_alone() -> None:
-    """BL-B154 Stage 8 (plan 1.28 (2)): the trace's own `ias` is not read."""
+    """The trace's own `ias` is not read."""
     row: dict[str, Any] = {"ias": 200.0, "m_ias": 50.0}
     assert ft.with_ias(row)["ias"] == pytest.approx(180.0)
 

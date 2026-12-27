@@ -5,20 +5,18 @@ produced by the plan's `out geom;` query: `"node"` elements (bare `lat`/`lon`
 plus `tags`) and `"way"` elements (a `geometry` list of `{lat, lon}` points
 inline, avoiding a separate node-ID resolution pass, plus `tags`).
 
-**Superseded on the pipeline path as of M9** by `osm.pbf.load_features`,
-which parses a pre-clipped `.osm.pbf` extract into the exact same
-`OsmFeatureSet`/`OsmNode`/`OsmWay` shapes defined below -- this module is
-unchanged and still used by `tools/inspect_osm_overlay.py` and any build
-that still supplies `osm_cache_path` instead of `osm_pbf_path`
-(`build.pipeline.build_region`).
+The full-theatre pipeline uses `osm.pbf.load_features`, which parses a
+pre-clipped `.osm.pbf` extract into the exact same
+`OsmFeatureSet`/`OsmNode`/`OsmWay` shapes defined below; this module serves
+`tools/inspect_osm_overlay.py` and any build that supplies `osm_cache_path`
+instead of `osm_pbf_path` (`build.pipeline.build_region`).
 
-**`OsmArea` (osm-landcover-optimization)**: `osm.pbf.load_features`'s area
-assembly (`pbf.py`'s `area()` callback, libosmium's two-pass multipolygon
-manager) has no Overpass equivalent -- Overpass never returns assembled
-relation geometry, only member references. Per the plan's "Affected
-Modules" (M9 Design Decision 3 continuity: the two loaders must keep
-producing identical shapes so `build.ingest_osm` never source-branches),
-this module's own `load_features` mirrors the *way* half of that: every
+**`OsmArea`**: `osm.pbf.load_features`'s area assembly (`pbf.py`'s `area()`
+callback, libosmium's two-pass multipolygon manager) has no Overpass
+equivalent -- Overpass never returns assembled relation geometry, only
+member references. The two loaders must produce identical shapes so
+`build.ingest_osm` never source-branches, so this module's own
+`load_features` mirrors the *way* half of that: every
 tagged closed way (4+ points, first == last) is *also* emitted as an
 `OsmArea` with a single ringless-holes outer ring, alongside its `OsmWay`.
 Multipolygon *relations* stay a counted skip here (`relations_skipped`) --
@@ -77,8 +75,7 @@ class OsmArea:
     (`is_multipolygon()` on the source `osmium.osm.Area`) can have several
     disjoint outer rings sharing one set of tags; this module does not
     collapse them, `build.ingest_osm` stores each ring as its own feature
-    (Design D3: "min-area is judged per outer ring, not per relation
-    total")."""
+    (min-area is judged per outer ring, not per relation total)."""
 
     id: int
     from_way: bool
@@ -93,13 +90,10 @@ class OsmFeatureSet:
     `relations_skipped` counts `"relation"` elements in the response --
     multipolygon relations (e.g. some large water bodies and settlement
     extents) are not parsed into geometry (real work: outer/inner ring
-    assembly), but per
-    `plans/m5-first-persistent-model/plan.md`'s "Multipolygon relations"
-    risk entry, an unsupported relation must be an explicitly counted skip,
-    never a silent drop -- `build/ingest_osm.py` surfaces this count in the
-    research note.
+    assembly), but an unsupported relation must be an explicitly counted
+    skip, never a silent drop -- `build/ingest_osm.py` surfaces this count.
 
-    `ways_skipped_unresolved_nodes` is M9's addition, always 0 for this
+    `ways_skipped_unresolved_nodes` is always 0 for this
     module's own Overpass-sourced path (Overpass's `out geom;` never omits a
     way's inline geometry) -- it exists here, on the shared dataclass,
     because `osm.pbf.load_features` produces the exact same `OsmFeatureSet`
@@ -108,8 +102,8 @@ class OsmFeatureSet:
     --strategy=smart`, but is a counted skip rather than assumed away; see
     that module's docstring).
 
-    `areas` is osm-landcover-optimization's addition -- see this module's
-    docstring for what this loader does and does not assemble into areas.
+    `areas` -- see this module's docstring for what this loader does and
+    does not assemble into areas.
     """
 
     nodes: list[OsmNode] = field(default_factory=list)

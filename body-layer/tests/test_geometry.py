@@ -121,10 +121,9 @@ def test_line_of_sight_clear_delegates_to_world_model_primitive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`geometry.line_of_sight_clear` is a thin wrapper around `query.
-    line_of_sight.line_of_sight_clear` (`plans/world-model-los-
-    generalization/plan.md`) -- the LOS scenario coverage (flat terrain,
-    blocked by a ridge, ridge below the sightline, missing elevation) now
-    lives against that primitive directly in world-model's
+    line_of_sight.line_of_sight_clear` -- the LOS scenario coverage (flat
+    terrain, blocked by a ridge, ridge below the sightline, missing
+    elevation) lives against that primitive directly in world-model's
     `test_query_line_of_sight.py`. This test only checks the delegation:
     `GeoPosition` -> `(x, z, alt_m)` tuple conversion, argument pass-through,
     and the return value coming back unchanged -- mirroring how
@@ -245,7 +244,7 @@ def test_project_terrain_aware_falls_back_to_flat_when_elevation_unavailable(
     assert result == flat
 
 
-# --- body_relative_direction (plans/cockpit-visibility/plan.md D1) ---
+# --- body_relative_direction ---
 
 
 def test_body_relative_direction_level_unbanked_matches_world_frame() -> None:
@@ -313,9 +312,8 @@ def test_body_relative_direction_bank_rotates_elevation_into_azimuth() -> None:
     # A target dead below the aircraft (world elevation -90) has no
     # meaningful azimuth when level -- but roll 90 deg right and that same
     # target should resolve to straight out the right side, elevation ~0:
-    # this is the plan's whole justification for reading bank at all (a
-    # banking helicopter is exactly when a heading-only cone is most
-    # wrong).
+    # this is why bank is read at all (a banking helicopter is exactly when
+    # a heading-only cone is most wrong).
     observer = GeoPosition(x=0.0, z=0.0, alt_m=1000.0)
     target = GeoPosition(x=0.0, z=0.0, alt_m=0.0)
 
@@ -342,7 +340,7 @@ def test_body_relative_direction_rear_hemisphere() -> None:
     assert abs(result.azimuth_deg) == pytest.approx(180.0)
 
 
-# -- plans/attack-run/plan.md Decisions 3/6 -------------------------------
+# -- alignment_direction ---------------------------------------------------------
 
 
 def test_signed_angular_delta_deg_right_is_positive() -> None:
@@ -363,8 +361,8 @@ def test_signed_angular_delta_deg_zero() -> None:
 
 
 def test_alignment_direction_forces_bank_to_zero() -> None:
-    # Decision 3's whole point: the same target, same heading/pitch, but
-    # a heavily banked observer -- `alignment_direction` must agree with
+    # The whole point: the same target, same heading/pitch, but a heavily
+    # banked observer -- `alignment_direction` must agree with
     # `body_relative_direction(..., bank_deg=0.0)` regardless of the
     # observer's real bank, since it never reads it at all.
     observer = GeoPosition(x=0.0, z=0.0, alt_m=1000.0)
@@ -383,10 +381,10 @@ def test_alignment_direction_forces_bank_to_zero() -> None:
 
 def test_alignment_direction_oblique_heading_and_banked_observer_agree() -> None:
     # The bank-stabilisation claim is a trig no-regression claim and
-    # axis-aligned angles cannot prove it (plan Stage 3) -- an oblique
-    # heading/pitch combined with a heavily banked real attitude must
-    # still produce the *same* alignment as the unbanked case, because
-    # `alignment_direction` never reads bank at all.
+    # axis-aligned angles cannot prove it -- an oblique heading/pitch
+    # combined with a heavily banked real attitude must still produce the
+    # *same* alignment as the unbanked case, because `alignment_direction`
+    # never reads bank at all.
     observer = GeoPosition(x=0.0, z=0.0, alt_m=500.0)
     target = GeoPosition(x=2000.0, z=-750.0, alt_m=300.0)
 
@@ -410,8 +408,8 @@ def test_alignment_direction_oblique_heading_and_banked_observer_agree() -> None
     assert unbanked.azimuth_deg != pytest.approx(full_frame.azimuth_deg)
 
 
-# -- F5 (docs/acceptance/2026-10-20-sortie-feedback.md), plans/
-# 9k113-narrow-search/plan.md: heading_relative_to_body_relative ----------
+# -- F5 (docs/acceptance/2026-10-20-sortie-feedback.md):
+# heading_relative_to_body_relative ---------------------------------------------
 
 
 def test_heading_relative_to_body_relative_is_identity_when_level_unbanked() -> None:

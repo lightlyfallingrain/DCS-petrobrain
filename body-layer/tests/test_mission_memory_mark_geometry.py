@@ -1,6 +1,5 @@
-"""`mission_memory.mark_geometry` -- `plans/set-mark/plan.md` Stage 4:
-`offset_from_mark` (D4), `resolve_snail` (D7, REVISED), and
-`point_in_built_region`.
+"""`mission_memory.mark_geometry` -- `offset_from_mark`, `resolve_snail`
+and `point_in_built_region`.
 
 Control-point numbers in this file are computed independently of the
 functions under test, via `dcs_coords`'s own lower-level primitives
@@ -112,10 +111,9 @@ def test_offset_from_mark_unregistered_theatre_returns_none_not_raise() -> None:
 
 
 def test_point_in_built_region_rejects_nan_and_inf() -> None:
-    """`[[BL-B156]]`'s own suggested fix: pin that `nan`/`inf` are rejected
-    by this comparison directly, independent of whether
-    `offset_from_mark`'s own explicit `math.isfinite` guards (added by
-    this fix) also catch them first."""
+    """Pin that `nan`/`inf` are rejected by this comparison directly,
+    independent of whether `offset_from_mark`'s own explicit
+    `math.isfinite` guards also catch them first."""
     region = Region(
         name="t",
         theatre="Syria",
@@ -144,8 +142,8 @@ def test_offset_from_mark_inf_distance_returns_none_not_raise() -> None:
 def test_offset_from_mark_at_voice_ceiling_stays_finite() -> None:
     """`distance_m` at the voice grammar's own real ceiling
     (`MARK_MAX_DISTANCE_M = 1_000_000`, `audio-adapter/src/
-    rule_patterns.py`, U27) -- confirms the ceiling itself produces a
-    normal, finite result rather than a UTM/MGRS edge case."""
+    rule_patterns.py`) -- confirms the ceiling itself produces a normal,
+    finite result rather than a UTM/MGRS edge case."""
     region = _huge_region("Syria", 5000.0, 8000.0)
     result = offset_from_mark(5000.0, 8000.0, 45.0, 1_000_000.0, "Syria", region)
     assert result is not None
@@ -155,9 +153,9 @@ def test_offset_from_mark_at_voice_ceiling_stays_finite() -> None:
 
 def test_offset_from_mark_far_over_the_ceiling_returns_none_not_raise() -> None:
     """Far past any value the voice grammar or `mark.from_mark`'s own
-    `ActionParam` ceiling can ever hand this function -- confirms the new
+    `ActionParam` ceiling can ever hand this function -- confirms the
     `math.isfinite` guards are what reject it (`utm_to_wgs84` degrades to
-    `(inf, inf)` here rather than raising, `[[BL-B156]]`)."""
+    `(inf, inf)` here rather than raising)."""
     region = _huge_region("Syria", 5000.0, 8000.0)
     result = offset_from_mark(5000.0, 8000.0, 45.0, 1e300, "Syria", region)
     assert result is None
@@ -186,10 +184,10 @@ def test_resolve_snail_round_trips_its_own_cell_centre() -> None:
 
 
 def test_resolve_snail_caucasus_cross_zone_case() -> None:
-    """Amendment 1's own worked example: ownship sits in the Caucasus's
-    zone 37 (near Kobuleti), the square it names is only a valid column
-    letter in zone 38 (near Kutaisi) -- `resolve_snail` must still find
-    it, even though it is not ownship's own zone."""
+    """Worked example: ownship sits in the Caucasus's zone 37 (near
+    Kobuleti), the square it names is only a valid column letter in zone
+    38 (near Kutaisi) -- `resolve_snail` must still find it, even though
+    it is not ownship's own zone."""
     ownship_lat, ownship_lon = 42.0, 40.5  # zone 37
     ownship_x, ownship_z = wgs84_to_dcs("Caucasus", ownship_lat, ownship_lon)
 
@@ -213,22 +211,18 @@ def test_resolve_snail_caucasus_cross_zone_case() -> None:
 
 
 def test_resolve_snail_afghanistan_cross_band_case_south_to_north() -> None:
-    """Required Fix 1 (`plans/set-mark/review.md`): Afghanistan genuinely
-    spans two MGRS bands (R, 24-32N; S, 32-40N), split around 32 degrees
-    N. Ownship sits south of the boundary (band R) naming a square north
-    of it (band S) -- `resolve_snail` must still find it, even though it
-    is not ownship's own band.
+    """Afghanistan genuinely spans two MGRS bands (R, 24-32N; S, 32-40N),
+    split around 32 degrees N. Ownship sits south of the boundary (band R)
+    naming a square north of it (band S) -- `resolve_snail` must still
+    find it, even though it is not ownship's own band.
 
-    **Review-fix round 3** (`plans/set-mark/implementation.md`): the
-    original 30.0/34.0 pairing (~445 km apart) left this test passing
-    even with `"Afghanistan"` removed from `_THEATRE_MGRS_BANDS`
-    entirely -- the mutation it exists to catch -- because
-    `mgrs_to_wgs84`'s own northing-cycle heuristic (`dcs_coords/mgrs.py`)
-    happened to pick the right 2,000 km cycle anyway from ownship's own
-    band alone at that separation. Widened to 30.0/38.0 (confirmed
-    directly: dropping the table entry now resolves ~2,000 km off the
-    real target, failing this test's own `assert result ==
-    (expected_x, expected_z)`; restored and re-run clean afterward)."""
+    The 30.0/38.0 pairing is wide enough to catch the mutation (removing
+    `"Afghanistan"` from `_THEATRE_MGRS_BANDS`): at a closer pairing such
+    as 30.0/34.0 (~445 km apart), `mgrs_to_wgs84`'s own northing-cycle
+    heuristic (`dcs_coords/mgrs.py`) picks the right 2,000 km cycle anyway
+    from ownship's own band alone. Confirmed directly: dropping the table
+    entry resolves ~2,000 km off the real target, failing this test's own
+    `assert result == (expected_x, expected_z)`."""
     ownship_lat, ownship_lon = 30.0, 65.0  # band R
     ownship_x, ownship_z = wgs84_to_dcs("Afghanistan", ownship_lat, ownship_lon)
 
@@ -304,24 +298,20 @@ def test_resolve_snail_afghanistan_cross_band_case_north_to_south() -> None:
 
 
 def test_resolve_snail_syria_cross_band_case_south_to_north() -> None:
-    """Fix-round review (`plans/set-mark/review.md`, Syria cross-band gap):
-    Syria genuinely spans the same two MGRS bands as Afghanistan (R,
+    """Syria genuinely spans the same two MGRS bands as Afghanistan (R,
     24-32N; S, 32-40N), split around 32 degrees N (lat 31.194762-
     37.999037). Ownship sits south of the boundary (band R) naming a
     square north of it (band S) -- `resolve_snail` must still find it.
 
     The two latitudes are deliberately near Syria's own registered
-    extremes (not Afghanistan's closer-together 30/34): a ~6.6-degree
-    separation is what actually makes `mgrs_to_wgs84`'s own northing-
-    cycle-selection heuristic (`dcs_coords/mgrs.py`, `mgrs_to_wgs84`)
-    pick the wrong 2,000 km cycle once ownship's own real band is tried
-    alone -- confirmed directly: dropping "Syria" from
-    `_THEATRE_MGRS_BANDS` makes this assertion fail (resolves ~2,000 km
-    off, matching the wrong cycle), restored and re-run clean afterward.
-    Afghanistan's own existing fixture gap (30/34, only ~445 km apart)
-    is too close together to trigger that heuristic's failure mode at
-    all -- confirmed by the same removal experiment -- so it is not
-    copied here."""
+    extremes: a ~6.6-degree separation is what actually makes
+    `mgrs_to_wgs84`'s own northing-cycle-selection heuristic
+    (`dcs_coords/mgrs.py`, `mgrs_to_wgs84`) pick the wrong 2,000 km cycle
+    once ownship's own real band is tried alone -- confirmed directly:
+    dropping "Syria" from `_THEATRE_MGRS_BANDS` makes this assertion fail
+    (resolves ~2,000 km off, matching the wrong cycle). A pair only
+    ~445 km apart is too close together to trigger that heuristic's
+    failure mode at all."""
     ownship_lat, ownship_lon = 31.3, 36.5  # band R
     ownship_x, ownship_z = wgs84_to_dcs("Syria", ownship_lat, ownship_lon)
 
@@ -365,16 +355,15 @@ def test_resolve_snail_syria_cross_band_case_north_to_south() -> None:
     That same wide separation puts the wrong-cycle candidate exactly one
     2,000 km MGRS row-letter cycle away from the real one -- close enough
     to ownship, at this pairing, that the *other* disambiguation rule
-    (nearest-candidate-to-ownship, D6's Kola case) would wrongly prefer
-    it over the real target even with the table entry present, the same
-    way two genuinely-reachable Kola candidates are told apart. So this
+    (nearest-candidate-to-ownship, the Kola case) would wrongly prefer it
+    over the real target even with the table entry present, the same way
+    two genuinely-reachable Kola candidates are told apart. So this
     fixture uses a region sized tightly around the real target instead
     of ownship's own huge 2,000 km-radius region above -- excluding the
     2,000 km-distant wrong-cycle candidate by bounds rather than relying
     on proximity to pick it out, confirmed directly: dropping "Syria"
     from `_THEATRE_MGRS_BANDS` then makes this resolve to `None` (no
-    in-bounds candidate at all) instead of the real target, restored and
-    re-run clean afterward."""
+    in-bounds candidate at all) instead of the real target."""
     ownship_lat, ownship_lon = 37.9, 36.5  # band S
     ownship_x, ownship_z = wgs84_to_dcs("Syria", ownship_lat, ownship_lon)
 
@@ -406,10 +395,10 @@ def test_resolve_snail_syria_cross_band_case_north_to_south() -> None:
 
 
 def test_resolve_snail_kola_duplicate_zone_case_nearest_ownship_wins() -> None:
-    """D6's own finding: Kola's zones 32/38 share both the column-group
-    and row-letter parity, so the same letters+digits can be a genuine
-    in-bounds candidate in both. `resolve_snail` must pick the one
-    nearest ownship, not an arbitrary one."""
+    """Kola's zones 32/38 share both the column-group and row-letter
+    parity, so the same letters+digits can be a genuine in-bounds
+    candidate in both. `resolve_snail` must pick the one nearest ownship,
+    not an arbitrary one."""
     from dcs_coords.snail import snail_to_dcs
 
     zone32_x, zone32_z = snail_to_dcs("Kola", "32T MM 5-1-6")

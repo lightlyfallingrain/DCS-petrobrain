@@ -1,7 +1,5 @@
-"""Tests for `tuning` -- the behaviour-constant loader (`plans/
-configurable-constants/plan.md` Stage 1). Every row of the plan's
-"Failure behaviour" table gets its own test here, per the plan's own
-Implementation Plan ("Every failure case above covered by a test").
+"""Tests for `tuning` -- the behaviour-constant loader. Every failure
+behaviour gets its own test here.
 
 Each test calls `tuning.reset_for_testing()` first so the module-level
 cache from a previous test (or from this test file's own earlier import of
@@ -49,9 +47,9 @@ def test_env_var_unset_resolves_every_accessor_to_its_default() -> None:
 def test_named_file_missing_warns_and_every_accessor_still_returns_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Decision 4a's resolution: a named-but-missing file is not fatal --
-    every constant stays at its code default, and the startup block says
-    so plainly, naming the path."""
+    """A named-but-missing file is not fatal -- every constant stays at its
+    code default, and the startup block says so plainly, naming the
+    path."""
     monkeypatch.setenv("PETROBRAIN_TUNING", str(tmp_path / "does-not-exist.toml"))
 
     assert tuning.real("a.b.C", 1.0, lo=0.0, hi=10.0, status="judgement") == 1.0
@@ -294,8 +292,8 @@ def test_startup_block_and_print_tuning_agree_with_the_resolution(
 def test_empty_rejected_section_reads_as_confirmation() -> None:
     resolution = tuning.validate_against_defaults()
     # file_status "unset": no block with a rejected section is rendered at
-    # all, which is itself the plan's "no override file" case, distinct
-    # from "loaded, zero rejections".
+    # all, which is itself the "no override file" case, distinct from
+    # "loaded, zero rejections".
     assert resolution.file_status == "unset"
 
 
@@ -315,13 +313,11 @@ def test_empty_rejected_section_when_file_loaded_with_no_bad_keys(
 def test_cross_key_coupling_rejects_both_overrides_and_falls_back_to_defaults(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The review's Required Fix 1 reproduction (`plans/
-    configurable-constants/review.md`), exercised directly against
-    `tuning.py`'s own accessors -- FOCUS_DWELL_S at its own `hi` (5.0) and
-    POSITION_HALF_LIFE_S at its own `lo` (20.0) used to raise an uncaught
-    `AssertionError` at import, a disguised refusal to start on two
-    individually-valid overrides. See
-    `test_reviewer_repro_scan_decay_coupling_does_not_crash_the_process`
+    """Exercised directly against `tuning.py`'s own accessors --
+    FOCUS_DWELL_S at its own `hi` (5.0) and POSITION_HALF_LIFE_S at its own
+    `lo` (20.0) are two individually-valid overrides that must not raise
+    an uncaught `AssertionError` at import (a disguised refusal to start).
+    See `test_reviewer_repro_scan_decay_coupling_does_not_crash_the_process`
     below for the full-process pin."""
     path = tmp_path / "tuning.toml"
     path.write_text(
@@ -428,12 +424,11 @@ def test_cross_key_coupling_does_not_override_a_more_specific_rejection(
 def test_cross_key_coupling_i2_rejects_a_low_lost_threshold_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`plans/expected-area-check/plan.md` Stage 1's new I2 invariant:
-    `LOST_THRESHOLD_S` at its own `lo` (30.0), with every other coupled
-    key at its code default, violates `WORST_REVISIT_S < min(
-    LOST_THRESHOLD_S, GROUP_REIDENTIFY_WINDOW_S)` -- the default `WORST_
-    REVISIT_S` is 32.0 (16 + 12 + 4), which is not below 30.0. Falls back
-    to the code default (120.0), same shape as I1's own rejection."""
+    """The I2 invariant: `LOST_THRESHOLD_S` at its own `lo` (30.0), with
+    every other coupled key at its code default, violates `WORST_REVISIT_S
+    < min(LOST_THRESHOLD_S, GROUP_REIDENTIFY_WINDOW_S)` -- the default
+    `WORST_REVISIT_S` is 32.0 (16 + 12 + 4), which is not below 30.0. Falls
+    back to the code default (120.0), same shape as I1's own rejection."""
     path = tmp_path / "tuning.toml"
     path.write_text("[belief.decay]\nLOST_THRESHOLD_S = 30.0\n", encoding="utf-8")
     monkeypatch.setenv("PETROBRAIN_TUNING", str(path))
@@ -452,13 +447,12 @@ def test_cross_key_coupling_i2_rejects_a_low_lost_threshold_override(
 def test_cross_key_coupling_i2_accepts_the_pendulum_table_at_defaults(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The pendulum alternative (`plan.md` Stage 1, "Alternative
-    considered and not chosen") partitions into the same four sectors as
-    the default table (`perception.geometry.sector_runs_for_legs`), so
+    """The pendulum scan plan partitions into the same four sectors as the
+    default table (`perception.geometry.sector_runs_for_legs`), so
     `WORST_REVISIT_S` is `10 * 2.0 + 12.0 + 4 * 1.0 = 36.0` -- still below
     `min(LOST_THRESHOLD_S=120, GROUP_REIDENTIFY_WINDOW_S=60) = 60`, so
-    overriding `SCAN_PLAN` to it alone must not trip I2 (or I1: `10 *
-    2.0 = 20.0 < 30.0`)."""
+    overriding `SCAN_PLAN` to it alone must not trip I2 (or I1: `10 * 2.0
+    = 20.0 < 30.0`)."""
     path = tmp_path / "tuning.toml"
     path.write_text(
         "[perception.gaze]\nSCAN_PLAN = [1, 12, 11, 10, 9, 11, 12, 1, 2, 3]\n",
@@ -547,8 +541,8 @@ def test_a_real_constant_resolves_an_override_in_a_fresh_process(
     already been bound at module import by the time this test file's own
     `import tuning` ran (transitively, via other tests in this suite), so
     only a fresh interpreter actually exercises 'resolves at import, from
-    the environment' end to end -- plans/configurable-constants/plan.md,
-    'Verifying a changed value took effect'."""
+    the environment' end to end -- how to verify a changed value took
+    effect."""
     tuning_file = tmp_path / "tuning.toml"
     tuning_file.write_text(
         "[perception.estimation]\nBEARING_SIGMA_DEG = 5.0\n", encoding="utf-8"
@@ -617,15 +611,14 @@ def test_a_rejected_value_in_a_fresh_process_leaves_the_code_default_in_force(
 def test_lowres_override_below_the_resolution_floor_is_rejected(
     tmp_path: Path,
 ) -> None:
-    """`plans/configurable-constants/security.md`'s Recommended finding:
-    `LOWRES_ANGULAR_RADIUS_RAD`'s `lo` bound is floored at
+    """`LOWRES_ANGULAR_RADIUS_RAD`'s `lo` bound is floored at
     `perception.visibility.RESOLUTION_ANGULAR_RADIUS_RAD` (0.00128) so an
     override can never put it below the optical-resolution floor
     `perception.clustering`'s own docstring relies on never being
-    violated. `0.0005` was the bound's own value before this fix -- it
-    must now be rejected as out of range, falling back to the code
-    default (0.003), exactly as `test_a_rejected_value_in_a_fresh_process_
-    leaves_the_code_default_in_force` above pins for `BEARING_SIGMA_DEG`."""
+    violated. `0.0005` must be rejected as out of range, falling back to
+    the code default (0.003), exactly as `test_a_rejected_value_in_a_fresh_
+    process_leaves_the_code_default_in_force` above pins for
+    `BEARING_SIGMA_DEG`."""
     tuning_file = tmp_path / "tuning.toml"
     tuning_file.write_text(
         "[perception.visibility]\nLOWRES_ANGULAR_RADIUS_RAD = 0.0005\n",

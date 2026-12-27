@@ -1,19 +1,17 @@
-"""Per-run log filenames -- `BL-11` Stage 5.
+"""Per-run log filenames.
 
-**The three JSONL log writers all opened their file with `"a"` and never
-rolled it**, so one path accumulated every sortie ever flown. The detection
-trace alone writes one row per candidate per poll -- ~290 KB/poll, ~50 MB a
-minute, 1-3.5 GB a sortie -- and the 2026-10-05 analysis consequently had
-to locate byte offset 2,448,471,603 to find that flight's region at all
+**A JSONL log writer opening one fixed path with `"a"` accumulates every
+sortie ever flown.** The detection trace alone writes one row per candidate
+per poll -- ~290 KB/poll, ~50 MB a minute, 1-3.5 GB a sortie -- so finding
+one flight's region meant locating a byte offset in the billions
 (`body-layer/research/2026-10-05-performance-review.md` finding 6). A debug
 artifact that cannot be addressed by sortie is one that stops being read.
 
 `per_run_log_path` stamps the run's start time into the filename, so each
 run writes its own file and the previous sortie stays where it was.
 
-**Timestamped rather than truncate-on-open, deliberately.** Truncating
-would also remove the byte-offset archaeology, and is one line shorter --
-but it silently destroys the previous flight's log, and the user reads
+**Timestamped rather than truncate-on-open, deliberately.** Truncating is
+one line shorter -- but it silently destroys the previous flight's log, and the user reads
 these after landing. Two sorties in one evening would leave only the
 second, with nothing to say the first had ever been recorded. A new name
 per run costs disk the user can see and delete.

@@ -1,9 +1,9 @@
-# WB-3 — Flight control: fly heading/altitude/speed, fly to a point then hold or continue
+# WB-3 — Flight control: fly heading/altitude/speed, fly to a point then hold or rejoin
 
-- [ ] **WB-3 — A wingbrain can make its wingman fly a heading, altitude and speed, or fly to a
-  point and then hold there or go on to the next waypoint. DCS AI keeps flying formation until
-  told otherwise.** #status/open Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Flight
-  control". Needs `[[WB-1]]`'s flight half and `[[WB-2]]`.
+- [x] **WB-3 — A wingbrain can make its wingman fly a heading, altitude and speed, or fly to a
+  point and then hold there or rejoin. DCS AI keeps flying formation until told otherwise.**
+  #status/done Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Flight
+  control". Needs `[[WB-2]]`. Mechanism: `[[WB-1]]`.
 
   > *"Default behaviour for DCS AI wingmen is they fly formation with flight lead (player). Keep
   > that initially. Only control flight patameters when necessary. At some later stage, if ever, we
@@ -20,8 +20,14 @@
   Built as actions with explicit parameters, with the *when* kept in Lua rules (root `CLAUDE.md`,
   "Behaviour as actions and params").
 
-  **Open for the plan:** how a wingman goes back to flying formation once a command is done. The
-  concept keeps formation as the default but does not say what ends a commanded mode.
+  **Decided 2026-12-24** (`plans/wb-3-flight-control/plan.md`, U1–U4): a mode lasts until a new
+  command or an explicit rejoin; a fly-to holds at the point if told to, otherwise rejoins (no
+  "next waypoint" mode); `wingman.*` rule actions plus a debug-API write trigger it; every
+  altitude carries its reference, AGL or MSL.
+
+  The `wingman` rule role and command gating moved to `[[WB-4]]`.
 
   Route damage is accepted for now: `[[WB-B1]]`. Taking control right after takeoff:
   `[[WB-B2]]`.
+
+  **Done 2026-12-24** (merged into `experiment/codex`, DoD self-review). No live flight yet.

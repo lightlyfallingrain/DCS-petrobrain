@@ -4,7 +4,7 @@
 so an extraction bug silently rewrites what the pilot reads.
 `test_tuning_defaults_toml.py` cannot catch one: it proves the committed
 file matches a fresh regeneration, which a generator bug passes on both
-sides. `[[BL-B80]]` v2 review, finding 1, found two such bugs at once.
+sides.
 """
 
 from __future__ import annotations

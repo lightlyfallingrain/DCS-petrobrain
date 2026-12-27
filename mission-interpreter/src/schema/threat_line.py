@@ -1,5 +1,5 @@
-"""The pilot's believable-intelligence threat line (`plans/mi-brief-
-prose/plan.md` Stage 2) -- turns an enemy coalition's coarse `op_class`
+"""The pilot's believable-intelligence threat line -- turns an enemy
+coalition's coarse `op_class`
 identification categories (plus `filter.type_prior.CoalitionTypePrior.
 has_manpads`) into one sentence, never a count or a position. No model,
 no judgment: a fixed table, same "code owns facts" posture as
@@ -9,19 +9,16 @@ no judgment: a fixed table, same "code owns facts" posture as
 filtered by visibility** -- `filter.type_prior.derive_type_priors` already
 walks past every `hidden`/`hiddenOnPlanner`/`hiddenOnMFD`/`lateActivation`
 marker (the one deliberate exception to this project's author-only-
-knowledge boundary), and the user's own answer settles that this module
-must use that unfiltered set rather than narrowing it again: *"knowing
-which weapon systems the enemy operates is ordinary intelligence data,
-those are generally expected to be operating in enemy controlled
-territory. Where exactly, that is a different question"* (explore notes,
-"Goal check answers", Q1). What stays hidden is *where* and *how many* --
+knowledge boundary), and this module uses that unfiltered set rather than
+narrowing it again (user: *"knowing which weapon systems the enemy
+operates is ordinary intelligence data, those are generally expected to
+be operating in enemy controlled territory. Where exactly, that is a
+different question"*). What stays hidden is *where* and *how many* --
 this module never emits either.
 
 Falls back to the author's own prose (`narrative_threat`) only when no
-enemy coalition yields any phrase at all -- option A from the explore
-notes' three-way comparison, used only as a last resort; option B (this
-module) is what the user picked for the normal case ("yes B, believable
-intelligence data")."""
+enemy coalition yields any phrase at all -- a last resort; the
+categories-based line is the normal case."""
 
 from __future__ import annotations
 
@@ -29,7 +26,7 @@ from filter.type_prior import CoalitionTypePrior
 
 #: `op_class` -> the phrase it contributes, walked in this fixed display
 #: order. Every `op_class` not listed here (including `DEFAULT_OP_CLASS`,
-#: which covers every aircraft type today -- see `type_prior`'s own
+#: which covers every aircraft type -- see `type_prior`'s own
 #: module docstring) contributes nothing: never a guessed phrase for an
 #: unmapped/irrelevant category.
 _OP_CLASS_PHRASES: tuple[tuple[str, str], ...] = (

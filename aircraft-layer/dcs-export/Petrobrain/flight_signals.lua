@@ -1,19 +1,19 @@
 --[[
-Petrobrain / flight_signals -- BL-B154 Stage 0 (`plans/flight-law-one-law/
-plan.md`, sections 1.1, 1.11 and 5): the signals the shared estimator gains
-for the one law. Video game add-on context: the simulated Mi-24P in DCS
-World; nothing here controls real hardware.
+Petrobrain / flight_signals -- the signals the shared estimator gains for
+the one law (`plans/flight-law-one-law/plan.md`, sections 1.1 and 5).
+Video game add-on context: the simulated Mi-24P in DCS World; nothing
+here controls real hardware.
 
 Called by `flight_control.lua`'s `est_sample` on every estimator step
 (`law_hz`, every mode), on a state table that lives in `fc_est.sig` and
 is dropped by `est_reset` (a model-time gap, a stop, a reset), so every
-signal starts again from "missing". Today's law reads none of these; they
-are in the flight trace, and the one law reads them from Stage 1.
+signal starts again from "missing". The one law reads them; they are also
+in the flight trace.
 
 Every value here is either a finite number or `nil` ("missing for this
 step"). A non-finite input is stored as missing where it enters, so a box
 or a difference that would span it is missing too -- never a plausible
-default (plan 1.1, "the non-finite rule"; root `CLAUDE.md`, "Sane values,
+default (1.1, "the non-finite rule"; root `CLAUDE.md`, "Sane values,
 always").
 
 Signals (`sig.*` after `M.sample`), `cfg` being `flight_profile.ACTIVE.

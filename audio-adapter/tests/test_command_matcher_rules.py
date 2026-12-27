@@ -1,13 +1,14 @@
 """`command_matcher.match_transcript`'s rule branch (`plans/speech-rules/
 plan.md` D8) -- with no rules pushed, the whole existing matcher suite
-(`test_command_matcher.py`) passes unchanged, which is Stage 1b's own
-acceptance test for "the adapter behaves exactly as today." These tests
+(`test_command_matcher.py`) passes unchanged -- the acceptance test for
+"no rules, no change." These tests
 cover the rule branch itself: a match, ambiguity between two rules, and
 the widened verb-anchor set."""
 
 from __future__ import annotations
 
 import pytest
+from shipped_rules import DIRECTIONS, SHIPPED
 
 import command_matcher
 from command_matcher import match_transcript
@@ -17,6 +18,7 @@ from rule_patterns import (
     parse_pattern,
     rule_anchor_words,
 )
+from speech_lexicon import LEXICON
 
 
 def _rule(rule_id: str, pattern: str) -> CompiledRule:
@@ -31,9 +33,9 @@ _TURN_RULE = _rule(
 
 
 def test_no_rules_behaves_exactly_as_before() -> None:
-    """`turn_heading_relative` is no longer a `PHRASES` entry -- with no
-    rules pushed (`rules=None`), "turn" never anchors at all, pinning
-    Stage 1b's own acceptance test from this side too."""
+    """`turn_heading_relative` is not a `PHRASES` entry -- with no rules
+    pushed (`rules=None`), "turn" never anchors at all, pinning the "no
+    rules, no change" acceptance test from this side too."""
     result = match_transcript("turn left two zero")
     assert result.token is None
     assert result.verb_anchored is False
@@ -71,8 +73,8 @@ def test_two_colliding_rules_are_ambiguous() -> None:
 
 
 def test_an_unrelated_rule_does_not_change_an_existing_legacy_match() -> None:
-    result = match_transcript("scan left", rules=(_TURN_RULE,))
-    assert result.token == "scan_left"
+    result = match_transcript("scan north", rules=(_TURN_RULE, *DIRECTIONS))
+    assert result.token == "scan_bearing_n"
     assert result.ambiguous is False
 
 
@@ -82,34 +84,30 @@ def test_free_speech_is_unaffected_by_an_active_rule() -> None:
 
 
 def test_mis_transcribed_literal_still_resolves_the_rule() -> None:
-    """`[[BL-17]]` D13 -- "turm" scores 0.75 against "turn" (well above
-    `_WORD_REPAIR_FLOOR`) and does not anchor onto any legacy verb,
-    closing the Reviewer-flagged gap from Stage 1b/2 for the rule's own
-    literal cleanly (contrast `tern`, which happens to anchor "step" at
-    exactly `VERB_FLOOR` -- see the cross-pipeline test below). The
-    overall ratio is 0.875, not 0.75 -- E12's revision (2026-11-17) means
-    "left"'s own exact word-set hit (`1.0`) is averaged in alongside
-    "turn"'s literal ratio, the whole phrase scored together, not the
-    literal alone."""
+    """`[[BL-17]]` D13 -- "turm" sounds near "turn" (above
+    `_WORD_REPAIR_FLOOR`). E12: "left"'s exact word-set hit (`1.0`) is
+    averaged in alongside "turn"'s literal ratio, the whole phrase scored
+    together, not the literal alone."""
     result = match_transcript("turm left two zero", rules=(_TURN_RULE,))
     assert result.token == "turn_heading_relative"
     assert result.slots == {"direction": "left", "degrees": 20}
-    assert result.match_ratio == 0.875
+    assert result.match_ratio == pytest.approx(
+        (1 + LEXICON.similarity("turm", "turn")) / 2
+    )
     assert result.ambiguous is False
 
 
 def test_mis_transcribed_word_set_value_now_resolves_the_rule() -> None:
-    """E12's revision (user direction, 2026-11-17) flips the old pin
-    this test used to be (`test_word_set_value_mis_transcription_does_
-    not_resolve_the_rule`): "lift" scores 0.75 against "left" and
-    `direction` is a closed-set directive now, not an exact-only value,
-    so it resolves cleanly to "left" -- same 0.875 overall ratio as the
-    mis-transcribed-literal case above, by the same averaging, and
-    `ambiguous=False` since "lift" is not close to "right" at all."""
+    """E12 (user direction): "lift" sounds near "left" and `direction` is
+    a closed-set directive, not an exact-only value, so it resolves
+    cleanly to "left" by the same averaging, and `ambiguous=False` since
+    "lift" is not close to "right" at all."""
     result = match_transcript("turn lift two zero", rules=(_TURN_RULE,))
     assert result.token == "turn_heading_relative"
     assert result.slots == {"direction": "left", "degrees": 20}
-    assert result.match_ratio == 0.875
+    assert result.match_ratio == pytest.approx(
+        (1 + LEXICON.similarity("lift", "left")) / 2
+    )
     assert result.ambiguous is False
 
 
@@ -128,40 +126,23 @@ def test_turn_left_three_fifteen_does_not_resolve() -> None:
 
 
 def test_legacy_wins_outright_over_a_weaker_rule_match() -> None:
-    """A real cross-pipeline case, found while writing the test above:
-    "tern" scores exactly `VERB_FLOOR` (0.5) against "step"'s own verb,
-    so "tern left two zero" verb-anchors onto *both* pipelines --
-    `turn_heading_relative` at ratio 0.875 ("tern"/"turn"'s own 0.75
-    averaged with "left"'s exact word-set hit, E12's revision -- it was
-    0.75 before that stage, the literal alone) and the legacy `step`
-    command at ratio 1.0 (`_parse_step_slots` reads "left" as a
-    direction). The gap (0.125) is still well past `SEPARATION_MIN`, so
-    `step` wins outright, not ambiguously -- D13's cross-pipeline check
-    is a genuine comparison, not merely a formality that always finds a
-    near-tie."""
-    result = match_transcript("tern left two zero", rules=(_TURN_RULE,))
-    assert result.token == "step"
+    result = match_transcript("say again", rules=(_rule("new_rule", "say a game"),))
+    assert result.token == "say_again"
     assert result.ambiguous is False
 
 
 def test_rule_and_legacy_near_tie_is_ambiguous() -> None:
-    """`[[BL-17]]` D13's own widened tie-break: a rule whose exact
-    wording duplicates an existing legacy phrase ("scan left") now ties
-    with it at `match_ratio=1.0` each, and the cross-pipeline check
-    applies `SEPARATION_MIN` exactly as it already does between two
-    legacy phrases (E3) -- not silently preferring one pipeline over the
-    other."""
-    colliding_rule = _rule("new_scan_rule", "scan left")
-    result = match_transcript("scan left", rules=(colliding_rule,))
+    colliding_rule = _rule("new_scan_rule", "say again")
+    result = match_transcript("say again", rules=(colliding_rule,))
     assert result.ambiguous is True
-    assert result.token in ("scan_left", "new_scan_rule")
+    assert result.token in ("say_again", "new_scan_rule")
 
 
 def test_rule_wins_outright_when_no_legacy_phrase_resolves() -> None:
     """A rule match with nothing competing from the legacy pipeline
-    (the ordinary case for every rule today, since D9's own collision
-    check disables any rule that would otherwise tie with legacy) is
-    unambiguous, exactly as Stage 1b/2 shipped it."""
+    (the ordinary case for every rule, since D9's own collision check
+    disables any rule that would otherwise tie with legacy) is
+    unambiguous."""
     result = match_transcript("turn left two zero", rules=(_TURN_RULE,))
     assert result.ambiguous is False
     assert result.token == "turn_heading_relative"
@@ -226,18 +207,16 @@ class TestDigitHomophoneFillerConflict:
     """`[[BL-B129]]` D3's own "to" vs. `FILLER_WORDS` conflict
     (`command_matcher._RULE_FILLER_PRESERVE`'s own docstring): "to" is
     both a digit homophone (resolves to "two" inside a numeric slot) and
-    this module's own filler word (dropped so "scan to the right"
+    this module's own filler word (dropped so "scan to the north"
     resolves to `scan_right`). Found by running the real pipeline end to
     end, not assumed safe from the grammar alone -- the naive
     implementation silently dropped "to" before `_consume_digit_run`
     ever saw it, making D3's own bench-measured fix a no-op for the one
     case it was built for."""
 
-    # `[[BL-B129]]` D6: the real shipped pattern string, now that
-    # "heading" is a literal in the pattern rather than a hidden anchor
-    # inside the slot's own `consume` -- a bare `"<heading_deg:heading>"`
-    # pattern never matches "heading to seven zero" at all any more
-    # (the slot itself no longer consumes the word "heading").
+    # The real shipped pattern string: "heading" is a literal in the
+    # pattern, not consumed by the slot, so a bare `"<heading_deg:heading>"`
+    # pattern never matches "heading to seven zero" at all.
     _HEADING_RULE = _rule(
         "turn_heading", "<verb:turn|fly> heading <heading_deg:heading>"
     )
@@ -259,14 +238,16 @@ class TestDigitHomophoneFillerConflict:
         assert result.token == "set_altitude"
         assert result.slots == {"altitude_m": 320, "reference": "radar"}
 
-    def test_legacy_scan_to_the_right_is_unaffected(self) -> None:
+    def test_legacy_scan_to_the_north_is_unaffected(self) -> None:
         """The pinned legacy case (`test_command_matcher.py::
-        test_filler_words_do_not_cost_a_match`'s own "scan to the right"
+        test_filler_words_do_not_cost_a_match`'s own "scan to the north"
         assertion, repeated here with a rule active) -- the legacy
         pipeline keeps using the fully filler-stripped word list
         regardless of what rule-matching's own preserved list does."""
-        result = match_transcript("scan to the right", rules=(self._HEADING_RULE,))
-        assert result.token == "scan_right"
+        result = match_transcript(
+            "scan to the north", rules=(self._HEADING_RULE, *DIRECTIONS)
+        )
+        assert result.token == "scan_bearing_n"
 
 
 class TestMarkRules:
@@ -475,3 +456,31 @@ def test_niner_fills_a_snail_digit() -> None:
     result = match_transcript("set mark snail bravo victor two niner", rules=(rule,))
     assert result.token == "set_mark_snail"
     assert result.slots == {"letter1": "B", "letter2": "V", "digits": "2-9"}
+
+
+@pytest.mark.parametrize(
+    ("transcript", "slots"),
+    [
+        # `[[BL-B167]]`'s sortie transcript, verbatim.
+        (
+            "set mark bearing zero zero zero two kilometers.",
+            {"anchor": "bearing", "bearing_deg": 0, "distance": 2000},
+        ),
+        (
+            "Set mark, bearing 045, distance 1 5 km.",
+            {"anchor": "bearing", "bearing_deg": 45, "distance": 15000},
+        ),
+    ],
+)
+def test_set_mark_bearing_from_ownship(
+    transcript: str, slots: dict[str, object]
+) -> None:
+    result = match_transcript(transcript, rules=SHIPPED)
+    assert result.token == "set_mark_bearing"
+    assert result.slots == slots
+
+
+@pytest.mark.parametrize("transcript", ["cancel all.", "Cancel everything."])
+def test_cancel_all_is_cancel_task(transcript: str) -> None:
+    """`[[BL-B29]]`: "cancel all." answered "say again"."""
+    assert match_transcript(transcript, rules=SHIPPED).token == "cancel_task"

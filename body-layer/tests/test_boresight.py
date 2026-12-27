@@ -1,4 +1,4 @@
-"""`[[BL-B172]]` Stage 2 -- the boresight box predicate and frame."""
+"""The boresight box predicate and frame."""
 
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ def test_contact_dead_ahead_on_the_ground_is_in_the_box_level() -> None:
 
 
 def test_elevation_is_relative_to_the_nose_line_including_pitch() -> None:
-    """The Stage 2 frame gate: pitched nose-down 8 deg, the same ground
+    """Pitched nose-down 8 deg, the same ground
     target sits *above* the nose line (+3.4 deg, inside the +4.6 bound);
     a horizon-relative elevation (-4.6 deg) would misreport the frame."""
     target = GeoPosition(x=2000.0, z=0.0, alt_m=340.0)

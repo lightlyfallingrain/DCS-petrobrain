@@ -1,5 +1,5 @@
 """HTTP client for the aircraft layer's `POST /audio/play` endpoint
-(`plans/tts-voice-output/plan.md` stages 2/3/6).
+(`plans/tts-voice-output/plan.md`).
 
 Mirrors `body-layer/src/aircraft_client.py`'s shape (a thin `urllib.request`
 wrapper, stdlib only, raise-on-failure for its one write call) -- this is
@@ -49,7 +49,7 @@ class AircraftLayerClient:
     ) -> None:
         """`POST /audio/play` with `{"audio_b64": <base64 WAV>, "urgent":
         bool}`, plus an optional `correlation_id`
-        (`plans/voice-latency-instrumentation/plan.md` Stage 4) so the
+        (`plans/voice-latency-instrumentation/plan.md`) so the
         aircraft-layer collector's own playback log can be joined back to
         this utterance. Raises `AircraftLayerError` on any failure (network
         error, non-2xx, invalid JSON) -- this call never swallows, matching
@@ -76,8 +76,7 @@ class AircraftLayerClient:
             raise AircraftLayerError(f"request to {url} failed: {exc}") from exc
 
     def stop_audio(self) -> None:
-        """`POST /audio/stop` (`plans/inbound-speech/plan.md` Stage 3
-        follow-up) -- no request body, mirroring `AudioPlaybackSender.
+        """`POST /audio/stop` -- no request body, mirroring `AudioPlaybackSender.
         interrupt`'s no-argument contract on the aircraft-layer side.
         Raises `AircraftLayerError` on any failure, same posture as
         `play_audio`."""

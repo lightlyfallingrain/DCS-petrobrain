@@ -5,7 +5,7 @@ topology table that follows it.
 **Non-goals, stated here per `roadnet/__init__.py`'s convention:** the
 adjacency/graph section after the topology table is **not decoded**, and
 topology rows are **not joined** to any geometry (`.routes` or `.rn4`'s own
-embedded geometry blocks) -- M5 uses this module only for the type
+embedded geometry blocks) -- this module is used only for the type
 vocabulary and to confirm the topology table decodes as expected. Emitted
 `road` features carry `subtype=None` regardless of what this module can
 read; see `build/ingest_roadnet.py`.

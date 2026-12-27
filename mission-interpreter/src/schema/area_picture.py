@@ -1,10 +1,10 @@
-"""The area picture the pilot gives on the brief page -- `plans/bl-b12-iff/
-plan.md` (BL-B12, Amendments 1-2). DCS World video game add-on; the areas
-are simulated mission ground, nothing here touches real hardware.
+"""The area picture the pilot gives on the brief page. DCS World video game
+add-on; the areas are simulated mission ground, nothing here touches real
+hardware.
 
-**Nothing here is inferred** (user, 2026-12-16: *"This is players job, to
-define frontline and/or friendly/enemy areas."*; *"only what player
-specifies"*). This module only turns what the pilot typed into shapes:
+**Nothing here is inferred**: defining the frontline and friendly/enemy
+areas is the player's job, and only what the player specifies counts.
+This module only turns what the pilot typed into shapes:
 
 | entry | shape | allowed in |
 |---|---|---|
@@ -15,19 +15,19 @@ specifies"*). This module only turns what the pilot typed into shapes:
 | `<p>` alone | `KNOWN_ENEMY_POINT_RADIUS_M` circle | known enemy only |
 
 `<p>` is a point in any supported format and is always a *centre point*,
-never an area (user, U11). One entry per line or `;`-separated. A bad
+never an area. One entry per line or `;`-separated. A bad
 entry is refused on its own, with a reason; every other entry is kept.
 
 Coordinate resolution is injected (`PointResolver`/`SquareResolver`), so
 this module has no theatre, no MGRS context and no I/O -- the caller
 (`service.areas`) builds the resolvers from the mission. Every coordinate a
-resolver hands back is checked `math.isfinite` here (root `CLAUDE.md`,
-"Sane values, always"): a non-finite one refuses the entry.
+resolver hands back is checked `math.isfinite` here: a non-finite one
+refuses the entry.
 
-**Friendly side of a frontline** (U3): the side holding WP0, WP1 and the
+**Friendly side of a frontline**: the side holding WP0, WP1 and the
 last landing waypoint. `left`/`right` are relative to the line's own
 direction, start to end, on the map (north up). Points past an end of the
-line are on no side (round 6: *"past the ends, no activity is expected"*).
+line are on no side (past the ends, no activity is expected).
 """
 
 from __future__ import annotations
@@ -45,9 +45,9 @@ AREA_BOXES: tuple[AreaKind, ...] = ("friendly", "enemy", "known_enemy", "neutral
 BOXES: tuple[BoxId, ...] = ("frontline", *AREA_BOXES)
 
 #: A known enemy location given as a single point is a circle of this
-#: radius (user, U14: the twin of the 1 km friendly circle drawn on the
-#: map, `service.chart_route_sender.ALLIED_GROUND_RADIUS_M`). Behaviour-
-#: affecting; mission-interpreter has no tuning loader (root `CLAUDE.md`).
+#: radius (the twin of the 1 km friendly circle drawn on the map,
+#: `service.chart_route_sender.ALLIED_GROUND_RADIUS_M`). Behaviour-
+#: affecting; mission-interpreter has no tuning loader.
 KNOWN_ENEMY_POINT_RADIUS_M = 1000.0
 #: Vertices of that circle's polygon -- a drawing resolution, not behaviour.
 CIRCLE_VERTICES = 24
@@ -297,7 +297,7 @@ def friendly_side(
     line: Sequence[Point], friendly_points: Sequence[Point]
 ) -> FriendlySide | None:
     """The side every one of `friendly_points` that lies beside the line
-    agrees on; `None` if none lies beside it or they disagree (U3)."""
+    agrees on; `None` if none lies beside it or they disagree."""
     sides = {_side_of(line, p) for p in friendly_points} - {None}
     if len(sides) == 1:
         side = sides.pop()

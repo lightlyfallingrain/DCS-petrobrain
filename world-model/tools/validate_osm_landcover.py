@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Real small-extract validation for the osm-landcover-optimization
-milestone (`plans/osm-landcover-optimization/plan.md` Implementation Plan
-step 6).
+"""Real small-extract validation for the OSM landcover pipeline.
 
 Builds two small regions from real DCS inputs plus a pre-filtered
 `.osm.pbf` (job (a)'s `osmium tags-filter` step, `tools/osm_tags_filter.txt`)
@@ -9,8 +7,8 @@ Builds two small regions from real DCS inputs plus a pre-filtered
 Lake Assad's Tabqa (southeastern) end, defined here rather than registered
 in `build.region` (it exists purely for this validation run). Both builds
 are OSM-focused: `--routes`/`--srtm-dir` are deliberately not wired in here
-(this tool validates the OSM/landcover pipeline this milestone changed, not
-the roadnet/terrain stages, which are unaffected and slow to parse at
+(this tool validates the OSM/landcover pipeline, not the roadnet/terrain
+stages, which are slow to parse at
 `Syria.routes`'s 2.25 GB).
 
 Reports, per region:
@@ -25,7 +23,7 @@ Reports, per region:
 - `describe_position` timings over a few hundred sampled points in the
   region.
 
-Then runs the plan's four control-point checks against whichever built
+Then runs four landcover control-point checks against whichever built
 store covers each point.
 
 **Never writes to `data/world-model/`** -- `--out-dir` must be a scratch

@@ -1,30 +1,22 @@
 """Stdlib HTTP client for Ollama's `/api/generate` and `/api/chat`
-endpoints (`plans/brain-layer/plan.md` Stage 2, D6) -- the only network
-calls `OllamaDecider` (and, for Stage 0's tool-call-form measurement,
-`brain-layer/tools/stage0_tool_call_probe.py`) make. `urllib.request`, no
+endpoints (`plans/brain-layer/plan.md` D6) -- the only network calls the
+deciders, the template picker and the tool-call-form probe
+(`brain-layer/tools/stage0_tool_call_probe.py`) make. `urllib.request`, no
 dependency, matching this subproject's own stdlib-only policy
 (`brain-layer/CLAUDE.md`).
 
-**`chat()` and `generate_with_usage()` added for `plans/brain-tool-calls/
-plan.md` Stage 0**, which needs two things `generate()` alone cannot
-give it: Ollama's *native* `tools` calling convention (one of the two
-forms Stage 0 measures against the closed one-line grammar), and the
-per-round `prompt_eval_count`/`eval_count` token usage Ollama returns
-alongside the text, which `generate()` has always discarded. `generate()`
-itself is unchanged -- both additions share its request/response
-handling via `_post_json` rather than duplicating it.
-
-**`chat()` shares `generate()`'s `_post_json`, including its byte cap on
-`response.read()` (`[[BR-B3]]`, BR-2's U4)** -- both endpoints go through
-one guarded read rather than each needing their own fix.
+**`chat()` and `generate_with_usage()`** give what `generate()` alone
+cannot: Ollama's *native* `tools` calling convention, and the per-round
+`prompt_eval_count`/`eval_count` token usage Ollama returns alongside the
+text. All three share request/response handling via `_post_json`,
+including its byte cap on `response.read()`.
 
 **`stream=false`, a small `num_predict`, and an explicit `num_ctx`** --
 D5/D6: the model's entire output is one short line drawn from a closed
 vocabulary (measured at six tokens), so there is nothing to stream, and
 D6 measured the *default* 32k context costing 4.6GB of KV cache this
-layer never touches against BR-1's own ~155-token prompts -- `num_ctx`
-is always passed explicitly by the caller, never left to Ollama's own
-default.
+layer never touches against ~155-token prompts -- `num_ctx` is always
+passed explicitly by the caller, never left to Ollama's own default.
 
 **The per-request timeout here is the real fix for a hung Ollama
 daemon** (`plans/brain-layer/performance-review.md`'s second finding,
@@ -44,19 +36,34 @@ from dataclasses import dataclass
 from typing import Any
 
 #: Per network round trip. Deliberately shorter than `server.py`'s
-#: `_DEFAULT_DECIDE_TIMEOUT_S` (12.0s) -- `OllamaDecider.decide()` makes
+#: `DEFAULT_DECIDE_TIMEOUT_S` (12.0s) -- `OllamaDecider.decide()` makes
 #: at most two sequential calls (D5's classify/discriminate split), so
 #: two of these plus overhead must still fit inside that outer bound.
 DEFAULT_TIMEOUT_S = 5.0
 
-#: Caps `_post_json`'s `response.read()` (`[[BR-B3]]`) -- a runaway or
-#: malfunctioning Ollama daemon must not be read into memory unbounded.
-#: A normal reply is a short classify/discriminate line or a handful of
-#: tool-call rounds, well under 1MiB; this is headroom, not a measured
-#: ceiling. Behaviour-affecting (root `CLAUDE.md`'s tuning rule) and
-#: would want the tuning mechanism; `brain-layer` has no loader yet, so
-#: it stays a plain module constant until one exists here.
+#: Caps `_post_json`'s `response.read()` -- a runaway or malfunctioning
+#: Ollama daemon must not be read into memory unbounded. A normal reply is
+#: a short classify/discriminate line or a handful of tool-call rounds,
+#: well under 1MiB; this is headroom, not a measured ceiling.
+#: Behaviour-affecting and would want the tuning mechanism; `brain-layer`
+#: has no loader, so it stays a plain module constant.
 MAX_OLLAMA_RESPONSE_BYTES = 1_048_576
+
+#: One Qwen residency for the tool loop, template picks and warm-up
+#: (`plans/brain-tool-calls/plan.md` D7). Ollama reloads a model whose
+#: `num_ctx` changes, so every caller of the shared model passes this one
+#: value (`--num-ctx` overrides it). The native tool prompt measured
+#: ~4,750 tokens; 4,096 failed every request.
+SHARED_NUM_CTX = 8192
+
+#: `keep_alive` for every request to the shared model: a cold load measured
+#: 9.7 s, and picks and turns come minutes apart, past Ollama's 5 min
+#: default.
+SHARED_KEEP_ALIVE = "60m"
+
+#: Bound on the take-off warm-up request: it may include the cold load, and
+#: a client that gives up mid-load may cancel it.
+WARM_UP_TIMEOUT_S = 60.0
 
 
 class OllamaRequestError(RuntimeError):
@@ -107,10 +114,9 @@ class OllamaClient:
 
     base_url: str = "http://127.0.0.1:11434"
     timeout_s: float = DEFAULT_TIMEOUT_S
-    #: Ollama's own `keep_alive` on `generate` requests (`"60m"`): how long
+    #: Ollama's own `keep_alive` on `generate` and `chat` requests: how long
     #: the model stays loaded after the call. `None` sends nothing (Ollama's
-    #: default, 5 min). `[[BL-B174]]`: a cold load measured 9.7 s against a
-    #: 1.5 s pick budget, and picks come minutes apart.
+    #: default, 5 min). The shared model uses `SHARED_KEEP_ALIVE`.
     keep_alive: str | None = None
 
     def _post_json(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -174,9 +180,9 @@ class OllamaClient:
         num_predict: int,
     ) -> tuple[str, OllamaUsage]:
         """`generate()`'s own request, plus the token usage Ollama
-        reports alongside the text -- the Stage 0 probe's per-round
-        measurement needs both; nothing in `decider.py` needs the
-        second, which is why `generate()` stays the thin wrapper."""
+        reports alongside the text -- the tool-call-form probe's per-round
+        measurement needs both; nothing in `decider.py` needs the second,
+        which is why `generate()` stays the thin wrapper."""
         url = "/api/generate"
         result = self._post_json(
             url,
@@ -205,13 +211,11 @@ class OllamaClient:
         num_predict: int,
     ) -> ChatResult:
         """`POST /api/chat` with `stream: false` and a native `tools`
-        list, for Stage 0's "native" tool-call form
-        (`plans/brain-tool-calls/plan.md` Stage 0). Raises
-        `OllamaRequestError` on any failure, including a malformed
-        `message` or `tool_calls` shape -- a caller never has to guess
-        whether a missing field means "the model chose not to call a
-        tool" versus "Ollama's reply was not shaped the way this client
-        expects."""
+        list. Raises `OllamaRequestError` on any failure, including a
+        malformed `message` or `tool_calls` shape -- a caller never has
+        to guess whether a missing field means "the model chose not to
+        call a tool" versus "Ollama's reply was not shaped the way this
+        client expects."""
         url = "/api/chat"
         result = self._post_json(
             url,
@@ -221,6 +225,7 @@ class OllamaClient:
                 "tools": tools,
                 "stream": False,
                 "options": {"num_ctx": num_ctx, "num_predict": num_predict},
+                **({"keep_alive": self.keep_alive} if self.keep_alive else {}),
             },
         )
         message = result.get("message")
@@ -240,14 +245,10 @@ class OllamaClient:
         )
 
     def warm_up(self, model: str, num_ctx: int) -> None:
-        """One throwaway generation, called once at startup
-        (`plans/brain-layer/plan.md` D8's mitigation: "issuing one
-        throwaway warm-up generation when brain-layer starts" -- so the
-        first real escalation never pays the 1.4-1.8s cold-load latency
-        D8 measured). `num_predict=1` -- the point is loading the model
-        into memory, not the answer. Raises `OllamaRequestError` on
-        failure; `__main__.py` is where that is caught and logged rather
-        than treated as fatal (Ollama may simply not be up yet)."""
+        """One throwaway generation that only loads the model
+        (`num_predict=1`); the benchmark tools use it. The service's own
+        warm-up is a representative tool turn
+        (`decider.ToolLoopDecider.warm_up`). Raises `OllamaRequestError`."""
         self.generate(model=model, prompt="ready?", num_ctx=num_ctx, num_predict=1)
 
 
@@ -283,6 +284,9 @@ def _parse_tool_call(entry: Any) -> ToolCall:
 __all__ = [
     "DEFAULT_TIMEOUT_S",
     "MAX_OLLAMA_RESPONSE_BYTES",
+    "SHARED_KEEP_ALIVE",
+    "SHARED_NUM_CTX",
+    "WARM_UP_TIMEOUT_S",
     "ChatResult",
     "OllamaClient",
     "OllamaRequestError",

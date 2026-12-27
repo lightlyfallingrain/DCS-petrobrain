@@ -1,24 +1,23 @@
 """`collapse(store, group, depth, now_sim)` / `collapse_members(members,
-depth, now_sim)` -- `plans/group-collapse/plan.md`, Stages 1-3. A read-time
+depth, now_sim)` -- a read-time
 derivation of the user's own group -> class -> sub-class -> type -> contact
 tree (`docs/acceptance/2026-10-13-group-model-and-attention-tiers.md` Part
 2/4). **Nothing new is stored** -- this module owns the reporting
 projection only, and reads `belief.contacts.Contact`/`belief.groups.Group`
 without writing either.
 
-**Home.** A new module, not `belief.groups.py` (that plan's Decision 1):
+**Home.** Its own module, not `belief.groups.py`:
 `groups.py` owns identity, cohesion and matching, reads `last_class_raw`
 through `perception.object_model.profile_for`, and deliberately takes
 `Sequence[Contact]` rather than knowing about `ContactStore`. This
 derivation reads the *other* field (`Contact.classification`) through the
 *other* resolver (the classification lattice) and needs id -> contact
-resolution. Putting the two together would invite the `BL-B47`-family
-cross-contamination `groups.py` has already carried twice.
+resolution. Putting the two together invites cross-contamination between
+the two resolvers.
 
-**Source field.** `Contact.classification`, never `last_class_raw`
-(`plans/group-collapse/scratchpad/probe_source_field.py`): a contact held
-at TYPE and re-observed at a coarser CLASS *holds* the type claim (the
-lattice's `hold` rule, the oscillation fix), while `last_class_raw` becomes
+**Source field.** `Contact.classification`, never `last_class_raw`: a
+contact held at TYPE and re-observed at a coarser CLASS *holds* the type
+claim (the lattice's `hold` rule), while `last_class_raw` becomes
 the coarser string. Reading `last_class_raw` would lose a type
 identification the moment a coarser percept arrived, and would disagree
 with `belief.speech`'s existing facts-path reading of the folded claim.
@@ -29,11 +28,10 @@ that field reads the *other* field through the *other* resolver
 `BL-B61`) -- two independent reasons this is a new derivation.
 
 **Never routes through `belief.tools.describe_contact`.** That path carries
-`BL-B49`'s measured 63.25 ms-per-contact (cold) world-enrichment term; this
+a measured 63.25 ms-per-contact (cold) world-enrichment term; this
 derivation needs none of what it adds (semantic position, terrain
-qualifier) and stays cheap *because* it stays off that path
-(`plans/group-collapse/scratchpad/probe_collapse_cost.py`: a full-depth
-collapse over 52 members is ~150x cheaper than one `describe_contact`
+qualifier) and stays cheap *because* it stays off that path (a full-depth
+collapse over 52 members measured ~150x cheaper than one `describe_contact`
 enrichment term).
 
 **A contact is not a unit.** `Contact.cardinality` is a `CardinalityBelief`
@@ -42,8 +40,8 @@ enrichment term).
 units_lo`/`units_hi` is an interval summed from that belief, never
 `len(members)`, and the deepest rung this derivation can honestly reach is
 `CollapseDepth.CONTACT`, not the user's "individual unit" -- naming it
-`UNIT` would read as a promise the belief layer cannot keep (plan's
-Decision/Risks, user-settled: `CONTACT`).
+`UNIT` would read as a promise the belief layer cannot keep (user's
+choice: `CONTACT`).
 
 **Grouping is decay-free; only confidence decays.** `classification.value`/
 `.level` never decay by design (`belief.classification`'s own docstring);
@@ -55,19 +53,19 @@ decay.classification_confidence_at`, never `ClassificationBelief.
 confidence` raw.
 
 **Sorted at every level.** A nested structure built by plain insertion is
-not canonical -- the plan's own probe found this as a live bug in its first
-draft (`["OP_SPAAG","OP_LRSAM"]` split from `["OP_LRSAM","OP_SPAAG"]`, the
-same multiset, because the two produced different dict insertion orders).
+not canonical (`["OP_SPAAG","OP_LRSAM"]` would split from
+`["OP_LRSAM","OP_SPAAG"]`, the same multiset, because the two produce
+different dict insertion orders).
 Every level here sorts its children by label before returning, so two
 collapses of the same multiset in a different member order always compare
 equal.
 
 **Level-1 vocabulary (`belief.classification.CLASS_GROUP_OF`) is one table
 with one entry** -- air-defence `op_class`es collapse to `"air defense"`;
-everything else is its own class. See that constant's own docstring
-(Decision 7) for why nothing richer is invented here.
+everything else is its own class. See that constant's own docstring for
+why nothing richer is invented here.
 
-**No FOV/mask state crosses into this module at all** (plan Decision 6):
+**No FOV/mask state crosses into this module at all**:
 `collapse`/`collapse_members` are a pure projection of belief state. A
 remembered member stays in the tree; belief's own decay ladder
 (`OBSERVED_WINDOW_S` -> `POSITION_HALF_LIFE_S` -> `LOST_THRESHOLD_S`) is the
@@ -108,7 +106,7 @@ class CollapseDepth(IntEnum):
 @dataclass(frozen=True, slots=True)
 class CollapseNode:
     """One rung of a collapsed group tree. One recursive type at every
-    depth -- not a depth-dependent union (plan Decision 4): stable and
+    depth -- not a depth-dependent union: stable and
     predictable beats clever, and a `mypy --strict` consumer needs no
     depth-keyed narrowing. A shallower call simply returns `children=()`.
 
@@ -122,17 +120,14 @@ class CollapseNode:
     `Contact.cardinality`, never `len(members)` (module docstring).
 
     `contact_id`/`x`/`z`/`radius_m` are set only at `CollapseDepth.CONTACT`
-    (`None` at every other level) -- the plan's own field list for that
-    rung. `confidence` is this module's one addition beyond that list,
-    also `CONTACT`-only: the Tests section of the plan requires confidence
-    be routed through `belief.decay.classification_confidence_at` rather
-    than read off `ClassificationBelief.confidence` raw, and `CONTACT` is
-    the only rung where exposing it is unambiguous (every shallower rung
-    aggregates contacts whose confidences cannot be collapsed to one
-    number without inventing a rule the plan does not specify). Additive
+    (`None` at every other level). `confidence` is also `CONTACT`-only,
+    routed through `belief.decay.classification_confidence_at` rather than
+    read off `ClassificationBelief.confidence` raw; `CONTACT` is the only
+    rung where exposing it is unambiguous (every shallower rung aggregates
+    contacts whose confidences cannot be collapsed to one number without
+    inventing a rule). Additive
     and defaulted, so this dataclass's shape stays a straightforward
-    addition if `iff` lands here later, per Decision 4's "frozen with
-    defaults" framing."""
+    addition if `iff` lands here later (frozen, with defaults)."""
 
     label: str
     level: CollapseDepth
@@ -163,22 +158,19 @@ def _units_hi(members: Sequence[Contact]) -> float:
     an infinite `units_hi` is a *true* statement about belief, not a defect,
     and the `float` return type is what makes it sayable.
 
-    **The hazard is downstream, and it is latent rather than live** (security
-    review, 2026-10-13): the value propagates into `facts["group"]["tree"]`,
-    where no current consumer does arithmetic on it or strict-JSON-encodes it
-    (`json.dumps` emits a non-standard `Infinity` token). Nothing is broken
-    today. It is flagged because body-layer has fixed the same shape of
-    defect -- an unguarded non-finite float reaching a conversion -- three
-    times in one day (`position_belief.clamp_fold_displacement` twice,
-    `perception/forest.py` once).
+    **The hazard is downstream, and it is latent rather than live**: the
+    value propagates into `facts["group"]["tree"]`, where no current
+    consumer does arithmetic on it or strict-JSON-encodes it (`json.dumps`
+    emits a non-standard `Infinity` token). A new consumer must guard it --
+    an unguarded non-finite float reaching a conversion is a recurring
+    defect shape in body-layer.
 
     **No representation policy is chosen here on purpose.** Whether an
     open-ended count should be spoken as "more than fifteen", clamped to a
     sayable ceiling, or carried as `None` is a question for the consumer that
-    first needs to say it -- the attention-tier milestone, where `high` tier
-    reports per-classification counts. Guessing now would pre-empt that
-    decision and bake it into a derivation that has no opinion about
-    wording."""
+    first needs to say it (e.g. a `high` attention tier reporting
+    per-classification counts). Guessing here would bake a wording decision
+    into a derivation that has no opinion about wording."""
     return sum(member.cardinality.hi for member in members)
 
 
@@ -434,8 +426,8 @@ def collapse(
     attention-tiers.md` Part 4): resolves `group.member_contact_ids`
     against `store` and delegates to `collapse_members`. A member id that
     no longer resolves to a live `Contact` (the group's roster has moved
-    on since it was last matched -- `plans/group-collapse/plan.md`'s own
-    risk, `Group.air_defence_composition`'s whole reason for existing) is
+    on since it was last matched -- `Group.air_defence_composition`'s whole
+    reason for existing) is
     simply dropped, same as every other reader of a `Group`'s membership.
 
     His own access-pattern note -- "usually we are interested in one group

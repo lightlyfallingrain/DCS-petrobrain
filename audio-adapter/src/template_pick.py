@@ -1,4 +1,4 @@
-"""Step 4 candidates (`[[BL-B174]]`, `plans/bl-b174-brain-template-pick/plan.md`).
+"""Step 4 candidates (`plans/bl-b174-brain-template-pick/plan.md`).
 
 When steps 1-3 leave a clip unplaced, this module offers a short list of
 command templates for the brain's small model to choose from. Each
@@ -6,11 +6,11 @@ candidate is one line of text for the model plus the token, the values
 step 1 already read, and -- when a value was not heard -- the same
 partial payload a step-3 partial carries, so body-layer can ask "say again
 <part>" instead of acting on a value nobody said (plan D3/D8, user answer
-2 on 2026-12-18).
+2).
 
 Two sources, one list: every enabled rule pattern laid over the transcript
 (`rule_patterns.align_pattern` with every fixed word allowed to miss), and
-the phrase-table sound templates (`command_matcher.rank_sound_candidates`
+the sound templates built from the rules (`command_matcher.rank_sound_candidates`
 without its anchor requirement). The two scores are not comparable, so
 each source fills up to half the list before the rest is filled by score
 (D4).
@@ -28,11 +28,15 @@ from typing import Final
 from command_matcher import (
     _HOUR,
     SlotValue,
+    _boresight_word_heard,
     _sound_templates,
     _sound_words,
     rank_sound_candidates,
 )
 from rule_patterns import (
+    FLAT_TAIL_SLOT_TYPES,
+    REPAIR_WORD_FLOOR,
+    TARGETING_RULE_IDS,
     Alignment,
     CompiledRule,
     Element,
@@ -41,6 +45,7 @@ from rule_patterns import (
     SlotElement,
     WordSetElement,
     _is_irsa,
+    _literal_ratio,
     _opening_missing,
     _partial_payload,
     align_pattern,
@@ -62,16 +67,33 @@ RULE_FLOOR: Final[float] = 0.34
 #: cut, same corpus.
 PHRASE_FLOOR: Final[float] = 0.34
 
-#: A one-word clip needs this sound score for a phrase: un-anchored, a lone
-#: "uh" scored 0.5 against "launch" and "hit"/"save" 0.57 against "sight".
-#: First cut, same corpus.
-ONE_WORD_PHRASE_FLOOR: Final[float] = 0.6
+#: A one-word clip needs this sound score for a phrase: un-anchored, a
+#: lone word sounds 0.6-0.7 like many two-word phrases ("save" 0.67 like
+#: "say again", "hit" 0.61). Set on the sound scale against the noise
+#: tests.
+ONE_WORD_PHRASE_FLOOR: Final[float] = 0.7
+
+#: Short crew commands a one-word clip offers only at the one-word phrase
+#: floor, without changing one-word recovery for other rules (including
+#: flight commands).
+_SHORT_CREW_RULES: Final = frozenset(
+    {
+        "radio_check",
+        "greeting",
+        "stop_talking",
+        "silence",
+        "observ_on",
+        "observ_off",
+        "weapons_armed",
+        "weapons_safe",
+    }
+)
 
 #: Clips longer than this are not offered to the model: no command is this
 #: long, and alignment cost grows with every word.
 MAX_WORDS: Final[int] = 12
 
-#: Handing the aircraft over is never a guess (user answer 3, 2026-12-18:
+#: Handing the aircraft over is never a guess (user answer 3:
 #: a lone "you" or "have controls" without I/you is "say again").
 EXCLUDED_TOKENS: Final[frozenset[str]] = frozenset(
     {"you_have_controls", "i_have_controls"}
@@ -164,7 +186,36 @@ def _render(found: Alignment) -> str:
         if isinstance(element, LiteralElement):
             parts.append(element.word)
         elif isinstance(element, (SlotElement, WordSetElement)):
-            if element.name in found.slots:
+            if (
+                isinstance(element, SlotElement)
+                and element.type_name in FLAT_TAIL_SLOT_TYPES
+                and element.name not in found.missing
+            ):
+                for key in (
+                    "identification",
+                    "descriptor",
+                    "clock",
+                    "relative",
+                    "sector",
+                    "band",
+                    "range_km",
+                    "mark_sector",
+                    "mark",
+                    "weapon",
+                    "count",
+                    "direction",
+                    "referent",
+                ):
+                    if key in found.slots:
+                        value = found.slots[key]
+                        parts.append(
+                            f"{value} o'clock"
+                            if key == "clock"
+                            else "it"
+                            if key == "referent"
+                            else str(value)
+                        )
+            elif element.name in found.slots:
                 parts.append(_render_value(element, found.slots[element.name]))
             else:
                 parts.append(f"<{element.name.replace('_', ' ')}>")
@@ -180,7 +231,7 @@ def _rule_score(found: Alignment) -> float:
     word_sets = [e for e in found.elements if isinstance(e, WordSetElement)]
     sets_heard = sum(1 for e in word_sets if e.name in found.slots)
     typed = [e for e in found.elements if isinstance(e, SlotElement)]
-    typed_heard = sum(1 for e in typed if e.name in found.slots)
+    typed_heard = sum(1 for e in typed if e.name not in found.missing)
     total = literals + len(word_sets) + len(typed)
     if total == 0:
         return 0.0
@@ -192,10 +243,22 @@ def _rule_candidates(
 ) -> list[PickCandidate]:
     out: list[PickCandidate] = []
     for rule in rules:
-        if rule.id in EXCLUDED_TOKENS:
+        # Clock hours must come from the sound family's hour resolver.
+        if (
+            rule.id in EXCLUDED_TOKENS
+            or rule.id.startswith("scan_clock_")
+            or rule.id == "scan_boresight"
+        ):
             continue
         best: tuple[float, Alignment] | None = None
         for pattern in rule.patterns:
+            if rule.id in TARGETING_RULE_IDS:
+                opening = pattern.elements[0]
+                if (
+                    not isinstance(opening, LiteralElement)
+                    or (_literal_ratio(words[0], opening.word) or 0) < REPAIR_WORD_FLOOR
+                ):
+                    continue
             literals = sum(1 for e in pattern.elements if isinstance(e, LiteralElement))
             found = align_pattern(
                 pattern.elements,
@@ -203,11 +266,21 @@ def _rule_candidates(
                 max_misses=max(literals, 1),
                 allow_missing=True,
             )
-            if found is None:
+            if found is None or (rule.id in TARGETING_RULE_IDS and found.missing):
                 continue
             if not _in_window(_expected_words(found.elements), len(words)):
                 continue
             score = _rule_score(found)
+            # A complete literal or closed-word phrase needs the same
+            # one-word protection after migration. Keep slot questions
+            # available when the pilot has only supplied the command.
+            if (
+                len(words) == 1
+                and rule.id in _SHORT_CREW_RULES
+                and (not found.missing or _opening_missing(found))
+                and score < ONE_WORD_PHRASE_FLOOR
+            ):
+                continue
             if best is None or score > best[0]:
                 best = (score, found)
         if best is None or best[0] < RULE_FLOOR:
@@ -260,12 +333,14 @@ def _opening_variants(found: Alignment) -> list[Alignment]:
     return variants
 
 
-def _phrase_candidates(words: list[str]) -> list[PickCandidate]:
+def _phrase_candidates(
+    words: list[str], rules: Sequence[CompiledRule]
+) -> list[PickCandidate]:
     out: list[PickCandidate] = []
     seen: set[str] = set()
-    templates = _sound_templates()
+    templates = _sound_templates(rules)
     floor = ONE_WORD_PHRASE_FLOOR if len(words) == 1 else PHRASE_FLOOR
-    for ranked in rank_sound_candidates(words, require_anchor=False):
+    for ranked in rank_sound_candidates(words, rules, require_anchor=False):
         if ranked.score < floor:
             break
         if not _in_window(len(ranked.template), len(words)):
@@ -319,10 +394,10 @@ def build_candidates(
     """Up to `MAX_CANDIDATES`, best first: half from each source, then the
     rest by score. Empty for an empty or over-long clip."""
     words = _sound_words(text)
-    if not words or len(words) > MAX_WORDS:
+    if not words or len(words) > MAX_WORDS or _boresight_word_heard(words):
         return ()
     by_rule = sorted(_rule_candidates(rules, words), key=lambda c: -c.score)
-    by_phrase = _phrase_candidates(words)
+    by_phrase = _phrase_candidates(words, tuple(rules))
     half = MAX_CANDIDATES // 2
     chosen = by_rule[:half] + by_phrase[:half]
     rest = sorted(by_rule[half:] + by_phrase[half:], key=lambda c: -c.score)

@@ -1,11 +1,10 @@
-"""Tests for `belief.speech` -- `plans/bl5a-text-mode-crew-interaction/
-plan.md` Stage 2's `OutgoingSpeech`, the three body-written templates, and
-`route_event`'s gate ordering/pre-emption (bypass_gate-first) and
-auto-acknowledge behaviour. Also covers the `plans/overlay-speech-callouts/
-plan.md` addenda's shared `_contact_report_text` helper, the terser
-id-less/coalition-less format, `CONTACT_LOST`'s no-template change, the new
-`CONTACT_CLASSIFICATION_CHANGED` position-bearing line, and the range/
-enrichment-distance rounding helpers."""
+"""Tests for `belief.speech` -- `OutgoingSpeech`, the three body-written
+templates, and `route_event`'s gate ordering/pre-emption
+(bypass_gate-first) and auto-acknowledge behaviour. Also covers the shared
+`_contact_report_text` helper, the terse id-less/coalition-less format,
+`CONTACT_LOST`'s lack of a template, the `CONTACT_CLASSIFICATION_CHANGED`
+position-bearing line, and the range/enrichment-distance rounding
+helpers."""
 
 from __future__ import annotations
 
@@ -113,16 +112,16 @@ def _ownship(x: float = 0.0, z: float = 0.0) -> OwnshipState:
 def _enrichment_context(
     monkeypatch: pytest.MonkeyPatch, description: _FakeDescription | None = None
 ) -> EnrichmentContext:
-    """BL-3 enrichment wired against fakes -- mirrors `test_console.py`'s
-    own `_enrichment_context` fixture (same fake shapes, same monkeypatch
+    """Enrichment wired against fakes -- mirrors `test_console.py`'s own
+    `_enrichment_context` fixture (same fake shapes, same monkeypatch
     targets) since this module has no shared test-fixture module to import
     it from (per this project's per-test-file fixture convention).
 
     `description`, when given, replaces the default "Jableh" settlement
-    fixture -- lets an end-to-end test (`landmark-words-no-names` review's
-    water/`inside_settlement` cases) reuse the same `project_terrain_aware`/
-    `divides_between` stubs with a different `describe_position` result,
-    rather than duplicating this whole setup per fact kind."""
+    fixture -- lets an end-to-end test (water/`inside_settlement` cases)
+    reuse the same `project_terrain_aware`/`divides_between` stubs with a
+    different `describe_position` result, rather than duplicating this
+    whole setup per fact kind."""
     monkeypatch.setattr(
         enrichment_module,
         "describe_position",
@@ -139,10 +138,10 @@ def _enrichment_context(
         "project_terrain_aware",
         lambda conn, theatre, observer, bearing, rng, *, max_iterations: observer,
     )
-    # `terrain_divide_qualifier` (`plans/terrain-feature-probing/plan.md`
-    # Revision 3) queries `store.reader.features_in_bbox` directly rather
-    # than through `describe_position` -- `_FAKE_CONN` has no `feature_
-    # bbox` table, so stub the divide count to 0 (no divides crossed).
+    # `terrain_divide_qualifier` queries `store.reader.features_in_bbox`
+    # directly rather than through `describe_position` -- `_FAKE_CONN` has
+    # no `feature_bbox` table, so stub the divide count to 0 (no divides
+    # crossed).
     monkeypatch.setattr(
         enrichment_module,
         "divides_between",
@@ -228,8 +227,7 @@ def test_render_unable_known_reasons() -> None:
 
 
 def test_render_unable_step_reasons() -> None:
-    """`plans/attack-run/plan.md` Decision 6 -- `step`'s own two closed
-    reasons."""
+    """`step`'s own two closed reasons."""
     assert (
         render_unable("NO_GROUP_MEMBERS").text == "Unable, no other units in the group."
     )
@@ -243,9 +241,8 @@ def test_render_unable_unrecognised_reason_degrades_plainly() -> None:
 
 
 def test_render_unable_not_ready() -> None:
-    """BL-16 mode 2 Stage P2a/P2b -- the mode-cycle bound and the HVRT
-    hover precondition both answer this exact phrase (pilot's own
-    words)."""
+    """The mode-cycle bound and the HVRT hover precondition both answer
+    this exact phrase (pilot's own words)."""
     assert render_unable("NOT_READY").text == "Unable, not ready."
 
 
@@ -262,9 +259,9 @@ def test_render_stand_by() -> None:
 
 
 def test_render_engage_readback_includes_range_and_clock() -> None:
-    """`plans/attack-run/plan.md` Stage 5's own "range spoken once, here"
-    readback -- unit type, clock, and range, unlike `render_target_
-    readback`'s deliberately range-less form."""
+    """The "range spoken once, here" readback -- unit type, clock, and
+    range, unlike `render_target_readback`'s deliberately range-less
+    form."""
     facts: dict[str, object] = {
         "classification": {"value": "OP_ARMORED", "level": "class"},
         "relative_now": {"clock_position": 2, "range_m": 1500.0},
@@ -275,7 +272,7 @@ def test_render_engage_readback_includes_range_and_clock() -> None:
 
 
 def test_render_engage_readback_appends_terrain_qualifier() -> None:
-    """Acquisition-only terrain fragment (§8) -- appended once, exactly
+    """Acquisition-only terrain fragment -- appended once, exactly
     as `_contact_report_text`'s own does for the push-path report."""
     facts: dict[str, object] = {
         "classification": {"value": "OP_ARMORED", "level": "class"},
@@ -362,8 +359,8 @@ def test_render_report_appends_and_more_when_truncated() -> None:
     assert speech.text == "BMP-2, 3 o'clock, 1 kilometre. And more."
 
 
-# --- render_report_summary (plans/crew-query-path/plan.md Decision C,
-# user decision 13 -- "answers summarise, they do not enumerate") ---
+# --- render_report_summary (user's rule: "answers summarise, they do not
+# enumerate") ---
 
 
 def _summary_facts(
@@ -381,8 +378,8 @@ def _summary_facts(
     is a pure function of the aggregate, so building real belief would
     only make it unclear which input produced which clause.
 
-    `certainty` (`[[BL-B112]]`) drives whether the summary hedges this
-    contact (`speech._needs_hedge`: `certainty == "estimated"`) --
+    `certainty` drives whether the summary hedges this contact
+    (`speech._needs_hedge`: `certainty == "estimated"`) --
     `last_seen_ago_s` is carried separately and feeds only the *age
     wording* once a contact is already hedged
     (`_spoken_age_phrase`/`_summary_air_defence_freshness_clause`), not
@@ -407,15 +404,14 @@ def _summary_facts(
 
 
 def test_render_report_summary_is_the_answer_the_user_chose() -> None:
-    """Decision 13's mock B, which is the answer the user picked over an
-    enumeration: *"About eight units, mostly infantry, one o'clock
-    through two o'clock, inside two kilometres. Still checking the truck
-    group."*
+    """The answer the user picked over an enumeration: *"About eight
+    units, mostly infantry, one o'clock through two o'clock, inside two
+    kilometres. Still checking the truck group."*
 
-    Reproduced with the one deliberate divergence recorded in
+    Reproduced with one deliberate divergence recorded in
     `_summary_clock_clause`: **numerals for clock hours**, matching every
-    other report line this crew speaks. Mock B was prose in a plan; one
-    answer typographically unlike all the others is the worse outcome."""
+    other report line this crew speaks -- one answer typographically
+    unlike all the others is the worse outcome."""
     facts_list = [
         _summary_facts(
             op_class="OP_INFANTRY",
@@ -633,8 +629,8 @@ def test_render_report_summary_says_at_least_for_an_open_ended_count() -> None:
 
 
 def test_render_report_summary_names_air_defence_among_a_majority() -> None:
-    """**Q2, user 2026-10-08: "air defense survives."** Seven infantry and
-    one SAM must not summarise as "mostly infantry" and stop there -- the
+    """**User's rule: "air defense survives."** Seven infantry and one SAM
+    must not summarise as "mostly infantry" and stop there -- the
     difference between a short-range and a long-range SAM is the
     difference between a threat you can fly around and one you cannot
     (`_OP_CLASS_DISPLAY`'s own note), so the one that matters is named
@@ -703,14 +699,13 @@ def test_render_report_summary_never_says_a_before_a_vowel_or_an_acronym() -> No
 
 
 def test_render_report_summary_qualifies_a_wholly_remembered_answer() -> None:
-    """Decision D's freshness half: a remembered contact must be spoken as
-    remembered. When *every* in-scope contact `_needs_hedge`s
-    (`[[BL-B112]]`: `certainty == "estimated"`) the whole answer carries
-    the qualifier.
+    """Freshness: a remembered contact must be spoken as remembered. When
+    *every* in-scope contact `_needs_hedge`s (`certainty == "estimated"`)
+    the whole answer carries the qualifier.
 
     **It qualifies, it never withholds.** The contact is still named and
     still counted -- filtering the pilot's own query by how recently
-    Petrovich looked is exactly what Decision D forbids."""
+    Petrovich looked is forbidden."""
     facts_list = [
         _summary_facts(contact_id="C_1", certainty="estimated"),
         _summary_facts(contact_id="C_2", certainty="estimated"),
@@ -914,8 +909,7 @@ def test_render_report_summary_keeps_a_dominant_air_defence_class_when_the_claus
     # Both drops fired...
     assert "Still checking" not in speech.text
     assert "mostly" not in speech.text
-    # ...and the dominant tier is still named, by the air-defence clause
-    # that previously suppressed it.
+    # ...and the dominant tier is still named, by the air-defence clause.
     assert "one long range SAM" in speech.text
     # The other tiers too, so this is not passing because suppression was
     # simply turned off everywhere.
@@ -926,17 +920,16 @@ def test_render_report_summary_keeps_a_dominant_air_defence_class_when_the_claus
     assert speech.text.count("long range SAM") == 1
 
 
-# --- selective freshness (`plans/crew-query-path/security.md` required
-# fix 1; user decision 2026-10-10, "only hedge what matters") ---
+# --- selective freshness (user's rule: "only hedge what matters") ----------
 
 
 def test_render_report_summary_marks_a_stale_air_defence_contact() -> None:
     """The user's own illustrative shape: a stale SAM alongside fresh
-    contacts carries a freshness marker, where before the fix the whole
-    answer was flat present tense because one contact was fresh.
+    contacts carries a freshness marker -- one fresh contact must not make
+    the whole answer flat present tense.
 
-    *"Freshness is spoken only when a stale contact is air defence or
-    otherwise decision-relevant."* (User, 2026-10-10.)"""
+    User's rule: *"Freshness is spoken only when a stale contact is air
+    defence or otherwise decision-relevant."*"""
     facts_list = [
         _summary_facts(
             op_class="OP_INFANTRY", clock=1, count=(6, 8.0), contact_id="C_INF"
@@ -962,21 +955,18 @@ def test_render_report_summary_marks_a_stale_air_defence_contact() -> None:
 
 
 def test_render_report_summary_marks_the_scene_the_security_finding_measured() -> None:
-    """**The exact scene `plans/crew-query-path/security.md` was written
-    about** -- one contact refreshed in the current scan cycle, three last
-    seen about two minutes ago, two of them air defence. Its measured
-    output was:
+    """One contact refreshed in the current scan cycle, three last seen
+    about two minutes ago, two of them air defence. Without a selective
+    marker the output would be:
 
     > *"About twelve units, mostly infantry, 1 o'clock through 4 o'clock,
     > inside 2 kilometres, and one short range SAM, one long range SAM."*
     > -- 22 words, no freshness signal anywhere.
 
-    The pilot was told a SAM is at 3 o'clock inside 2 km in the same
-    register used for something seen a second ago. Now the marker is
-    there, and it is there **after both budget drops have fired** -- the
-    deferral and the dominant class are gone and the marker is not, which
-    is the whole substance of the finding (the only previous hedge was the
-    first thing the budget dropped)."""
+    -- telling the pilot a SAM is at 3 o'clock inside 2 km in the same
+    register used for something seen a second ago. The marker must be
+    there **after both budget drops have fired** -- the deferral and the
+    dominant class are gone and the marker is not."""
     facts_list = [
         _summary_facts(
             op_class="OP_INFANTRY", clock=1, count=(6, 8.0), contact_id="C_INF_FRESH"
@@ -1033,9 +1023,9 @@ def test_render_report_summary_does_not_mark_a_stale_non_air_defence_contact() -
     So the same scene shape as
     `test_render_report_summary_marks_a_stale_air_defence_contact` with a
     truck in the SAM's place must produce **no** freshness marker at all
-    -- only the deferral clause it already had. Asserted on the whole
-    string rather than on an absent fragment, so a marker arriving in any
-    wording fails this."""
+    -- only the deferral clause. Asserted on the whole string rather than
+    on an absent fragment, so a marker arriving in any wording fails
+    this."""
     facts_list = [
         _summary_facts(
             op_class="OP_INFANTRY", clock=1, count=(6, 8.0), contact_id="C_INF"
@@ -1063,18 +1053,14 @@ def test_render_report_summary_does_not_mark_a_stale_non_air_defence_contact() -
 
 def test_render_report_summary_marks_a_stale_sam_the_air_defence_clause_skips() -> None:
     """**The case a marker attached to `_summary_air_defence_clause`
-    itself would have missed entirely.** When air defence *is* the
-    dominant class that clause is suppressed as a duplicate (and here the
-    class folds into the count), so there is nothing to hang a marker off
-    -- and the stale SAM would be spoken as present tense with no signal.
+    itself would miss entirely.** When air defence *is* the dominant class
+    that clause is suppressed as a duplicate (and here the class folds into
+    the count), so there is nothing to hang a marker off -- and the stale
+    SAM would be spoken as present tense with no signal.
 
-    Also the case `BL-B47` would have killed: `_summary_op_class` resolves
-    `"OP_SRSAM"` through the lattice, where `_is_air_defence` used to go
-    through `object_model.profile_for` and did **not** recognise a
-    `class`-level SAM at all, so a marker built on that predicate would
-    have been silently dead in exactly this scene. `BL-B47` is now fixed
-    and the predicate resolves through the lattice too -- this test still
-    pins the marker to `_summary_op_class`, which is its mechanism."""
+    `_summary_op_class` resolves `"OP_SRSAM"` through the lattice, so a
+    `class`-level SAM is recognised; this test pins the marker to
+    `_summary_op_class`, which is its mechanism."""
     facts_list = [
         _summary_facts(
             op_class="OP_SRSAM",
@@ -1097,11 +1083,10 @@ def test_render_report_summary_marks_a_stale_sam_the_air_defence_clause_skips() 
 
 
 def test_render_report_summary_does_not_say_freshness_twice_when_all_stale() -> None:
-    """The all-stale prefix is unchanged by the fix and is not doubled by
-    the marker -- the prefix already qualifies the whole answer, so adding
-    a marker would say the same thing twice (the reason
-    `_summary_deferral_clause` declines in the same case). The user asked
-    for the all-stale case to stay as it was."""
+    """The all-stale prefix is not doubled by the marker -- the prefix
+    already qualifies the whole answer, so adding a marker would say the
+    same thing twice (the reason `_summary_deferral_clause` declines in the
+    same case). The user asked for the all-stale case to stay as it is."""
     facts_list = [
         _summary_facts(
             op_class="OP_INFANTRY",
@@ -1135,9 +1120,9 @@ def test_render_report_summary_does_not_say_freshness_twice_when_all_stale() -> 
 def test_render_report_summary_age_marker_is_true_at_every_age() -> None:
     """**The marker's own failure mode is a fresh false claim dressed as
     honesty.** Speaking the user's *"a couple minutes old"* about a
-    contact seen twenty seconds ago would be worse than the silence the
-    fix replaced, so the sub-minute and one-minute cases get their own
-    words rather than being rounded into his phrase.
+    contact seen twenty seconds ago would be worse than silence, so the
+    sub-minute and one-minute cases get their own words rather than being
+    rounded into his phrase.
 
     Rungs come off a rounded minute count with no named threshold, which
     is why this asserts the wording at three ages rather than the
@@ -1223,7 +1208,7 @@ def test_render_contact_report_follows_unit_type_clock_range_format() -> None:
 
 
 def test_render_contact_report_appends_moving_clause_when_moving() -> None:
-    """`plans/movement-detection/plan.md` Stage 4's one clause."""
+    """The movement clause."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, apparent_motion=True)], now_sim=0.0
@@ -1264,26 +1249,16 @@ def test_render_contact_report_maps_default_op_class_to_display_word() -> None:
     """`OP_GROUPSOMETHING` (`perception.object_model.DEFAULT_OP_CLASS`, ED's
     own "unclassified ground unit" fallback bucket) is a real, common
     classification value, not a rare edge case -- it must map to a display
-    word, not leak the internal enum name verbatim (live-acceptance
-    regression, 2026-09-11).
+    word, not leak the internal enum name verbatim.
 
-    **Fixture changed at Stage 4b of `plans/group-contact-model/plan.md`**
-    (level 2/"class" -> level 1/"presence", `"group."` -> `"ground."`): the
-    original fixture forced `classification_level=2`, constructing a
-    class-level classification holding the raw value `"OP_GROUPSOMETHING"`
-    directly -- a state no real code path produces (`classification.
-    _op_class_of` explicitly excludes `DEFAULT_OP_CLASS` from ever being
-    returned as a class-level value, per Stage 4b's design Sec 4), only a
-    hand-built fixture like this one could construct it. `_OP_CLASS_
-    DISPLAY["OP_GROUPSOMETHING"]` was therefore dead code, removed at Stage
-    4b -- disambiguation is now handled structurally: `_unit_type_display`'s
-    `level == "presence"` branch already returns `"ground"` regardless of
-    the raw value, which is the level `OP_GROUPSOMETHING`/`DEFAULT_OP_CLASS`
-    actually occurs at in real classification (`classification.
-    PRESENCE_CLASS` is the same string). This fixture now uses that
-    realistic level instead of an unreachable one, preserving the test's
-    original intent (a real, common value maps to a sensible word, not
-    leaked verbatim) against the level where it actually applies."""
+    The fixture uses level 1/"presence": `classification._op_class_of`
+    explicitly excludes `DEFAULT_OP_CLASS` from ever being returned as a
+    class-level value, so a class-level `"OP_GROUPSOMETHING"` is a state no
+    real code path produces. `_unit_type_display`'s `level == "presence"`
+    branch returns `"ground"` regardless of the raw value, which is the
+    level `OP_GROUPSOMETHING`/`DEFAULT_OP_CLASS` actually occurs at in real
+    classification (`classification.PRESENCE_CLASS` is the same
+    string)."""
     store = ContactStore()
     store.ingest(
         [
@@ -1395,9 +1370,9 @@ def test_route_event_auto_acknowledges_a_rendered_event() -> None:
 
 
 def test_route_event_contact_lost_has_no_template_and_is_not_acknowledged() -> None:
-    """`CONTACT_LOST` now joins `CONTACT_ATTENTION_CHANGED`'s no-template
-    pattern (2026-09-11 addendum) -- nothing is spoken, and the event is
-    left unacknowledged since body never actually spoke it."""
+    """`CONTACT_LOST` follows `CONTACT_ATTENTION_CHANGED`'s no-template
+    pattern -- nothing is spoken, and the event is left unacknowledged
+    since body never actually spoke it."""
     store, _ = _store_with_one_contact()
     lost_at = LOST_THRESHOLD_S + 1.0
     store.tick(now_sim=lost_at)
@@ -1457,11 +1432,10 @@ def _store_with_a_classification_change() -> ContactStore:
 def test_route_event_classification_changed_speaks_position_and_new_type(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`CONTACT_CLASSIFICATION_CHANGED` (2026-09-11 addendum) speaks
-    `"unit {clock} o'clock, {range} km is {type}."` when enriched, built
-    from the contact's current, already-folded classification via
-    `_unit_type_display` -- not the raw `event.classification` enum
-    string."""
+    """`CONTACT_CLASSIFICATION_CHANGED` speaks `"unit {clock} o'clock,
+    {range} km is {type}."` when enriched, built from the contact's
+    current, already-folded classification via `_unit_type_display` -- not
+    the raw `event.classification` enum string."""
     store = _store_with_a_classification_change()
     changed = store.events[-1]
     assert changed.kind == "CONTACT_CLASSIFICATION_CHANGED"
@@ -1472,7 +1446,7 @@ def test_route_event_classification_changed_speaks_position_and_new_type(
 
     assert speech is not None
     # The lead noun is the contact's class when the identified type yields
-    # one (2026-09-23): a T-72 opens the line as "armor", not "unit".
+    # one: a T-72 opens the line as "armor", not "unit".
     assert speech.text.startswith("armor ")
     assert "o'clock" in speech.text
     assert speech.text.endswith(" is T-72.")
@@ -1481,14 +1455,13 @@ def test_route_event_classification_changed_speaks_position_and_new_type(
 def test_route_event_classification_changed_does_not_double_the_unit_word(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A real live callout (`plans/position-belief-runaway/debug.md`):
-    *"truck 5 o'clock, 79.5 kilometres is KrAZ truck"* -- the class word
-    ("truck") repeated as the leading noun and again inside the type
-    string ("KrAZ truck"). `_identification_lead`'s stutter guard used to
-    check for an exact string match only, which a type name that merely
-    *contains* the class word as one of its own words does not trigger.
-    The lead must fall back to "unit" here, exactly as it already does for
-    the plain "truck ... is truck" case."""
+    """A real live callout: *"truck 5 o'clock, 79.5 kilometres is KrAZ
+    truck"* -- the class word ("truck") repeated as the leading noun and
+    again inside the type string ("KrAZ truck"). `_identification_lead`'s
+    stutter guard must catch a type name that merely *contains* the class
+    word as one of its own words, not only an exact string match. The lead
+    must fall back to "unit" here, exactly as it does for the plain "truck
+    ... is truck" case."""
     store = ContactStore()
     store.ingest(
         [
@@ -1543,9 +1516,9 @@ def test_route_event_classification_changed_omits_range_when_not_enriched() -> N
 
 
 def test_format_range_km_speaks_the_report_bands() -> None:
-    """Every contact report says a band, never a figure (user, 2026-12-06):
-    very close < 0.5 km, close < 2 km, medium distance 2-5 km, far 5 km+
-    (BL-13's report bands, `speech.CLOSE_RANGE_M`/`FAR_RANGE_M`)."""
+    """Every contact report says a band, never a figure (user's rule): very
+    close < 0.5 km, close < 2 km, medium distance 2-5 km, far 5 km+ (BL-13's
+    report bands, `speech.CLOSE_RANGE_M`/`FAR_RANGE_M`)."""
     assert _format_range_km(1500.0) == "close"
     assert _format_range_km(3000.0) == "medium distance"
     assert _format_range_km(9000.0) == "far"
@@ -1563,7 +1536,7 @@ def test_format_range_km_band_boundaries() -> None:
 
 def test_format_range_km_says_very_close_under_half_a_kilometre() -> None:
     """Below `_VERY_CLOSE_RANGE_M` the exact figure stops mattering -- the
-    fact of proximity does instead (2026-09-19 roadmap item)."""
+    fact of proximity does instead."""
     assert _format_range_km(0.0) == "very close"
     assert _format_range_km(499.0) == "very close"
     # 500m itself is the boundary, not "very close" -- it is "close".
@@ -1578,11 +1551,11 @@ def test_strip_trailing_distance_passes_through_text_without_distance() -> None:
     assert _strip_trailing_distance("inside Anapa") == "inside Anapa"
 
 
-# --- landmark-words-no-names: _landmark_speech_text ------------------------
+# --- _landmark_speech_text --------------------------------------------------
 #
-# `docs/acceptance/2026-10-20-sortie-feedback.md` F7 settled: "near a
-# village" / "in the town" / "near a road" / "near a river" -- no proper
-# names, no bracketed distance figure.
+# `docs/acceptance/2026-10-20-sortie-feedback.md` F7: "near a village" / "in
+# the town" / "near a road" / "near a river" -- no proper names, no
+# bracketed distance figure.
 
 
 def test_landmark_speech_text_settlement_near() -> None:
@@ -1654,22 +1627,20 @@ def test_landmark_speech_text_coastline_drops_distance_only() -> None:
 
 
 def test_landmark_speech_text_no_feature_id_falls_back_to_stripping_distance() -> None:
-    """The one behaviour the superseded `_round_enrichment_fragment` is
-    still owed to a caller with no `feature_id` -- confirms the two
-    pre-existing `_contact_report_text` tests below (which hand in exactly
-    this shape) still pass unmodified."""
+    """The rounded-fragment fallback for a caller with no `feature_id` --
+    confirms the two `_contact_report_text` tests below (which hand in
+    exactly this shape) still pass unmodified."""
     fact = {"text": "near a road (50m)", "confidence": 0.9}
     assert _landmark_speech_text(fact) == "near a road"
 
 
-# --- Required fixes from `plans/landmark-words-no-names/review.md`:
-# end-to-end coverage through the real `semantic_facts_for` producer,
+# --- End-to-end coverage through the real `semantic_facts_for` producer,
 # for the two fact kinds the hand-built `_landmark_speech_text` unit tests
 # above assume the `feature_id` shape of rather than derive it. Each of the
-# three tests below is mutation-checked (see the implementation note):
-# swapping the `feature_id` segment order in `enrichment.py`'s construction
-# for the kind under test makes the test fail, by making the spoken word
-# the proper name instead of the generic one.
+# three tests below is mutation-checked: swapping the `feature_id` segment
+# order in `enrichment.py`'s construction for the kind under test makes the
+# test fail, by making the spoken word the proper name instead of the
+# generic one.
 
 
 def test_render_contact_report_end_to_end_named_water_speaks_generic_word(
@@ -1789,7 +1760,7 @@ def test_route_event_returns_none_for_a_vanished_contact() -> None:
     assert route_event(store, ghost_event, now_sim=0.0) is None
 
 
-# --- Stage 4b: the count clause (`plans/group-contact-model/plan.md`) -------
+# --- The count clause ----------------------------------------------------------
 
 
 def test_cardinality_phrase_singular_is_no_clause() -> None:
@@ -1797,8 +1768,8 @@ def test_cardinality_phrase_singular_is_no_clause() -> None:
 
 
 def test_cardinality_phrase_two_or_three_is_a_couple() -> None:
-    """User direction, 2026-09-19. Carries its own `"of"`, like
-    `"a handful of"` and for the same reason."""
+    """User's choice. Carries its own `"of"`, like `"a handful of"` and for
+    the same reason."""
     assert _cardinality_phrase(2, 2) == "couple"
     assert _cardinality_phrase(3, 3) == "couple"
     assert _cardinality_phrase(2, 3) == "couple"
@@ -1880,7 +1851,7 @@ def test_plural_unit_type_display_type_level_is_unpluralized_raw_value() -> None
     assert _plural_unit_type_display("T-72", "type") == "T-72"
 
 
-# --- TTS acronym/designation respelling (2026-09-19 roadmap item) -------
+# --- TTS acronym/designation respelling ---------------------------------------
 
 
 def test_respell_for_tts_respells_a_known_designation() -> None:
@@ -1939,10 +1910,8 @@ def test_contact_report_text_with_no_cardinality_fact_matches_singular_text() ->
 
 
 def test_contact_report_text_terrain_qualifier_replaces_semantic_fragment() -> None:
-    """Decision 5 (`plans/terrain-feature-probing/plan.md` Revision 3): a
-    present `facts["terrain_qualifier"]` outranks the semantic-fact
-    selection entirely, rather than competing in it -- the half of the
-    Stage 5 wiring Review: terrain-feature-probing Rev3 found untested."""
+    """A present `facts["terrain_qualifier"]` outranks the semantic-fact
+    selection entirely, rather than competing in it."""
     facts: dict[str, object] = {
         "classification": {"value": "armor", "level": "class"},
         "semantic": [{"text": "near a road (50m)", "confidence": 0.9}],
@@ -2065,10 +2034,10 @@ def test_classification_changed_text_omits_count_clause_even_with_plural_cardina
 def test_route_event_cardinality_changed_has_no_template_and_is_not_acknowledged() -> (
     None
 ):
-    """`CONTACT_CARDINALITY_CHANGED` (`plans/group-contact-model/plan.md`
-    Stage 4b) joins `CONTACT_LOST`/`CONTACT_ATTENTION_CHANGED`'s no-template
-    pattern -- settled decision 4: a bare cardinality move is not worth
-    interrupting for at this hedged register."""
+    """`CONTACT_CARDINALITY_CHANGED` joins `CONTACT_LOST`/
+    `CONTACT_ATTENTION_CHANGED`'s no-template pattern -- user's choice: a
+    bare cardinality move is not worth interrupting for at this hedged
+    register."""
     store = ContactStore()
     store.ingest(
         [
@@ -2108,12 +2077,11 @@ def test_route_event_cardinality_changed_has_no_template_and_is_not_acknowledged
 class TestSpokenVocabularyIsSayable:
     """No internal identifier may ever reach the audio channel.
 
-    From the 2026-09-22 sortie, which produced *"unit 12 o'clock, 2
-    kilometres is OP_LRSAM"* and *"...is OP_GROUPSOMETHING"*. Both display
-    tables were exhaustive when written and stopped being so when the object
-    model gained a class; the comment claiming exhaustiveness was the only
-    thing enforcing it, and a comment cannot fail. These tests derive the
-    class set from `object_model` itself, so the next class added there
+    A live sortie produced *"unit 12 o'clock, 2 kilometres is OP_LRSAM"*
+    and *"...is OP_GROUPSOMETHING"*: display tables that were exhaustive
+    when written stopped being so when the object model gained a class,
+    and a comment claiming exhaustiveness cannot fail. These tests derive
+    the class set from `object_model` itself, so the next class added there
     fails here rather than being read aloud to the pilot.
     """
 
@@ -2190,9 +2158,9 @@ class TestSpokenVocabularyIsSayable:
 def test_contact_report_text_event_clause_replaces_the_automatic_moving_clause() -> (
     None
 ):
-    """`plans/watch-reporting/plan.md` Decision 3: `event_clause` is spoken
-    instead of, never alongside, the automatic ", moving" clause -- a motion
-    callout must not read "..., moving, moving."."""
+    """`event_clause` is spoken instead of, never alongside, the automatic
+    ", moving" clause -- a motion callout must not read "..., moving,
+    moving."."""
     store = ContactStore()
     store.ingest(
         [_observation(obs_id="OBS_1", t_sim=0.0, apparent_motion=True)], now_sim=0.0
@@ -2230,7 +2198,7 @@ def test_contact_report_text_lead_and_event_clause_combine() -> None:
     assert text == "Danger, BMP-2, entering range."
 
 
-# --- CONTACT_MOTION_CHANGED speech (plans/watch-reporting/plan.md Stage 1) --
+# --- CONTACT_MOTION_CHANGED speech ---------------------------------------------
 
 
 def test_route_event_contact_motion_changed_speaks_moving_or_stopped() -> None:
@@ -2258,8 +2226,7 @@ def test_route_event_contact_motion_changed_auto_acknowledges() -> None:
     assert motion_event not in store.unacknowledged_events
 
 
-# --- CONTACT_BURNING_SEEN speech (plans/emitter-visibility/plan.md,
-# BL-B72 Stage A) --
+# --- CONTACT_BURNING_SEEN speech ------------------------------------------------
 
 
 def _burning_observation(*, obs_id: str, t_sim: float) -> Observation:
@@ -2283,8 +2250,8 @@ def _burning_observation(*, obs_id: str, t_sim: float) -> Observation:
 def test_route_event_contact_burning_seen_says_something_burning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The accepted wording (user decision 3) -- claims presence only,
-    never attribution."""
+    """The accepted wording (user's choice) -- claims presence only, never
+    attribution."""
     store = ContactStore()
     store.ingest([_burning_observation(obs_id="OBS_1", t_sim=0.0)], now_sim=0.0)
     store.tick(now_sim=0.0)
@@ -2335,8 +2302,7 @@ def test_route_event_contact_burning_seen_auto_acknowledges(
     assert burning_event not in store.unacknowledged_events
 
 
-# --- CONTACT_FIRING_SEEN speech (plans/emitter-visibility/plan.md,
-# BL-B73 Stage B) --
+# --- CONTACT_FIRING_SEEN speech -------------------------------------------------
 
 
 def _firing_observation(*, obs_id: str, t_sim: float, provenance: str) -> Observation:
@@ -2360,9 +2326,9 @@ def _firing_observation(*, obs_id: str, t_sim: float, provenance: str) -> Observ
 def test_route_event_contact_firing_seen_not_targeting_says_something_firing_far(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The accepted wording (user decision 3) for the not-targeting-us
-    case -- claims presence only, carries no range figure, and ends in the
-    literal word "far"."""
+    """The accepted wording (user's choice) for the not-targeting-us case --
+    claims presence only, carries no range figure, and ends in the literal
+    word "far"."""
     store = ContactStore()
     store.ingest(
         [
@@ -2414,18 +2380,18 @@ def test_route_event_contact_firing_seen_targeting_ownship_says_taking_fire(
 def test_route_event_contact_firing_seen_visible_firing_at_others_says_type_and_range(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`plans/taking-fire-visible-shooter/debug.md` (second half, F6
-    follow-up) -- the accepted wording for a unit admitted *without* the
-    emitter bypass: unlike the bypass-needed "something firing... far"
-    case just above, the type and range are both known and both spoken,
-    via `_contact_report_text`'s ordinary line with `"firing"` appended in
-    place of the (suppressed) motion clause. The exact range figure is
-    deliberately not asserted here -- `_enrichment_context`'s faked
-    `project_terrain_aware` (an identity stub, no real world-model DB)
-    collapses the believed position onto ownship's own, the same
-    fixture-driven "very close" quirk `test_route_event_contact_detected_
-    includes_clock_range_when_enriched` above already works around with a
-    loose `startswith`/`in` check rather than the literal text."""
+    """F6 (`docs/acceptance/2026-10-20-sortie-feedback.md`) -- the accepted
+    wording for a unit admitted *without* the emitter bypass: unlike the
+    bypass-needed "something firing... far" case just above, the type and
+    range are both known and both spoken, via `_contact_report_text`'s
+    ordinary line with `"firing"` appended in place of the (suppressed)
+    motion clause. The exact range figure is deliberately not asserted
+    here -- `_enrichment_context`'s faked `project_terrain_aware` (an
+    identity stub, no real world-model DB) collapses the believed position
+    onto ownship's own, the same fixture-driven "very close" quirk
+    `test_route_event_contact_detected_includes_clock_range_when_enriched`
+    above already works around with a loose `startswith`/`in` check rather
+    than the literal text."""
     store = ContactStore()
     store.ingest(
         [
@@ -2497,16 +2463,15 @@ def test_route_event_contact_firing_seen_auto_acknowledges(
     assert firing_event not in store.unacknowledged_events
 
 
-# --- CONTACT_RELOCATED / CONTACT_ABSENT speech (plans/expected-area-look/
-# plan.md, BL-B111 Stage 3b) -------------------------------------------
+# --- CONTACT_RELOCATED / CONTACT_ABSENT speech ----------------------------------
 
 
 def test_route_event_contact_relocated_says_now_clock_and_range(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Decision 4's provisional wording -- neutral "that group", not the
-    unit-type lead `_contact_report_text` would give (A's own
-    classification was already spoken when first announced)."""
+    """Provisional wording -- neutral "that group", not the unit-type lead
+    `_contact_report_text` would give (A's own classification was already
+    spoken when first announced)."""
     store, contact_id = _store_with_one_contact()
     store.record_relocation(contact_id, now_sim=0.0)
     event = next(e for e in store.events if e.kind == CONTACT_RELOCATED)
@@ -2548,19 +2513,15 @@ def test_route_event_contact_absent_says_the_fixed_line(
     assert speech.text == "That group is no longer at its last place."
 
 
-# --- CONTACT_RANGE_CROSSED speech (plans/watch-reporting/plan.md Stage 2) --
+# --- CONTACT_RANGE_CROSSED speech -----------------------------------------------
 
 
 def test_route_event_contact_range_crossed_says_which_way_it_crossed() -> None:
-    """Decision 3 REVISED, 2026-09-25 (user, after flying it).
-
-    **This test previously asserted the bare form**, under the name
-    `..._speaks_with_no_affixes`, on Decision 3's original reasoning that
-    "the range is already in the body". Flown, that made a belief update
-    about a contact he was *not looking at* word-for-word identical to a
-    fresh sighting: he heard "ground, 10 o'clock, 2 km" while a commanded
-    `scan right` was in force and reasonably read it as a detection defect
-    (`plans/callout-outside-gaze/debug.md`).
+    """User's rule, after flying it: a range crossing carries its
+    direction. The bare form made a belief update about a contact he was
+    *not looking at* word-for-word identical to a fresh sighting: he heard
+    "ground, 10 o'clock, 2 km" while a commanded `scan right` was in force
+    and reasonably read it as a detection defect.
 
     The lead carries what the bare form threw away -- which direction. The
     number alone cannot say it, because the pilot does not hold the
@@ -2630,8 +2591,7 @@ def test_route_event_contact_range_crossed_returns_none_for_unknown_contact() ->
     assert route_event(store, event, now_sim=0.0) is None
 
 
-# --- CONTACT_ENGAGEMENT_CHANGED speech (plans/watch-reporting/plan.md
-# Stage 4) --------------------------------------------------------------
+# --- CONTACT_ENGAGEMENT_CHANGED speech ------------------------------------------
 
 
 def test_route_event_contact_engagement_changed_entering_says_danger() -> None:
@@ -2682,7 +2642,7 @@ def test_route_event_contact_engagement_changed_returns_none_for_unknown_contact
     assert route_event(store, event, now_sim=0.0) is None
 
 
-# --- render_group_disclosure (plans/group-reporting/plan.md Stage 3) --------
+# --- render_group_disclosure ---------------------------------------------------
 
 
 def _group_member_observation(
@@ -2743,8 +2703,7 @@ def _cohering_group_store(
 
 
 def test_group_composition_clause_singular_is_bare_noun() -> None:
-    """No indefinite article on a count==1 member (`plans/
-    group-cohesion-redesign/review.md` Finding 1) -- matches every other
+    """No indefinite article on a count==1 member -- matches every other
     singular rendering in this module and the user's own worked examples
     ("AAA in the group", "Shilka and zsu")."""
     facts = [{"classification": {"value": "OP_TRUCK", "level": "class"}}]
@@ -2763,38 +2722,31 @@ def test_group_composition_clause_counts_members_exactly() -> None:
 def test_group_composition_clause_folds_op_groupsomething_into_undifferentiated() -> (
     None
 ):
-    """**Pinning, not fixing** -- `plans/group-collapse/review.md`'s second
-    required fix. A `CLASS`-level member whose raw value is literally
-    `object_model.DEFAULT_OP_CLASS` (`"OP_GROUPSOMETHING"`) now speaks as
-    part of the undifferentiated aggregate inside a group's composition
-    clause, not as `"group"` -- a real, narrow wording change the reviewer
-    examined and approved as-is (verdict (a): a deliberate, defensible
-    reading, not a defect), rather than something to "fix" in
-    `group_view.py` here.
+    """**Pinning, not fixing.** A `CLASS`-level member whose raw value is
+    literally `object_model.DEFAULT_OP_CLASS` (`"OP_GROUPSOMETHING"`)
+    speaks as part of the undifferentiated aggregate inside a group's
+    composition clause, not as `"group"` -- a deliberate, defensible
+    reading, not a defect to "fix" in `group_view.py`.
 
     **Why this must not go untested.** `classification.parent_class_of
     ("OP_GROUPSOMETHING")` returns `None` (`_op_class_of`'s own exclusion of
     `DEFAULT_OP_CLASS`), so `group_view._subclass_label` resolves this value
     to `"unknown"` *by design*. The value is reachable in real play --
     naked-eye `medres` emits it at class level for a type the keyword
-    tables don't recognise -- and it has now been wrongly assumed
-    unreachable **twice**: once before `_OP_CLASS_DISPLAY["OP_GROUPSOMETHING"]
-    = "group"` was added (2026-09-22 live sortie, *"unit at 9 o'clock, very
-    close is OP_GROUPSOMETHING"*), and again in this plan's own first
-    implementation pass (`plans/group-collapse/implementation.md`'s
-    "Notable discovery not caught by any test" section). This test is what
-    stops a third silent change to this wording -- the next person who
-    touches `_subclass_label` or `_OP_CLASS_DISPLAY` sees a failing test
-    here, not an unnoticed behaviour drift.
+    tables don't recognise (a live sortie spoke *"unit at 9 o'clock, very
+    close is OP_GROUPSOMETHING"*) -- and it is easy to wrongly assume
+    unreachable. This test stops a silent change to this wording -- the
+    next person who touches `_subclass_label` or `_OP_CLASS_DISPLAY` sees a
+    failing test here, not an unnoticed behaviour drift.
 
     **The single-contact path is deliberately untouched and diverges.**
     `render_contact_report`/`_contact_report_text` still read `_unit_type_
     display` directly off the facts dict, bypassing `group_view` entirely,
     and still say `"group"` for this exact value at class level (see
     `test_unit_type_display`-style direct calls elsewhere in this file).
-    The two paths now deliberately disagree on this one value -- worth
-    pinning against an accidental future "unification," since the
-    asymmetry is itself a considered outcome, not an oversight."""
+    The two paths deliberately disagree on this one value -- worth pinning
+    against an accidental future "unification," since the asymmetry is
+    itself a considered outcome, not an oversight."""
     assert _unit_type_display("OP_GROUPSOMETHING", "class") == "group"
 
     pure_facts = [
@@ -2811,8 +2763,8 @@ def test_group_composition_clause_folds_op_groupsomething_into_undifferentiated(
 
 
 def test_render_group_disclosure_undifferentiated_group_says_bare_group() -> None:
-    """Row 1 of the plan's worked example: all members still at `presence`
-    level says the bare word, no composition detail to give yet."""
+    """Worked example row 1: all members still at `presence` level says
+    the bare word, no composition detail to give yet."""
     store, group = _cohering_group_store(
         [("Ural truck", 1), ("Ural truck", 1), ("Ural truck", 1)]
     )
@@ -2876,10 +2828,9 @@ def test_render_group_disclosure_appends_clock_range_from_nearest_member(
 def test_render_group_disclosure_content_signature_excludes_clock_range(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`plans/group-undermerging/debug.md`'s second finding: `text` carries
-    the clock/range clause, but `content_signature` must not -- that is
-    the whole fix, since `CalloutScheduler` compares the signature, not
-    `text`, to decide whether a group has anything new to say.
+    """`text` carries the clock/range clause, but `content_signature` must
+    not -- `CalloutScheduler` compares the signature, not `text`, to decide
+    whether a group has anything new to say.
 
     Moves *ownship* between the two calls, not the contacts -- `relative_
     geometry` (the live, never-cached half of enrichment) reads current
@@ -2936,16 +2887,11 @@ def test_render_group_disclosure_appends_watched_when_any_member_is_watched() ->
 
 def test_render_group_disclosure_undifferentiated_pair_says_couple() -> None:
     """A two-member group, still undifferentiated, is worded with the
-    hedged form of the word (`plans/group-reporting/plan.md`'s Stage 4
-    addendum, user direction 2026-09-28) -- `_cardinality_phrase(2, 2)`'s
+    hedged form of the word (user's choice) -- `_cardinality_phrase(2, 2)`'s
     own bare-stem hedge, `"couple"`, the identical register call a single
     contact's own count clause uses for a lo-2-hi-3 interval; here it is
     the same word for the same reason (nothing precise is known yet),
-    just counting distinct members instead. `BL-B77` unified this branch
-    onto that shared register -- it previously carried its own hardcoded
-    `"A couple of"` literal, a second, inconsistent phrasing of the same
-    hedge the 2026-09-23 radio-brevity direction already converted the
-    register itself to bare stems for. Three-or-more undifferentiated
+    just counting distinct members instead. Three-or-more undifferentiated
     members are unaffected, still the bare `"Group"`
     (`test_render_group_disclosure_undifferentiated_group_says_bare_group`,
     above)."""
@@ -2961,11 +2907,11 @@ def test_render_group_disclosure_homogeneous_pair_says_pair_of() -> None:
     """A two-member group sharing one real classification speaks the exact
     form of the word -- `"Pair of {plural}"` -- earned because the
     classification itself is exact, the same "count precision tracks
-    classification specificity" rule `plans/group-contact-model/plan.md`
-    already settled for a single contact's cardinality, now extended to a
-    group's own member count. `T-72` is `type`-level, which `_plural_unit_
-    type_display` deliberately never pluralizes (`_group_composition_
-    clause`'s own accepted quirk) -- `"Pair of T-72"`, not `"...T-72s"`."""
+    classification specificity" rule a single contact's cardinality
+    follows, extended to a group's own member count. `T-72` is
+    `type`-level, which `_plural_unit_type_display` deliberately never
+    pluralizes (`_group_composition_clause`'s own accepted quirk) --
+    `"Pair of T-72"`, not `"...T-72s"`."""
     store, group = _cohering_group_store([("T-72", 3), ("T-72", 3)])
 
     speech = render_group_disclosure(store, group, now_sim=0.0)
@@ -2980,11 +2926,10 @@ def test_render_group_disclosure_mixed_pair_uses_the_composition_clause() -> Non
     clause` already names each member exactly once (`"Armor and truck"`),
     which is unambiguous without a quantity word, matching the
     "differentiated but mixed" rung of the same ladder. No indefinite
-    article on either noun (`plans/group-cohesion-redesign/review.md`
-    Finding 1) -- "armor" is a mass noun and takes none in any form, and
-    this module's own singular vocabulary never uses one for a count noun
-    either (`_contact_report_text`'s single-contact line, the user's own
-    "AAA in the group"/"Shilka and zsu" examples)."""
+    article on either noun -- "armor" is a mass noun and takes none in any
+    form, and this module's own singular vocabulary never uses one for a
+    count noun either (`_contact_report_text`'s single-contact line, the
+    user's own "AAA in the group"/"Shilka and zsu" examples)."""
     store, group = _cohering_group_store([("OP_ARMORED", 2), ("OP_TRUCK", 2)])
 
     speech = render_group_disclosure(store, group, now_sim=0.0)
@@ -3010,16 +2955,15 @@ def test_render_group_disclosure_returns_none_when_membership_has_collapsed() ->
     assert render_group_disclosure(store, stale_group, now_sim=0.0) is None
 
 
-# --- render_group_disclosure's first-disclosure already-reported gate
-# (plans/redundant-group-disclosure/plan.md) ---------------------------------
+# --- render_group_disclosure's first-disclosure already-reported gate --------
 
 
 def test_render_group_disclosure_all_members_already_reported_is_silent() -> None:
     """Every current member's own content already reached the pilot some
     other way (the caller-supplied `already_reported_contact_ids` covers
     the whole group) -- the grouping itself is never news on its own
-    (user direction 2026-10-05, "no 'those are together', prioritize less
-    speaking"), so the group's first disclosure says nothing at all."""
+    (user's rule: "no 'those are together', prioritize less speaking"), so
+    the group's first disclosure says nothing at all."""
     store, group = _cohering_group_store(
         [("OP_ARMORED", 2), ("OP_ARMORED", 2), ("OP_TRUCK", 2)]
     )
@@ -3123,8 +3067,7 @@ def test_render_group_disclosure_no_members_already_reported_still_speaks_in_ful
     assert speech.text == "Two armor and truck."
 
 
-# --- render_group_disclosure's delta taxonomy (plans/group-cohesion-redesign/
-# plan.md §4) ------------------------------------------------------------
+# --- render_group_disclosure's delta taxonomy ----------------------------------
 
 
 def _mark_spoken_as_rendered(
@@ -3184,9 +3127,9 @@ def _add_observation_and_tick(
 def test_render_group_disclosure_leader_change_speaks_a_delta_not_full_restatement() -> (
     None
 ):
-    """Correction 1 (`plans/group-cohesion-redesign/plan.md` §4): once a
-    group has already spoken, a *new* leading threat is announced as its
-    own short clause, never by re-speaking the whole roster."""
+    """Once a group has already spoken, a *new* leading threat is
+    announced as its own short clause, never by re-speaking the whole
+    roster."""
     store, group = _cohering_group_store([("OP_TRUCK", 2), ("OP_TRUCK", 2)])
     _mark_spoken_as_rendered(store, group, now_sim=0.0)
 
@@ -3208,20 +3151,16 @@ def test_render_group_disclosure_leader_change_speaks_a_delta_not_full_restateme
 
 def test_render_group_disclosure_first_differentiation_is_full_once() -> None:
     """A group that has already spoken while undifferentiated, and now has
-    its first real classification, still gets a full disclosure (unchanged
-    from the first draft) -- not a delta, because there was nothing to
-    diff against yet.
+    its first real classification, still gets a full disclosure -- not a
+    delta, because there was nothing to diff against yet.
 
     Asserts the actual rendered string, not just the absence of other
-    branches' markers -- the previous version of this test
-    (`"in" not in speech.text or ...`, `not speech.text.startswith(...)`)
-    could not fail on nonsense output, and did not: it passed unchanged
-    while this exact scenario (one differentiated, one still-`presence`
-    member) rendered `"A ground and a truck."` (`plans/
-    group-cohesion-redesign/review.md` Finding 2) until `_group_composition_
-    clause` was fixed to aggregate undifferentiated members instead of
-    treating `_unit_type_display`'s `"ground"` fallback as a real noun
-    phrase."""
+    branches' markers -- an absence check (`"in" not in speech.text or
+    ...`, `not speech.text.startswith(...)`) cannot fail on nonsense output
+    such as `"A ground and a truck."` for this exact scenario (one
+    differentiated, one still-`presence` member). `_group_composition_
+    clause` aggregates undifferentiated members instead of treating
+    `_unit_type_display`'s `"ground"` fallback as a real noun phrase."""
     store, group = _cohering_group_store([("Ural truck", 1), ("Ural truck", 1)])
     _mark_spoken_as_rendered(store, group, now_sim=0.0)
     assert group.last_spoken_differentiated is False
@@ -3251,7 +3190,7 @@ def test_render_group_disclosure_first_differentiation_is_full_once() -> None:
     # member leads, the still-undifferentiated member is "something"
     # (matching the user's own "SAM and something" example), not a
     # counted noun phrase of its own. No indefinite article on "truck"
-    # either (`plans/group-cohesion-redesign/review.md` Finding 1).
+    # either.
     assert speech.text == "Truck and something."
 
 
@@ -3295,11 +3234,10 @@ def _store_with_direct_contacts(contacts: list[Contact]) -> ContactStore:
 
 def test_render_group_disclosure_new_class_arrival_is_a_delta() -> None:
     """A newly arrived, differentiated member whose class was not already
-    known among the group's continuing members is always news (`plans/
-    group-cohesion-redesign/plan.md` §4) -- composed via `_group_
-    composition_clause` over just the new arrival(s), suffixed with the
-    "in {clock} o'clock group" disambiguation (falling back to "in the
-    group" when no `EnrichmentContext`/`relative_now` exists to give a
+    known among the group's continuing members is always news -- composed
+    via `_group_composition_clause` over just the new arrival(s), suffixed
+    with the "in {clock} o'clock group" disambiguation (falling back to "in
+    the group" when no `EnrichmentContext`/`relative_now` exists to give a
     clock position, as in this test)."""
     store = _store_with_direct_contacts(
         [
@@ -3343,18 +3281,16 @@ def _classified_facts(value: str, level: SpecificityLevel) -> dict[str, object]:
 
 @pytest.mark.parametrize("op_class", sorted(AIR_DEFENSE_OP_CLASSES))
 def test_is_air_defence_recognises_a_class_level_belief(op_class: str) -> None:
-    """**The `BL-B47` case, and the one the predicate got wrong.** A belief
-    held at *class* level carries the `OP_*` string itself, which is what a
-    contact holds before it is identified to type -- at range, most of the
-    time.
+    """A belief held at *class* level carries the `OP_*` string itself,
+    which is what a contact holds before it is identified to type -- at
+    range, most of the time.
 
-    Before the fix `_is_air_defence` resolved through `object_model.
-    profile_for`, which keyword-matches *type* designations, so four of
-    these five fell into the default bucket and were not air defence to
-    this predicate at all: measured, `profile_for("OP_SRSAM")` and
-    `profile_for("OP_LRSAM")` were both `OP_GROUPSOMETHING`. Only
-    `OP_ZU23` passed, and by accident -- the literal string matches
-    `perception.object_model`'s own `"zu23"` keyword entry.
+    Resolving through `object_model.profile_for` (which keyword-matches
+    *type* designations) would put four of these five in the default
+    bucket -- `profile_for("OP_SRSAM")` and `profile_for("OP_LRSAM")` are
+    both `OP_GROUPSOMETHING`; only `OP_ZU23` passes, by accident (the
+    literal string matches `perception.object_model`'s own `"zu23"`
+    keyword entry). `_is_air_defence` must resolve through the lattice.
 
     Parametrised over `AIR_DEFENSE_OP_CLASSES` itself rather than a
     hand-copied list, so a class added to that set is covered here
@@ -3367,23 +3303,23 @@ def test_is_air_defence_recognises_a_class_level_belief(op_class: str) -> None:
     ["SA-6 Kub LN", "ZSU-23-4 Shilka", "Osa 9A33 ln", "S-300PS 40B6M tr"],
 )
 def test_is_air_defence_still_recognises_a_type_level_belief(type_name: str) -> None:
-    """The coverage that already worked, pinned so the `BL-B47` widening
+    """Type-designation coverage, pinned so resolving through the lattice
     cannot be a trade. `parent_class_of` delegates to `profile_for` for
-    anything that is not an `OP_*` string, so these resolve by the same
-    keyword match as before.
+    anything that is not an `OP_*` string, so these resolve by keyword
+    match.
 
     Every designation here is a real entry in `perception.object_model`'s
     own keyword table, not a plausible-looking DCS type name -- a
-    fabricated one would answer `False` and read as a gap in the fix
-    rather than as a bad fixture.
+    fabricated one would answer `False` and read as a gap in the
+    predicate rather than as a bad fixture.
 
-    Enumerated rather than argued, re-run 2026-10-10 over 1060 distinct
-    candidate values -- all 10 declared `op_class` values, all 131
-    keyword entries in `perception.object_model` (`_KEYWORD_PROFILES` 70
-    + `_REPORTING_NAME_KEYWORD_PROFILES` 61), and all 595 real DCS type
-    names in `perception.reporting_names`' mapping plus its
-    reporting-name values: the switch loses 0 air-defence verdicts and
-    gains 4."""
+    Enumerated rather than argued, over 1060 distinct candidate values --
+    all 10 declared `op_class` values, all 131 keyword entries in
+    `perception.object_model` (`_KEYWORD_PROFILES` 70 +
+    `_REPORTING_NAME_KEYWORD_PROFILES` 61), and all 595 real DCS type names
+    in `perception.reporting_names`' mapping plus its reporting-name
+    values: resolving through the lattice loses 0 air-defence verdicts
+    against `profile_for` and gains 4."""
     assert _is_air_defence(_classified_facts(type_name, SpecificityLevel.TYPE)) is True
 
 
@@ -3466,25 +3402,24 @@ def test_render_group_disclosure_air_defence_repeat_arrival_is_a_delta() -> None
 
     assert speech is not None
     # Bare type noun, no article -- matches the user's own "Shilka and
-    # zsu" worked example (`plans/group-cohesion-redesign/explore-notes-
-    # delta-taxonomy.md`).
+    # zsu" worked example.
     assert speech.text == "ZSU-23-4 Shilka, in the group."
 
 
 def test_render_group_disclosure_class_level_air_defence_repeat_arrival_is_a_delta() -> (
     None
 ):
-    """**The `BL-B47` case on the push path, call site 1 of 2** (the
+    """**Class-level air defence on the push path, call site 1 of 2** (the
     new-arrival branch). Identical in shape to the type-level test above,
-    which is the point: that one passed throughout, because `"ZSU-23-4
-    Shilka"` is a *type* designation `object_model.profile_for` matched.
+    which is the point: `"ZSU-23-4 Shilka"` is a *type* designation
+    `object_model.profile_for` matches.
 
-    Hold the same belief at *class* level and the old predicate saw
-    `OP_SRSAM` fall into the default bucket, so `is_air_defence_repeat`
-    was `False`, so a second SAM joining a group that already had one was
-    **silent** -- the exact scene "more air defence is always news"
-    (Correction 2) exists to speak, in the state a contact is actually in
-    before it is identified to type."""
+    Hold the same belief at *class* level and a `profile_for`-based
+    predicate would see `OP_SRSAM` fall into the default bucket, so
+    `is_air_defence_repeat` would be `False`, so a second SAM joining a
+    group that already had one would be **silent** -- the exact scene
+    "more air defence is always news" exists to speak, in the state a
+    contact is actually in before it is identified to type."""
     store = _store_with_direct_contacts(
         [
             _direct_contact(
@@ -3523,17 +3458,16 @@ def test_render_group_disclosure_class_level_air_defence_repeat_arrival_is_a_del
 def test_render_group_disclosure_class_level_air_defence_among_unreported_is_a_delta() -> (
     None
 ):
-    """**The `BL-B47` case on the push path, call site 2 of 2** (the
+    """**Class-level air defence on the push path, call site 2 of 2** (the
     `never_spoken_partially_covered` branch -- a group whose members were
     each announced individually, so the grouping itself is not news).
 
     Two SAMs already reported, a third never reported. Its class is
-    already known among the reported pair, so only
-    `is_air_defence_repeat` can carry it -- and with the old predicate it
-    could not, making the whole call return `None`. This is the second
-    call site, tested separately because the two branches build
+    already known among the reported pair, so only `is_air_defence_repeat`
+    can carry it -- a `profile_for`-based predicate would make the whole
+    call return `None`. Tested separately because the two branches build
     `known_classes` from different member sets and a fix to one would not
-    have shown up in the other."""
+    show up in the other."""
     store, group = _cohering_group_store(
         [("OP_SRSAM", 2), ("OP_SRSAM", 2), ("OP_SRSAM", 2)]
     )
@@ -3618,11 +3552,10 @@ def test_render_group_disclosure_departure_only_is_silent() -> None:
 
 def test_render_group_full_disclosure_ignores_the_delta_taxonomy() -> None:
     """`belief.crew_console.CrewConsole._handle_report`'s pull path always
-    wants the full roster, per the worked "report" roll-up example (`plans/
-    group-cohesion-redesign/plan.md` §4) -- unlike `render_group_
-    disclosure`, a second call after the group has already spoken (with no
-    membership change at all) still returns the same full composition, not
-    `None`."""
+    wants the full roster, per the worked "report" roll-up example --
+    unlike `render_group_disclosure`, a second call after the group has
+    already spoken (with no membership change at all) still returns the
+    same full composition, not `None`."""
     store, group = _cohering_group_store([("OP_ARMORED", 2), ("OP_TRUCK", 2)])
     first = render_group_full_disclosure(store, group, now_sim=0.0)
     assert first is not None
@@ -3634,14 +3567,13 @@ def test_render_group_full_disclosure_ignores_the_delta_taxonomy() -> None:
     assert second.text == first.text
 
 
-# --- BL-12 Stage 4: the spoken direction clause (D7) -------------------
+# --- The spoken direction clause ----------------------------------------------
 
 
 def test_render_group_disclosure_speaks_moving_direction_when_established() -> None:
-    """D7's payoff, minimal form (no enrichment -- the clock/range clause
-    below exercises it combined): `Group.movement_state == "moving"` plus
-    an established heading speaks a trailing `", moving {compass}"`
-    clause."""
+    """Minimal form (no enrichment -- the clock/range clause below
+    exercises it combined): `Group.movement_state == "moving"` plus an
+    established heading speaks a trailing `", moving {compass}"` clause."""
     import dataclasses
 
     store, group = _cohering_group_store(
@@ -3660,9 +3592,9 @@ def test_render_group_disclosure_speaks_moving_direction_when_established() -> N
 def test_render_group_disclosure_moving_direction_combines_with_clock_range(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D7's full worked line: composition, clock/range, then direction --
+    """The full worked line: composition, clock/range, then direction --
     *"that column, now 2 o'clock, three kilometres, still moving north"*,
-    minus the "on the road" half (Stage 5, out of scope here)."""
+    minus the "on the road" half (not implemented)."""
     import dataclasses
 
     enrichment = _enrichment_context(monkeypatch)
@@ -3681,20 +3613,19 @@ def test_render_group_disclosure_moving_direction_combines_with_clock_range(
 
 
 def test_render_group_disclosure_extent_guard_suppresses_the_direction_clause() -> None:
-    """Amendment A6's Stage 4 row: the extent guard is unconditional, not a
-    fallback -- a group wider than `_GROUP_SPOKEN_EXTENT_GUARD_M` does not
-    get a spoken heading even with `movement_state == "moving"` and an
-    established `heading_deg`. 1 200 m is the pinned `tests/test_groups.py
-    ::test_the_eager_cap_still_chains_a_long_infantry_line` chained-infantry
-    extent -- exactly the case Stage 0b's pair backstop does not catch.
+    """The extent guard is unconditional, not a fallback -- a group wider
+    than `_GROUP_SPOKEN_EXTENT_GUARD_M` does not get a spoken heading even
+    with `movement_state == "moving"` and an established `heading_deg`.
+    1 200 m is the pinned `tests/test_groups.py::test_the_eager_cap_still_
+    chains_a_long_infantry_line` chained-infantry extent -- exactly the
+    case the pair backstop does not catch.
 
     No `EnrichmentContext` is supplied here, so `nearest_relative_now` is
     `None` regardless of extent and this test alone cannot see whether the
     clock/range clause is also gated -- see
     `test_render_group_disclosure_extent_guard_suppresses_the_clock_range_
     clause_too` below for that, which is why this one is kept rather than
-    folded into it: both must hold, and the reviewer-found gap was exactly
-    this test's blind spot."""
+    folded into it: both must hold."""
     import dataclasses
 
     store, group = _cohering_group_store(
@@ -3717,15 +3648,13 @@ def test_render_group_disclosure_extent_guard_suppresses_the_direction_clause() 
 def test_render_group_disclosure_extent_guard_suppresses_the_clock_range_clause_too(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """BL-12 Stage 4 review, required fix 1: amendment A6's own words are
-    *"do not speak a heading **or a single bearing** for a group wider than
-    one believable bearing"* -- A2.2 names bearing, range, and direction as
-    the three facts that are false for a wide group, not direction alone.
-    A real `EnrichmentContext` is supplied (unlike the test above) so
+    """User's rule: *"do not speak a heading **or a single bearing** for a
+    group wider than one believable bearing"* -- bearing, range, and
+    direction are all false for a wide group, not direction alone. A real
+    `EnrichmentContext` is supplied (unlike the test above) so
     `nearest_relative_now` is populated and the clock/range clause would
-    fire if it were not gated -- this is the exact pinned 1 200 m
-    chained-infantry scene the reviewer used to show `render_group_
-    disclosure` returning "Group, 12 o'clock, very close." before this fix."""
+    fire if it were not gated -- the pinned 1 200 m chained-infantry scene,
+    which must not render "Group, 12 o'clock, very close."."""
     import dataclasses
 
     enrichment = _enrichment_context(monkeypatch)

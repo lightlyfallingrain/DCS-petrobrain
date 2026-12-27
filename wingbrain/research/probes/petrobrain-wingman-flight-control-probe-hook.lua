@@ -1,103 +1,49 @@
 --[[
-WB-1 PROBE (flight-parameter half only): what actually happens when a script
-commands an AI wingman in the PLAYER's own group.
+WB-1 PROBE, third flight: steering an AI wingman in the PLAYER's own group
+with a moving waypoint, cancelling it partway, and leaving a hold for a
+waypoint.
 
 Video-game context: Petrobrain is a hobby add-on for the DCS World flight
 simulation game. This probe commands a simulated AI wingman in a single-
 player DCS mission; nothing here touches real hardware.
 
 **This is a probe, not pipeline code.** Deploy by hand to
-`Saved Games\DCS\Scripts\Hooks\`, fly the mission described below, then read
-`dcs.log` back (grep for `WingbrainCtrlProbe`). Delete it afterward.
+`Saved Games\DCS\Scripts\Hooks\`, fly, read `dcs.log` (grep
+`WingbrainCtrlProbe`), then delete it: it commands the wingman in every
+mission it is loaded in.
 
-WHY THIS EXISTS. `wingbrain/ROADMAP/WB-1.md`'s flight-parameter half asks how
-a script can set an AI wingman's speed/heading/altitude while it flies, and
-how it holds at a point or rejoins formation. The investigator role found
-documented and forum evidence for several candidate mechanisms (Hoggit wiki
-`Controller:setSpeed`/`setAltitude`, `Follow`/`Orbit`/`Mission` tasks) but no
-evidence specific to a wingman that sits in the PLAYER's own group, which is
-the one case this project actually has. This probe runs the candidates
-against a live player-group wingman and logs what happened, so a human (or a
-later session) can read the log and settle WB-1 instead of inferring from
-forum threads about other setups (AI-only flights, scripted two-ships).
+Results so far and the open questions this one answers:
+`wingbrain/research/2026-12-18-wingman-flight-control.md`.
 
-MECHANISM. Same bridge this project already ships on:
-`net.dostring_in("scripting", code)` from Hook state, gated by this
-project's existing `autoexec.cfg` opt-in (`net.allow_dostring_in`), polled
-every TICK_INTERVAL_S seconds from `onSimulationFrame`. Bridged code runs in
-the SAME persistent mission-scripting Lua environment across calls (as
-`petrobrain-line-of-sight-hook.lua`'s accumulating probe state already
-relies on) -- so the census stage stashes the wingman's unit name and the
-player's group id in a global table (`_G.WingbrainProbe`), and every later
-stage re-resolves live objects from those names/ids rather than holding a
-stale reference.
+STAGES, in seconds of model time since simulation start. Headings and
+altitudes are relative to the player's own at LEG_1.
+   10  CENSUS       find player, group and first other unit ("the wingman")
+   30  LEG_1        steer 30 deg right, 55 m/s, +50 m
+   90  LEG_2        steer 30 deg left, 45 m/s, -50 m
+  150  LEG_3        steer straight, 55 m/s, +50 m
+  180  CANCEL       resetTask with the point still over 800 m away
+  250  HOLD         pushTask Orbit, speed=0
+  280  HOLD_TO_WP   setTask waypoint 1.5 km straight ahead, no resetTask first
+  350  CLEANUP      resetTask, so the wingman is left uncommanded
+  360  END
+During the legs the point is put 1.5 km ahead of the wingman again whenever
+it is closer than 800 m, checked every 1 s and logged as STEER.
+SAMPLE every 2 s from 15 s: position, velocity and Controller:hasTask().
 
-STAGES, each gated on seconds-since-simulation-start (see STAGES table):
-  10s   CENSUS                 -- find player unit, player group, the first
-                                  non-ownship unit in that group ("the
-                                  wingman"); log names/ids.
-  15s.. SAMPLE (every 3s)      -- log wingman + player raw position/velocity
-                                  vectors, continuously, for the whole run.
-                                  Heading/speed/altitude are derived from
-                                  these afterward (keeps this file's math
-                                  surface small).
-  30s   ACTION_UNIT_SETSPEED   -- wingman UNIT controller :setSpeed(keep=true)
-  60s   ACTION_UNIT_SETALT     -- wingman UNIT controller :setAltitude(keep=true,"BARO")
-  90s   ACTION_GROUP_SETSPEED  -- player's own GROUP controller :setSpeed --
-                                  tests whether a group-level call on a
-                                  player-occupied group reaches the wingman
-                                  at all, and whether it visibly affects the
-                                  player's own aircraft (it should not, since
-                                  a human flies it, but that is exactly the
-                                  thing to confirm rather than assume).
-  120s  ACTION_UNIT_ORBIT_HOLD -- wingman UNIT controller pushTask Orbit,
-                                  pattern=CIRCLE, speed=0, at the wingman's
-                                  OWN current point/altitude -- the
-                                  hold-at-a-point / helicopter-hover
-                                  candidate.
-  150s  ACTION_UNIT_FOLLOW_1   -- wingman UNIT controller pushTask Follow,
-                                  groupId = player's group id -- does a
-                                  Follow task pushed on the UNIT (not the
-                                  group) return it to formation after the
-                                  orbit/hold.
-  180s  ACTION_UNIT_WAYPOINT   -- wingman UNIT controller setTask Mission
-                                  with ONE point, 1.5 km ahead on the
-                                  wingman's current heading, at a nudged
-                                  speed/altitude -- the concept's sketched
-                                  "dynamic steering waypoint".
-  210s  ACTION_UNIT_FOLLOW_2   -- same Follow task again, to see whether it
-                                  recovers formation after the waypoint
-                                  excursion too.
-  230s  END                    -- stop sampling, log end marker.
+An accepted call is not an obeyed one: judge by the SAMPLE trace.
 
-Every action is wrapped in pcall and logs OK|<detail> or ERROR|<detail> for
-the call itself. Whether the call *worked* (wingman actually changed speed/
-alt/heading, actually orbited, actually rejoined) is a SAMPLE question, not
-an ACTION question -- read the position/velocity trace, not just the call's
-own return value, which only proves the call was accepted, not obeyed.
-
-TEST VALUES. Chosen to be observable against normal Mi-24P cruise, not
-chosen as a production control law (the project's "sane values, always" rule
-governs code that flies Petrovich/wingmen in normal operation -- this is a
-one-off investigator probe, run once, by hand, to find out what DCS does).
-Fly at a safe altitude and in open airspace (see step list) so the orbit and
-the +100 m altitude nudge both have margin.
-
-PREREQUISITE: `Saved Games/DCS/Config/autoexec.cfg` must already contain
-`net.allow_dostring_in = { "scripting" }` or equivalent -- already present on
-this project's test machine (same precondition as every other Hook-state
-probe in `aircraft-layer/dcs-export/`).
-
-THROTTLE: one bridge call per 0.5 s. These are a handful of table/Controller
-calls, not engine work. Output is prefixed `WingbrainCtrlProbe`.
+PREREQUISITE: `Saved Games/DCS/Config/autoexec.cfg` contains
+`net.allow_dostring_in = { "scripting" }`.
 ]]
 
 local DCS = require("DCS")
 
 local LOG_PREFIX = "WingbrainCtrlProbe"
-local START_DELAY_S = 10.0
 local TICK_INTERVAL_S = 0.5
-local SAMPLE_INTERVAL_S = 3.0
+local SAMPLE_INTERVAL_S = 2.0
+local SAMPLE_START_S = 15
+local STEER_INTERVAL_S = 1.0
+local END_S = 360
 
 local function logi(message)
     log.write(LOG_PREFIX, log.INFO, message)
@@ -111,111 +57,60 @@ local function dostring(code)
     return success ~= false, result
 end
 
--- Every bridged snippet returns a single "OK|..." or "ERROR|..." string so
--- the outer Hook never has to parse Lua values back out of dostring_in.
-
-local CENSUS = [[
+-- Bridged code shares one persistent mission environment, so the census
+-- stores names there and later stages look the live units up again.
+local function bridged(body)
+    return [[
 local ok, msg = pcall(function()
-    local playerUnit = world.getPlayer()
-    if playerUnit == nil then return "no player unit" end
-    local grp = playerUnit:getGroup()
-    if grp == nil then return "player unit has no group" end
-    local playerId = playerUnit:getID()
-    local wingman = nil
+]] .. body .. [[
+
+end)
+return (ok and "OK|" or "ERROR|") .. tostring(msg)
+]]
+end
+
+local function action(body)
+    return bridged([[
+    local probe = _G.WingbrainProbe
+    if probe == nil then return "no census" end
+    local wingman = Unit.getByName(probe.wingmanUnitName)
+    local player = Unit.getByName(probe.playerUnitName)
+    if wingman == nil or player == nil then return "unit gone" end
+    local ctrl = wingman:getController()
+    local p = wingman:getPoint()
+]] .. body)
+end
+
+local CENSUS = bridged([[
+    local player = world.getPlayer()
+    if player == nil then return "no player unit" end
+    local grp = player:getGroup()
     for _, u in pairs(grp:getUnits()) do
-        if u:getID() ~= playerId then
-            wingman = u
-            break
+        if u:getID() ~= player:getID() then
+            _G.WingbrainProbe = {
+                playerUnitName = player:getName(),
+                wingmanUnitName = u:getName(),
+            }
+            return "player=" .. player:getName() .. " wingman=" .. u:getName()
+                .. " groupId=" .. tostring(grp:getID())
         end
     end
-    if wingman == nil then return "no wingman found (flight of one)" end
-    _G.WingbrainProbe = {
-        playerUnitName = playerUnit:getName(),
-        wingmanUnitName = wingman:getName(),
-        groupId = grp:getID(),
-        groupName = grp:getName(),
-    }
-    return string.format(
-        "player=%s wingman=%s groupId=%s groupName=%s",
-        _G.WingbrainProbe.playerUnitName,
-        _G.WingbrainProbe.wingmanUnitName,
-        tostring(_G.WingbrainProbe.groupId),
-        _G.WingbrainProbe.groupName
-    )
-end)
-if not ok then return "ERROR|" .. tostring(msg) end
-return "OK|" .. tostring(msg)
-]]
+    return "no wingman found (flight of one)"
+]])
 
-local SAMPLE = [[
-local ok, msg = pcall(function()
-    if _G.WingbrainProbe == nil then return "no census yet" end
-    local wingman = Unit.getByName(_G.WingbrainProbe.wingmanUnitName)
-    local player = Unit.getByName(_G.WingbrainProbe.playerUnitName)
+local SAMPLE = action([[
     local function dump(u, label)
-        if u == nil or not u:isExist() then return label .. "=gone" end
-        local p = u:getPoint()
-        local v = u:getVelocity()
-        return string.format(
-            "%s{x=%.1f,y=%.1f,z=%.1f,vx=%.2f,vy=%.2f,vz=%.2f}",
-            label, p.x, p.y, p.z, v.x, v.y, v.z
-        )
+        local q, v = u:getPoint(), u:getVelocity()
+        return string.format("%s{x=%.1f,y=%.1f,z=%.1f,vx=%.2f,vy=%.2f,vz=%.2f}",
+            label, q.x, q.y, q.z, v.x, v.y, v.z)
     end
+    local taskOk, hasTask = pcall(function() return ctrl:hasTask() end)
     return dump(wingman, "wingman") .. " " .. dump(player, "player")
-end)
-if not ok then return "ERROR|" .. tostring(msg) end
-return "OK|" .. tostring(msg)
-]]
+        .. " hasTask=" .. (taskOk and "" or "raised:") .. tostring(hasTask)
+]])
 
-local ACTION_UNIT_SETSPEED = [[
-local ok, msg = pcall(function()
-    local wingman = Unit.getByName(_G.WingbrainProbe.wingmanUnitName)
-    if wingman == nil then return "wingman gone" end
-    local v = wingman:getVelocity()
-    local currentSpeed = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
-    local targetSpeed = currentSpeed + 14.0 -- ~+50 km/h, observable, still a sane Mi-24P delta
-    wingman:getController():setSpeed(targetSpeed, true)
-    return string.format("set unit controller speed %.1f -> %.1f m/s (keep=true)", currentSpeed, targetSpeed)
-end)
-if not ok then return "ERROR|" .. tostring(msg) end
-return "OK|" .. tostring(msg)
-]]
-
-local ACTION_UNIT_SETALT = [[
-local ok, msg = pcall(function()
-    local wingman = Unit.getByName(_G.WingbrainProbe.wingmanUnitName)
-    if wingman == nil then return "wingman gone" end
-    local p = wingman:getPoint()
-    local targetAlt = p.y + 100.0 -- +100 m, observable, bounded
-    wingman:getController():setAltitude(targetAlt, true, "BARO")
-    return string.format("set unit controller altitude %.1f -> %.1f m BARO (keep=true)", p.y, targetAlt)
-end)
-if not ok then return "ERROR|" .. tostring(msg) end
-return "OK|" .. tostring(msg)
-]]
-
-local ACTION_GROUP_SETSPEED = [[
-local ok, msg = pcall(function()
-    local playerUnit = Unit.getByName(_G.WingbrainProbe.playerUnitName)
-    if playerUnit == nil then return "player gone" end
-    local grp = playerUnit:getGroup()
-    if grp == nil then return "no group" end
-    local v = playerUnit:getVelocity()
-    local currentSpeed = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
-    local targetSpeed = currentSpeed + 14.0
-    grp:getController():setSpeed(targetSpeed, true)
-    return string.format("set GROUP controller speed %.1f -> %.1f m/s (keep=true)", currentSpeed, targetSpeed)
-end)
-if not ok then return "ERROR|" .. tostring(msg) end
-return "OK|" .. tostring(msg)
-]]
-
-local ACTION_UNIT_ORBIT_HOLD = [[
-local ok, msg = pcall(function()
-    local wingman = Unit.getByName(_G.WingbrainProbe.wingmanUnitName)
-    if wingman == nil then return "wingman gone" end
-    local p = wingman:getPoint()
-    local task = {
+local HOLD = action([[
+    ctrl:pushTask({
         id = "Orbit",
         params = {
             pattern = AI.Task.OrbitPattern.CIRCLE,
@@ -223,154 +118,159 @@ local ok, msg = pcall(function()
             speed = 0,
             altitude = p.y,
         },
-    }
-    wingman:getController():pushTask(task)
-    return string.format("pushed unit Orbit/CIRCLE speed=0 at x=%.1f z=%.1f alt=%.1f", p.x, p.z, p.y)
-end)
-if not ok then return "ERROR|" .. tostring(msg) end
-return "OK|" .. tostring(msg)
-]]
+    })
+    return string.format("pushed Orbit speed=0 x=%.1f z=%.1f alt=%.1f", p.x, p.z, p.y)
+]])
 
--- Shared by both rejoin stages.
-local function followTaskCode(label)
-    return string.format(
-        [[
-local ok, msg = pcall(function()
-    local wingman = Unit.getByName(_G.WingbrainProbe.wingmanUnitName)
-    if wingman == nil then return "wingman gone" end
-    local task = {
-        id = "Follow",
-        params = {
-            groupId = _G.WingbrainProbe.groupId,
-            pos = { x = -50, y = 0, z = 30 },
-            lastWptIndexFlag = false,
-        },
-    }
-    wingman:getController():pushTask(task)
-    return "%s pushed unit Follow groupId=" .. tostring(_G.WingbrainProbe.groupId)
-end)
-if not ok then return "ERROR|" .. tostring(msg) end
-return "OK|" .. tostring(msg)
-]],
-        label
-    )
-end
-
-local ACTION_UNIT_WAYPOINT = [[
-local ok, msg = pcall(function()
-    local wingman = Unit.getByName(_G.WingbrainProbe.wingmanUnitName)
-    if wingman == nil then return "wingman gone" end
-    local p = wingman:getPoint()
-    local v = wingman:getVelocity()
-    local heading = math.atan2(v.z, v.x)
-    local speed = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
-    if speed < 1.0 then
-        heading = 0.0
-        speed = 30.0
-    end
-    local distance = 1500.0 -- 1.5 km, the concept's own sketched steering distance
-    local targetX = p.x + distance * math.cos(heading)
-    local targetZ = p.z + distance * math.sin(heading)
-    local task = {
-        id = "Mission",
-        params = {
-            airborne = true,
-            route = {
-                points = {
-                    [1] = {
-                        x = targetX,
-                        y = targetZ,
-                        alt = p.y + 50.0,
-                        alt_type = "BARO",
-                        type = "Turning Point",
-                        action = "Fly Over Point",
-                        speed = speed,
-                        speed_locked = true,
+-- Shared by every waypoint stage. Defined inside the bridged code because
+-- the mission environment cannot see this file's locals.
+local FLY_TO = [[
+    local function flyAhead(heading, speed, alt)
+        local x, z = p.x + 1500 * math.cos(heading), p.z + 1500 * math.sin(heading)
+        ctrl:setTask({
+            id = "Mission",
+            params = {
+                airborne = true,
+                route = {
+                    points = {
+                        [1] = {
+                            x = x,
+                            y = z,
+                            alt = alt,
+                            alt_type = "BARO",
+                            type = "Turning Point",
+                            action = "Turning Point",
+                            speed = speed,
+                            speed_locked = true,
+                            task = { id = "ComboTask", params = { tasks = {} } },
+                        },
                     },
                 },
             },
-        },
-    }
-    wingman:getController():setTask(task)
-    return string.format(
-        "setTask single-point Mission heading=%.2frad dist=%.0fm target x=%.1f z=%.1f alt=%.1f speed=%.1f",
-        heading, distance, targetX, targetZ, p.y + 50.0, speed
-    )
-end)
-if not ok then return "ERROR|" .. tostring(msg) end
-return "OK|" .. tostring(msg)
+        })
+        return x, z, string.format("point x=%.1f z=%.1f hdg=%.0f speed=%.0f alt=%.0f",
+            x, z, math.deg(heading) % 360, speed, alt)
+    end
 ]]
 
--- { label, delaySeconds, code, isSample }
-local STAGES = {
-    { "CENSUS", 10, CENSUS, false },
-    { "ACTION_UNIT_SETSPEED", 30, ACTION_UNIT_SETSPEED, false },
-    { "ACTION_UNIT_SETALT", 60, ACTION_UNIT_SETALT, false },
-    { "ACTION_GROUP_SETSPEED", 90, ACTION_GROUP_SETSPEED, false },
-    { "ACTION_UNIT_ORBIT_HOLD", 120, ACTION_UNIT_ORBIT_HOLD, false },
-    { "ACTION_UNIT_FOLLOW_1", 150, followTaskCode("rejoin-1"), false },
-    { "ACTION_UNIT_WAYPOINT", 180, ACTION_UNIT_WAYPOINT, false },
-    { "ACTION_UNIT_FOLLOW_2", 210, followTaskCode("rejoin-2"), false },
-}
-
-local wingbrainCtrlProbe = {}
-local simulationRunning = false
-local startAt = nil
-local nextTickAt = 0
-local nextSampleAt = 0
-local stageIndex = 0
-local SAMPLE_END_S = 230
-
-function wingbrainCtrlProbe.onSimulationStart()
-    simulationRunning = true
-    startAt = nil
-    stageIndex = 0
-    logi("loaded, will run the wingman-control probe " .. START_DELAY_S .. "s after sim start")
+local function leg(headingOffsetDeg, speed, altOffset)
+    return action(FLY_TO .. string.format([[
+    if probe.base == nil then
+        local v = player:getVelocity()
+        probe.base = { heading = math.atan2(v.z, v.x), alt = player:getPoint().y }
+    end
+    local steer = {
+        heading = probe.base.heading + math.rad(%d),
+        speed = %d,
+        alt = probe.base.alt + %d,
+    }
+    local text
+    steer.x, steer.z, text = flyAhead(steer.heading, steer.speed, steer.alt)
+    probe.steer = steer
+    return text
+]], headingOffsetDeg, speed, altOffset))
 end
 
-function wingbrainCtrlProbe.onSimulationFrame()
-    if not simulationRunning then
+local STEER = action(FLY_TO .. [[
+    local steer = probe.steer
+    if steer == nil then return "idle" end
+    local dx, dz = steer.x - p.x, steer.z - p.z
+    local dist = math.sqrt(dx * dx + dz * dz)
+    if dist >= 800 then return "idle" end
+    local text
+    steer.x, steer.z, text = flyAhead(steer.heading, steer.speed, steer.alt)
+    return string.format("moved at %.0f m: ", dist) .. text
+]])
+
+local CANCEL = action([[
+    local steer = probe.steer
+    probe.steer = nil
+    local dist = -1
+    if steer ~= nil then
+        dist = math.sqrt((steer.x - p.x) ^ 2 + (steer.z - p.z) ^ 2)
+    end
+    ctrl:resetTask()
+    return string.format("resetTask, point still %.0f m away", dist)
+]])
+
+local HOLD_TO_WP = action(FLY_TO .. [[
+    local v = player:getVelocity()
+    local _, _, text = flyAhead(math.atan2(v.z, v.x), 55, p.y + 50)
+    return text
+]])
+
+local CLEANUP = action([[
+    ctrl:resetTask()
+    return "resetTask"
+]])
+
+local STAGES = {
+    { "CENSUS", 10, CENSUS },
+    { "LEG_1", 30, leg(30, 55, 50) },
+    { "LEG_2", 90, leg(-30, 45, -50) },
+    { "LEG_3", 150, leg(0, 55, 50) },
+    { "CANCEL", 180, CANCEL },
+    { "HOLD", 250, HOLD },
+    { "HOLD_TO_WP", 280, HOLD_TO_WP },
+    { "CLEANUP", 350, CLEANUP },
+}
+
+local probe = {}
+local running = false
+local startAt, nextTickAt, nextSampleAt, nextSteerAt, stageIndex
+
+function probe.onSimulationStart()
+    running = true
+    startAt, nextTickAt, nextSampleAt, nextSteerAt, stageIndex = nil, 0, 0, 0, 0
+end
+
+function probe.onSimulationFrame()
+    if not running then
         return
     end
-    local now = DCS.getRealTime()
+    -- Model time stands still while paused, so a pause cannot bunch stages.
+    local now = DCS.getModelTime()
     if startAt == nil then
         startAt = now
-        logi("=== wingman control probe start ===")
+        logi("=== wingman control probe 3 start ===")
     end
-    local elapsed = now - startAt
     if now < nextTickAt then
         return
     end
     nextTickAt = now + TICK_INTERVAL_S
+    local elapsed = now - startAt
 
-    -- Continuous background sampling, independent of the action sequence.
-    if elapsed >= 15 and elapsed <= SAMPLE_END_S and now >= nextSampleAt then
+    if elapsed > END_S then
+        running = false
+        logi("=== wingman control probe 3 end ===")
+        return
+    end
+
+    local stage = STAGES[stageIndex + 1]
+    if stage ~= nil and elapsed >= stage[2] then
+        stageIndex = stageIndex + 1
+        local ok, result = dostring(stage[3])
+        logi(string.format("t=%.1f %s: %s %s", elapsed, stage[1], tostring(ok), tostring(result)))
+        return
+    end
+    if now >= nextSteerAt then
+        nextSteerAt = now + STEER_INTERVAL_S
+        local ok, result = dostring(STEER)
+        if not ok or (result ~= "OK|idle" and result ~= "OK|no census") then
+            logi(string.format("t=%.1f STEER: %s %s", elapsed, tostring(ok), tostring(result)))
+        end
+    end
+    if elapsed >= SAMPLE_START_S and now >= nextSampleAt then
         nextSampleAt = now + SAMPLE_INTERVAL_S
         local ok, result = dostring(SAMPLE)
         logi(string.format("t=%.1f SAMPLE: %s %s", elapsed, tostring(ok), tostring(result)))
     end
-
-    if stageIndex >= #STAGES then
-        if elapsed > SAMPLE_END_S and stageIndex == #STAGES then
-            stageIndex = stageIndex + 1
-            logi("=== wingman control probe end ===")
-        end
-        return
-    end
-
-    local nextStage = STAGES[stageIndex + 1]
-    if elapsed >= nextStage[2] then
-        stageIndex = stageIndex + 1
-        local ok, result = dostring(nextStage[3])
-        logi(string.format("t=%.1f %s: %s %s", elapsed, nextStage[1], tostring(ok), tostring(result)))
-    end
 end
 
-function wingbrainCtrlProbe.onSimulationStop()
-    simulationRunning = false
-    stageIndex = 0
+function probe.onSimulationStop()
+    running = false
 end
 
-DCS.setUserCallbacks(wingbrainCtrlProbe)
+DCS.setUserCallbacks(probe)
 
 logi("hook loaded")

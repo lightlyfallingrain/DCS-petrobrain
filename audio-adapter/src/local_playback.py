@@ -5,40 +5,33 @@ play synthesized WAV bytes directly on this machine, via `afplay` on
 macOS/Linux and the stdlib `winsound` module on Windows. `make_local_sink()`
 is the platform-dispatching factory `__main__.py` calls instead of
 hardcoding either class, exactly as `aircraft-layer/src/collector/
-audio_sender.py` already does for `WavPlayer`.
+audio_sender.py` does for `WavPlayer`.
 
-Pulled out of `audio_adapter/__main__.py` into its own module (review,
-`plans/inbound-speech/plan.md` Stage 3 follow-up, 2026-09-20) specifically
-so `_InFlightTracker` -- ordinary, deterministic class logic, no subprocess,
-no I/O, directly analogous to `aircraft-layer`'s tested `AudioPlaybackSender.
-interrupt()` -- gets its own tests instead of inheriting `__main__.py`'s
-"no automated test, live-process entrypoint" exemption purely by
-co-location. That exemption was never meant to cover this: it only ever
-applied to the CLI wiring (`argparse`, `main()`) that genuinely cannot be
-unit tested without a live process. `LocalPlaybackSink.__init__` also
-gained an injectable `spawn` callable for exactly this reason -- tests can
-hand it a fake `_PlaybackProcess` and drive the exact interleaving below
-without a real `afplay` anywhere.
+A module of its own, not part of `audio_adapter/__main__.py`, so
+`_InFlightTracker` -- ordinary, deterministic class logic, no subprocess,
+no I/O, directly analogous to `aircraft-layer`'s tested
+`AudioPlaybackSender.interrupt()` -- gets its own tests: `__main__.py`'s
+"no automated test, live-process entrypoint" exemption covers only the
+CLI wiring (`argparse`, `main()`) that genuinely cannot be unit tested
+without a live process. `LocalPlaybackSink.__init__` takes an injectable
+`spawn` callable for the same reason -- tests can hand it a fake
+`_PlaybackProcess` and drive the exact interleaving below without a real
+`afplay` anywhere.
 
-**The bug this module fixes (review finding, 2026-09-20).** Killing
-`afplay` via `interrupt()` leaves `process.returncode` non-zero (`-9`),
-indistinguishable at that point from a genuine `afplay` crash -- so
-`deliver()` needs a way to tell "we did this on purpose" apart from "it
-actually failed" before deciding whether to raise `AudioDeliveryError`.
-The first version of that fix (2026-09-20, same day) tracked at most one
-"currently interrupted" process in a single field, which a **second**
-`interrupt()` -- against a **second** in-flight `deliver()` call, both
-served concurrently because `TTSAdapterServer` runs `ThreadingHTTPServer`
--- silently overwrote before the first `deliver()`'s own `finally` block
-had read it. The first process would then be misread as a genuine failure
-and its `/speak` call would 500, reproducing the exact bug the fix was
-meant to remove, just under concurrency the live single-request test that
-first caught the bug could not have exercised. `_InFlightTracker` fixes
-this by tracking every interrupted process **by identity**
-(`id(process)`, in a `set`, per the review's own suggestion), not in a
-slot a later interrupt can clobber -- see its own docstring for the full
-account and why entries are guaranteed to be removed rather than growing
-unbounded across a long session."""
+**Intentional kill vs. failure.** Killing `afplay` via `interrupt()`
+leaves `process.returncode` non-zero (`-9`), indistinguishable at that
+point from a genuine `afplay` crash -- so `deliver()` needs a way to tell
+"we did this on purpose" apart from "it actually failed" before deciding
+whether to raise `AudioDeliveryError`. A single "currently interrupted"
+field is not enough: a **second** `interrupt()` -- against a **second**
+in-flight `deliver()` call, both served concurrently because
+`TTSAdapterServer` runs `ThreadingHTTPServer` -- would overwrite it before
+the first `deliver()`'s own `finally` block had read it, and the first
+process would be misread as a genuine failure (its `/speak` call would
+500). `_InFlightTracker` tracks every interrupted process **by identity**
+(`id(process)`, in a `set`), not in a slot a later interrupt can clobber
+-- see its own docstring for why entries are guaranteed to be removed
+rather than growing unbounded across a long session."""
 
 from __future__ import annotations
 
@@ -53,6 +46,27 @@ from collections.abc import Callable
 from typing import Protocol
 
 from server import AudioDeliveryError
+
+#: `(correlation_id, outcome, reason)` -- `body_events.BodyEventPusher.
+#: push_playback`. Local sinks report each line's end themselves, the same
+#: event the collector reports under `--target aircraft-layer`
+#: (`plans/ac-b6-playback-stopped/plan.md`).
+PlaybackEventSink = Callable[[str, str, str], None]
+
+
+def _report(
+    on_event: PlaybackEventSink | None,
+    correlation_id: str | None,
+    outcome: str,
+    reason: str,
+) -> None:
+    if on_event is None or correlation_id is None:
+        return
+    try:
+        on_event(correlation_id, outcome, reason)
+    except Exception:
+        logger.warning("playback event sink failed", exc_info=True)
+
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +105,8 @@ class _InFlightTracker:
     to answer one question, once a subprocess it started exits non-zero:
     "did *we* kill this, or did it fail on its own?" Deliberately separated
     from the actual `Popen`/`afplay` mechanics so this state machine can be
-    unit tested directly -- including the exact interleaving the review
-    that added this class found (see module docstring) -- with no real
+    unit tested directly -- including the concurrent-interrupt
+    interleaving (see module docstring) -- with no real
     subprocess, no threads, and no timing involved at all: `start`/
     `interrupt`/`finish` are plain synchronous calls a test can sequence
     by hand to reproduce any interleaving it wants.
@@ -102,8 +116,8 @@ class _InFlightTracker:
     calls (and so two live processes) at once, and a single "last
     interrupted process" field silently loses an earlier intentional kill
     the moment a second interrupt happens before the first is consumed.
-    `id()` rather than the process object itself per the review's own
-    suggestion; safe here specifically because `deliver()` keeps a live
+    `id()` rather than the process object itself; safe here specifically
+    because `deliver()` keeps a live
     reference to its own `process` on its call stack for the entire window
     between `start()` and `finish()`, so that object cannot be garbage
     collected and its id cannot be reused by anything else during that
@@ -157,17 +171,14 @@ class LocalPlaybackSink:
     own `afplay` process per call and `ThreadingHTTPServer` gives each
     request its own thread, so two overlapping `/speak` calls genuinely
     play at once rather than queueing behind one another -- there is no
-    FIFO here, unlike `AudioPlaybackSender` on the aircraft-layer side.
-    (An earlier version of this docstring claimed `afplay`'s own process
-    serialised overlapping calls; that was true only while `deliver()`
-    ran `afplay` via the blocking `subprocess.run`, and stopped being true
-    the moment it moved to `Popen` so `interrupt()` could reach the live
-    process -- corrected 2026-09-20, review.) `interrupt()` only ever
+    FIFO here, unlike `AudioPlaybackSender` on the aircraft-layer side
+    (`deliver()` uses `Popen`, not a blocking `subprocess.run`, so
+    `interrupt()` can reach the live process). `interrupt()` only ever
     targets the *most recently started* process -- fine for this path's
     actual use (one debug "stop" reaching whatever Petrovich is saying
     right now), not a general multi-stream mixer.
 
-    `interrupt()` (`plans/inbound-speech/plan.md` Stage 3 follow-up) is
+    `interrupt()` is
     `--target local`'s own answer to `POST /stop`: kill whatever `afplay`
     process is currently in flight. `_InFlightTracker` (this module, see
     its own docstring) is what lets `deliver()` tell that intentional kill
@@ -178,34 +189,47 @@ class LocalPlaybackSink:
     Live-verified 2026-09-20 (Mac, local target, single request): `POST
     /stop` against an in-flight `POST /speak` returned `200` in ~6ms and
     playback stopped -- the interrupt mechanism itself is effectively
-    free. That single-request measurement could not have caught the
-    concurrency bug above (only one `/speak` was ever in flight); it
-    remains the only live number available.
+    free. That single-request measurement does not cover the concurrent
+    case above (only one `/speak` was in flight); it is the only live
+    number available.
 
     **Only serviceable because `TTSAdapterServer.open()` runs
     `ThreadingHTTPServer`.** `deliver()` blocks the handling thread until
     `afplay` exits; a single-threaded `HTTPServer` would leave `POST /stop`
     queued behind that same blocked thread and never reach `interrupt()`
     until playback finished on its own -- silently defeating the whole
-    point of this method, and the very fact that makes the concurrency bug
+    point of this method, and the very fact that makes the concurrent case
     above possible in the first place. Not obvious from this class alone,
     since nothing here chooses the server class; recorded here because
     this is the method load-bearing on that choice, in both directions."""
 
     def __init__(
-        self, spawn: Callable[[str], _PlaybackProcess] = _spawn_afplay
+        self,
+        spawn: Callable[[str], _PlaybackProcess] = _spawn_afplay,
+        on_event: PlaybackEventSink | None = None,
     ) -> None:
         self._spawn = spawn
+        self._on_event = on_event
         self._tracker = _InFlightTracker()
 
     def deliver(
         self, audio: bytes, urgent: bool, correlation_id: str | None = None
     ) -> None:
-        """`correlation_id` is accepted for `AudioSink` protocol parity
-        (`plans/voice-latency-instrumentation/plan.md`) and unused here --
-        this dev-only local target has no cross-process log for it to
-        anchor; `AircraftLayerAudioSink` is the implementation that
-        actually forwards it."""
+        """`correlation_id` names this line's playback-ended event
+        (`on_event`): finished, interrupted by `interrupt()`, or dropped
+        when `afplay` fails."""
+        try:
+            interrupted = self._play(audio)
+        except AudioDeliveryError:
+            _report(self._on_event, correlation_id, "dropped", "play_failed")
+            raise
+        if interrupted:
+            _report(self._on_event, correlation_id, "interrupted", "cut")
+        else:
+            _report(self._on_event, correlation_id, "finished", "played")
+
+    def _play(self, audio: bytes) -> bool:
+        """Play `audio` to its end; `True` when `interrupt()` killed it."""
         fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="audio-adapter-play-")
         os.close(fd)
         try:
@@ -244,11 +268,12 @@ class LocalPlaybackSink:
                     logger.info(
                         "afplay interrupted by POST /stop (expected, not a failure)"
                     )
-                    return
+                    return True
                 stderr_text = (stderr or b"").decode("utf-8", errors="replace")
                 raise AudioDeliveryError(
                     f"'afplay' exited {process.returncode}: {stderr_text.strip()}"
                 )
+            return False
         finally:
             try:
                 os.remove(tmp_path)
@@ -367,8 +392,8 @@ class _WinsoundLocalSink:
     duration+margin)`, `interrupt()` purges the sound and sets the event so
     the wait ends immediately instead of sitting out the remaining duration.
 
-    **No `_InFlightTracker` equivalent needed** (simplification found while
-    reading the code, not assumed -- plan Decision 2): `_InFlightTracker`
+    **No `_InFlightTracker` equivalent needed** (plan Decision 2):
+    `_InFlightTracker`
     exists solely to disambiguate "we killed `afplay` on purpose" from
     "`afplay` genuinely crashed," because both look like the same non-zero
     exit code. `winsound.PlaySound` has no such ambiguity -- there is no
@@ -393,18 +418,23 @@ class _WinsoundLocalSink:
     `--target local` is the dev-only guaranteed-deliverable path, never the
     live-cockpit path (that is always `--target aircraft-layer`)."""
 
-    def __init__(self, winsound_api: _WinsoundLike | None = None) -> None:
+    def __init__(
+        self,
+        winsound_api: _WinsoundLike | None = None,
+        on_event: PlaybackEventSink | None = None,
+    ) -> None:
         self._winsound: _WinsoundLike = (
             winsound_api if winsound_api is not None else _RealWinsound()
         )
+        self._on_event = on_event
         self._lock = threading.Lock()
         self._events: set[threading.Event] = set()
 
     def deliver(
         self, audio: bytes, urgent: bool, correlation_id: str | None = None
     ) -> None:
-        """`correlation_id` is accepted for `AudioSink` protocol parity and
-        unused here -- see `LocalPlaybackSink.deliver`'s identical note."""
+        """`correlation_id` names this line's playback-ended event, as in
+        `LocalPlaybackSink.deliver`."""
         fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="audio-adapter-play-")
         os.close(fd)
         try:
@@ -418,6 +448,7 @@ class _WinsoundLocalSink:
                 try:
                     self._winsound.play_async(tmp_path)
                 except RuntimeError as exc:
+                    _report(self._on_event, correlation_id, "dropped", "play_failed")
                     raise AudioDeliveryError(str(exc)) from exc
                 duration = _wav_duration_s(tmp_path)
                 wait_s = (
@@ -425,7 +456,10 @@ class _WinsoundLocalSink:
                     if duration is not None
                     else _WIN_PLAYBACK_FALLBACK_S
                 )
-                done.wait(timeout=wait_s)
+                if done.wait(timeout=wait_s):
+                    _report(self._on_event, correlation_id, "interrupted", "cut")
+                else:
+                    _report(self._on_event, correlation_id, "finished", "played")
             finally:
                 with self._lock:
                     self._events.discard(done)
@@ -451,12 +485,14 @@ class _WinsoundLocalSink:
             event.set()
 
 
-def make_local_sink() -> LocalPlaybackSink | _WinsoundLocalSink:
+def make_local_sink(
+    on_event: PlaybackEventSink | None = None,
+) -> LocalPlaybackSink | _WinsoundLocalSink:
     """Platform-dispatching factory for the `--target local` `AudioSink`
     (plan Decision 2/6) -- `afplay` on macOS/Linux, `winsound` on Windows,
     exactly as `aircraft-layer/src/collector/audio_sender.py` already does
     for `WavPlayer`. `__main__.py` calls this instead of hardcoding either
     class so sink selection stays automatic, not a new `--target` value."""
     if sys.platform == "win32":
-        return _WinsoundLocalSink()
-    return LocalPlaybackSink()
+        return _WinsoundLocalSink(on_event=on_event)
+    return LocalPlaybackSink(on_event=on_event)

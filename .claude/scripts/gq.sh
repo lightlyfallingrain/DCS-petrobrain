@@ -8,10 +8,10 @@
 #
 #   **The graph answers where to look, not what the text says.**
 #
-# Edge annotations quote fragments, and a fragment can lose its tense. The
-# first build of this graph cited "a standing no-omniscience violation" from a
-# passage whose *next sentence* records the fix -- read as an assertion, it is
-# simply wrong; read as a coordinate, it points at exactly the right paragraph.
+# Edge annotations quote fragments, and a fragment can lose its tense: a
+# passage whose *next sentence* records a fix can be cited as an open problem.
+# Read as an assertion, it is wrong; read as a coordinate, it points at exactly
+# the right paragraph.
 #
 # So rather than restating the rule somewhere and hoping, this wrapper makes it
 # structural: every answer ends with the list of files it came from, already
@@ -33,11 +33,8 @@ fi
 
 # `graphify-out/` is gitignored, so it exists only in the main checkout -- an
 # agent running with isolation "worktree" has a complete source tree and no
-# graph. That made the project's own "query the graph before writing a plan,
-# diagnosis or research note" rule *structurally unavailable* to exactly the
-# roles it is aimed at: Architect, Investigator, Reviewer, Security and
-# Performance Reviewer all run isolated. Found 2026-10-05, when a worktree-
-# isolated performance pass reported it could not run the step at all.
+# graph, which would make "query the graph first" unavailable to exactly the
+# isolated roles it is aimed at.
 #
 # Queries are read-only, so a worktree borrows the main checkout's graph.
 # `--git-common-dir` points at the shared `.git`, whose parent is the main

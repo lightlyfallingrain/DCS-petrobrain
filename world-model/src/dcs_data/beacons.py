@@ -19,9 +19,7 @@ Unlike `towns.lua`, entries are **multi-line blocks**, not one line each:
 is exactly `{`, ending at the next line that is exactly `};`), then extracts
 fields per block by regex.
 
-Two traps this module exists to avoid (see
-`plans/m5-first-persistent-model/plan.md` "Airfield layer" and the
-beacons.py spec):
+Two traps this module exists to avoid:
 
 - **`position = { x, y, z }` -- the middle value is elevation, not the
   DCS-plane `z` coordinate.** Transposing it silently drops every beacon at
@@ -39,8 +37,8 @@ Some beacon types (RSBN, PRMG_LOCALIZER/GLIDESLOPE) carry a `channel` field
 instead of `frequency` -- `frequency` is therefore optional and `None` when
 absent, never guessed or defaulted to zero.
 
-`EXPECTED_BEACON_COUNT` is keyed per theatre (multi-theatre-afghanistan
-plan, Stage 1), same reasoning and same counts source as
+`EXPECTED_BEACON_COUNT` is keyed per theatre, same reasoning and same
+counts source as
 `dcs_data.towns.EXPECTED_TOWN_COUNT` -- see that module's docstring.
 `parse_beacons_lua` takes an explicit `theatre` argument and raises
 `ValueError` (not `KeyError`) naming the theatre if it has no entry yet.

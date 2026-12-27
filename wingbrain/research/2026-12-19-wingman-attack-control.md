@@ -7,15 +7,35 @@ simulated AI wingman aircraft inside a single-player mission; "target", "engage"
 touches real hardware.
 
 **Date:** 2026-12-19
-**DCS version:** not verified locally this session — no DCS install is reachable from this
-development environment (this role runs on the Mac/WSL side; DCS runs on the user's Windows
-machine, `aircraft-layer/WORKFLOW.md`). The task API shapes documented below (`AttackUnit`,
-`AttackGroup`, `EngageUnit`, `EngageTargets`, `Controller.knowTarget`) were all added in DCS
-**1.2.4**/**1.2.6** per the Hoggit wiki and have not been reported removed by any source read —
-version drift is not expected to remove them, but this is inferred, not confirmed against the
-user's current install (the companion flight-control note's version caveat applies identically
-here).
-**Theatre:** not applicable — no live mission run this session; desk research only.
+**DCS version:** desk research; the user's install is 2.9.32.30490 (`dcs.log`, 2026-12-22)
+
+### Probe flight results (2026-12-22)
+
+One flight, Syria, Mi-24P wingman in the player's own group, two BTR-70s 200 m apart per run, the
+farther one ordered. Evidence: `dcs.log` (prefix `WingbrainAtkProbe`), samples every 2 s with ammo
+counts and events. These results take precedence over the desk research below.
+
+| Order: `pushTask` `AttackUnit` on the wingman's unit controller | Result |
+|---|---|
+| `weaponType` ATGM (131072) | **Works.** Fired one AT-6 after about 30 s from 4.3 km and killed the ordered unit; the nearer one was untouched |
+| `weaponType` rockets (30720) | **Weapon honoured, target missed.** Fired only rockets, 33 in several passes from 2.5 km down to 0.9 km; neither vehicle was damaged |
+| `weaponType` cannon (805306368) | **Works.** Fired only the cannon, 41 rounds from about 1.6 km, about 85 s after the order; killed the ordered unit, with a stray hit on the nearer one |
+| no `weaponType` | **Dropped.** `hasTask` false at the first sample; it stayed in formation for the whole run |
+| `weaponType` bombs, not carried | **Dropped** in the same way; no other weapon was used instead |
+| `resetTask` 10 s after an ATGM order | **Works.** Broke off without firing and was back in formation within 45 s |
+| Target destroyed | Task ends (`hasTask` false) and the wingman **rejoins by itself** |
+| `resetTask` during the rocket attack | **Works.** Came back from 4.9 km in about 70 s |
+
+- **Neither ROE nor `knowTarget` is needed.** The first order was given with neither and worked.
+  Adding both did not rescue the order without a `weaponType`.
+- **The reported rejoin failure after choosing a weapon did not occur** in any run.
+- **An order that is dropped shows as `hasTask` false within about 2 s** while the target lives.
+- **Do not use the `DEAD` or `KILL` event as the only sign of success.** For the cannon kill they
+  arrived about 75 s after the unit's life had reached zero. Read the unit's life instead.
+- `SHOT` marks missile and rocket launches, `SHOOTING_START` cannon bursts. `SHOT` names no target.
+
+**Not tested:** MOOSE's "any weapon" value (1073741822) for letting the AI choose; moving targets;
+targets that shoot back; `direction`, `altitude` and `attackQty`.
 
 ### Question
 
@@ -191,8 +211,7 @@ case specifically by the probe below rather than assumed from these other-airfra
     wingman specifically), **a plain `AttackUnit` push might silently not fire** until ROE is
     raised to at least `OPEN_FIRE` first. **Evidence: inferred** — no source states the default
     ROE of a player-group wingman; this is the single largest open question in this section and
-    the probe below sets ROE explicitly before attacking specifically to avoid depending on an
-    unknown default.
+    the probe gives its first order without setting ROE to find out.
   - `WEAPON_HOLD`: holds fire under all circumstances — the "safe" state a wingman should
     presumably be returned to, or simply left alone, once an attack is cancelled.
 
@@ -248,25 +267,17 @@ no-`weaponType` run to see whether this correlation reproduces.
 
 #### 5. Ending the attack and rejoining
 
-- `Controller.popTask()` — "removes the top task from the tasking queue" (Hoggit `DCS_func_popTask`,
-  **evidence: documented** for the one-line description; the page gives no detail on what the AI
-  does immediately afterward — resumes the next queued task, falls back to its route, or goes
-  idle — **evidence: absence confirmed, not documented**).
-- `Controller.resetTask()` is linked from the same page but undocumented on it — **no primary
-  source found describes it at all this session**; `reference_dcs_controller_task_api.md` already
-  established `setTask` clears the whole queue including the route, which is the nearest
-  documented analogue, but `resetTask` specifically remains unconfirmed.
+- **Cancel and rejoin: use `resetTask`.** The flight probes showed that `resetTask` ends a hold or
+  a waypoint task and the wingman rejoins, that `popTask` did not release a hold, and that a
+  `Follow` on the player's own group did not bring it back
+  (`wingbrain/research/2026-12-18-wingman-flight-control.md`). Not yet shown for an attack task.
 - `Controller.hasTask()` returns a boolean, "true if the controller currently has a task" (Hoggit
   `DCS_func_hasTask`) — **evidence: documented** for the call itself; **inferred, not stated**,
   that a transition from `true` to `false` reliably signals "the attack finished" rather than, say,
   "the AI gave up" or "the AI is between tasks for an unrelated reason." Worth polling in the probe
   as a cheap signal, cross-checked against the kill/no-kill event trail from section 6.
-- **Rejoin mechanism**: `Follow` pushed on the wingman's own `Unit` controller, per the companion
-  flight-control note — not re-derived here. **The specific risk flagged in section 4 (weapon-chosen
-  engagement correlating with rejoin failure) is additive to the already-documented general
-  post-"Engage With" ED bug** `wingbrain/research/2026-12-18-wingman-flight-control.md` already
-  cites (`forum.dcs.world/topic/383624`) — same underlying class of problem, now with a specific
-  claim about *which* variant of the engage command triggers it.
+- **Specific risk:** the weapon-choice/rejoin-failure report in section 4 may be the same problem
+  as the ED-acknowledged "Engage With" bug cited in the flight-control note.
 
 #### 6. Reporting back to wingbrain
 
@@ -307,116 +318,33 @@ no-`weaponType` run to see whether this correlation reproduces.
 
 ### Reproducible Test
 
-No live DCS access this session. A probe Hook script, following this project's own established
-convention (`petrobrain-wingman-flight-control-probe-hook.lua`'s structure: staged
-`net.dostring_in` bridge calls, `pcall`-wrapped, logged to `dcs.log` with a distinct prefix, a
-persistent `_G` table carrying census state across calls) is drafted and syntax-checked at:
+`wingbrain/research/probes/petrobrain-wingman-attack-control-probe-hook.lua`; its header lists the
+runs and timings. Flown 2026-12-22; to repeat it:
 
-`wingbrain/research/probes/petrobrain-wingman-attack-control-probe-hook.lua`
-
-It runs these stages against a live hostile ground unit found at mission start: census (player,
-wingman, nearest hostile ground unit by distance), `knowTarget` (the user's explicitly-granted
-no-omniscience exception, handing the AI the target id directly), set ROE to `OPEN_FIRE` on the
-wingman's own controller, push `AttackUnit` with the ATGM flag (`AntiTankMissile`), sample
-position/ammo and drain a live `S_EVENT_SHOT`/`S_EVENT_HIT`/`S_EVENT_DEAD` event queue throughout,
-cancel via `popTask`, push `Follow` to rejoin, then run a **second** `AttackUnit` on a different
-unit with the rocket flag (`AnyRocket`) to compare weapon-choice behavior and rejoin outcome
-against the first run, and finally a **third** run with a deliberately mismatching flag
-(`AnyBomb`, which the Mi-24P does not carry) to observe the mismatch behavior directly instead of
-relying on other-airframe forum reports.
-
-**`DCS.setUserCallbacks` and the flight-control probe — chainable, not confirmed conflicting.**
-Hoggit's own description of `DCS.setUserCallbacks` says it "adds the functions defined in the
-table" (not "sets"/"replaces"), and the DCS Hooks folder is documented to load every file in it —
-**evidence: documented wording only, no source read explicitly confirms two separate Hook files
-each calling `setUserCallbacks` coexist without clobbering each other.** Treated as
-**probably additive** (each file's own call is independent, same posture this project's existing
-multi-Hook-script setup already takes for granted — e.g. the production LOS and firing-events
-Hook scripts both call it and are deployed together) but **not proven this session** — the two
-probes (flight-control and attack-control) are written so each uses its own distinctly-named
-callback table and its own distinctly-prefixed log line, so if they do conflict in practice the
-`dcs.log` output itself will show exactly how (one hook's lines simply stop appearing, or an error
-surfaces at load). **Recommended: fly them in the same sortie, as the task asked, but watch for
-either probe's log prefix going silent partway through as the tell for a real conflict**, rather
-than assuming either outcome.
-
-**Steps for the user to fly this (a test card can be made from this):**
-
-1. Mission setup: a single-player Mi-24P mission with **at least one AI wingman** in the player's
-   own flight, loaded with **both ATGMs (9M114 Shturm) and S-8 rockets** (so the probe's weapon-flag
-   comparison has something real to select between). Place **two or more hostile ground units**
-   several kilometres ahead, in open terrain, **with no active air-defence capable of shooting the
-   wingman down** (the probe is testing attack-task mechanics, not survivability). A mission with
-   no enemy air defences at all is the simplest safe setup.
-2. Copy `petrobrain-wingman-attack-control-probe-hook.lua` to `Saved Games\DCS\Scripts\Hooks\`,
-   alongside (not replacing) `petrobrain-wingman-flight-control-probe-hook.lua` if both are being
-   flown in one sortie, per the user's own request.
-3. Take off, form up, and fly toward the hostile units for the probe's run time (see the file's own
-   header for the exact stage timings). Do not issue any wingman-related radio commands yourself
-   during the run, so the log reflects only the probe's own actions.
-4. **While it runs, watch and note**: does the wingman turn toward the first target and actually
-   fire a Shturm around the ATGM stage; does it hit/does the target die; does it return to
-   formation after the `Follow` push; does the second run (rockets) and third run (mismatched
-   flag) behave differently from the first, and from each other.
-5. After the run, read `Saved Games\DCS\Logs\dcs.log`, filter for `WingbrainAtkProbe`, and bring
-   the full filtered log back along with the observation notes from step 4.
-6. Delete the probe Hook script afterward (both probes, if flown together).
+1. Copy it to `Saved Games\DCS\Scripts\Hooks\` and start DCS.
+2. Single-player Mi-24P, air start, exactly one AI wingman in the player's group carrying ATGMs and
+   rockets. No targets are needed: the probe places its own, disarmed.
+3. Fly over open land with a clear view ahead, at least 500 m above ground. No wingman radio
+   commands. The screen shows each run; it ends by itself after about 12 minutes, 25 at most.
+4. Keep `dcs.log` (prefix `WingbrainAtkProbe`), then delete the probe from `Hooks`.
 
 ### Possible Approaches
 
-- **If `AttackUnit` with an explicit `weaponType` and `OPEN_FIRE` ROE works cleanly on the
-  player-group wingman for the Shturm**: this is the direct mechanism for WB-6 — `knowTarget` (or
-  rely on the task's own auto-detect, per section 1) to identify the target, `setOption(ROE,
-  OPEN_FIRE)`, `pushTask(AttackUnit)`. Recommended primary mechanism if confirmed.
-- **If `weaponType` turns out as flaky for the Mi-24P as the other-airframe forum reports suggest**:
-  fall back to an un-flagged `AttackUnit` (letting the AI pick from its loadout) for the "engage
-  this unit" half of WB-6, and treat "choose the weapon" as a best-effort hint rather than a
-  guarantee — matching the concept document's own stated expectation that *how* the AI attacks is
-  "likely... outside what we can do from lua." This degrades WB-6 gracefully rather than blocking
-  it: a wingman that attacks the right unit with whatever weapon it picks is still most of the
-  value the player asked for.
-- **If the weapon-choice/rejoin-failure correlation from section 4 reproduces for the Mi-24P**:
-  WB-6/WB-3 should not assume a rejoin command always succeeds after an attack with an explicit
-  weapon flag specifically (narrower risk than "any attack," per the forum evidence) — a fallback
-  (re-issue `Follow`, or accept that the wingman stays in its post-attack orbit until the mission
-  ends) is worth a line in WB-6's own plan, on top of the general rejoin-bug line the flight-control
-  note already recommended for WB-3.
-- **If `AttackUnit`'s detection claim ("automatically detected") makes `knowTarget` unnecessary in
-  practice**: the no-omniscience exception WB-6 grants can stay narrower than originally scoped —
-  `knowTarget` would only be needed if a future milestone wants the AI aware of a target *before*
-  issuing the attack task itself (e.g. for a "spot and prepare" behaviour), not for the attack
-  task's own targeting to work.
-- **For "how it attacks"**: given the concept document's own low expectation here, do not invest
-  further investigation time in `direction`/`altitude`/`attackQty` fidelity beyond what the probe
-  observes directly — this matches the project's effort/value posture for a capability the user
-  already expects to be mostly out of reach.
+- **Engage:** `AttackUnit` with the unit id and an explicit `weaponType`, always. Wingbrain picks the
+  weapon from what the wingman still carries (`getAmmo`).
+- **Accepted or not:** check `hasTask` about 2 s after the order.
+- **Finished:** target life below 1, or `hasTask` false. The wingman then rejoins by itself.
+- **Cancel:** `resetTask`. Give attacks a time limit: a rocket attack kept going for over 2.5
+  minutes without a hit.
+- **Prefer ATGM or cannon against a single vehicle.** One rocket run is thin evidence, but 33
+  rockets did no damage.
 
 ### Unresolved
 
-- **Everything the probe is built to test** is unresolved pending a live flight: whether
-  `AttackUnit` actually fires a Shturm at a player-group wingman's commanded target; whether
-  `weaponType` is honoured, ignored, or causes a refusal for this airframe/weapon pair
-  specifically; whether the weapon-choice/rejoin-failure correlation reported for the A-10C II
-  reproduces for the Mi-24P; what happens to the task/queue when the target dies mid-attack;
-  whether `knowTarget` changes anything observable given `AttackUnit`'s documented auto-detect.
-- **The default ROE of a player-group AI wingman** — not found in any source. The probe sets
-  `OPEN_FIRE` explicitly specifically to avoid depending on this, but it remains an open fact
-  about the engine worth knowing for its own sake (e.g. whether a wingman would ever
-  self-initiate fire on a detected threat without any command at all, under whatever its mission
-  default is).
-- **Whether `DCS.setUserCallbacks` is genuinely additive across separate Hook files** — treated as
-  probably true from the wording and from this project's own existing multi-Hook deployment, but
-  not confirmed by any source that discusses multiple registrations explicitly. The combined
-  sortie (both probes) is itself the test, if the user chooses to fly them together.
 - **Whether an en-route task (`EngageUnit`/`EngageTargets`) can be `pushTask`'d directly as an
   immediate command, bypassing a route waypoint entirely** — not confirmed either way; not needed
   for WB-6's `AttackUnit`-based recommendation, but would matter if a later milestone wants
   `EngageUnit`'s detection-gated behavior instead.
-- **The exact internal weapon-database `Name`/flag membership of the 9M114 Shturm / 9M120 Ataka**
-  — carried over unresolved from `aircraft-layer/research/2026-10-29-bl-b67-loadout-and-atgm-object-recon.md`
-  finding 9; relevant here because it bears on whether `AntiTankMissile` is in fact the flag DCS's
-  own weapon database assigns to this specific round, versus some other classification not
-  anticipated by this note's reasoning from the general flag taxonomy.
 - **Full text of the forum threads cited above was not read** — `forum.dcs.world` returns 403 to
   automated fetch. Worth the user opening by hand if more confidence is wanted before WB-6 is
   planned:
@@ -432,6 +360,3 @@ than assuming either outcome.
     moved page) via WebFetch this session — worth the user opening
     `wiki.hoggitworld.com` directly and searching "ROE" if the authoritative numeric id/value table
     is wanted rather than the MOOSE-source-derived account above.
-- **DCS version actually installed on the user's Windows machine** — not checked this session,
-  same gap the companion flight-control note already flagged; `dcs.log`'s own header or
-  `autoupdate.cfg` would settle it in the same sortie as either probe.

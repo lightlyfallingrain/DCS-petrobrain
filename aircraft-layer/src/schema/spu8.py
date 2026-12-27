@@ -1,17 +1,14 @@
-"""The SPU-8 intercom panel, as read from the cockpit (`plans/spu8-intercom/
-plan.md` Stage 1).
+"""The SPU-8 intercom panel, as read from the cockpit.
 
 Three args, read every frame, sent only on change (same cadence/throttle
 shape as `schema.ptt.PttSample` -- see `Export.lua`'s `push_spu8_state`):
 
-- arg 377 -- pilot's NET-1 ("intercom 1") switch. User-confirmed
-  2026-10-05, superseding `audio-adapter/ROADMAP.md`'s earlier 456+376/377
-  guess.
+- arg 377 -- pilot's NET-1 ("intercom 1") switch (user-confirmed).
 - arg 664 -- co-pilot's ICS power switch, on the operator panel.
   Unreachable to a player flying as pilot, but writable cross-seat
-  (`GetDevice(55):performClickableAction(3015, v)`, flown and confirmed
-  live 2026-10-05) -- read here, written by `Export.lua`'s own Stage 4
-  mission-start timer, never by this layer.
+  (`GetDevice(55):performClickableAction(3015, v)`, confirmed live) --
+  read here, written by `Export.lua`'s own mission-start timer, never by
+  this layer.
 - arg 457 -- pilot's SPU-8 volume knob, continuous 0..1.
 
 **This layer carries the raw values and decides nothing**, the same rule

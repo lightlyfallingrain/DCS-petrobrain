@@ -45,7 +45,7 @@ class TestResolveDigitWord:
     @pytest.mark.parametrize(
         ("heard", "digit"),
         [
-            # the table
+            # by sound (`[[AA-B11]]`): no table
             ("won", "1"),
             ("wan", "1"),
             ("to", "2"),
@@ -58,12 +58,11 @@ class TestResolveDigitWord:
             ("ate", "8"),
             ("nein", "9"),
             ("niner", "9"),
-            # the sound-key fallback
             ("seben", "7"),
             ("zeero", "0"),
             ("sicks", "6"),
             ("nain", "9"),
-            ("thee", "3"),
+            ("sero", "0"),
             # exact forms
             ("five", "5"),
             ("315", "315"),
@@ -75,14 +74,17 @@ class TestResolveDigitWord:
     @pytest.mark.parametrize(
         "heard",
         [
-            # spelling is close, sound is not (Amendment 1 REVISED's table)
+            # spelling is close, sound is not
             "right",
             "sight",
-            "night",
+            # a word the lexicon knows is itself, unless it sounds exactly
+            # like a digit ("for")
             "the",
+            "night",
+            "near",
+            "far",
             "then",
             "fine",
-            "hero",
             "degrees",
             "radar",
             "bearing",
@@ -92,9 +94,10 @@ class TestResolveDigitWord:
             "eighty",
             "hundred",
             "thousand",
-            # too short to judge by sound
+            # too short to judge a near miss: only an exact sound counts
             "it",
             "on",
+            "thee",
         ],
     )
     def test_not_a_digit(self, heard: str) -> None:

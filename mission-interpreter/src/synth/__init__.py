@@ -1,9 +1,6 @@
-"""MI-4's capable-model synthesis stage --
-`plans/mi4-capable-model-synthesis/plan.md`. Fills in
-`MissionUnderstanding.purpose`/`task`/`known_threats` (left `None`/`()` by
-MI-3) using Ollama's `qwen3:14b` (non-thinking) over briefing text + an
-`EnrichedMission`'s already-established facts + a sanitized threat-signal
-summary (`filter.threat_signals`/`world_enrich.enrich.enrich_threat_signals`).
+"""The model synthesis stage. Fills in `MissionUnderstanding.narrative`
+using a local Ollama model over the own side's briefing text + an
+`EnrichedMission`'s already-established facts.
 
 `ollama_client.py` -- stdlib-`urllib.request`-only HTTP client for a local
 Ollama daemon's `/api/chat` endpoint, mirroring `world_enrich.

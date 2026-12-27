@@ -1,11 +1,9 @@
 """Disk cache plus tile composition -- wires `discovery`/`mosaic`/`ddsmip`
 together into "answer one HTTP tile request".
 
-**Cache shape, amended 2026-11-16** (plan, "Cache: served tiles plus
-small mips only"): a superseded first design cached *every* mip of every
-inflated entry as PNG under a 2GB cap; rejected because mip 0 as PNG
-costs about as much disk as the raw DDS, and the warm-up design already
-contradicted "never inflated twice" anyway. This is the replacement:
+**Cache shape: served tiles plus small mips only.** Caching *every* mip
+of every inflated entry as PNG would cost, for mip 0, about as much disk
+as the raw DDS. Instead:
 
 - **Composed-tile cache**: the literal JPEG bytes of one HTTP response,
   keyed by `(terrain, tier, level, vx, vy)` -- written once per distinct
@@ -17,8 +15,8 @@ contradicted "never inflated twice" anyway. This is the replacement:
   ingredient cache for those mips at all; the assembled result still
   lands in the composed-tile cache, so a *repeat* of the same view tile
   never re-inflates anything.
-- **One shared byte cap**, evicted oldest-file-first ("LRU-by-mtime" in
-  the plan's words -- the file's own write-time `mtime`, not a touched-
+- **One shared byte cap**, evicted oldest-file-first (LRU by the file's
+  own write-time `mtime`, not a touched-
   on-read access time, which keeps this independent of filesystem
   atime/noatime settings) whenever a write pushes the cache over it.
 """
@@ -53,8 +51,7 @@ CACHE_MAX_BYTES = 1_000_000_000
 #: this, once the cache is actually at its cap, every single write
 #: thereafter crosses straight back over on its own and pays the full
 #: `rglob`+`stat`+`sort` scan again to evict exactly one file (measured
-#: ~280ms at ~24.6k files -- performance review Finding 2, RC-1,
-#: 2026-11-16). Sweeping to a margin below the cap instead amortizes that
+#: ~280ms at ~24.6k files). Sweeping to a margin below the cap instead amortizes that
 #: scan over the many writes that follow. 90%: enough headroom that an
 #: ordinary panning/warm-up session doesn't re-trigger a sweep every few
 #: writes, without giving up much of the 1GB budget (10%, ~100MB). Same
@@ -66,7 +63,7 @@ _CACHE_LOW_WATER_MARK_FRACTION = 0.9
 TOTAL_MIPS = int(math.log2(TILE_BASE_SIZE_PX)) + 1
 
 #: Defensive cap on how far out a view tile's mip selection can reach --
-#: the plan's own `k` never exceeds 6 for any terrain measured (Afghanistan
+#: `k` never exceeds 6 for any terrain measured (Afghanistan
 #: 32m, the largest grid, is 48x64 tiles), so this never actually binds;
 #: it exists so a future, much larger terrain degrades to "blurriest mip
 #: available" instead of indexing past the mip chain.
@@ -94,9 +91,8 @@ class TileCache:
     background `warmup.WarmupScheduler` thread share one `TileCache`
     instance, so every operation that touches `_total_bytes` or the
     cache directory's contents -- including reads, which can otherwise
-    race a concurrent eviction -- holds `self._lock` (reviewer fix,
-    2026-11-16: a direct concurrency stress test crashed `_enforce_cap`
-    reliably without it)."""
+    race a concurrent eviction -- holds `self._lock` (a direct
+    concurrency stress test crashes `_enforce_cap` reliably without it)."""
 
     def __init__(self, cache_dir: Path, max_bytes: int = CACHE_MAX_BYTES) -> None:
         self._cache_dir = cache_dir
@@ -204,7 +200,7 @@ class TileCache:
         call too, so no concurrent writer/evictor can make a file vanish
         between that stat and this method's own `unlink()` below; the
         `try/except` remains only for ordinary filesystem failures (not a
-        concurrent-eviction race, which the lock now rules out). Sweeps
+        concurrent-eviction race, which the lock rules out). Sweeps
         down to `_CACHE_LOW_WATER_MARK_FRACTION` of the cap, not merely
         back under it -- see that constant's own comment for why."""
         if self._total_bytes <= self._max_bytes:
@@ -241,8 +237,8 @@ def read_and_populate_small_mips(
     """Read one entry's raw bytes, and -- since the cost of inflating it
     is already paid -- populate every small mip (`>= SMALL_MIP_MIN`) not
     already cached, whatever mip this particular call actually needs
-    (plan: "written whenever an entry is inflated for any reason", not
-    only when the small-mip cache itself was consulted). Returns the raw
+    (written whenever an entry is inflated for any reason, not only when
+    the small-mip cache itself was consulted). Returns the raw
     bytes so the caller decodes whichever mip it needs from them."""
     data = read_bytes(location)
     for level in range(SMALL_MIP_MIN, TOTAL_MIPS):
@@ -271,10 +267,9 @@ def compose_view_tile(
     its default (`None`), this call opens a fresh `discovery.
     BatchZipReader` scoped to itself, so its own entry loop below reuses
     one `ZipFile` handle per distinct zip across however many entries
-    this one view tile needs (performance review Finding 1, RC-1,
-    2026-11-16) -- 4 of 5 terrains have exactly one zip per tier, so a
-    middle-zoom or full-tier-overview request that touches many entries
-    no longer reopens it once per entry."""
+    this one view tile needs -- 4 of 5 terrains have exactly one zip per
+    tier, so a middle-zoom or full-tier-overview request that touches
+    many entries does not reopen it once per entry."""
     cached = cache.get_composed_tile(terrain, tier_label, level, vx, vy)
     if cached is not None:
         return cached
@@ -331,9 +326,9 @@ def _compose_view_tile_uncached(
                 # inflate triggered here still opportunistically fills
                 # it for later small-mip requests (same helper as above).
                 # A different middle-zoom view tile touching this same
-                # entry still re-inflates it (plan: "repeated inflation
-                # of the same entry at different middle zooms is
-                # accepted") -- this function never checks the small-mip
+                # entry still re-inflates it (repeated inflation of the
+                # same entry at different middle zooms is accepted) --
+                # this function never checks the small-mip
                 # cache before inflating when `mip < SMALL_MIP_MIN`.
                 data = read_and_populate_small_mips(
                     cache, terrain, tier_label, key, location, read_bytes

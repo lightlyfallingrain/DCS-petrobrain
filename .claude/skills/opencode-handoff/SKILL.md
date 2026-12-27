@@ -21,7 +21,7 @@ hooks, skills, worktree protocol or project memory, and its local model is small
 
 **This skill substitutes OpenCode for the Implementer role only** — a named departure from
 `AGENTS.md`'s role sequences, made to save tokens. Everything else stays Claude's: Explore, Goal
-Aligner, Architect, Plan Aligner before; **Reviewer per stage, perf/security per batch, DoD, merge,
+Aligner, Architect, Goal Aligner (plan check) before; **Reviewer per stage, combined Performance & Security per batch, DoD, merge,
 roadmap edits** after. OpenCode's own `/review` is an optional cheap pre-check, never the gate.
 
 **The packet is the plan, as far as OpenCode knows.** `/implement` takes a plan path; we hand it a
@@ -33,7 +33,7 @@ line plan full of rationale is exactly what a small model does badly.
 Say so and do it the normal way when:
 - the stage is small (≲ 60 changed lines): writing the packet costs about as much as the code;
 - the stage is mostly tier K (below) — nothing worth handing over;
-- the plan has open decisions, or Plan Aligner has not passed — fix the plan first.
+- the plan has open decisions, or Goal Aligner (plan check) has not passed — fix the plan first.
 
 Token honesty: Claude still pays to read the plan and the code at every anchor (needed to write a
 correct packet) plus a light intake per packet. Savings come from not paying for the edit/test/fix
@@ -68,7 +68,7 @@ time. At that depth Claude has nearly written the code. So:
 
 ## Split: `/opencode-handoff <feature> [stage]`
 
-1. **Preconditions.** `plans/<feature>/plan.md` exists; `alignment.md` shows Plan Aligner passed (or
+1. **Preconditions.** `plans/<feature>/plan.md` exists; `alignment.md` shows Goal Aligner (plan check) passed (or
    the work has no behavioural content). The feature worktree and branch exist (`git worktree
    list`); if not, `/new-feature` first. Run `.claude/scripts/worktree-venv.sh --status` in it and
    link any missing venv for the subprojects the stage touches (`worktree-venv.sh <sub>`) — OpenCode
@@ -199,7 +199,7 @@ Mechanical first, reading second; this is a scope check, not the Reviewer.
    - larger defect → write `<stage>-P<n>-fix1.md` from the template naming exactly what is wrong,
      or take the packet back as K. Two failed rounds on one packet → K, and lower the tier limits.
 7. When every packet of the stage is `[x]`: continue the normal sequence — **Reviewer** on the
-   stage diff with `plan.md` (not the packets) as the reference, then perf/security per batch, DoD,
+   stage diff with `plan.md` (not the packets) as the reference, then combined Performance & Security per batch, DoD,
    `/merge` (`AGENTS.md`, Auto-Advance).
 
 ## Why each rule is here

@@ -6,18 +6,16 @@ throttle as the ownship telemetry and world-objects polls
 (`LuaExportAfterNextFrame`, see `aircraft-layer/dcs-export/Export.lua`) and
 pushes one JSON line per poll: a flat object carrying the poll's own
 `t`/timestamp plus the raw `list_indication` return string verbatim, under
-the key `indication`. `Export.lua` does zero tree parsing itself (this
-file's "deliberately dumb" policy) -- `PetrovichIndicationSample.from_json_line`
-is the only supported way to turn that wire text into the typed record the
-rest of the pipeline works with, mirroring `TelemetrySample`'s and
-`WorldObjectsSnapshot`'s role for their own wire formats.
+the key `indication`. `Export.lua` does zero tree parsing itself --
+`PetrovichIndicationSample.from_json_line` is the only supported way to
+turn that wire text into the typed record the rest of the pipeline works
+with, mirroring `TelemetrySample`'s and `WorldObjectsSnapshot`'s role for
+their own wire formats.
 
-Wire format of the `indication` string itself, confirmed live (not desk
-research) per
-`aircraft-layer/research/2026-09-08-pb1-live-spike-results.md` finding 1: a
-**recursive** tree of blocks, not the flat one-block-per-controller shape an
-earlier desk-research session anticipated for a different device. Each block
-looks like:
+Wire format of the `indication` string itself, confirmed live
+(`aircraft-layer/research/2026-09-08-pb1-live-spike-results.md` finding 1):
+a **recursive** tree of blocks, not a flat one-block-per-controller shape.
+Each block looks like:
 
     -----------------------------------------
     <name>
@@ -37,12 +35,9 @@ into a `{name: value}` record containing only the populated nodes, at
 whatever depth they appear, since callers don't need the tree structure
 itself, just which named controllers are currently showing text.
 
-This parser is a from-scratch recursive-descent implementation against the
-wire format confirmed above -- not adapted from any reference
-implementation, per `plans/pb1-perception-logger/plan.md` decision 5's
-reimplement-not-adopt posture (that decision covered the flat kneeboard-style
-format; this extends the same posture to the tree format the live spike
-actually found).
+The parser is a from-scratch recursive-descent implementation against the
+wire format confirmed above, not adapted from any reference
+implementation.
 """
 
 from __future__ import annotations

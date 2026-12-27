@@ -25,6 +25,7 @@ import pytest
 _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
 _CORE_LUA = _PETROBRAIN_DIR / "core.lua"
 _PTT_ICS_LUA = _PETROBRAIN_DIR / "ptt_ics.lua"
+_MI24P_PROFILE_LUA = _PETROBRAIN_DIR / "profiles" / "mi-24p.lua"
 
 _EXEC_TOOLS: tuple[str, ...] = ("luajit", "lua5.5", "lua5.1", "lua")
 
@@ -112,9 +113,13 @@ end
 
 local function debug_log(msg) end
 """
-    constants = "\n".join(
-        _extract_lua_constant(_PTT_ICS_LUA, name)
-        for name in ("ARG_PILOT_PTT", "ARG_OPERATOR_PTT", "PTT_EPSILON")
+    # BL-18: the trigger args are the shipped Mi-24P profile's
+    # (`ptt_ics.configure` binds them from it on a real mission).
+    constants = (
+        f'local _PROFILE = dofile("{_MI24P_PROFILE_LUA.as_posix()}")\n'
+        "local ARG_PILOT_PTT = _PROFILE.ptt.pilot\n"
+        "local ARG_OPERATOR_PTT = _PROFILE.ptt.operator\n"
+        + _extract_lua_constant(_PTT_ICS_LUA, "PTT_EPSILON")
     )
     lines = [constants, preamble]
     lines.extend(

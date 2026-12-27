@@ -1,23 +1,18 @@
-"""`landform-geomorphons`: SRTM tile files -> geomorphons -> ridge/valley
-`feature` rows, cached per tile. Replaces the retired marker-controlled-
-watershed `ingest_terrain`/`ingest_terrain_chunk` (which took an
-already-loaded `ElevationGrid`): this module owns the whole per-tile
-pipeline itself -- resample -> classify -> mask -> close -> thin -> trace
--> clip-to-core -> smooth -> wrap -- including the cache check/write and
-progress logging, per `plans/landform-geomorphons/plan.md`.
+"""SRTM tile files -> geomorphons -> ridge/valley `feature` rows, cached per
+tile. This module owns the whole per-tile pipeline -- resample -> classify
+-> mask -> close -> thin -> trace -> clip-to-core -> smooth -> wrap --
+including the cache check/write and progress logging.
 
 One SRTM `.hgt` tile (1x1 degree) is one processing window, independent of
-whatever region a caller is building (plan design decision 2): a window
-covers its tile's own footprint plus a `margin_cells`-cell margin pulled
-from neighbouring tiles (via `terrain.resample.sample_tiles_bilinear`
-reading the whole `tiles` list, not just the one being processed), so
-classification/thinning near a tile edge sees real context on both sides.
-After tracing, every line is clipped to its own tile's `is_core` region
-(`_split_core_segments`) -- a real ridge crossing a tile boundary is
-stored as two touching `LineString` rows, a feature-identity
-discontinuity accepted elsewhere in this codebase (M10 junction
-splitting, the watershed mechanism's own basin-boundary fragmentation),
-not a positional one.
+whatever region a caller is building: a window covers its tile's own
+footprint plus a `margin_cells`-cell margin pulled from neighbouring tiles
+(via `terrain.resample.sample_tiles_bilinear` reading the whole `tiles`
+list, not just the one being processed), so classification/thinning near a
+tile edge sees real context on both sides. After tracing, every line is
+clipped to its own tile's `is_core` region (`_split_core_segments`) -- a
+real ridge crossing a tile boundary is stored as two touching `LineString`
+rows, a feature-identity discontinuity accepted elsewhere in this codebase
+too (road junction splitting), not a positional one.
 """
 
 import logging
@@ -83,30 +78,18 @@ logger = logging.getLogger(__name__)
 # which `TerrainCacheMeta` already tracks individually) would change a
 # cache's output for the same inputs/knobs -- mirrors `osm_cache`'s
 # `classifier_version` convention.
-#
-# 2 (`fix/landform-relief-gate`): added the relief gate
-# (`terrain.features.filter_by_relief`) and decimation
-# (`terrain.features._decimate_for_storage`) to the per-tile pipeline --
-# both are knobs (`min_relief_m`/`decimation_tolerance_fraction`, tracked
-# individually below) but a cache written by version 1 predates both
-# fields entirely, so `terrain_cache.reader.load_cache_meta` already
-# returns `None` for it (a missing META_FIELDS key, not a mismatch) and
-# forces a full rebuild on its own -- this bump is belt-and-suspenders
-# for that same invalidation, stated explicitly per this constant's own
-# convention rather than relying only on the missing-key path.
 EXTRACTOR_VERSION = 2
 
-# Matches SRTM3's nominal resolution (plan design decision 1).
+# Matches SRTM3's nominal resolution.
 DEFAULT_SPACING_M = 90.0
 
 # ~1.8 km at the default spacing -- comfortably above the geomorphons
 # `lookup_cells` floor, with room for the 3x3 closing/thinning
-# neighbourhood (plan design decision 2).
+# neighbourhood.
 DEFAULT_MARGIN_CELLS = 20
 
 # How often the per-tile loop logs progress -- every tile, since a tile's
-# own vectorised pass is fast enough that sub-tile progress isn't needed
-# (plan's "Progress logging and resumability" section).
+# own vectorised pass is fast enough that sub-tile progress isn't needed.
 _PROGRESS_LOG_INTERVAL_TILES = 1
 
 
@@ -154,8 +137,7 @@ def tiles_for_region(
     `ingest_terrain` processes every tile it is given across the tile's
     whole extent, so without this a build pays for every `.hgt` file
     physically staged in `--srtm-dir` -- 288 for `afghanistan-full`, of
-    which the region needed 158 (`plans/multi-theatre-afghanistan/
-    performance.md` finding #3). The test runs in DCS space, the
+    which the region needs 158 (measured). The test runs in DCS space, the
     authoritative one (see `build.region`), against `_tile_dcs_bbox`'s
     sampled tile envelope.
 
@@ -196,8 +178,7 @@ def _split_core_segments(
 ) -> list[list[tuple[int, int]]]:
     """Split `cells` (one traced line's `(row, col)` path) at every point
     it crosses from `is_core` to not, keeping only the core-side runs of
-    at least `min_cells` cells -- plan design decision 2's "clip, don't
-    merge" seam handling."""
+    at least `min_cells` cells -- "clip, don't merge" seam handling."""
     segments: list[list[tuple[int, int]]] = []
     current: list[tuple[int, int]] = []
     for row, col in cells:
@@ -305,12 +286,10 @@ def ingest_terrain(
 
     `region` identifies the cache (name + bbox), it does **not** clip the
     extracted geometry -- a tile is its own processing window regardless
-    of which region's build supplied it (plan design decision 2). A
-    region-scoped build therefore stores whatever ridge/valley lines its
-    given tile(s) produce across their *whole* tile extent, not just the
-    region's own smaller bbox; see `plans/landform-geomorphons/
-    implementation.md` for why this is left unaddressed rather than
-    designed here. `build.pipeline` narrows the tile list to the region
+    of which region's build supplied it. A region-scoped build therefore
+    stores whatever ridge/valley lines its given tile(s) produce across
+    their *whole* tile extent, not just the region's own smaller bbox (an
+    accepted limitation). `build.pipeline` narrows the tile list to the region
     first with `tiles_for_region`, which bounds the cost; the geometry of
     a kept tile is still stored across its whole extent.
 
@@ -326,12 +305,10 @@ def ingest_terrain(
     `build.pipeline`'s OSM streaming-ingest `_flush_nodes`/`_flush_ways`/
     `_flush_areas` callback pattern). A theatre's worth of features held in
     one Python list measured ~22 KB/feature and reached an estimated
-    29 GB+ peak RSS extrapolated to a full Syria build
-    (`plans/landform-geomorphons/performance.md`'s blocking finding) --
-    the per-tile cache this module already writes to proves per-tile
-    granularity is a safe, resumable unit, so this streams inserts at that
-    same granularity instead of behind one theatre-wide list. Peak memory
-    is now bounded by the largest single tile's own feature set, not by
+    29 GB+ peak RSS extrapolated to a full Syria build -- the per-tile
+    cache this module writes to makes per-tile granularity a safe,
+    resumable unit, so this streams inserts at that same granularity
+    instead of behind one theatre-wide list. Peak memory is bounded by the largest single tile's own feature set, not by
     cumulative theatre feature count.
     """
     started_at = time.monotonic()
@@ -370,11 +347,10 @@ def ingest_terrain(
         write_meta(conn, expected_meta)
 
     # A whole-build cache hit is handled by the same per-tile loop as a
-    # fresh/resumed build (not a separate `load_all_features` fast path --
-    # that call materialised every cached feature across the entire
-    # theatre into one list, the same unbounded-accumulation shape this
-    # fix removes from the fresh-build path, just hit on a warm rebuild
-    # instead). Treating every tile as "already complete" here reuses the
+    # fresh/resumed build (not a `load_all_features` fast path, which would
+    # materialise every cached feature across the entire theatre into one
+    # list -- the same unbounded accumulation the fresh-build path avoids).
+    # Treating every tile as "already complete" here reuses the
     # one cache-hit branch below, so a warm rebuild is bounded by one
     # tile's features at a time too.
     whole_build_cache_hit = n_tiles > 0 and is_build_complete(conn)

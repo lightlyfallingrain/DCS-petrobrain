@@ -1,16 +1,12 @@
-"""Tests for `perception.estimation` -- the error model and perturbation
-`plans/precise-position-belief/plan.md` Stages 1-2 introduced, extended by
-`BL-B64` Stage 1b, and restructured by `plans/relative-distance-grouping/
-plan.md` (`BL-B108`) Stage 1.
+"""Tests for `perception.estimation` -- the error model and perturbation.
 
-**`BL-B108`: the exact-offset pins on the down-range axis are gone,
-replaced by statistical property tests** (plan escalation item 1, user
-answer "ok", 2026-10-31) -- the down-range draw is now a correlated
-three-part model (module docstring), not a single deterministic-per-
-observation-id offset, so a pinned exact value would pin one arbitrary
-realisation of a random field rather than a property of the model. Bearing
-(cross-range) keeps its own per-observation, per-object-bias structure
-unchanged, so its tests stay pinned where that is still the right shape."""
+**The down-range axis has statistical property tests, not exact-offset
+pins** (user's choice): the down-range draw is a correlated three-part
+model (module docstring), not a single deterministic-per-observation-id
+offset, so a pinned exact value would pin one arbitrary realisation of a
+random field rather than a property of the model. Bearing (cross-range)
+keeps its own per-observation, per-object-bias structure, so its tests
+stay pinned where that is still the right shape."""
 
 from __future__ import annotations
 
@@ -62,10 +58,9 @@ def test_naked_eye_sigma_scales_with_range() -> None:
 
 
 def test_down_range_sigma_dominates_cross_range_sigma() -> None:
-    """The plan's central claim: a human points at a thing far better than
-    he judges its distance -- cross-range error must be several times
-    *smaller* than down-range error, the reverse of the old (deleted)
-    quantisation-derived model."""
+    """The model's central claim: a human points at a thing far better
+    than he judges its distance -- cross-range error must be several times
+    *smaller* than down-range error."""
     sigma_cross_m, sigma_down_m = look_sigma_m(3000.0, UNAIDED_OPTIC)
 
     assert sigma_cross_m < sigma_down_m
@@ -73,12 +68,10 @@ def test_down_range_sigma_dominates_cross_range_sigma() -> None:
 
 
 def test_binocular_optic_gets_its_own_declared_range_scale() -> None:
-    """`BL-B108` Q3 (user, 2026-10-31): binoculars now get a tighter
-    absolute down-range sigma than naked eye, `BINOCULAR_RANGE_SIGMA_
-    SCALE` (0.7) of it -- closing the live asymmetry `BL-B55`'s roadmap
-    entry once flagged. Cross-range is unaffected (binoculars are not a
-    sight optic, so `_SIGHT_BEARING_SIGMA_SCALE_BY_OPTIC` does not apply
-    to it)."""
+    """User's choice: binoculars get a tighter absolute down-range sigma
+    than naked eye, `BINOCULAR_RANGE_SIGMA_SCALE` (0.7) of it.
+    Cross-range is unaffected (binoculars are not a sight optic, so
+    `_SIGHT_BEARING_SIGMA_SCALE_BY_OPTIC` does not apply to it)."""
     cross_eye, down_eye = look_sigma_m(3000.0, UNAIDED_OPTIC)
     cross_binocular, down_binocular = look_sigma_m(3000.0, BINOCULAR_OPTIC)
 
@@ -88,11 +81,11 @@ def test_binocular_optic_gets_its_own_declared_range_scale() -> None:
 
 
 def test_sight_optics_get_a_smaller_down_range_sigma_than_the_naked_eye() -> None:
-    """Direction §11/§14: the stadiametric aid makes the sight's range
-    estimate better than the naked eye's, though still not exact -- the
-    down-range sigma must shrink for both sight optics, and narrow (finer
+    """User's rule: the stadiametric aid makes the sight's range estimate
+    better than the naked eye's, though still not exact -- the down-range
+    sigma must shrink for both sight optics, and narrow (finer
     stadiametric resolution) must shrink it further than wide, and both
-    tighter than binoculars (`BL-B108`)."""
+    tighter than binoculars."""
     _cross_eye, down_eye = look_sigma_m(3000.0, UNAIDED_OPTIC)
     _cross_bino, down_bino = look_sigma_m(3000.0, BINOCULAR_OPTIC)
     _cross_wide, down_wide = look_sigma_m(3000.0, SIGHT_WIDE_OPTIC)
@@ -106,7 +99,7 @@ def test_sight_optics_get_a_smaller_down_range_sigma_than_the_naked_eye() -> Non
 
 
 def test_sight_cross_range_sigma_is_derived_from_the_fov_ratio() -> None:
-    """Direction §11: "a narrower field is a tighter bearing read" -- the
+    """User's rule: "a narrower field is a tighter bearing read" -- the
     cross-range scale is the active optic's own `fov_half_angle_deg`
     divided by `BINOCULAR_OPTIC`'s (the regime `BEARING_SIGMA_DEG` is
     already calibrated against), not an independent judgement constant.
@@ -162,9 +155,9 @@ def test_perturbed_range_is_floored_at_zero() -> None:
 
 
 def test_systematic_bias_never_redrawn_for_the_same_object_id() -> None:
-    """`BL-B108`: the down-range half of the per-object systematic bias is
-    retired (module docstring) -- `systematic_bias_m` now returns a single
-    cross-range (bearing) float."""
+    """The per-object systematic bias has no down-range half (module
+    docstring) -- `systematic_bias_m` returns a single cross-range
+    (bearing) float."""
     sigma_cross_m, _sigma_down_m = look_sigma_m(1000.0, UNAIDED_OPTIC)
 
     first = systematic_bias_m(42, sigma_cross_m)
@@ -185,20 +178,20 @@ def test_systematic_bias_scaled_to_declared_fraction_of_single_look_sigma() -> N
     assert math.isclose(cross_2x, cross_1x * 2.0)
 
 
-# -- plans/attack-run/plan.md Decision 16 item 5 / Decision 11 REVISED ---
+# -- relative direction while looking ------------------------------------------
 
 
 def test_relative_direction_sigma_is_zero_as_settled_by_the_user() -> None:
-    """Settled by §20, 2026-10-14 -- *"Relative direction while he's
-    looking at it -> exact."*"""
+    """User's rule: *"Relative direction while he's looking at it ->
+    exact."*"""
     assert RELATIVE_DIRECTION_SIGMA_DEG == 0.0
 
 
 def test_perturbed_relative_direction_is_identity_at_zero_sigma() -> None:
     """At `RELATIVE_DIRECTION_SIGMA_DEG == 0.0` the perturbation must be a
-    true identity function, not merely a draw scaled to zero -- so §18's
-    "exact while the look holds" is a parameter, not a structural
-    property that happens to read zero (Decision 11 REVISED)."""
+    true identity function, not merely a draw scaled to zero -- so "exact
+    while the look holds" is a parameter, not a structural property that
+    happens to read zero."""
     forward_m, right_m, up_m = perturbed_relative_direction(
         observation_id="OBS_1", forward_m=950.0, right_m=120.0, up_m=-40.0
     )
@@ -220,7 +213,7 @@ def test_perturbed_relative_direction_identity_holds_for_degenerate_offset() -> 
     assert (forward_m, right_m, up_m) == (0.0, 0.0, 0.0)
 
 
-# -- BL-B108 Stage 1: the correlated three-part down-range model --------
+# -- the correlated three-part down-range model ---------------------------
 
 
 def _absolute_down_range_rms(n: int = 1200) -> float:
@@ -246,24 +239,20 @@ def _absolute_down_range_rms(n: int = 1200) -> float:
     return math.sqrt(statistics.fmean(x * x for x in errors_over_sigma))
 
 
-@pytest.mark.slow  # ~9.5 s ensemble: full suite (DoD) only, not the fast set (2026-11-16)
+@pytest.mark.slow  # ~9.5 s ensemble: full suite (DoD) only, not the fast set
 def test_absolute_down_range_rms_matches_fractional_sigma(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """E4: "the spoken range keeps today's size of error" -- the RMS of
-    the perturbed range's error, across many independent geometries and
-    objects, must land within the plan's own declared +/-10% of the
-    declared `sigma_down_m`.
+    """Rule: "the spoken range keeps today's size of error" -- the RMS of the
+    perturbed range's error, across many independent geometries and
+    objects, must land within +/-10% of the declared `sigma_down_m`.
 
-    **`BL-B108` amendment**: `UNAIDED_OPTIC`'s field is now a tiered sum
-    of four independent per-tier realisations (`_tiered_field`), so one
-    fixed realisation's RMS over this test's own finite domain sweep is
-    noisier than before this amendment on its own, single-field draw --
-    review round 2's own root-cause finding (fragile single-realisation
-    tests), confirmed here by measurement (one draw: 1.28x; swept over an
-    ensemble of draws via `_FIELD_REALISATION_SALT`: mean 1.00-1.03x
-    across repeated 10-realisation trials). An ensemble mean, not one
-    draw, is the property this model actually promises."""
+    `UNAIDED_OPTIC`'s field is a tiered sum of four independent per-tier
+    realisations (`_tiered_field`), so one fixed realisation's RMS over
+    this test's own finite domain sweep is noisy (measured: one draw
+    1.28x; swept over an ensemble of draws via `_FIELD_REALISATION_SALT`:
+    mean 1.00-1.03x across repeated 10-realisation trials). An ensemble
+    mean, not one draw, is the property this model actually promises."""
     means = []
     for trial_salt in range(10):
         monkeypatch.setattr(
@@ -420,8 +409,7 @@ def test_stable_range_correlation_is_one_at_identical_geometry() -> None:
     assert math.isclose(rho_near, 1.0)
 
 
-# -- BL-B108 amendment ("cross-optic error model"): the tiered-field ladder
-# replaces the retired CROSS_OPTIC_RANGE_SHARE flat scale ---------------
+# -- cross-optic error model: the tiered-field ladder --------------------
 
 
 def test_optic_range_correlation_is_one_for_the_same_optic() -> None:
@@ -430,9 +418,8 @@ def test_optic_range_correlation_is_one_for_the_same_optic() -> None:
 
 
 def test_optic_range_correlation_is_the_tighter_over_looser_ratio() -> None:
-    """`BL-B108` amendment, "The model (Stage A)": `min(k)/max(k)` of the
-    two optics' own range-scale ladder entries -- the honest agreement
-    ceiling, not a flat judgement constant."""
+    """`min(k)/max(k)` of the two optics' own range-scale ladder entries
+    -- the honest agreement ceiling, not a flat judgement constant."""
     expected = min(1.0, BINOCULAR_RANGE_SIGMA_SCALE) / max(
         1.0, BINOCULAR_RANGE_SIGMA_SCALE
     )
@@ -459,13 +446,11 @@ def test_optic_range_correlation_is_zero_outside_the_ladder() -> None:
 
 
 def test_stable_range_correlation_is_partial_for_a_different_ladder_optic() -> None:
-    """A different *ladder* optic no longer collapses both correlations
-    to zero -- both `rho_view` and `rho_near` are the same geometric
-    kernel as the same-optic case, scaled by `optic_range_correlation`'s
-    ratio (`BL-B108` amendment -- replaces the review follow-up's flat,
-    `rho_near`-zeroing `CROSS_OPTIC_RANGE_SHARE`). At identical geometry
-    both kernels are `1.0`, so `rho_view == rho_near == optic_range_
-    correlation(...)` exactly."""
+    """A different *ladder* optic does not collapse both correlations to
+    zero -- both `rho_view` and `rho_near` are the same geometric kernel
+    as the same-optic case, scaled by `optic_range_correlation`'s ratio.
+    At identical geometry both kernels are `1.0`, so `rho_view ==
+    rho_near == optic_range_correlation(...)` exactly."""
     k = optic_range_correlation("unaided", "binocular")
     rho_view, rho_near = stable_range_correlation(0.0, 1.0, "unaided", "binocular")
     assert math.isclose(rho_view, k)
@@ -516,8 +501,7 @@ def test_stable_down_sigma_m_is_the_s_and_f_parts_combined() -> None:
     assert stable_down_sigma_m(sigma_down_m) < sigma_down_m
 
 
-# -- plans/bl-b104-ground-contacts-on-ground/plan.md Stage 3, restructured
-# by BL-B108 Stage 1 --------------------------------------------------
+# -- ground contacts on the ground ------------------------------------------
 
 
 def test_surface_range_estimate_cue_b_absent_at_level_look_matches_cue_a() -> None:
@@ -697,11 +681,10 @@ def test_surface_range_estimate_never_references_relative_direction_channel() ->
 
 
 def test_surface_range_estimate_cue_b_uses_an_independent_field_from_cue_a() -> None:
-    """`BL-B108`: cue B's depression draw must be keyed on its own seed
-    domain (`field_domain="depression"`), not share cue A's realisation --
-    across many poll keys at a fixed steep geometry (cue B present
-    throughout), the fused result must not just track cue A's own draw one
-    for one."""
+    """Cue B's depression draw must be keyed on its own seed domain
+    (`field_domain="depression"`), not share cue A's realisation -- across
+    many poll keys at a fixed steep geometry (cue B present throughout),
+    the fused result must not just track cue A's own draw one for one."""
     true_range_m = 2000.0
     height_above_unit_m = 300.0
     _c, sigma_a_m = look_sigma_m(true_range_m, UNAIDED_OPTIC)
@@ -741,9 +724,7 @@ def test_surface_range_estimate_cue_b_uses_an_independent_field_from_cue_a() -> 
 def test_surface_range_estimate_converges_to_a_stable_value_not_truth() -> None:
     """Repeated looks from the *same* geometry (poll key varying only the
     small `a`-weighted term) must converge toward the geometry's own
-    stable draw, not toward truth (E4: dwell does not make range exact) --
-    the `BL-B108` replacement for the retired per-object bias's own
-    convergence test."""
+    stable draw, not toward truth (dwell does not make range exact)."""
     true_distance_m = 2000.0
     height_above_unit_m = 300.0
     samples = [
@@ -764,20 +745,19 @@ def test_surface_range_estimate_converges_to_a_stable_value_not_truth() -> None:
     assert statistics.pstdev(samples) < 0.5 * sigma_a_m
 
 
-# --- BL-B110 Stage 1, "Priority 1": the rough-location fence -------------
+# --- the rough-location fence ------------------------------------------------
 #
-# `plans/expected-area-check/plan.md` Decision 10: the naked eye's own
-# declared down-range sigma must stay at or below `0.2 * R` and its
-# cross-range angle at or below half an o'clock (15 degrees), at every
-# range 0.5-6 km and every height above the unit 0-800 m, air or ground,
-# under every shipped tuning key -- the measured claim that makes Priority
-# 1 ("detection and rough location") need no binocular look at all. This
-# is a test fence, not a tunable (Decision 10, default proceeds): nothing
-# in flight compares a belief to this allowance, so a `defaults.toml` key
-# for it would tell a reader tuning it something false. If this test ever
+# The naked eye's own declared down-range sigma must stay at or below
+# `0.2 * R` and its cross-range angle at or below half an o'clock (15
+# degrees), at every range 0.5-6 km and every height above the unit
+# 0-800 m, air or ground, under every shipped tuning key -- the measured
+# claim that makes priority 1 ("detection and rough location") need no
+# binocular look at all. This is a test fence, not a tunable: nothing in
+# flight compares a belief to this allowance, so a `defaults.toml` key for
+# it would tell a reader tuning it something false. If this test ever
 # fails, a naked-eye look's own rough-location grade has quietly become
-# worse than the model Stage 1 was built against, and priority-1 looks
-# would need to become real binocular looks after all.
+# worse than the expected-area model assumes, and priority-1 looks would
+# need to become real binocular looks after all.
 
 _ROUGH_LOCATION_RANGES_M: Final = (
     500.0,

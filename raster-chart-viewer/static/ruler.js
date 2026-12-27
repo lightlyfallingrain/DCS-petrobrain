@@ -1,33 +1,29 @@
 "use strict";
 
-// RC-3: a measuring ruler over the chart. Video game add-on context -- this is a browser
+// A measuring ruler over the chart. Video game add-on context -- this is a browser
 // measuring tool over DCS World's own RasterCharts, nothing here touches real hardware.
 //
 // The ruler is a chart tool (static/chart-tools.js owns the shared handling: the instance
 // registry, the move/rotate gesture state machine, and the press-priority arbitration across
-// every registered kind, plan U17/U22). This module supplies only what is specific to the ruler:
-// its own pure engraving core (the fixed tick list: 10 km, minor 500 m, major 1 km, U26), the geometry for its two end
-// handles (U19 -- hit-testing them, and rotating the ruler about whichever one is *not* being
-// dragged), its own `draw`, its toolbar button and 32m-tier lifecycle (U1), and (RC-3 next stage,
-// snap-spec.md) a per-instance `snapEdge()` exposing its ticked edge and snap/leave distances for
-// chart-tools.js's own cross-instance "nearest edge wins" lookup. A second tool with a different
-// shape (the compass rose: a disc, per compass-rose-spec.md) registers with the same manager the
-// same way, reusing the handling above unchanged.
+// every registered kind). This module supplies only what is specific to the ruler: its own pure
+// engraving core (the fixed tick list), the geometry for its two end handles (hit-testing them,
+// and rotating the ruler about whichever one is *not* being dragged), its own `draw`, its toolbar
+// button and 32m-tier lifecycle, and a per-instance `snapEdge()` exposing its ticked edge and
+// snap/leave distances for chart-tools.js's own cross-instance "nearest edge wins" lookup. A
+// second tool with a different shape (the compass rose: a disc) registers with the same manager
+// the same way, reusing the handling above unchanged.
 //
-// The ruler lies *on the chart* (U20, 2026-12-08: "no glass. Tools on the map and they stay fixed
-// on the map"), superseding the first pass's glass-anchoring model: `center`/`angleDeg`/`lengthPx`
-// are chart (image) px, the same frame an RC-2 stroke already uses, so panning and zooming move
-// and scale the ruler with the chart exactly as they already do for a stroke -- not a new
-// mechanism. It paints onto chart-tools.js's shared `#tools-overlay` canvas via the viewport's own
-// chart->screen projection (C7), not a DOM element of its own; hit-testing runs in chart
-// coordinates too, on the raw pointer position chart-tools.js converts before calling `hitTest`
-// (see that module's own comment for why -- unchanged in spirit from the first pass's "never
-// `event.target`" reasoning, only the coordinate frame changed).
+// The ruler lies *on the chart* (no glass; tools stay fixed on the map): `center`/`angleDeg`/
+// `lengthPx` are chart (image) px, the same frame a stroke uses, so panning and zooming move and
+// scale the ruler with the chart exactly as they do for a stroke -- not a new mechanism. It paints
+// onto chart-tools.js's shared `#tools-overlay` canvas via the viewport's own chart->screen
+// projection, not a DOM element of its own; hit-testing runs in chart coordinates too, on the raw
+// pointer position chart-tools.js converts before calling `hitTest` (see that module's own
+// comment for why -- never `event.target`).
 //
-// A fixed engraving (U21, now U26's 10 km / 500 m / 1 km default): the adaptive 1-2-5-ladder/level-of-detail
-// engraving the first two passes had is gone entirely, since there is no longer a zoom-dependent
-// step to choose -- the ruler's markings are now a fixed physical feature of the instrument, like
-// a real ruler's printed centimetres, recomputed only from its own fixed length.
+// A fixed engraving: no zoom-dependent step -- the ruler's markings are a fixed physical feature
+// of the instrument, like a real ruler's printed centimetres, recomputed only from its own fixed
+// length.
 //
 // Same two-layer shape as drawing.js: a pure core (ticks, handle geometry) with no DOM, exported
 // for `node --test`; a chart-tools wiring layer on top, built only when a browser `document`
@@ -37,7 +33,7 @@
 
   // Ground metres per chart pixel on the 32m tier, measured against the chart's own printed MGRS
   // grid (raster-chart-viewer/research/2026-12-08-chart-scale-mgrs.md): 32.000 m/px, to within
-  // 0.3% on average over seven long-span measurements. The ruler is 32m-tier only (U1), so this
+  // 0.3% on average over seven long-span measurements. The ruler is 32m-tier only, so this
   // one constant is enough -- it is not the general-purpose scale fact world-model's
   // registration.py carries for a different tier and a different job.
   var CHART_M_PER_PX = 32;
@@ -45,18 +41,15 @@
   // Chart px per km at the 32m tier, derived from the one scale constant above.
   var CHART_PX_PER_KM = 1000 / CHART_M_PER_PX;
 
-  // The built-in ruler (U26, user 2026-12-09: "let's set a default ruler for now: length 10 km,
-  // minor tick every 500m, major tick every 1 km"). The ruler actually used comes from the
-  // first entry of static/tools-config.json (U27); this is the fallback when that file is
+  // The built-in ruler. The ruler actually used comes from the first entry of
+  // static/tools-config.json; this is the fallback when that file is
   // missing or its first ruler is invalid. The engraving is a fixed physical marking on the
   // instrument, not recomputed from the current zoom; no labels.
-  // widthKm and labelSizeKm (user, 2026-12-09: "have it [number size] for rulers too ... also make
-  // the tool size (=dimensions) configurable") are optional in the config; these are their
-  // defaults (1.5 km wide, 0.45 km numbers -- the previous fixed 48 chart px and 48/3.5 chart px).
-  // U37 (user, 2026-12-09: "set default ruler lenght to 30 km - set default ruler width to 2 *
-  // it's current width"): 30 km long, 3 km wide.
+  // widthKm and labelSizeKm (tool dimensions and number size) are optional in the config; these
+  // are their defaults. Default ruler (user's choice): 30 km long, 3 km wide, minor tick every
+  // 500 m, major tick every 1 km.
   var DEFAULT_RULER_SPEC = { lengthKm: 30, majorTickKm: 1, minorTickKm: 0.5, widthKm: 3, labelSizeKm: 0.45 };
-  // U37: "keep the image in tool box as it is" -- the picture keeps the earlier 10 km ruler's look.
+  // The tool box picture keeps a 10 km ruler's look (user's choice).
   var PREVIEW_RULER_SPEC = { lengthKm: 10, majorTickKm: 1, minorTickKm: 0.5, widthKm: 1.5, labelSizeKm: 0.45 };
   var RULER_WIDTH_MIN_KM = 0.05;
   var RULER_LABEL_SIZE_MIN_KM = 0.05;
@@ -70,9 +63,8 @@
   var RULER_MAX_TICKS = 4000;
 
   // The ruler's drawn dimensions in chart px, from a spec (widthKm, labelSizeKm configurable):
-  // tick heights and the yellow end circles (U19) are fractions of the width, so they scale with
-  // it and with the chart (user, 2026-12-08: the circles "must scale with zoom, they are part of
-  // the ruler"). Fractions are first cuts, tuned by eye.
+  // tick heights and the end circles are fractions of the width, so they scale with it and with
+  // the chart (they are part of the ruler). Fractions are first cuts, tuned by eye.
   function rulerDimensionsPx(spec) {
     var widthPx = spec.widthKm * CHART_PX_PER_KM;
     return {
@@ -87,11 +79,11 @@
 
   // Numbers below this height on screen are unreadable and are not drawn; the ticks still are.
   var LABEL_MIN_SCREEN_PX = 6;
-  // T24: one tile of the wear texture spans this much of the ruler (km), so the scratches keep
+  // One tile of the wear texture spans this much of the ruler (km), so the scratches keep
   // their size on the object as the chart zooms.
   var WEAR_TILE_KM = 6;
 
-  // Marker-snap distances (RC-3 next stage, snap-spec.md S2/S4), as fractions of the ruler's own
+  // Marker-snap distances, as fractions of the ruler's own
   // width -- "within half the ruler width" to start snapping, "more than one ruler width away"
   // to leave it. First cuts, to tune live.
   var SNAP_DISTANCE_WIDTH_FRACTION = 0.5;
@@ -153,9 +145,8 @@
     return ticks;
   }
 
-  // U38 (user, 2026-12-10: "instead of fixed tool sizes, dynamic sizes - tool size a certain
-  // (configurable) proportion of screen width. Set itinial value as .6 for ruler and harppi, .4
-  // for rose"; asked when: "At take-out"): a ruler taken out of the box is `screen_fraction` of
+  // Tool sizes are dynamic, a configurable share of the screen width set at take-out: a ruler
+  // taken out of the box is `screen_fraction` of
   // the view's width long; the configured ruler is the template its proportions come from.
   var DEFAULT_SCREEN_FRACTION = 0.6;
   var SCREEN_FRACTION_MIN = 0.05;
@@ -195,7 +186,7 @@
     return best;
   }
 
-  // U38: the ruler spec for a ruler `lengthKm` long, shaped like `template` (the configured
+  // The ruler spec for a ruler `lengthKm` long, shaped like `template` (the configured
   // ruler): width and number size scale with the length; the long-tick step scales too and is
   // rounded to a nice step, the short-tick step divides it about as the template's does (by 2,
   // 4, 5 or 10), kept at least RULER_MIN_TICK_KM and within RULER_MAX_TICKS. The length is held
@@ -244,13 +235,13 @@
     return String(km === 0 ? 0 : km);
   }
 
-  // The ruler spec to use from a parsed tools-config.json object (U27: "just pick the first
-  // configured ruler until support for many exist"). Returns `{spec, error}`: the first entry of
-  // `config.rulers` as `{lengthKm, majorTickKm, minorTickKm}` when it is valid, else
-  // DEFAULT_RULER_SPEC with `error` saying why, for the page to log. Valid means every value is a
-  // finite number, minor tick >= RULER_MIN_TICK_KM, minor <= major <= length <= RULER_MAX_LENGTH_KM,
-  // and at most RULER_MAX_TICKS minor ticks. A major step that is not a multiple of the minor step
-  // is allowed: the major ticks then fall only where the two coincide.
+  // The ruler spec to use from a parsed tools-config.json object (the first configured ruler;
+  // several are not supported). Returns `{spec, error}`: the first entry of `config.rulers` as
+  // `{lengthKm, majorTickKm, minorTickKm}` when it is valid, else DEFAULT_RULER_SPEC with `error`
+  // saying why, for the page to log. Valid means every value is a finite number, minor tick >=
+  // RULER_MIN_TICK_KM, minor <= major <= length <= RULER_MAX_LENGTH_KM, and at most RULER_MAX_TICKS
+  // minor ticks. A major step that is not a multiple of the minor step is allowed: the major ticks
+  // then fall only where the two coincide.
   function rulerSpecFromConfig(config) {
     function fallback(error) {
       return { spec: DEFAULT_RULER_SPEC, error: error };
@@ -303,11 +294,9 @@
   // end. The ticks are drawn along the face's local top edge (y = 0), 0 at the local left, and the
   // face is rotated by `angleDeg` about its centre -- the same local frame `hitTestRuler` and
   // `rotateAboutHandle` below use, so this stays correct after a handle rotation with no change of
-  // its own: center/lengthPx/angleDeg are exactly what a rotation updates. Coordinate-agnostic (the
-  // same formula was correct in screen px in earlier passes and is exactly as correct in chart px
-  // now, unchanged). Exposed for the next RC-3 stage, marker snapping to the ruler edge (plan.md,
-  // "Out of scope": "The ruler's code should expose its edge line"). Returns null for a non-finite
-  // input.
+  // its own: center/lengthPx/angleDeg are exactly what a rotation updates. Coordinate-agnostic
+  // (as correct in screen px as in chart px). Exposed for marker snapping to the ruler edge.
+  // Returns null for a non-finite input.
   function engravedEdgeLine(center, lengthPx, widthPx, angleDeg) {
     if (
       !center || !isFiniteNumber(center.x) || !isFiniteNumber(center.y) ||
@@ -324,7 +313,7 @@
     return { zero: toScreen(-lengthPx / 2, -widthPx / 2), end: toScreen(lengthPx / 2, -widthPx / 2) };
   }
 
-  // The snap/leave distances (RC-3 next stage, S2/S4) for a ruler `widthChartPx` wide: snap within
+  // The snap/leave distances for a ruler `widthChartPx` wide: snap within
   // half the width, leave beyond one full width. Returns null for non-finite/non-positive input
   // (sane values).
   function snapDistancesForWidth(widthChartPx) {
@@ -373,11 +362,11 @@
   }
 
   // Hit-tests `point` (same frame as `center` -- chart px) against the ruler at
-  // `center`/`lengthPx`/`widthPx`/`angleDeg`: the two end-handle circles (U19, checked first so a
-  // handle overlapping the body rectangle's corner wins) take priority over the body rectangle.
-  // `handleRadius` (same units as the other geometry, chart px) is supplied by the caller, so
-  // other ruler lengths can size their handles later. Returns `null` (no hit), `{zone: "handle", end: 0 | 1}` or
-  // `{zone: "body"}`.
+  // `center`/`lengthPx`/`widthPx`/`angleDeg`: the two end-handle circles (checked first so a handle
+  // overlapping the body rectangle's corner wins) take priority over the body rectangle.
+  // `handleRadius` (same units as the other geometry, chart px) is supplied by the caller, so other
+  // ruler lengths can size their handles later. Returns `null` (no hit), `{zone: "handle", end: 0 |
+  // 1}` or `{zone: "body"}`.
   function hitTestRuler(point, center, lengthPx, widthPx, angleDeg, handleRadius) {
     var local = toLocalFrame(point, center, angleDeg);
     if (
@@ -388,7 +377,7 @@
     ) {
       return null;
     }
-    // `handleRadius` 0: no end handles, the whole ruler is body (U36: the yellow circles are gone).
+    // `handleRadius` 0: no end handles, the whole ruler is body.
     var handleLocal = [{ x: -lengthPx / 2, y: 0 }, { x: lengthPx / 2, y: 0 }];
     for (var end = 0; handleRadius > 0 && end < handleLocal.length; end++) {
       var dx = local.x - handleLocal[end].x;
@@ -404,21 +393,21 @@
   }
 
   // The new `{center, angleDeg}` for dragging end handle `draggedEnd` (0 or 1) to `pointerPoint`
-  // (same frame as `center`), keeping the *other* end fixed and the length unchanged (U19): the
-  // dragged end's new position is always exactly `lengthPx` from the fixed end, in the direction
-  // of `pointerPoint` from the fixed end -- the pointer's *direction*, not its distance, per the
-  // plan. Coordinate-agnostic (unchanged from the previous pass; correct in chart px as it was in
-  // screen px). Returns null (sane values: keep the previous centre/angle) when the pointer sits
-  // on top of the fixed end, or any input is non-finite -- a degenerate drag has no defined
-  // direction and must not spin the ruler toward an arbitrary one.
+  // (same frame as `center`), keeping the *other* end fixed and the length unchanged: the dragged
+  // end's new position is always exactly `lengthPx` from the fixed end, in the direction of
+  // `pointerPoint` from the fixed end -- the pointer's *direction*, not its distance.
+  // Coordinate-agnostic (correct in chart px as in screen px). Returns null (sane values: keep the
+  // previous centre/angle) when the pointer sits on top of the fixed end, or any input is
+  // non-finite -- a degenerate drag has no defined direction and must not spin the ruler toward an
+  // arbitrary one.
   //
-  // U30 (user, 2026-12-09: "ruler rotate point is both end *corner* at scale side. The exact point
-  // where the scale shows 0 or max number."): given `widthPx`, the fixed point is the other end's
-  // corner on the ticked edge (engravedEdgeLine's `zero`/`end`), not the end's centreline point,
-  // and the dragged handle stays under the pointer. The handle sits at local (+-L/2, 0) and the
-  // pivot corner at (-+L/2, -W/2), so the corner-to-handle offset is (+-L, W/2) in the ruler's
-  // frame: the new angle turns that offset onto the corner-to-pointer direction. Without
-  // `widthPx` (or 0) this is the earlier centreline pivot.
+  // The rotation point is an end's *corner* on the scale side, exactly where the scale shows 0 or
+  // its maximum: given `widthPx`, the fixed point is the other end's corner on the ticked edge
+  // (engravedEdgeLine's `zero`/`end`), not the end's centreline point, and the dragged handle stays
+  // under the pointer. The handle sits at local (+-L/2, 0) and the pivot corner at (-+L/2, -W/2),
+  // so the corner-to-handle offset is (+-L, W/2) in the ruler's frame: the new angle turns that
+  // offset onto the corner-to-pointer direction. Without `widthPx` (or 0) this is a centreline
+  // pivot.
   function rotateAboutHandle(draggedEnd, center, lengthPx, angleDeg, pointerPoint, widthPx) {
     if (!isFiniteNumber(lengthPx) || lengthPx <= 0) {
       return null;
@@ -472,7 +461,7 @@
     return { center: newCenter, angleDeg: normalizeAngleDeg((rad * 180) / Math.PI) };
   }
 
-  // U31: Shift + drag on the body. `shiftRotateStart` fixes the scale-side corner (U30) of the end
+  // Shift + drag on the body. `shiftRotateStart` fixes the scale-side corner of the end
   // farther from `pointerPoint` and records the ruler's angle relative to the pivot-to-pointer
   // direction, so the rotation starts without a jump. Returns null for degenerate input or a
   // pointer on the pivot.
@@ -494,7 +483,7 @@
     return { pivot: pivot, pivotEnd: pivotEnd, offsetRad: offsetRad, lengthPx: lengthPx, widthPx: widthPx };
   }
 
-  // U31: the ruler's `{center, angleDeg}` for `pointerPoint`, rotating about `state.pivot`.
+  // The ruler's `{center, angleDeg}` for `pointerPoint`, rotating about `state.pivot`.
   // Returns null for a pointer on the pivot or non-finite input (sane values: keep the last pose).
   function shiftRotate(state, pointerPoint) {
     if (!state || !pointerPoint || !isFiniteNumber(pointerPoint.x) || !isFiniteNumber(pointerPoint.y)) {
@@ -517,13 +506,12 @@
     };
   }
 
-  // U44 (user, 2026-12-10: "ruler.PNG texture for the ruler, without scale. replace ruler CSS
-  // with this image. ruler_ref.PNG is reference image for what it should look like."): the steel
-  // ruler picture's geometry, in its own pixels (static/textures/ruler/ruler.png, 2172 x 724,
-  // measured against ruler_ref.png): the body's outer edge, where the reference's 0 and 50 sit,
-  // and its tick and number rows. The ruler's measuring length maps onto zeroX..endX (the
-  // middle, stretched); the hole end and the far end are drawn past it at the picture's own
-  // proportions, so 0 stays exactly where it was on the chart.
+  // The ruler is drawn from a texture without a scale (ruler.png; ruler_ref.png shows what it
+  // should look like): the steel ruler picture's geometry, in its own pixels
+  // (static/textures/ruler/ruler.png, 2172 x 724, measured against ruler_ref.png): the body's outer
+  // edge, where the reference's 0 and 50 sit, and its tick and number rows. The ruler's measuring
+  // length maps onto zeroX..endX (the middle, stretched); the hole end and the far end are drawn
+  // past it at the picture's own proportions, so 0 stays exactly where it was on the chart.
   var RULER_TEXTURE = {
     file: "textures/ruler/ruler.png",
     left: 20,
@@ -542,7 +530,7 @@
     tickW: 3.5
   };
 
-  // U44: how far the picture's ends reach past the measuring length, as fractions of the ruler's
+  // How far the picture's ends reach past the measuring length, as fractions of the ruler's
   // width (the hole end, the far end).
   function rulerCapFractions() {
     var t = RULER_TEXTURE;
@@ -587,7 +575,7 @@
     //                       constructed once for the whole page.
     //   toolbarContainer -- an empty element this populates with the "Ruler" (add instance) button.
     // Returns a controller with one method, `onTierOpened(terrainKey, tier)`, for the caller to
-    // invoke on every terrain/tier switch (U1, shared with drawing.js's own convention; terrainKey
+    // invoke on every terrain/tier switch (shared with drawing.js's own convention; terrainKey
     // itself is unused here -- terrain-keyed persistence is the manager's own job, driven by its
     // separate `onTerrainOpened`, called once by the page regardless of how many tool kinds exist).
     core.createController = function (options) {
@@ -595,9 +583,9 @@
       var manager = options.manager;
       var toolbarContainer = options.toolbarContainer;
 
-      var enabled = false; // U1: tier === "32m"
+      var enabled = false; // tier === "32m"
 
-      // The ruler spec in use (U27), from tools-config.json once the page has loaded it via
+      // The ruler spec in use, from tools-config.json once the page has loaded it via
       // `setConfig`; the built-in default until then. A new ruler takes its length from it;
       // every ruler takes its ticks from it.
       var spec = DEFAULT_RULER_SPEC;
@@ -617,11 +605,11 @@
 
       // Builds one ruler instance. `initial`: `{center: {x, y}, angleDeg, lengthPx}` (chart px/
       // degrees) -- a stored `lengthPx` (a ruler restored from session storage) is kept if finite
-      // and positive; a new ruler takes the configured length (U27).
-      // U38: the share of the view's width a ruler taken out of the box gets.
+      // and positive; a new ruler takes the configured length.
+      // The share of the view's width a ruler taken out of the box gets.
       var screenFraction = DEFAULT_SCREEN_FRACTION;
 
-      // U44: the ruler picture; the vector ruler is drawn until it loads (or if it fails).
+      // The ruler picture; the vector ruler is drawn until it loads (or if it fails).
       var texture = { ready: false, img: null };
       if (typeof Image !== "undefined") {
         texture.img = new Image();
@@ -638,7 +626,7 @@
         texture.img.src = RULER_TEXTURE.file;
       }
 
-      // U44: the textured ruler in its own frame (origin at the 0 end of the engraved top edge,
+      // The textured ruler in its own frame (origin at the 0 end of the engraved top edge,
       // x along the ruler), `lengthS` x `widthS` screen px: the picture in three pieces, then the
       // km scale like the reference -- ticks down from the top edge, bold numbers below, "KM"
       // on the far end.
@@ -682,7 +670,7 @@
           ctx.fillText("KM", lengthS + labelPx * 0.9, yLabel);
         }
       }
-      // U38: each ruler is the configured one (`spec`, the template) scaled to its own length;
+      // Each ruler is the configured one (`spec`, the template) scaled to its own length;
       // cached per length and template.
       var scaledCache = { template: null, lengthPx: null, spec: null };
       function specForLength(lengthPx) {
@@ -701,7 +689,7 @@
         if (isFiniteNumber(initial.lengthPx) && initial.lengthPx > 0) {
           lengthPx = initial.lengthPx;
         } else if (isFiniteNumber(initial.viewWidthChartPx) && initial.viewWidthChartPx > 0) {
-          lengthPx = screenFraction * initial.viewWidthChartPx; // U38: taken out of the box
+          lengthPx = screenFraction * initial.viewWidthChartPx; // taken out of the box
         } else {
           lengthPx = spec.lengthKm * CHART_PX_PER_KM;
         }
@@ -715,9 +703,8 @@
           lengthPx: lengthPx,
           hitTest: function (point) {
             var dims = rulerDimensionsPx(spec);
-            // U36 (user, 2026-12-09: "remove the yellow circles from ruler tool"): no end handles;
-            // a drag anywhere moves it, Shift-drag turns it (U31).
-            // U44: the picture's ends past the measuring length are part of the ruler you can
+            // No end handles: a drag anywhere moves it, Shift-drag turns it.
+            // The picture's ends past the measuring length are part of the ruler you can
             // grab too (the longer of the two, both ways: the ruler stays centred on its length).
             var caps = core.rulerCapFractions();
             var reach = texture.ready ? 2 * Math.max(caps.start, caps.end) * dims.widthPx : 0;
@@ -730,7 +717,7 @@
             var dims = rulerDimensionsPx(spec);
             return core.rotateAboutHandle(zone.end, tool.center, tool.lengthPx, tool.angleDeg, point, dims.widthPx);
           },
-          // U31: Shift + drag on the body rotates about the far end's scale corner (chart-tools.js
+          // Shift + drag on the body rotates about the far end's scale corner (chart-tools.js
           // calls these while Shift is held during a body drag).
           shiftDragStart: function (point) {
             var dims = rulerDimensionsPx(spec);
@@ -739,7 +726,7 @@
           shiftDrag: function (state, point) {
             return core.shiftRotate(state, point);
           },
-          // RC-3 next stage (snap-spec.md S1/S2): the ticked edge a marker stroke may snap to, and
+          // The ticked edge a marker stroke may snap to, and
           // how close/far that counts, for chart-tools.js's own cross-instance "nearest edge wins"
           // lookup (findNearestSnapEdge) -- the narrow interface drawing.js uses instead of
           // reaching into this module's own geometry. Returns null when the ruler's own geometry
@@ -758,8 +745,8 @@
           // (two points one chart px apart, same measurement as screenPxPerChartPx but expressed
           // via the manager's own `project`, so the drawn geometry and the projection used to
           // place it can never disagree), then draw the body, fixed tick list and end handles in
-          // screen px, all freshly scaled from chart-px geometry (C7).
-          // `scaleOverride` (screen px per chart px) is for the toolbox picture (T11).
+          // screen px, all freshly scaled from chart-px geometry.
+          // `scaleOverride` (screen px per chart px) is for the toolbox picture.
           draw: function (ctx, project, scaleOverride) {
             var scale = scaleOverride || screenPxPerChartPx();
             if (!isFiniteNumber(scale) || scale <= 0) {
@@ -772,7 +759,7 @@
             ctx.save();
             ctx.translate(screenCenter.x, screenCenter.y);
             // tool.angleDeg is a chart-space angle, used here directly as a screen-space rotation
-            // -- valid only because OpenSeadragon never rotates or flips its viewport (U12); if
+            // -- valid only because OpenSeadragon never rotates or flips its viewport; if
             // that ever changes, this needs its own correction, not just the project() above.
             ctx.rotate((tool.angleDeg * Math.PI) / 180);
             ctx.translate(-screenLengthPx / 2, -screenWidthPx / 2);
@@ -787,8 +774,8 @@
               ctx.restore();
               return;
             }
-            // T24 (user, 2026-12-10: "make the tools themselvel look 70's soviet and
-            // used/weathered"): an aged, amber-yellowed celluloid ruler, still see-through (C4),
+            // The tools look 70s Soviet and used/weathered: an aged, amber-yellowed celluloid
+            // ruler, still see-through,
             // scratched and grimy, with faded black ink and a GOST mark.
             var wear = typeof window !== "undefined" ? window.PetrobrainWear : null;
             ctx.beginPath();
@@ -828,7 +815,7 @@
                   ctx.fillText(core.tickLabelKm(tick.offsetPx), tick.offsetPx * scale, majorTickHeightPx + labelHeightPx * 0.15);
                 }
               });
-              // T24: the maker's mark along the lower edge, half worn off.
+              // The maker's mark along the lower edge, half worn off.
               var markPx = labelHeightPx * 0.75;
               if (markPx >= LABEL_MIN_SCREEN_PX && screenWidthPx > majorTickHeightPx + labelHeightPx * 1.3 + markPx * 1.2) {
                 ctx.font = wear ? wear.font(markPx) : markPx.toFixed(1) + "px sans-serif";
@@ -841,7 +828,7 @@
             ctx.restore();
           }
         };
-        // U38: every method of this ruler sees its own scaled spec as `spec` (the toolbox
+        // Every method of this ruler sees its own scaled spec as `spec` (the toolbox
         // picture's instance sets `fixedSpec` instead), so the geometry code is unchanged.
         Object.keys(tool).forEach(function (key) {
           var fn = tool[key];
@@ -861,7 +848,7 @@
         return tool;
       }
 
-      // T11 (user, 2026-12-09: "ruler as image as well, above harppi"): the configured ruler,
+      // The toolbox picture (above the harppi): the configured ruler,
       // lying flat, drawn into `canvas` at its CSS width with the ruler's own draw code; the
       // canvas height is set to fit (the end circles stick out half their size past each end).
       function drawPreview(canvas) {
@@ -882,7 +869,7 @@
         var dims = rulerDimensionsPx(spec);
         var lengthPx = spec.lengthKm * CHART_PX_PER_KM;
         var pad = dims.labelHeightPx * 0.8 + 1; // room for the 0 and end numbers
-        // U44: and for the picture's ends past the measuring length.
+        // And for the picture's ends past the measuring length.
         var caps = core.rulerCapFractions();
         pad = Math.max(pad, Math.max(caps.start, caps.end) * dims.widthPx + 1);
         var scale = w / (lengthPx + 2 * pad);
@@ -898,7 +885,7 @@
         c.setTransform(dpr, 0, 0, dpr, 0, 0);
         c.clearRect(0, 0, w, h);
         var inst = factory({ center: { x: 0, y: 0 }, angleDeg: 0, lengthPx: lengthPx });
-        inst.fixedSpec = PREVIEW_RULER_SPEC; // U38: the picture keeps its own look
+        inst.fixedSpec = PREVIEW_RULER_SPEC; // the picture keeps its own look
         inst.draw(c, function (p) {
           return { x: w / 2 + p.x * scale, y: h / 2 + p.y * scale };
         }, scale);
@@ -915,8 +902,7 @@
           manager.addInstance("ruler");
         }
       });
-      // T12 (user, 2026-12-09: "remove button for: ruler, harppi, rose. Keep images and their
-      // functionality"): the button is only shown when the page gives a toolbar for it; the
+      // The button is only shown when the page gives a toolbar for it; the
       // toolbox picture (drawPreview + chart-tools addSpawnSource) takes tools out instead.
       if (toolbarContainer) {
         toolbarContainer.appendChild(rulerButton);
@@ -925,7 +911,7 @@
       manager.registerKind("ruler", factory, rulerButton);
 
       return {
-        // Apply a parsed tools-config.json object (U27). An invalid or missing first ruler keeps
+        // Apply a parsed tools-config.json object. An invalid or missing first ruler keeps
         // the built-in default; the reason is logged to the console. Rulers already on the chart
         // keep their own length and take the new ticks.
         setConfig: function (config) {
@@ -934,18 +920,18 @@
             console.warn("tools-config.json: " + result.error + "; using the built-in 30 km ruler");
           }
           spec = result.spec;
-          var fraction = core.screenFractionFromConfig(config); // U38
+          var fraction = core.screenFractionFromConfig(config);
           if (fraction.error) {
             console.warn("tools-config.json: " + fraction.error + "; using " + DEFAULT_SCREEN_FRACTION);
           }
           screenFraction = fraction.fraction;
           manager.redraw();
         },
-        // Call on every terrain/tier open (U1), the same convention drawing.js's own
+        // Call on every terrain/tier open, the same convention drawing.js's own
         // onTierOpened uses: enables/disables the "Ruler" button and every ruler instance
         // depending on whether `tier` is the 32m tier (instances are never deleted by this --
         // they are hidden, per the manager's own setKindEnabled, and "reappear" when the tier
-        // switches back, per the plan's own acceptance item).
+        // switches back).
         drawPreview: drawPreview,
         onTierOpened: function (terrainKey, tier) {
           enabled = tier === "32m";

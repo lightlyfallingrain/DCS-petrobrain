@@ -1,5 +1,4 @@
-"""HTTP client for a local Ollama daemon's `/api/chat` endpoint
-(`plans/mi4-capable-model-synthesis/plan.md`).
+"""HTTP client for a local Ollama daemon's `/api/chat` endpoint.
 
 Mirrors `world_enrich/world_model_client.py`'s shape: stdlib
 `urllib.request` only, a frozen/slots dataclass wrapping `base_url`/
@@ -32,16 +31,10 @@ All three subclass `OllamaClientError` for callers that don't need the
 distinction.
 
 **Structured-output request shape (`format` + `think: false`) is designed
-against Ollama's documented `/api/chat` API, not confirmed live against
-the specific installed daemon version or `qwen3:14b`** -- `qwen3:14b` is
-not pulled locally yet, and this implementation session had no outbound
-network access to double-check the request/response shape against the
-running daemon (see the plan's "Prerequisite check" and Risks section).
-Treat `chat_json`'s exact request/response parsing as a real thing to
-re-verify once the model is pulled and a live call can be made -- if the
-daemon's actual behavior differs (e.g. `format` or `think` is silently
-ignored, or the response envelope differs), that is a finding to design
-around, not an assumption this module gets to keep unexamined.
+against Ollama's documented `/api/chat` API** -- if a daemon or model's
+actual behavior differs (e.g. `format` or `think` is silently ignored,
+or the response envelope differs), that is a finding to design around,
+not an assumption this module gets to keep unexamined.
 """
 
 from __future__ import annotations
@@ -78,8 +71,7 @@ class OllamaModelNotPulledError(OllamaClientError):
     Ollama's daemon will silently auto-pull an absent model (a multi-GB
     download) as a side effect of a routine `/api/chat` call -- this
     project's posture is to never trigger a real external-resource
-    operation silently (see this module's docstring and the plan's
-    Prerequisite-check section). `chat_json` checks for this and fails
+    operation silently (see this module's docstring). `chat_json` checks for this and fails
     closed instead of letting that download start. Run
     `ollama pull <model>` yourself, then retry."""
 

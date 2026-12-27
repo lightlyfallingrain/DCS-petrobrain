@@ -1,4 +1,5 @@
 <title>Petrovich Command Map</title>
+<meta name="claude:search" content="A kneeboard-style reference card stack of the voice commands a player can give a simulated helicopter crew member in a flight-simulation game. Each card is a flowchart read left to right: say the words on each node in order, with dashed arrows for optional parts. Covers search, watching contacts, reports, attack runs, sight and weapons, crew talk and marks, flying and hover.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;700&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
@@ -39,8 +40,9 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-17. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
-  <p><span class="badge">new</span> <b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”.</p>
+  <p>Every deterministic voice command on <code>experiment/codex</code>, updated 2026-12-25. Read left to right: say the words on each node in order. Dashed arrows are optional parts; skip any of them.</p>
+  <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
+  <p>A half-heard command still needs its first word to sound right: “candle task” cancels the task, “be careful” does nothing. Every command's wording now comes from the rule files: reword a command in <code>body-layer/config/rules/</code>, restart, and he hears and matches the new wording; the old one stops working.</p>
 </header>
 
 <div class="legend">
@@ -53,10 +55,10 @@ footer{color:var(--muted);font-size:.8rem}
 
 <section>
   <h2><span class="n">1</span> Every transmission</h2>
-  <p class="note">Nothing happens until you release PTT. Starting with “Petrovich” makes it free speech for the brain instead of a command. Ending with “nevermind” throws the whole transmission away.</p>
+  <p class="note">Nothing happens until you release PTT. Starting with “Petrovich” makes it free speech for the brain instead of a command. Ending with “nevermind” throws the whole transmission away. Ending any command with “Petrovich” is fine (“scan left, Petrovich”).</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
-  PTT(["press PTT"]) --> Q{"first word<br/>Petrovich?"}
+  PTT(["press PTT"]) --> Q{"first word&lt;br/&gt;Petrovich?"}
   Q -- "petrovich / hey petrovich" --> BR["free speech → brain layer"]
   Q -- no --> CMD["command — cards 3 to 10"]
   CMD --> REL(["release PTT → acted on"])
@@ -68,35 +70,46 @@ flowchart LR
 
 <section>
   <h2><span class="n">2</span> Shared slots</h2>
-  <p class="note">Report, select target, engage and follow reuse these lists. Where a card shows a slot, say any one word from it. <span class="badge">new</span> <b>It / that / them</b> means the contact or group Petrovich last talked about (within 60 s, even if he can no longer see it). Add a what/where to pick among what he mentioned recently — “that AAA”, “that 11 o'clock armor”; if your target matches, the target wins. Nothing to refer to: “Unable, no contact.”</p>
+  <p class="note">Report, select target, engage and follow reuse these lists. Where a card shows a slot, say any one word from it. <b>It / that / them</b> means the contact or group Petrovich last talked about (within 60 s, even if he can no longer see it). Add a what/where to pick among what he mentioned recently — “that AAA”, “that 11 o'clock armor”; if your target matches, the target wins. Nothing to refer to: “Unable, no contact.”</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   WHAT{{"what"}} --> W1["armor · truck · infantry · sam · aaa · ship · group"]
-  WHERE{{"where"}} --> C1["eight … twelve … four  o'clock<br/>(forward half only: 8 9 10 11 12 1 2 3 4)"]
-  WHERE --> C2["north · northeast · east · southeast<br/>south · southwest · west · northwest"]
+  WHERE{{"where"}} --> C1["eight … twelve … four  o'clock&lt;br/&gt;(forward half only: 8 9 10 11 12 1 2 3 4)"]
+  WHERE --> C2["north · northeast · east · southeast&lt;br/&gt;south · southwest · west · northwest"]
   WHERE --> C3["left · right · ahead"]
   FAR{{"how far"}} --> F1["near / close · medium / mid · far / distant / long"]
-  REF{{"it / that / them"}} --> R1["last contact he talked about<br/>“that group” = the whole group"]
+  REF{{"it / that / them"}} --> R1["last contact he talked about&lt;br/&gt;“that group” = the whole group"]
   </pre></div>
 </section>
 
 <div class="grid2">
 <section>
   <h2><span class="n">3</span> Search</h2>
-  <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock and bearing are relative to the nose and to north respectively. “Look” is no longer a scan word — see card 7.</p>
+  <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock and bearing are relative to the nose and to north respectively. “Look” is no longer a scan word — see card 7. <b>Line scans</b>: between two waypoints or marks, from here to one, or along the route leg into a waypoint; contacts in the corridor are reported as found.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
+  SB(["scan boresight"]) --> HUD["Search the HUD field as the nose moves"]
   S(["scan"]) --> A["ahead · left · right"]
   S --> F["full · all around"]
   FS(["full scan"])
   S --> CK["8 … 4  o'clock"]
   S --> CP["north … northwest"]
-  S --> B(["bearing"]) --> D["three digits, 5° steps<br/>“three two zero”"]
+  S --> B(["bearing"]) --> D["three digits, 5° steps&lt;br/&gt;“three two zero”"]
   CS(["cancel scan / stop scan / stop scanning"])
   PS(["scan mark · scan waypoint"]) --> PSn["N (waypoint 0 = mission start)"] -.-> PSr(["radius"]) --> PSd["distance, default 1 km"]
-  PSn --> PSa["“Scanning waypoint 2.”<br/>eyes on the ground there, binoculars sweep around it<br/>“Unable, waypoint 2 height not known yet.”"]
-  PSn --> PSm["OBSERV off: “Scanning mark 3. Recommend observ on.”<br/>OBSERV on: the 9K113 sweeps it too, once the gyros align, where it can reach"]
+  PSn --> PSa["“Scanning waypoint 2.”&lt;br/&gt;eyes on the ground there, binoculars sweep around it&lt;br/&gt;“Unable, waypoint 2 height not known yet.”"]
+  PSn --> PSm["OBSERV off: “Scanning mark 3. Recommend observ on.”&lt;br/&gt;OBSERV on: the 9K113 sweeps it too, once the gyros align, where it can reach"]
   PSd --> PSa
+  LB(["scan between"]) --> LBa["waypoint · mark  N"] --> LBand(["and"]) --> LBb["waypoint · mark  M"]
+  LH(["scan from here to"]) --> LHb["waypoint · mark  N&lt;br/&gt;our end moves with us"]
+  LR(["scan along the route to · scan route to"]) --> LRn["waypoint N&lt;br/&gt;the leg from waypoint N−1"]
+  LBb -.-> LW(["width"]) --> LWd["distance, full width&lt;br/&gt;default 4 km"]
+  LHb -.-> LW
+  LRn -.-> LW
+  LBb --> LA["“Scanning between waypoint 2 and mark 3.”&lt;br/&gt;eyes on the middle, binoculars and 9K113 sweep the corridor&lt;br/&gt;“Unable, no mark 3.” · “Unable, width out of range.”"]
+  LHb --> LA
+  LRn --> LA
+  LWd --> LA
   </pre></div>
 </section>
 
@@ -110,8 +123,8 @@ flowchart LR
   FO -.-> RF{{"it / that / them"}}
   WT(["watch"]) --> RF
   FO -.-> CK["8 … 4  o'clock"]
-  FO -.-> KM["n km<br/>(km · klicks · kilometres)"]
-  CW(["cancel watch / stop watching<br/>stop following"])
+  FO -.-> KM["n km&lt;br/&gt;(km · klicks · kilometres)"]
+  CW(["cancel watch / stop watching&lt;br/&gt;stop following"])
   </pre></div>
 </section>
 </div>
@@ -127,15 +140,18 @@ flowchart LR
   R --> ALL["nothing more = everything"]
   WYS(["what do you see"]) --> ALL
   R --> B(["bearing"]) --> D["three digits"]
-  SI(["set identification"]) --> SIW{{"what + where<br/>or that"}} --> SIis["is"] --> SIv["friendly · enemy · neutral"] --> SIa["“Copy, truck 2 o'clock enemy.”"]
+  SI(["set identification"]) --> SIW{{"what + where&lt;br/&gt;or that"}} --> SIis["is"] --> SIv["friendly · enemy · neutral"] --> SIa["“Copy, truck 2 o'clock enemy.”"]
   </pre></div>
 </section>
 
 <section>
   <h2><span class="n">6</span> Attack run</h2>
-  <p class="note">Select a target, step the selection if he picked the wrong one, then engage. Guidance is o'clock and “come left/higher”; silence means lined up. “Where is target” repeats the guidance on demand. “Where is it” now means the last thing he talked about — usually the target during a run, since steering keeps mentioning it. “Target it” selects what he just called out. He picks the group first, then its most dangerous unit; a range (“2 km”) or a compass from a mark (“north east of mark 3”) narrows it. If the nearest group is not the most dangerous he asks “Which one? Group 1, …” — answer “group one/two/three”. A part he missed gets “Say again where / class.”</p>
+  <p class="note">Select a target, step the selection if he picked the wrong one, then engage. Guidance is o'clock and “come left/higher”; silence means lined up. “Where is target” repeats the guidance on demand. “Where is it” now means the last thing he talked about — usually the target during a run, since steering keeps mentioning it. “Target it” selects what he just called out. He picks the group first, then its most dangerous unit; a range (“2 km”) or a compass from a mark (“north east of mark 3”) narrows it. If the nearest group is not the most dangerous he asks “Which one? Group 1, …” — answer “group one/two/three”. A part he missed gets “Say again where / class.” “Step” needs a direction; on its own it is “Say again”.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
+  TB(["target boresight"]) --> FIND["Select in the HUD field or scan for up to 15 seconds by default"]
+  EB(["engage boresight"]) -.-> WP
+  EB --> NOW["Known contact in the field or immediate refusal"]
   ST(["select target / set target / target"]) --> WHAT{{"what"}}
   ST --> REF{{"it / that / them"}}
   ST --> WHERE{{"where"}}
@@ -144,7 +160,7 @@ flowchart LR
   ST -.-> MK["north east of mark three"]
   WC["“Which one? Group 1, …”"] --> GN(["group  one · two · three"])
   STP(["step"]) -.-> N["one … nine"]
-  STP --> DIR["left · right<br/>near / closer · far / further / away"]
+  STP --> DIR["left · right&lt;br/&gt;near / closer · far / further / away"]
   N --> DIR
   EN(["engage / engage target"]) -.-> SL["what · where · how far"]
   EN -.-> REF
@@ -153,7 +169,7 @@ flowchart LR
   DT(["drop target"])
   DG(["disengage / stop attack / abort"])
   WI(["where is it / where is that"]) -.-> WHAT
-  WI --> WIb["o'clock · km · landmark<br/>(guidance phrase if it is the target)"]
+  WI --> WIb["o'clock · km · landmark&lt;br/&gt;(guidance phrase if it is the target)"]
   WT(["where is target"]) --> WIa["guidance phrase, or “No target.”"]
   </pre></div>
 </section>
@@ -175,7 +191,7 @@ flowchart LR
   LP -.-> LD
   WP(["weapons"]) --> AR["armed"]
   WP --> SF["safe"]
-  LN(["launch"]) --> LNa["he presses the launch button<br/>(only the copilot can launch)"]
+  LN(["launch"]) --> LNa["he presses the launch button&lt;br/&gt;(only the copilot can launch)"]
   </pre></div>
 </section>
 
@@ -189,7 +205,7 @@ flowchart LR
   T3(["say again / repeat / repeat that"])
   T4(["cancel / cancel task"]) --> T4a["drop current task"]
   RC(["radio check"])
-  GM(["good"]) --> TOD["morning · day · evening · night"] --> PV(["petrovich"])
+  GM(["good"]) --> TOD["morning · day · evening · night"] -.-> PV(["petrovich"])
   MK(["mark"]) --> MH["here / this position / current position"]
   MK --> MT["target"]
   MK --> MI["it / that / them"]
@@ -197,13 +213,14 @@ flowchart LR
   RM --> RT["target"]
   MH & MT & MI & RL & RT --> MKa["“Mark 3.”"]
   SM(["set mark from"]) --> SMo["mark · waypoint"] --> SMn["N"] --> SMb["bearing · heading"] --> SMd["3 digits, grid north"]
+  HERE(["set mark ⟵ new"]) --> SMb
   SMd -.-> SMk(["distance"]) --> SMv["1 5 = 15 · 1 point 5 = 1.5"]
   SMd --> SMv
-  SMv --> SMu["kilometers · meters"] --> SMa["“Mark 4.”<br/>“Unable, no mark 9.” · “Unable, no waypoint 9.”"]
-  SS(["set mark snail"]) --> SSl["charlie uniform<br/>(two phonetic letters)"] --> SSd["5 dash 1 dash 6<br/>(1 to 4 digits, 1–9)"] --> SSa["“Mark 5.” · cell centre<br/>“Unable, not on this map.”"]
-  BR(["briefing · ready for briefing · do briefing"]) --> BRa["“Unable, no briefing yet.”<br/>(walk-through not built)"]
-  FI(["fence in"]) --> FIa["“Fence in.”<br/>(checks not built yet)"]
-  FO(["fence out"]) --> FOa["“Fence out.”<br/>(checks not built yet)"]
+  SMv --> SMu["kilometers · meters"] --> SMa["“Mark 4.”&lt;br/&gt;“Unable, no mark 9.” · “Unable, no waypoint 9.”"]
+  SS(["set mark snail"]) --> SSl["charlie uniform&lt;br/&gt;(two phonetic letters)"] --> SSd["5 dash 1 dash 6&lt;br/&gt;(1 to 4 digits, 1–9)"] --> SSa["“Mark 5.” · cell centre&lt;br/&gt;“Unable, not on this map.”"]
+  BR(["briefing · ready for briefing · do briefing"]) --> BRa["“Unable, no briefing yet.”&lt;br/&gt;(walk-through not built)"]
+  FI(["fence in"]) --> FIa["“Fence in.”&lt;br/&gt;(checks not built yet)"]
+  FO(["fence out"]) --> FOa["“Fence out.”&lt;br/&gt;(checks not built yet)"]
   </pre></div>
 </section>
 </div>
@@ -216,7 +233,7 @@ flowchart LR
 flowchart LR
   YH(["you have controls"]) --> YHa["he flies: “I have controls.”"]
   IH(["i have controls"]) --> IHa["you fly: “You have controls.”"]
-  RAC["Request Aircraft Control<br/>(DCS binding, operator seat)"] --> RACa["he flies through ED's AI pilot"]
+  RAC["Request Aircraft Control&lt;br/&gt;(DCS binding, operator seat)"] --> RACa["he flies through ED's AI pilot"]
   HD(["turn heading · fly heading"]) --> HDa["three digits “three one five”"]
   TN(["turn"]) --> TD["left · right"] -.-> TDd["degrees “two zero”"]
   TD --> TDn["no degrees: keeps turning"]
@@ -230,106 +247,65 @@ flowchart LR
   BT(["break turn"]) --> BTd["left · right"]
   BA(["break away"])
   AG(["align · align for launch"]) --> AGa["AI-pilot mode only"]
-  FM(["fly to mark"]) --> FMn["N"] --> FMa["“Turning to mark 6, heading 2 3 0.”<br/>steers to it, keeps height and speed<br/>“Over mark 6.” then straight on<br/>any heading, turn, break or hover command ends it"]
-  FW(["fly to waypoint"]) --> FWn["N (0 = mission start)"] --> FWa["“Turning to waypoint 2, heading 0 4 5.”<br/>“Over waypoint 2.” then straight on<br/>never goes on to the next waypoint"]
+  FM(["fly to mark"]) --> FMn["N"] --> FMa["“Turning to mark 6, heading 2 3 0.”&lt;br/&gt;steers to it, keeps height and speed&lt;br/&gt;“Over mark 6.” then straight on&lt;br/&gt;any heading, turn, break or hover command ends it"]
+  FW(["fly to waypoint"]) --> FWn["N (0 = mission start)"] --> FWa["“Turning to waypoint 2, heading 0 4 5.”&lt;br/&gt;“Over waypoint 2.” then straight on&lt;br/&gt;never goes on to the next waypoint"]
   </pre></div>
 </section>
 
 <section>
-  <h2><span class="n">10</span> Hover translate</h2>
-  <p class="note">From a hover. One bare word; he switches the wheel into translate mode himself. A direction keeps sliding until “hold”, which always works. Sliding pauses heading/altitude/speed goals; “hold” resumes them, and a new goal ends the slide. Not in a hover: “Unable, not ready”.</p>
+  <h2><span class="n">10</span> Hover</h2>
+  <p class="note">From a hover, under 25 km/h ground speed. One bare word. “Hold” stops any move and keeps the spot. <b>He flies</b> (“you have controls”): a direction slides at 10 km/h relative to the nose, keeping heading and height; up · down move at 2 m/s over the spot; each goes on until “hold”, except a move down said above 15 m, which stops itself there: “Holding, 15 meters.”, or just “15 meters.” while a slide goes on. Say “down” again near the stop to go on below it, to the ground if you wish. An altitude goal, or a speed above 25 km/h, ends up · down; any speed ends a slide. With no pedal left to climb: “Unable, no right pedal.” Not in a hover: “Unable, not in hover.” <b>ED's AI pilot</b> (Request Aircraft Control): he switches the wheel into translate mode himself; sliding pauses card 9 goals, “hold” resumes them, a new goal ends the slide. Not in a hover: “Unable, not ready”.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
-  HV["in a hover"] -.->|"needed first"| D
-  D(["left · right · forward · back"]) --> Da["slides until hold"]
-  H(["hold"]) --> Ha["stop sliding"]
-  UD(["up · down"]) --> UDa["one 2 m step"]
-  D ==> P["pauses card 9 goals"]
-  H ==> R["paused goals resume"]
+  HV["in a hover&lt;br/&gt;under 25 km/h"] -.->|"needed first"| D
+  D(["left · right · forward · back"]) --> Da["slides until hold&lt;br/&gt;he flies: 10 km/h, nose and height kept"]
+  UD(["up · down"]) --> UDa["AI pilot: one 2 m step&lt;br/&gt;he flies: 2 m/s until hold;&lt;br/&gt;down from above 15 m stops at 15 m;&lt;br/&gt;“down” again goes below"]
+  H(["hold"]) --> Ha["stops any move, keeps the spot"]
+  D ==> P["AI pilot: pauses card 9 goals"]
+  H ==> R["AI pilot: paused goals resume"]
   </pre></div>
+</section>
+<section>
+  <h2><span class="n">11</span> Wingmen on the radio <span class="badge">new</span></h2>
+  <p class="note">Press the trigger fully. All wingmen receive the order. The first reads it back and the others answer by number. Give directions from your aircraft. Each wingman picks its nearest live member and continues until the contact is clear. “Say again target” means repeat the whole selection.</p>
+  <div class="g"><pre class="mermaid">
+flowchart LR
+  S(["speed"]) --> K["km/h"]
+  H(["heading"]) --> D["three digits"]
+  A(["altitude"]) --> M["meters"] -.-> R["radar · barometric"]
+  T(["set target · target"]) --> F{{"what or where · card 2"}} --> B["target readback"]
+  E(["engage"]) -.-> G{{"what or where · card 2"}}
+  E -.-> W(["with"])
+  G -.-> W
+  W --> V["guns · rockets · missiles"]
+  E --> C["attack selected contact"]
+  X(["abort · disengage · stop attack"]) --> J["rejoin and keep target"]
+  </pre></div>
+  <p class="note">Try “set target armor two o'clock”, then “engage with rockets”. Or say “engage armor” in one call. After “Target destroyed” the wingman rejoins and clears the selection.</p>
 </section>
 </div>
 
-<footer>Source: <code>audio-adapter/src/vocabulary.py</code> (PHRASES and the slot word lists) and, for card 9, <code>body-layer/config/rules/flight.lua</code> (flying commands are Lua rules since BL-17) and, for “briefing” and “fence in / out” on card 8, <code>body-layer/config/rules/briefing.lua</code> and <code>fence.lua</code>, and for the marks, <code>marks.lua</code>. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
+<footer>Source: every command is a rule in <code>body-layer/config/rules/</code> — flying in <code>flight.lua</code>, briefing and fence calls in <code>briefing.lua</code> and <code>fence.lua</code>, marks in <code>marks.lua</code>, crew talk, OBSERV, weapons and launch in <code>crew.lua</code>, scans and look in <code>scans.lua</code>, waypoint and line scans in <code>waypoints.lua</code>, reports in <code>reports.lua</code>, watch, follow and the attack run in <code>targeting.lua</code>, cancel in <code>tasks.lua</code>, radio in <code>wingman.lua</code>. <code>audio-adapter/src/vocabulary.py</code> keeps only the wake word, say again, never mind and the slot word lists. Phrasings shown are the ones the recogniser is tuned toward; close variants may also match. Kept current by <code>.claude/scripts/command-map-check.py</code> (vocabulary and the spoken Lua rules), run at every merge.</footer>
 <script type="application/json" id="command-map-manifest">
 {
- "vocabulary_sha256": "c54e26a098d5b48da516b70eedb6e98c4a1ff1d4f7fd3bd3fb19f7acf7a4c1bb",
+ "vocabulary_sha256": "76826d67dfbfbf63b77fc080484d18865e9f5f253d260dba568aa683296fd59b",
  "cards": {
-  "set_identification": 5,
-  "point": 7,
   "wake_petrovich": 1,
   "cancel_nevermind": 1,
-  "scan_ahead": 3,
-  "scan_left": 3,
-  "scan_right": 3,
-  "scan_full": 3,
-  "scan_bearing_n": 3,
-  "scan_bearing_ne": 3,
-  "scan_bearing_e": 3,
-  "scan_bearing_se": 3,
-  "scan_bearing_s": 3,
-  "scan_bearing_sw": 3,
-  "scan_bearing_w": 3,
-  "scan_bearing_nw": 3,
-  "scan_bearing_deg": 3,
-  "scan_clock_8": 3,
-  "scan_clock_9": 3,
-  "scan_clock_10": 3,
-  "scan_clock_11": 3,
-  "scan_clock_12": 3,
-  "scan_clock_1": 3,
-  "scan_clock_2": 3,
-  "scan_clock_3": 3,
-  "scan_clock_4": 3,
-  "cancel_scan": 3,
-  "watch_nearest": 4,
-  "watch_nearest_air_defence": 4,
-  "follow": 4,
-  "cancel_watch": 4,
-  "report_all": 5,
-  "report": 5,
-  "report_bearing_deg": 5,
-  "report_bearing_n": 5,
-  "report_bearing_ne": 5,
-  "report_bearing_e": 5,
-  "report_bearing_se": 5,
-  "report_bearing_s": 5,
-  "report_bearing_sw": 5,
-  "report_bearing_w": 5,
-  "report_bearing_nw": 5,
-  "report_clock_8": 5,
-  "report_clock_9": 5,
-  "report_clock_10": 5,
-  "report_clock_11": 5,
-  "report_clock_12": 5,
-  "report_clock_1": 5,
-  "report_clock_2": 5,
-  "report_clock_3": 5,
-  "report_clock_4": 5,
-  "select_target": 6,
-  "choose_group": 6,
-  "drop_target": 6,
-  "step": 6,
-  "engage": 6,
-  "disengage": 6,
-  "where_is_it": 6,
-  "observ_on": 7,
-  "observ_off": 7,
-  "weapons_armed": 7,
-  "weapons_safe": 7,
-  "stop_talking": 8,
   "say_again": 8,
-  "silence": 8,
-  "cancel_task": 8,
-  "radio_check": 8,
-  "greeting": 8,
-  "launch": 7,
   "rule:briefing": 8,
   "rule:fence_in": 8,
   "rule:fence_out": 8,
   "rule:mark_here": 8,
   "rule:mark_target": 8,
   "rule:set_mark_from": 8,
+  "rule:set_mark_bearing": 8,
+  "rule:wingman_speed": 11,
+  "rule:wingman_heading": 11,
+  "rule:wingman_altitude": 11,
+  "rule:wingman_set_target": 11,
+  "rule:wingman_engage": 11,
+  "rule:wingman_disengage": 11,
   "rule:set_mark_snail": 8,
   "rule:turn_heading_relative": 9,
   "rule:turn_heading": 9,
@@ -356,9 +332,56 @@ flowchart LR
   "rule:fly_to_mark": 9,
   "rule:fly_to_waypoint": 9,
   "rule:scan_mark": 3,
-  "rule:scan_waypoint": 3
+  "rule:scan_waypoint": 3,
+  "rule:scan_between": 3,
+  "rule:scan_from_here": 3,
+  "rule:scan_route_waypoint": 3,
+  "rule:greeting": 8,
+  "rule:observ_off": 7,
+  "rule:observ_on": 7,
+  "rule:radio_check": 8,
+  "rule:scan_ahead": 3,
+  "rule:scan_full": 3,
+  "rule:scan_left": 3,
+  "rule:scan_right": 3,
+  "rule:silence": 8,
+  "rule:stop_talking": 8,
+  "rule:weapons_armed": 7,
+  "rule:weapons_safe": 7,
+  "rule:report_all": 5,
+  "rule:report": 5,
+  "rule:report_bearing_deg": 5,
+  "rule:scan_boresight": 3,
+  "rule:scan_bearing_deg": 3,
+  "rule:watch_nearest": 4,
+  "rule:watch_nearest_air_defence": 4,
+  "rule:follow": 4,
+  "rule:select_target": 6,
+  "rule:choose_group": 6,
+  "rule:set_identification": 5,
+  "rule:drop_target": 6,
+  "rule:step": 6,
+  "rule:engage": 6,
+  "rule:disengage": 6,
+  "rule:launch": 7,
+  "rule:point": 7,
+  "rule:where_is_it": 6,
+  "rule:cancel_task": 8,
+  "rule:cancel_scan": 3,
+  "rule:cancel_watch": 4
  },
- "rules_sha256": "ac6601724f05a84f5037eb2926f798986afb1b3483bc10e85d7bda40468e8404"
+ "rules_sha256": "acb342df1e698e29c29dfdb425307a5d1f11857da0b6d9d0807cd186ba2d0937"
 }
 </script>
 </div>
+
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.esm.min.mjs";
+
+  const root = document.documentElement;
+  const dark = root.dataset.theme === "dark" ||
+    (root.dataset.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+
+  mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "default" });
+  await mermaid.run({ querySelector: ".g pre.mermaid:not([data-processed])" });
+</script>

@@ -6,12 +6,10 @@ Petrobrain is a hobby add-on for the DCS World flight-simulation video game; the
 the Lua code that flies the simulated Mi-24P for the player's AI copilot. Nothing here controls
 real hardware.
 
-Moved here at BL-B154 Stage 8 (`plans/flight-law-one-law/plan.md`, 1.28 (1)) from
-`test_flight_control_law_review_2026_12_01.py`, which went with today's law. Each runs through
-the whole `flight_control.lua` (`test_flight_control_lua.py`'s harness), now with the one law
-flying. The review file's guard tests that no longer tell their guard apart under the one law
-(each passes, or each fails, whether its guard is in place or reverted) were not moved; the
-measurement is in `plans/flight-law-one-law/implementation-stage8.md`.
+Each runs through the whole `flight_control.lua` (`test_flight_control_lua.py`'s harness), with
+the one law flying. Only guards a test can tell apart under the one law (the test fails with the
+guard reverted) are here; the measurement is in
+`plans/flight-law-one-law/implementation-stage8.md`.
 """
 
 from __future__ import annotations

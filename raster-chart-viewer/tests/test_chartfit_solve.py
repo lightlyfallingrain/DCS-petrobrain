@@ -1,6 +1,6 @@
 """Solver unit tests on synthetic point sets only -- no real chart/DCS
-data (plan, Stage 2b: "a known affine recovered to 1e-6; per-sheet
-pieces; a hold-out split that never draws from a single sheet")."""
+data: a known affine recovered to 1e-6; per-sheet pieces; a hold-out
+split that never draws from a single sheet."""
 
 from __future__ import annotations
 
@@ -357,7 +357,7 @@ def _navaid_miss(
 
 
 def test_sheet_shifts_flags_a_sheet_whose_navaids_all_miss_one_way() -> None:
-    # U21: three navaids each ~700 m east -> shifted; three scattered -> not.
+    # Three navaids each ~700 m east -> shifted; three scattered -> not.
     points = [
         _navaid_miss("A", 22.0, 1.0),
         _navaid_miss("A", 21.0, -2.0),

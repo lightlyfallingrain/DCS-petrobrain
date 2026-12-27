@@ -1,8 +1,8 @@
 """`.routes` region walk -> `road` features, clipped to a region.
 
 **Roads carry `provenance={"geometry": "dcs"}`, `confidence={"geometry":
-"high"}`, `position_uncertainty_m=0.0`, `subtype=None`, `name=None`.** Per
-plan.md Decision 7 (road type/subtype deferred): `.rn4`'s type index is not
+"high"}`, `position_uncertainty_m=0.0`, `subtype=None`, `name=None`.**
+`.rn4`'s type index is not
 joinable to `.routes` geometry with any confirmed correspondence, and
 guessing the join (row order, positional proximity) is explicitly rejected
 -- see `roadnet/__init__.py`. This module does not import `roadnet.rn4` at
@@ -11,18 +11,17 @@ even attempt the join.
 
 **Orientation** comes from the route's own per-point direction vectors, not
 from differentiating the polyline -- the first direction vector's bearing is
-computed once at build time and stored in `tags_json["orientation_deg"]`,
-per plan.md's "store the segment orientation in tags_json" fallback (storing
-a full per-point direction array on `StoredFeature`, which has no such
-field, would require a schema change out of Stage 2's scope).
+computed once at build time and stored in `tags_json["orientation_deg"]`
+(storing a full per-point direction array on `StoredFeature`, which has no
+such field, would require a schema change).
 
 **`source_ref`** is `f"route:{route_index}@{byte_offset}"` -- the roadnet
 layer's equivalent of a raw-path citation, so any `road` feature in the
 store can be traced back to its bytes in `Syria.routes`.
 
 A route with any point outside the region bbox is stored with its full,
-untruncated geometry and flagged `tags_json["clipped"] = true` -- per
-plan.md, "never silently truncated".
+untruncated geometry and flagged `tags_json["clipped"] = true` -- never
+silently truncated.
 """
 
 import math
@@ -39,7 +38,7 @@ class RoadnetIngestStats:
     the walk's total route count across the *entire* `.routes` file
     (`bbox` only filters what gets yielded/ingested, not what gets walked)
     -- compare this against the file header's speculated total (~11464 at
-    byte ~63) as the coverage check plan.md's Stage 2 asks for.
+    byte ~63) as a coverage check.
     `routes_in_region` is what actually became `road` features."""
 
     routes_found_whole_file: int = 0

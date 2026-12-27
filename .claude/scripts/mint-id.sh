@@ -6,8 +6,8 @@
 #   .claude/scripts/mint-id.sh WM-W      -> next world-model work-item ID
 #   .claude/scripts/mint-id.sh --list    -> every prefix in use, and where
 #
-# Why this is a script and not a paragraph of instructions. Root CLAUDE.md
-# carried the recipe as prose, and it was got wrong twice, both silently:
+# Why this is a script and not a paragraph of instructions: the recipe is easy
+# to get wrong silently:
 #
 #   * The prefix-agnostic form '^[A-Z]+-B[0-9]+' returns the maximum across
 #     every prefix in a directory. body-layer/ROADMAP/ holds BL-, BL-B and
@@ -15,8 +15,7 @@
 #     collision the never-reuse rule exists to prevent.
 #   * `sort -t B -k2 -n` returns BL-B9 against a real BL-B46, because the BL-
 #     prefix contains the delimiter; `sort -t W -k2 -n` returns WM-W9 against a
-#     real WM-W12 for the same reason. The second was the form this repo had
-#     written down, so the next WM-W item would have collided.
+#     real WM-W12 for the same reason.
 #
 # Both are impossible to get wrong here: '^<prefix>[0-9]+' cannot cross
 # prefixes (BL- will not match BL-B12, because [0-9] excludes B), and sort -V
@@ -24,9 +23,8 @@
 #
 # The prefix -> directory map is DERIVED, never written down: the destination
 # is wherever that prefix's files already live. A written map goes stale
-# silently -- a list in CLAUDE.md has done so four times -- and this one would
-# have had to be edited on 2026-10-17 when brain-layer took its own ROADMAP/.
-# Deriving it means that move needed no change here at all.
+# silently; a derived one needs no edit when a subproject takes its own
+# ROADMAP/.
 
 set -uo pipefail
 
@@ -38,8 +36,8 @@ cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || echo .)
 #
 # `.claude/` is excluded because agent worktrees live at
 # `.claude/worktrees/agent-<id>/`, each a full checkout with its own copy of
-# every ROADMAP/. While one existed, every prefix was "found in more than one
-# directory" and minting refused (2026-11-16, minting AC-B12).
+# every ROADMAP/; while one existed, every prefix would be "found in more than
+# one directory" and minting would refuse.
 candidate_dirs() {
     find . -type d \( -name ROADMAP -o -path './todo/todo' -o -path './todo/backlog' \) \
         -not -path './.git/*' -not -path './.claude/*' -not -path './*/.venv/*' 2>/dev/null \
@@ -96,11 +94,10 @@ dir="$1"
 # silently comes to mean a different item is worse than no ID, because a commit
 # message citing the old meaning now reads as evidence for the new one.
 #
-# Also every local and remote branch's copy of the directory (2026-11-16): the
-# tree alone cannot see an ID minted on an unmerged feature branch, and twice in
-# one day a branch minted an ID another live branch already held (BL-B118 offered
-# while the QNH branch had it; BL-B119 filed twice). A branch's ID counts as taken
-# until that branch is deleted.
+# Also every local and remote branch's copy of the directory: the tree alone
+# cannot see an ID minted on an unmerged feature branch, and two live branches
+# would otherwise mint the same ID. A branch's ID counts as taken until that
+# branch is deleted.
 max=$( { ls "$dir" 2>/dev/null; git ls-files "$dir" 2>/dev/null | xargs -n1 basename 2>/dev/null;
          for ref in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes 2>/dev/null); do
              git ls-tree --name-only "$ref" -- "$dir/" 2>/dev/null | xargs -n1 basename 2>/dev/null

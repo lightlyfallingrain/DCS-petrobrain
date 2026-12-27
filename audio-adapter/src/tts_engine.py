@@ -5,18 +5,16 @@
 returning a WAV file's raw bytes -- so `server.py` never has to know which
 engine is behind it.
 
-`PiperEngine` is this slice's only implementation: an HTTP client for
+`PiperEngine` is the only implementation: an HTTP client for
 Piper's own `piper.http_server`, a long-lived process started by its own
 `run-piper-*.sh` script (plan Decision 1) -- structurally identical to
 `brain-layer/src/ollama_client.py`'s `OllamaClient` talking to an
 independently-started Ollama server. `audio-adapter` never spawns,
 supervises, or health-checks that process; a Piper outage or a non-200
 response simply fails the next `/speak` call (`TTSSynthesisError`, mapped to
-`503` same as any other synthesis failure).
-
-`MacSayEngine` (macOS `say`) is removed entirely, not kept behind a flag
-(plan "Settled context"): Piper runs on both OSes with the same voice and
-the same behaviour."""
+`503` same as any other synthesis failure). Piper runs on both OSes with
+the same voice and the same behaviour, so there is no OS-specific
+engine."""
 
 from __future__ import annotations
 
@@ -35,12 +33,16 @@ logger = logging.getLogger(__name__)
 #: 7790/7792-7799; see `plans/audio-adapter-os-independent/plan.md` Decision 4).
 DEFAULT_PIPER_URL = "http://127.0.0.1:7800"
 
-#: User-decided voice (2026-10-19), after the five-voice sample set and the
-#: official Piper samples page -- 22050 Hz, mono, 16-bit. Sent as the
-#: `"voice"` field on every `/synthesize` POST, which is also the hook
-#: AA-B1 (a Russian-accented character voice) will use later, free of
-#: charge once this lands.
+#: User-decided voice, after the five-voice sample set and the official
+#: Piper samples page -- 22050 Hz, mono, 16-bit. Sent as the `"voice"`
+#: field on every `/synthesize` POST, which is also the hook AA-B1 (a
+#: Russian-accented character voice) can use.
 DEFAULT_PIPER_VOICE = "en_GB-northern_english_male-medium"
+
+#: The wingmen's voice (`[[WB-4]]`, user-approved 2026-12-24) -- a second
+#: voice so a radio readback is never mistaken for Petrovich. Must be
+#: downloaded into the Piper voices folder like the default.
+DEFAULT_WINGMAN_VOICE = "en_US-ryan-medium"
 
 _SYNTHESIS_PATH = "/synthesize"
 
@@ -60,8 +62,9 @@ class TTSSynthesisError(RuntimeError):
 
 
 class TTSEngine(Protocol):
-    def synthesize(self, text: str) -> bytes:
-        """Return WAV file bytes for `text`. Raises `TTSSynthesisError` on
+    def synthesize(self, text: str, voice: str | None = None) -> bytes:
+        """Return WAV file bytes for `text`, in `voice` (a Piper voice name)
+        or the engine's own when `None`. Raises `TTSSynthesisError` on
         any failure -- never returns empty/partial bytes silently."""
         ...
 
@@ -74,10 +77,10 @@ class PiperEngine:
     returns the raw WAV bytes in the response body -- Piper's HTTP server
     returns audio directly, no base64/JSON wrapping. No readiness check and
     no retry: a connection failure, a non-200 response, or an empty body
-    all raise `TTSSynthesisError`, which `server.py` maps to `503` exactly
-    like `MacSayEngine` used to for a missing `say` binary (plan Decision 3).
+    all raise `TTSSynthesisError`, which `server.py` maps to `503` (plan
+    Decision 3).
 
-    **Outage announcement (Decision 3's amendment).** A Piper outage is not
+    **Outage announcement (Decision 3).** A Piper outage is not
     "one missed line" -- every `/speak` fails until Piper is restarted, so
     Petrovich goes silent for the rest of the sortie with nothing saying
     why. This class tracks a small `healthy`/`down` state (`self._down`,
@@ -105,12 +108,14 @@ class PiperEngine:
         self._lock = threading.Lock()
         self._down = False
 
-    def synthesize(self, text: str) -> bytes:
+    def synthesize(self, text: str, voice: str | None = None) -> bytes:
         if not text.strip():
             raise TTSSynthesisError("cannot synthesize empty text")
 
         url = f"{self._base_url}{_SYNTHESIS_PATH}"
-        body = json.dumps({"text": text, "voice": self._voice}).encode("utf-8")
+        body = json.dumps(
+            {"text": text, "voice": voice if voice is not None else self._voice}
+        ).encode("utf-8")
         request = urllib.request.Request(
             url,
             data=body,

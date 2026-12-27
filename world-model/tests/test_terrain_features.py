@@ -1,11 +1,5 @@
-"""Tests for `terrain.features` -- Stage C's pure-geometry wrapping,
-rewritten (not extended) for the geomorphons mechanism per
-`plans/landform-geomorphons/plan.md`'s "What must be rewritten" section:
-every basin/watershed-specific test this file used to carry (`grow_basins`,
-`qualifying_ridges`/`qualifying_valleys`, `_axis_sliced_line`,
-`_principal_axis`, `_minor_axis_extent_m`, `_saddle_elevations`, ...) has
-no surviving subject -- `TerrainComponent` no longer has a basin to belong
-to."""
+"""Tests for `terrain.features` -- pure-geometry wrapping of traced
+ridge/valley lines into stored features."""
 
 import math
 
@@ -152,8 +146,7 @@ def test_filter_by_relief_keeps_components_at_or_above_threshold() -> None:
 
 
 def test_filter_by_relief_default_matches_documented_floor() -> None:
-    # The documented floor of the user's maskable-behind band
-    # (plans/terrain-feature-probing/explore-notes.md) -- a feature with
+    # The floor of the user's maskable-behind band -- a feature with
     # exactly 49 m of relief never masks anywhere along a plausible
     # sightline per that band; one with exactly 50 m does, at the
     # near-target end.

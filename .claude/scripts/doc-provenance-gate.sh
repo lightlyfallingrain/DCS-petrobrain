@@ -6,8 +6,7 @@
 # changed or a new one started citing the same document), a malformed delimiter pair, or a
 # generated [[ID]] that does not resolve to a real entry file all fail loudly, with the
 # offending file named and a diff printed. No `|| true`, no "nothing to check, exit 0" path
-# that a malformed file could silently ride past -- the same standard this feature's own review
-# rounds held doc-graph-gate.sh and roadmap-tag-vocabulary-gate.sh to.
+# that a malformed file could silently ride past.
 #
 # Exit paths:
 #   - no cited documents found (e.g. before Stage A0 ships)         -> exit 0, silent

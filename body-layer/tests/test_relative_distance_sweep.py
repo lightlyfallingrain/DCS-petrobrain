@@ -1,35 +1,32 @@
-"""`BL-B108` amendment, Stage D -- the cross-optic error-model ensemble
-sweep (`plans/relative-distance-grouping/plan.md`, amendment "Implementation
-stages", Stage D).
+"""The cross-optic error-model ensemble sweep.
 
 **Why a separate file from `test_relative_distance_scenarios.py`.** That
-file's own scenarios are pinned to one field realisation each (Stage 5's
-original design), which review round 2's root-cause finding showed is
-exactly the wrong shape for anything whose *rate*, not just its direction,
-matters -- a pinned scenario tells you one geometry's one lucky or unlucky
-draw, never the honest rate across realisations. This file uses the
+file's own scenarios are pinned to one field realisation each, which is
+the wrong shape for anything whose *rate*, not just its direction, matters
+-- a pinned scenario tells you one geometry's one lucky or unlucky draw,
+never the honest rate across realisations. This file uses the
 `perception.estimation._FIELD_REALISATION_SALT` test seam to sweep an
 *ensemble* of independent field realisations per geometry cell, so each
 assertion is a measured rate over N trials, not a single pass/fail.
 
 **Three different claims, three different test shapes, deliberately not
-conflated** (amendment, "Decision Requiring User Input"):
+conflated:**
 
-- **E1 same-optic / E1 in-view**: a **guarantee** -- the plan's own "clear
-  case" (groups ~1.5+ km apart at a few km) must stay two contacts almost
+- **E1 same-optic / E1 in-view**: a **guarantee** -- the "clear case"
+  (groups ~1.5+ km apart at a few km) must stay two contacts almost
   always when both looks share an optic, and *always* when both groups are
   seen in the same poll (`in view`, never memory-only for either side).
   Asserted as a tight upper bound on the fold rate.
 - **E1 cross-optic, memory-only**: a **characterisation fence, not a
-  guarantee** (the user's own answered decision, option 1, 2026-11-01:
-  "ship the model... the memory-only cross-optic rate documented and
-  fenced by a test"). The honest cross-optic limit (module docstring of
-  `perception.estimation`, "Why not 'mostly the same error, scaled
-  down'") means this case genuinely folds some of the time -- the fence
-  is `measured rate + 10 percentage points`, so a future change to the
-  gate, the optic scales, or the length scales cannot silently widen this
-  gap without the fence catching it, but the fence itself does not assert
-  the gap should be smaller than it honestly is.
+  guarantee** (user's choice: "ship the model... the memory-only
+  cross-optic rate documented and fenced by a test"). The honest
+  cross-optic limit (module docstring of `perception.estimation`, "Why not
+  'mostly the same error, scaled down'") means this case genuinely folds
+  some of the time -- the fence is `measured rate + 10 percentage points`,
+  so a future change to the gate, the optic scales, or the length scales
+  cannot silently widen this gap without the fence catching it, but the
+  fence itself does not assert the gap should be smaller than it honestly
+  is.
 - **E3 / no-omniscience**: the sibling guarantees in the other direction
   -- a genuine reacquisition through a different optic must still fold to
   one contact (high success rate, not literally 100%: see `test_e3_*`'s
@@ -38,12 +35,11 @@ conflated** (amendment, "Decision Requiring User Input"):
   alone, nor extrapolate past either input.
 
 **Cell thresholds below are measured, not guessed** -- each docstring/
-comment states the measurement (N=100 trials, main-loop probe scripts
-against this same committed code, scratchpad not repo per the plan's own
-"Verification" section) the threshold is derived from. Re-running the
-probe after a future change to the gate/length-scales/optic-scales is
-how a threshold here should ever be revised -- never by loosening it to
-make a failing run pass."""
+comment states the measurement (N=100 trials, probe scripts against the
+committed code) the threshold is derived from. Re-running the probe after
+a future change to the gate/length-scales/optic-scales is how a threshold
+here should ever be revised -- never by loosening it to make a failing run
+pass."""
 
 from __future__ import annotations
 
@@ -184,8 +180,8 @@ def _e1_fold_rate(
 ) -> float:
     """The fraction of `n` independent field realisations in which a far
     group (founded alone) and a near group (seen seconds later, memory-
-    only for the far side) fold into one contact -- `plan.md`'s E1,
-    across an ensemble rather than one draw."""
+    only for the far side) fold into one contact -- E1, across an ensemble
+    rather than one draw."""
     folds = 0
     for trial in range(n):
         _fresh_realisation(f"{salt_prefix}-{trial}")
@@ -224,7 +220,7 @@ def _e1_in_view_fold_rate(
     salt_prefix: str,
 ) -> float:
     """Both groups observed in the *same* poll -- never memory-only for
-    either side. `plan.md`'s "E1 in view" cell."""
+    either side. The "E1 in view" cell."""
     folds = 0
     for trial in range(n):
         _fresh_realisation(f"{salt_prefix}-{trial}")
@@ -255,8 +251,8 @@ def _e1_in_view_fold_rate(
     return folds / n
 
 
-#: `(far_km, near_km)` pairs from the plan's own E1 grid: four at a fixed
-#: 1.5 km separation, plus the two `BL-B104`/original-review geometries.
+#: `(far_km, near_km)` pairs from the E1 grid: four at a fixed 1.5 km
+#: separation, plus two further real-flight geometries.
 _E1_PAIRS: Final[tuple[tuple[float, float], ...]] = (
     (3.0, 1.5),
     (3.75, 2.25),
@@ -269,24 +265,15 @@ _E1_PAIRS: Final[tuple[tuple[float, float], ...]] = (
 _SAME_OPTIC_N = 100
 _IN_VIEW_N = 50
 
-#: Re-measured on `fix/same-optic-gate-indefinite`, after the production
-#: fix to `belief.position_belief.correlated_innovation`'s gate cap
-#: (`plans/same-optic-gate-indefinite/debug.md`): the fix removed a
-#: spurious *over*-rejection the old indefinite-`S` floor-clamp caused on
-#: some different-groups same-optic pairs, so several cells' honest fold
-#: rate rose -- worst measured cell (this committed code, the same salts
-#: this test uses, N=100): 12% (`5.0/3.5 km, unaided, far_first=False`);
-#: a wider resample at other salts for that same cell reached 16%. **20%,
-#: not the previous 10%**: across the 24-cell grid, most cells still sit
-#: at 0-8%, so 20% stays well short of "no guarantee at all" while
-#: covering the measured worst cell with headroom against the same
-#: binomial sampling noise the original 10% was set against (one cell
-#: measured 6% on an otherwise-clean run, back when the true rate was
-#: 1-2%; the true rate for the worst cell is now higher, so the ceiling
-#: moved with it, not instead of accounting for noise). Residual over-
-#: rejection in the *same-group* direction (the opposite failure --
-#: `[[BL-B113]]`) is a separate, already-filed, deferred defect; this
-#: constant is about *different* groups folding together too often.
+#: Worst measured cell (the same salts this test uses, N=100): 12%
+#: (`5.0/3.5 km, unaided, far_first=False`); a wider resample at other
+#: salts for that same cell reached 16%. **20%**: across the 24-cell grid,
+#: most cells sit at 0-8%, so 20% stays well short of "no guarantee at
+#: all" while covering the measured worst cell with headroom against
+#: binomial sampling noise. Residual over-rejection in the *same-group*
+#: direction (the opposite failure -- `[[BL-B113]]`) is a separate,
+#: deferred defect; this constant is about *different* groups folding
+#: together too often.
 _SAME_OPTIC_FOLD_CEILING = 0.20
 
 
@@ -341,15 +328,13 @@ def test_e1_in_view_never_folds(
     assert rate == 0.0
 
 
-#: Measured (main-loop probe, N=100 trials per cell, this committed code,
-#: far-unaided/near-binocular and far-binocular/near-unaided, both orders)
-#: -- see the amendment's "Decision Requiring User Input" table for the
-#: same numbers read off the shipped model. Fence = measured + 10
-#: percentage points (the user's own answered option 1), rounded up for
-#: headroom against this test's own smaller N: a future change to the
-#: gate, `BINOCULAR_RANGE_SIGMA_SCALE`, or the decorrelation length scales
-#: that silently widens this gap past its own fence is what this catches;
-#: this is **not** a claim that the gap itself should be smaller.
+#: Measured (probe, N=100 trials per cell, far-unaided/near-binocular and
+#: far-binocular/near-unaided, both orders). Fence = measured + 10
+#: percentage points (user's choice), rounded up for headroom against this
+#: test's own smaller N: a future change to the gate,
+#: `BINOCULAR_RANGE_SIGMA_SCALE`, or the decorrelation length scales that
+#: silently widens this gap past its own fence is what this catches; this
+#: is **not** a claim that the gap itself should be smaller.
 _CROSS_OPTIC_MEMORY_ONLY_FENCE: Final[dict[tuple[float, float, str, bool], float]] = {
     # (far_km, near_km, "far_unaided_near_binocular" | "far_binocular_near_unaided", far_first) -> ceiling
     (3.0, 1.5, "u_b", True): 0.40,
@@ -366,17 +351,13 @@ _CROSS_OPTIC_MEMORY_ONLY_FENCE: Final[dict[tuple[float, float, str, bool], float
     (4.5, 3.0, "b_u", False): 0.25,
     (5.0, 3.5, "u_b", True): 0.90,
     (5.0, 3.5, "u_b", False): 0.65,
-    # Re-measured on `fix/same-optic-gate-indefinite`: the gate-cap fix
-    # (`plans/same-optic-gate-indefinite/debug.md`) raised this cell's
-    # honest fold rate to 90-98% (this test's own salt: 96.67%) -- already
+    # Measured honest fold rate 90-98% (this test's own salt: 96.67%) --
     # essentially saturated against a 100% ceiling, so the file's usual
     # "+10 points of headroom" convention has nowhere left to go. Fenced
     # at 1.0 deliberately, not as an oversight: `rate <= 1.0` can never
     # fail, so this cell asserts nothing and catches no regression -- it
-    # is kept only as a record of where this measurement landed, not a
-    # guarantee, until/unless a future change narrows the rate back down,
-    # at which point this should be tightened deliberately rather than
-    # left at the ceiling.
+    # records where this measurement landed, not a guarantee; tighten it
+    # deliberately if a future change narrows the rate.
     (5.0, 3.5, "b_u", True): 1.0,
     (5.0, 3.5, "b_u", False): 0.40,
     (4.0, 2.0, "u_b", True): 0.35,
@@ -410,9 +391,9 @@ def test_e1_cross_optic_memory_only_fold_rate_is_fenced(
     far_first: bool,
 ) -> None:
     """The memory-only cross-optic case -- a characterisation fence, not
-    a guarantee (module docstring, "Decision Requiring User Input"). This
-    genuinely folds some of the time at the shipped defaults; the fence
-    catches that rate getting worse, not the rate itself."""
+    a guarantee (module docstring). This genuinely folds some of the time
+    at the shipped defaults; the fence catches that rate getting worse,
+    not the rate itself."""
     ceiling = _CROSS_OPTIC_MEMORY_ONLY_FENCE[(far_km, near_km, label, far_first)]
     rate = _e1_fold_rate(
         far_km=far_km,
@@ -434,11 +415,11 @@ def test_e1_cross_optic_memory_only_fold_rate_is_fenced(
 
 
 def test_e1_ground_units_same_optic_stays_two_contacts() -> None:
-    """The surface path (`surface_range_estimate`, including the
-    amendment's own bearing fix) carries the same clear-case guarantee as
-    the air-target path -- a 4.0/2.0 km same-optic pair of ground units,
-    both orders. Measured (main-loop probe, N=50 per order): 1/50 and
-    0/50 fold -- fenced generously at 15% for this smaller sample."""
+    """The surface path (`surface_range_estimate`) carries the same
+    clear-case guarantee as the air-target path -- a 4.0/2.0 km same-optic
+    pair of ground units, both orders. Measured (probe, N=50 per order):
+    1/50 and 0/50 fold -- fenced generously at 15% for this smaller
+    sample."""
     for far_first in (True, False):
         folds = 0
         n = 50
@@ -485,9 +466,7 @@ def _e3_fold_rate(
     group, seen first through `first_optic` then again through
     `second_optic`, folds into one contact -- E3's own ensemble measure.
 
-    **Per-trial `observation_id`/`t_sim` base** (`feedback_harness_
-    resampling_fix_can_falsify_an_existing_guarantee`'s recipe,
-    `plans/same-optic-gate-indefinite/debug.md`): `_fresh_realisation`
+    **Per-trial `observation_id`/`t_sim` base**: `_fresh_realisation`
     alone only resamples the field; `z_look` (keyed by `(optic,
     poll_key=t_sim)`) and the per-look bearing draw (keyed by
     `observation_id`) are independent of the field salt, so a fixed
@@ -527,19 +506,14 @@ def _e3_fold_rate(
     return folds / n
 
 
-#: Re-measured on `fix/same-optic-gate-indefinite`
-#: (`plans/same-optic-gate-indefinite/debug.md`): the u_u (same-optic)
-#: direction does **not** always fold -- it never did honestly; the
-#: original `== 1.0` assertion was a frozen-draw harness artifact (one
-#: fixed noise draw per trial, not an ensemble), and the resampled
-#: harness this file now uses measures 87-90% across several salts
-#: (this test's own salt: 87%). This matches `[[BL-B113]]`'s own
-#: same-optic residual over-rejection finding (same group, same optic,
-#: stays one contact only ~87-90% of the time against a 3-sigma gate's
-#: ~99%) -- filed and deferred, not fixed by this entry. u_b
-#: (unaided-then-binocular) stays measured at 98-100% and is kept as a
-#: near-guarantee, consistent with the sibling cross-optic "almost
-#: always" fence below.
+#: The u_u (same-optic) direction does **not** always fold: the resampled
+#: harness measures 87-90% across several salts (this test's own salt:
+#: 87%). This matches `[[BL-B113]]`'s same-optic residual over-rejection
+#: (same group, same optic, stays one contact only ~87-90% of the time
+#: against a 3-sigma gate's ~99%) -- deferred. u_b
+#: (unaided-then-binocular) measures 98-100% and is kept as a
+#: near-guarantee, consistent with the sibling cross-optic "almost always"
+#: fence below.
 _E3_FOLD_RATE_FLOOR: Final[dict[str, float]] = {
     "u_u": 0.75,
     "u_b": 0.95,
@@ -602,15 +576,12 @@ def _fuse_two_looks(
     belief.fold_position` in isolation, so this exercises the same code
     path the scenario tests do.
 
-    **Per-trial `observation_id`/`t_sim` base** (review required fix,
-    `plans/same-optic-gate-indefinite/review.md`; same recipe as `_e3_
-    fold_rate` above, `feedback_harness_resampling_fix_can_falsify_an_
-    existing_guarantee`): a fixed `observation_id`/`t_sim` pair across
-    every trial freezes the per-look bearing draw and the `z_look` draw to
-    one sample for the whole ensemble, the exact frozen-draw shape that
-    made `_e3_fold_rate`'s old `== 1.0` assertion an artifact rather than a
-    guarantee. `t0 = trial * 1e-3` keeps the 6-second gap exact while
-    giving every trial its own `poll_key`.
+    **Per-trial `observation_id`/`t_sim` base** (same recipe as `_e3_
+    fold_rate` above): a fixed `observation_id`/`t_sim` pair across every
+    trial freezes the per-look bearing draw and the `z_look` draw to one
+    sample for the whole ensemble -- a frozen draw, not an ensemble.
+    `t0 = trial * 1e-3` keeps the 6-second gap exact while giving every
+    trial its own `poll_key`.
 
     **Returns `None` on a genuine non-fold.** Once resampled, the two
     looks occasionally do not fold to one contact on the binocular-then-
@@ -673,19 +644,19 @@ _FUSE_NONFOLD_CEILING: Final[dict[tuple[str, str], float]] = {
 
 
 def test_no_omniscience_fused_sigma_never_beats_the_tighter_optics_own_sigma() -> None:
-    """`BL-B108` amendment, "Why not 'mostly the same error, scaled
-    down'"": fusing any two optics must never claim better precision than
-    the tighter one's own single-look sigma -- swept over both fuse
-    orders, a closing geometry, and several ranges/realisations, not just
-    the one pinned geometry `test_relative_distance_scenarios.py` already
-    checks.
+    """Module docstring of `perception.estimation`, "Why not 'mostly the
+    same error, scaled down'": fusing any two optics must never claim
+    better precision than the tighter one's own single-look sigma -- swept
+    over both fuse orders, a closing geometry, and several
+    ranges/realisations, not just the one pinned geometry
+    `test_relative_distance_scenarios.py` already checks.
 
     This is a claim about fused sigma on trials that **do** fold, not
     about the fold rate itself -- `_fuse_two_looks`'s per-trial resampling
-    (review required fix) can produce an honest non-fold on some trials,
-    which are skipped and counted rather than asserted away; the skipped
-    fraction is fenced at `_FUSE_NONFOLD_CEILING` so a regression that
-    silently stopped folding almost always is still caught."""
+    can produce an honest non-fold on some trials, which are skipped and
+    counted rather than asserted away; the skipped fraction is fenced at
+    `_FUSE_NONFOLD_CEILING` so a regression that silently stopped folding
+    almost always is still caught."""
     for first_optic, second_optic in (
         (UNAIDED_OPTIC, BINOCULAR_OPTIC),
         (BINOCULAR_OPTIC, UNAIDED_OPTIC),
@@ -725,8 +696,8 @@ def test_no_omniscience_fused_mean_never_extrapolates_past_either_look() -> None
     (both looks are of the identical, stationary true geometry here, so
     "between the two looks" collapses to "close to truth, never overshot
     past it in either direction by more than a look's own noise floor")
-    -- the observable form of "no fusion weight goes negative" (amendment,
-    "Belief side": `correlated_innovation`'s `for_fusion` cap).
+    -- the observable form of "no fusion weight goes negative"
+    (`correlated_innovation`'s `for_fusion` cap).
 
     Same skip-and-count posture as the sigma test above: a claim about
     trials that fold, with the non-fold fraction fenced separately by

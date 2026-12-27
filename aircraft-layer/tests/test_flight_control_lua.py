@@ -44,6 +44,7 @@ from schema.flight_control import FlightControlState
 _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
 _CORE_LUA = _PETROBRAIN_DIR / "core.lua"
 _FLIGHT_CONTROL_LUA = _PETROBRAIN_DIR / "flight_control.lua"
+_MI24P_PROFILE_LUA = _PETROBRAIN_DIR / "profiles" / "mi-24p.lua"
 
 _EXEC_TOOLS: tuple[str, ...] = ("luajit", "lua5.5", "lua5.1", "lua")
 
@@ -362,6 +363,11 @@ flight_desired = {
             desired.ias_kmh = parts.ias_kmh
             desired.stamp_spd = fd_last_seq
         end
+        if parts.hover_end ~= nil then
+            desired.hover_end = parts.hover_end
+            desired.hover_end_n = (desired.hover_end_n or 0) + 1
+            desired.hover_v = nil
+        end
     end,
 }
 
@@ -399,10 +405,9 @@ end
 """
 
 
-#: BL-B154 Stage 8 (`plans/flight-law-one-law/plan.md`, 1.28 (5)): the one law and the
-#: estimator's added signals, loaded the way `Export.lua` loads them, and the shipped profile.
-#: Until Stage 8 the harness carried a hand-written mirror of today's law's values; the one law
-#: does not fly on those (it held two axes on the first step). Two frame values stay the
+#: The one law and the estimator's added signals, loaded the way `Export.lua` loads them, and
+#: the shipped profile (the one law does not fly on hand-written values: it held two axes on
+#: the first step). Two frame values stay the
 #: harness's own: the pedal-stop seeds at full travel, so no scenario here meets a stop it is not
 #: testing (`TestPedalCeiling*` set their own).
 _PREAMBLE += f"""
@@ -468,6 +473,9 @@ def _run(
         + "\nlocal flight_control = (function()\n"
         + module_source
         + "\nend)()\n"
+        # BL-18: the module's axis mapping comes from the shipped Mi-24P
+        # profile, bound the way `aircraft.lua` binds it on resolve.
+        + f'flight_control.configure(dofile("{_MI24P_PROFILE_LUA.as_posix()}"))\n'
         # LV-3 -- every driver calls `flight_control.run_flight_control(t)`
         # directly with its own `t`; this one-time wrap (rather than
         # threading `_mock_t` through every call site in this file) is
@@ -2337,8 +2345,7 @@ print(sent_lines[#sent_lines])
 #: 1): what the 2026-11-24 data flight measured -- in flight the pedal
 #: arg settles at `PLANT_OFFSET - command`, first order with the pedal's
 #: own ~0.25 s lag (M0-B). Holds still while nothing is written. The
-#: test reads only the write stage. (Until Stage 8 three of today's law's
-#: pedal gains were zeroed here; the one law has none of them.)
+#: test reads only the write stage.
 _PEDAL_PLANT = """
 local PLANT_OFFSET = 0.32
 local PLANT_TAU = 0.25
@@ -2602,9 +2609,9 @@ def _direction(goal: str) -> tuple[float, float, float, float]:
 
 class TestCollectiveLawDirection:
     """Debug-2026-11-24c, finding 2: the law's collective is positive = up (`LAW_DIR`), command
-    2087 positive = down (`SIGN.collective` -1, arg 1102 positive = up). Rewritten on the one law
-    at Stage 8 (it was today's law arresting a climb): a height goal above him raises the lever,
-    so the written command falls; one below lowers it, so the command rises."""
+    2087 positive = down (`SIGN.collective` -1, arg 1102 positive = up). On the one law: a height
+    goal above him raises the collective, so the written command falls; one below lowers it, so
+    the command rises."""
 
     def test_a_climb_raises_the_collective(self) -> None:
         c0, c1, _, _ = _direction('{ alt_m = 300.0, alt_ref = "agl" }')
@@ -2619,9 +2626,8 @@ class TestPitchLawDirection:
     """Third re-fly, 2026-11-24 (`plans/flight-lift-vector/debug-2026-11-24c.md`, superseded
     section): command 2001 positive is nose up (`SIGN.pitch = 1.0`, arg 1100 positive = stick aft
     -- the `LAW_DIR.pitch = -1.0` finding was flown, made the loop positive feedback and was
-    reverted, `aircraft-layer/research/2026-11-18-bl16-m0-flight-axes-findings.md`). Rewritten on
-    the one law at Stage 8 (it was today's law under its own `theta_d`): slowing down raises the
-    nose, so the written command rises; speeding up lowers it."""
+    reverted, `aircraft-layer/research/2026-11-18-bl16-m0-flight-axes-findings.md`). On the one
+    law: slowing down raises the nose, so the written command rises; speeding up lowers it."""
 
     def test_slowing_down_raises_the_written_pitch(self) -> None:
         _, _, p0, p1 = _direction("{ ias_kmh = 100.0 }")
@@ -2753,7 +2759,6 @@ print(tostring(desired.hdg_mode))
 
 #: The flight-trace line's own labels, in order, up to the BL-B154 Stage 0 part (`law=`): the
 #: estimator, the raw reads, the written command, the learnt pedal stops and the goal fields.
-#: Since Stage 8 (plan 1.28 (2)) the 55 fields only today's law filled are gone from it.
 _TRACE_LABELS: tuple[str, ...] = (
     "t",
     "v_n",
@@ -2808,7 +2813,7 @@ _TRACE_LABELS: tuple[str, ...] = (
     "tf_offset",
 )
 
-#: The fields that left the line with today's law (plan 1.28 (2)).
+#: Fields no law fills, which the line must not carry.
 _TRACE_GONE_LABELS: tuple[str, ...] = (
     "phi_d",
     "theta_d",
@@ -2869,8 +2874,7 @@ _TRACE_GONE_LABELS: tuple[str, ...] = (
 
 
 class TestFlightTraceLineS12Fields:
-    """The flight trace line's frame part (sortie 12 design batch, item 7; since BL-B154 Stage 8
-    without today's law's fields). `string.format` is wrapped in the harness to assert that the
+    """The flight trace line's frame part (sortie 12 design batch, item 7). `string.format` is wrapped in the harness to assert that the
     number of arguments equals the number of `%` specifiers -- Lua silently ignores surplus
     arguments, so a missing label would otherwise shift nothing visible."""
 
@@ -2968,3 +2972,84 @@ def test_file_parses_without_a_lua_interpreter_too() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+#: Turns the flight-trace flag on and prints the measured-control source
+#: line instead of logging it (BL-B160).
+_MEASURED_SOURCE_PATCHES = {
+    "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+        "local FLIGHT_TRACE_ENABLED = true"
+    ),
+    '            debug_log(string.format(\n                "flight measured controls': (
+        '            print(string.format(\n                "flight measured controls'
+    ),
+}
+
+
+class TestSeatChangeDuringTake:
+    """BL-B160 (card 12, 2026-12-14): at a seat change DCS cross-fades the
+    controls from one arg set to the other over ~1.5 s. While active the
+    measured controls follow the live set; during the fade they are the
+    last written command (minus the write bias), and the bias learner
+    pauses."""
+
+    def test_measured_controls_follow_the_live_set_through_a_swap(self) -> None:
+        driver = """
+lfs = { writedir = function() return "/nonexistent-petrobrain-test/" end }
+pilot_args.pitch = 0.3
+pilot_args.collective = 0.3
+ap_seat = "operator"
+ap_parked = false
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.0)
+for i = 1, 30 do flight_control.run_flight_control(i / 60.0) end
+-- Fade: both sets live, the pilot set already near zero.
+pilot_args.pitch, pilot_args.collective = 0.02, 0.02
+operator_args.pitch, operator_args.collective = 0.28, 0.28
+print(string.format("written %.6f", written[2001]))
+for i = 31, 60 do flight_control.run_flight_control(i / 60.0) end
+-- Fade over: only the operator set reads live.
+pilot_args.pitch, pilot_args.collective = 0.0, 0.0
+operator_args.pitch, operator_args.collective = 0.3, 0.3
+for i = 61, 90 do flight_control.run_flight_control(i / 60.0) end
+"""
+        lines = _run(driver, patches=_MEASURED_SOURCE_PATCHES)
+        sources = [
+            line for line in lines if line.startswith("flight measured controls")
+        ]
+        assert [line.split()[4] for line in sources] == ["pilot", "fade", "operator"], (
+            sources
+        )
+        written_before_fade = float(
+            next(line for line in lines if line.startswith("written")).split()[1]
+        )
+        fade_pitch = float(re.search(r"ctl p=(\S+)", sources[1]).group(1))
+        # The last written pitch (pre-wobble, no bias on pitch), not either
+        # faded set (0.02 / 0.28). One frame of law movement and the
+        # +-0.001 wobble apart.
+        assert abs(fade_pitch - written_before_fade) < 0.01, (
+            fade_pitch,
+            written_before_fade,
+        )
+        operator_pitch = float(re.search(r"ctl p=(\S+)", sources[2]).group(1))
+        assert abs(operator_pitch - 0.3) < 1e-9, operator_pitch
+
+    def test_a_cross_fade_does_not_move_the_write_bias(self) -> None:
+        driver = (
+            _PEDAL_PLANT
+            + """
+pilot_args.pedals = 0.15
+flight_control.request_take(1, 0.0)
+local t = fly(0.0, 3.0, 60.0, 0.15, 3.0)
+local before = flight_control.debug_get_write_bias_pedals()
+-- A 5 s fade with the pilot set stuck near zero: read alone, it would
+-- look like a pedal far from the write.
+pilot_args.pedals = 0.02
+operator_args.pedals = -0.3
+for i = 1, 300 do flight_control.run_flight_control(t + i / 60.0) end
+print(string.format("%.9f", before))
+print(string.format("%.9f", flight_control.debug_get_write_bias_pedals()))
+"""
+        )
+        before, after = (float(x) for x in _run(driver))
+        assert abs(after - before) < 1e-9, (before, after)

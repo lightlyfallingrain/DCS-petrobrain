@@ -1,5 +1,5 @@
-"""The Lua coordinate type and `mark.add`/`mark.get`/`mark.count` (user
-direction, 2026-12-13), run through the real sandbox."""
+"""The Lua coordinate type and `mark.add`/`mark.get`/`mark.count`, run
+through the real sandbox."""
 
 from __future__ import annotations
 

@@ -1,5 +1,5 @@
-"""Control-point-style tests for `query.search.find_place_by_name` --
-`plans/bl5-tool-api/plan.md`'s name->position lookup, the counterpart to
+"""Control-point-style tests for `query.search.find_place_by_name` -- the
+name->position lookup, the counterpart to
 `describe_position`'s position->description direction. Fixture store built
 directly from `store.writer`, same posture as `test_describe_position.py`'s
 Stage 1 smoke tests (no real DCS/OSM raw files, which are gitignored)."""
@@ -268,7 +268,7 @@ def test_find_place_by_name_no_match_returns_empty_list(tmp_path: Path) -> None:
     assert results == []
 
 
-# --- accent-/case-folding (WM-M11 Stage 3, U1) ------------------------
+# --- accent-/case-folding ---------------------------------------------
 
 
 def _diacritic_fixture_conn(tmp_path: Path) -> sqlite3.Connection:
@@ -365,7 +365,7 @@ def _diacritic_fixture_conn(tmp_path: Path) -> sqlite3.Connection:
 def test_find_place_by_name_ascii_query_matches_diacritic_name(
     tmp_path: Path,
 ) -> None:
-    # U1's own worked example: an ASCII query must match a name that
+    # The user's worked example: an ASCII query must match a name that
     # differs from it only by diacritics.
     conn = _diacritic_fixture_conn(tmp_path)
     try:
@@ -417,7 +417,7 @@ def test_find_place_by_name_folds_eszett_via_casefold(tmp_path: Path) -> None:
 def test_find_place_by_name_diacritic_insensitive_match_is_exact_confidence(
     tmp_path: Path,
 ) -> None:
-    # U1's requirement in confidence terms: a query that folds to exactly
+    # The folding requirement in confidence terms: a query that folds to exactly
     # the same text as the stored name's fold must read as an *exact*
     # match (1.0), not merely substring (0.6), even though the raw text
     # differs by diacritics.
@@ -478,8 +478,7 @@ def test_find_place_by_name_literal_percent_underscore_backslash_need_no_escapin
 ) -> None:
     # `instr()`, not `LIKE`: a name/query containing a literal `%`/`_`/`\`
     # matches literally, with no caller-side escaping of those three
-    # characters (`plans/wm-m11-stage3/plan.md`'s "Design: find_place_by_
-    # name query shape").
+    # characters.
     conn = _diacritic_fixture_conn(tmp_path)
     try:
         results = find_place_by_name(conn, "100%_Rock\\Point")

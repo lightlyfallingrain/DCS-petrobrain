@@ -85,6 +85,7 @@ def _run_commands_lua(
     effectors_present: bool,
     sight_present: bool,
     ops: list[str],
+    equipment: tuple[str, ...] | None = ("9k113", "ai_pilot_wheel", "flight_mode1"),
 ) -> list[str]:
     """Builds the real `handlers` table and the real `poll_command_socket`
     against a fake `command_socket` that yields one datagram per entry in
@@ -105,6 +106,13 @@ def _run_commands_lua(
         return "{\n" + entries + "\n}"
 
     preamble_parts = ["local dispatch_log = {}", "local debug_log_messages = {}"]
+    # BL-18: the aircraft's equipment, or `nil` for an `aircraft` module
+    # that failed to load.
+    if equipment is not None:
+        flags = ", ".join(f'["{flag}"] = true' for flag in equipment)
+        preamble_parts.append(
+            "aircraft = { has = function(f) return ({" + flags + "})[f] == true end }"
+        )
     preamble_parts.append(
         "local function debug_log(msg) table.insert(debug_log_messages, msg) end"
     )
@@ -368,3 +376,37 @@ class TestAllModulesPresent:
             "watch_args",
             "read_args",
         ]
+
+
+class TestOpsNeedTheirEquipment:
+    """BL-18: an op driving equipment the aircraft lacks is dropped in Lua,
+    whatever body-layer sends; ops for shared systems still dispatch."""
+
+    _OPS = (
+        '{"op":"petrovich_search","mode":"forward"}',
+        '{"op":"sight_target","goal_az_deg":1.0}',
+        '{"op":"cockpit_switch","device":55,"cmd":1,"value":1}',
+    )
+
+    def test_aircraft_without_equipment_drops_9k113_ops(self) -> None:
+        dispatched = _run_commands_lua(
+            petrovich_present=True,
+            effectors_present=True,
+            sight_present=True,
+            ops=list(self._OPS),
+            equipment=(),
+        )
+        assert "handle_petrovich_search_command" not in dispatched
+        assert "handle_sight_target_command" not in dispatched
+        assert "cockpit_switch" in dispatched
+
+    def test_aircraft_module_missing_drops_equipment_ops(self) -> None:
+        dispatched = _run_commands_lua(
+            petrovich_present=True,
+            effectors_present=True,
+            sight_present=True,
+            ops=list(self._OPS),
+            equipment=None,
+        )
+        assert "handle_petrovich_search_command" not in dispatched
+        assert "cockpit_switch" in dispatched

@@ -1,17 +1,12 @@
-"""Firing-event wire format -- `plans/emitter-visibility/plan.md` Stage B
-(`AC-B8`, the transport half of `[[BL-B73]]`/`[[BL-B74]]`).
+"""Firing-event wire format.
 
 `petrobrain-firing-events-hook.lua` registers `world.addEventHandler` in
 the `"scripting"` mission state (the same bridge every other Hook script
-in this module already uses), accumulates events in-state as they arrive,
-and drains the accumulated batch once a second -- the same registration/
-poll split the F10 command channel's Hook script (retired by `BL-B96`)
-established, extended with an event *handler* rather than a player-driven
-queue. The closed probe
-(`docs/acceptance/2026-09-24-damage-and-firing-probes.md`, flown and
-closed 2026-09-25) already confirmed `world.addEventHandler` is reachable
-from that state and that a ground gun unit's `S_EVENT_SHOOTING_START`
-names the player as its `target`.
+in this module uses), accumulates events in-state as they arrive, and
+drains the accumulated batch once a second. A probe
+(`docs/acceptance/2026-09-24-damage-and-firing-probes.md`) confirmed
+`world.addEventHandler` is reachable from that state and that a ground
+gun unit's `S_EVENT_SHOOTING_START` names the player as its `target`.
 
 Wire format (Hook -> collector), UDP, one JSON object per poll (matches
 every other Hook-to-collector feed in this module):
@@ -24,49 +19,44 @@ own event-name reversal can produce and this module accepts (see
 `ALLOWED_KINDS`) -- anything else is a malformed entry, not a silent drop
 of one field.
 
-**`x`/`z` are the seam for `[[BL-B74]]` (the SAM launch tail), not built
-this stage.** They are populated (as plain floats) only for
-`S_EVENT_SHOT` -- the initiator's own position *at event time*, read once
-by the Hook script before the queue entry is built, never re-read later.
-Every other kind carries the literal string `"nil"` in both fields, the
-same tri-state convention `unit_velocity.py`'s `life`/`life0` already use
-for "this poll could not read it" (here: "this kind carries no position").
-`FiringRawEvent.x`/`z` are `None` in that case -- nothing in this stage's
-collector logic (`collector.firing_receiver.EmitterTracker`) reads them
-for anything but carrying them forward unused, per the plan's explicit
-"build the seam, not the feature" scope.
+**`x`/`z` are a seam for a SAM launch tail (`[[BL-B74]]`), not used yet.**
+They are populated (as plain floats) only for `S_EVENT_SHOT` -- the
+initiator's own position *at event time*, read once by the Hook script
+before the queue entry is built, never re-read later. Every other kind
+carries the literal string `"nil"` in both fields, the same tri-state
+convention `unit_velocity.py`'s `life`/`life0` use for "this poll could
+not read it" (here: "this kind carries no position").
+`FiringRawEvent.x`/`z` are `None` in that case; the collector
+(`collector.firing_receiver.EmitterTracker`) only carries them forward.
 
 `targets_ownship01` is a literal `0`/`1` -- `S_EVENT_SHOOTING_START`'s own
-`target` field is only ever compared against `world.getPlayer()` once per
-event, on the Hook-script side, and the wire carries only the resulting
-boolean (never the raw target identity): the no-omniscience gate this
-feature's own acceptance document names (*"this gives detection only"*)
-has nothing to do with who is targeting whom beyond "is it us", so there
-is no reason to cross more than that one bit.
+`target` field is compared against `world.getPlayer()` once per event, on
+the Hook-script side, and the wire carries only the resulting boolean
+(never the raw target identity): detection needs only "is it us", so no
+more than that one bit crosses.
 
-**`mission_clock` (`BL-B124`, amendment 2026-11-25)** rides as its own
-envelope key, never folded into `payload` -- mirrors `line_of_sight.py`'s
-own `probes` key exactly, both in shape (a separate optional sub-wire
-string, parsed by its own small dataclass) and in the reason (a second,
-independently-evolving field should not force every consumer of the
-first one to re-parse). Carries `"<abs_time_s>|<year>|<month>|<day>"`
-(`timer.getAbsTime()` plus `env.mission.date`, both read inside the same
-`net.dostring_in` call the firing-event drain already makes -- no new
-DCS read, no new port) or the literal sentinel `"unavailable"` when the
-Hook's own guarded read failed this poll; either collapses, on this side,
-to `FiringEventBatch.mission_clock is None` -- see
+**`mission_clock`** rides as its own envelope key, never folded into
+`payload` -- mirrors `line_of_sight.py`'s own `probes` key, both in shape
+(a separate optional sub-wire string, parsed by its own small dataclass)
+and in the reason (a second, independently-evolving field should not
+force every consumer of the first one to re-parse). Carries
+`"<abs_time_s>|<year>|<month>|<day>"` (`timer.getAbsTime()` plus
+`env.mission.date`, both read inside the same `net.dostring_in` call the
+firing-event drain already makes -- no extra DCS read, no extra port) or
+the literal sentinel `"unavailable"` when the Hook's own guarded read
+failed this poll; either collapses, on this side, to
+`FiringEventBatch.mission_clock is None` -- see
 `MissionClockSample.from_wire`'s own docstring for why "sentinel" and
 "key absent entirely" are not distinguished.
 
-**`own_events` (`[[BL-B67]]` Stage 5, `plans/bl-b67-atgm-run/plan.md`)**
-is a **fourth** `|`-delimited segment on `payload` itself (not a separate
-envelope key like `mission_clock` -- it is produced by the same
-`S_EVENT_SHOT` handler the ordinary `entries` segment already drains,
-not a second independently-evolving read), so the wire shape becomes
-`"<count>|<dcs_model_time_s>|<entries>|<own_entries>"`. **A 3-segment
-payload (no fourth `|`) parses with an empty `own_events` tuple** -- the
-deployed Hook copy can lag the repo (plan's own "Risks & Unknowns"),
-and this is the forward-compatible degrade, not an error.
+**`own_events`** is a **fourth** `|`-delimited segment on `payload`
+itself (not a separate envelope key like `mission_clock` -- it is
+produced by the same `S_EVENT_SHOT` handler the ordinary `entries`
+segment drains, not a second independently-evolving read), so the wire
+shape is `"<count>|<dcs_model_time_s>|<entries>|<own_entries>"`. **A
+3-segment payload (no fourth `|`) parses with an empty `own_events`
+tuple** -- the deployed Hook copy can lag the repo, and this is the
+forward-compatible degrade, not an error.
 
 `own_entries` is `"<OWN_SHOT|OWN_GONE entry>;..."`, semicolon-separated,
 mirroring `entries`'s own separator. Two entry shapes:
@@ -84,21 +74,19 @@ never crosses out of that module -- see its own docstring). `category`/
 `guidance` are the shot weapon's `getDesc().category`/`.guidance` (`int`,
 `None` if the Hook's own guarded read failed); `exists01` is `weapon
 ~= nil and weapon:isExist()` at `S_EVENT_SHOT` time, the launch's own
-up-front existence check (round 7 decision 4's *"treat as not
-launched"* case is exactly `exists01 == "0"`).
+up-front existence check (`exists01 == "0"` means "treat as not
+launched").
 
-**`<type>` carries an independent length/charset bound on this side**
-(security review carried-forward finding, `plans/bl-b67-atgm-run/
-security-review.md`'s "Required Plan Changes" item 1): the Hook already
-truncates to 48 characters and replaces `:;|` before it ever reaches the
-wire (so a *well-behaved* Hook can never produce a field this bound
-would reject), but this parser does not trust that truncation happened
--- an old or hand-edited deployed Hook copy is exactly the kind of thing
-`FiringParseError` exists to catch rather than silently accept. A type
-field longer than `MAX_OWN_WEAPON_TYPE_NAME_LEN` or containing one of the
-wire's own delimiter characters (`:`, `;`, `|`) is rejected outright, the
-same "malformed entry, not a silent drop of one field" posture the
-module docstring states for `entries` above."""
+**`<type>` carries an independent length/charset bound on this side**:
+the Hook already truncates to 48 characters and replaces `:;|` before it
+ever reaches the wire (so a *well-behaved* Hook can never produce a field
+this bound would reject), but this parser does not trust that truncation
+happened -- an old or hand-edited deployed Hook copy is exactly the kind
+of thing `FiringParseError` exists to catch rather than silently accept.
+A type field longer than `MAX_OWN_WEAPON_TYPE_NAME_LEN` or containing one
+of the wire's own delimiter characters (`:`, `;`, `|`) is rejected
+outright, the same "malformed entry, not a silent drop of one field"
+posture the module docstring states for `entries` above."""
 
 from __future__ import annotations
 
@@ -107,15 +95,14 @@ from dataclasses import dataclass
 from typing import Final
 
 #: The fixed set of event-kind strings this module accepts on the wire --
-#: resolved Hook-side from DCS's own `world.event` enumerator (the same
-#: "resolve the id to a name at runtime, never hardcode the number"
-#: discipline `petrobrain-damage-events-probe-hook.lua` already
-#: established), restated here as the collector-side allow-list so a
-#: malformed or unexpected kind string is a parse error, not a silently
-#: accepted fifth category. `S_EVENT_SHOT`/`S_EVENT_DEAD`/`S_EVENT_CRASH`
-#: are accepted even though this stage's `EmitterTracker` does not yet act
-#: on `S_EVENT_SHOT` (the `[[BL-B74]]` seam) -- the wire and the parser are
-#: already general; only the state machine is deliberately narrow.
+#: resolved Hook-side from DCS's own `world.event` enumerator ("resolve the
+#: id to a name at runtime, never hardcode the number"), restated here as
+#: the collector-side allow-list so a malformed or unexpected kind string
+#: is a parse error, not a silently accepted extra category.
+#: `S_EVENT_SHOT`/`S_EVENT_DEAD`/`S_EVENT_CRASH` are accepted even though
+#: `EmitterTracker` does not act on `S_EVENT_SHOT` (the `[[BL-B74]]` seam)
+#: -- the wire and the parser are general; only the state machine is
+#: deliberately narrow.
 ALLOWED_KINDS: Final[tuple[str, ...]] = (
     "S_EVENT_SHOOTING_START",
     "S_EVENT_SHOOTING_END",
@@ -170,11 +157,11 @@ class FiringRawEvent:
 
 @dataclass(frozen=True, slots=True)
 class OwnWeaponRawEvent:
-    """One raw own-weapon entry (`[[BL-B67]]` Stage 5, module docstring) --
-    `kind` is `"OWN_SHOT"`/`"OWN_GONE"` (`OWN_WEAPON_ALLOWED_KINDS`), `seq`
-    is the Hook's own opaque per-shot counter. `type_name`/`category`/
-    `guidance`/`exists_at_shot` are only ever populated for `"OWN_SHOT"`
-    (`None` on `"OWN_GONE"`, which carries nothing but `seq`/`t_sim`) --
+    """One raw own-weapon entry (module docstring) -- `kind` is
+    `"OWN_SHOT"`/`"OWN_GONE"` (`OWN_WEAPON_ALLOWED_KINDS`), `seq` is the
+    Hook's own opaque per-shot counter. `type_name`/`category`/`guidance`/
+    `exists_at_shot` are only ever populated for `"OWN_SHOT"` (`None` on
+    `"OWN_GONE"`, which carries nothing but `seq`/`t_sim`) --
     `collector.firing_receiver.OwnWeaponLedger` is what turns a stream of
     these into "which of our own missiles exist, in flight, or gone"."""
 
@@ -189,19 +176,17 @@ class OwnWeaponRawEvent:
 
 @dataclass(frozen=True, slots=True)
 class MissionClockSample:
-    """One poll's own mission wall-clock reading (`BL-B124`, amendment
-    2026-11-25) -- `env.mission.date` (`Year`/`Month`/`Day`) plus
-    `timer.getAbsTime()` (seconds since 00:00 of the mission's start day,
-    still climbing past 86400 across midnight), both read inside the same
-    `net.dostring_in("scripting", ...)` call the firing-event drain
-    already makes. No new DCS read, no new port -- see this module's own
+    """One poll's own mission wall-clock reading -- `env.mission.date`
+    (`Year`/`Month`/`Day`) plus `timer.getAbsTime()` (seconds since 00:00
+    of the mission's start day, still climbing past 86400 across
+    midnight), both read inside the same `net.dostring_in("scripting",
+    ...)` call the firing-event drain already makes. See this module's own
     docstring for the wire shape and `petrobrain-firing-events-hook.lua`'s
     `EVENT_POLL_CODE` for where these two reads happen.
 
     Body-layer derives sun elevation from `abs_time_s` + `year`/`month`/
-    `day` + ownship lat/lon (`light_level.py`, Stage 2) -- that derivation
-    lives entirely on the body-layer side; this type carries no astronomy
-    of its own."""
+    `day` + ownship lat/lon (`light_level.py`); this type carries no
+    astronomy of its own."""
 
     abs_time_s: float
     year: int
@@ -240,13 +225,11 @@ class MissionClockSample:
             ) from exc
         if not math.isfinite(abs_time_s):
             # `float()` parses "nan"/"inf"/"-inf" without raising, unlike
-            # `int()` on `year`/`month`/`day` above -- `[[BL-B137]]`, found
-            # by the `BL-B124` security deep analysis: an unguarded NaN/
-            # Infinity here silently resolves, on the body-layer side, to
-            # a concrete 90.0 deg sun elevation (full daylight), the one
-            # outcome this feature's own design forbids (user Q6: "error
-            # if not readable"). Rejected the same way as any other
-            # malformed sub-wire -- the caller drops it to
+            # `int()` on `year`/`month`/`day` above. An unguarded NaN/
+            # Infinity here would resolve, on the body-layer side, to a
+            # concrete 90.0 deg sun elevation (full daylight), which the
+            # design forbids ("error if not readable"). Rejected the same
+            # way as any other malformed sub-wire -- the caller drops it to
             # `mission_clock=None`, never raises past this module.
             raise FiringParseError(f"abs_time_s must be finite, got {abs_str!r}")
         return MissionClockSample(
@@ -269,21 +252,17 @@ class FiringEventBatch:
     `received_wall_clock_s` stamped by the collector at receipt, not by the
     Hook script (same posture as every other feed in this module).
 
-    `mission_clock` (`BL-B124`) defaults to `None` so every pre-amendment
-    caller/fixture that builds a `FiringEventBatch` without it (this
-    module's own tests, `collector.firing_receiver`'s test fixtures)
-    keeps working unchanged."""
+    `mission_clock` defaults to `None` so callers and fixtures that build a
+    `FiringEventBatch` without it keep working."""
 
     dcs_model_time_s: float
     received_wall_clock_s: float
     bridge_call_ms: float
     events: tuple[FiringRawEvent, ...]
     mission_clock: MissionClockSample | None = None
-    #: `[[BL-B67]]` Stage 5 -- the fourth `|`-delimited segment (module
-    #: docstring). Defaults to `()` so every pre-Stage-5 caller/fixture
-    #: that builds a `FiringEventBatch` without it keeps working
-    #: unchanged, same posture `mission_clock`'s own default took for
-    #: `BL-B124`.
+    #: The fourth `|`-delimited segment (module docstring). Defaults to `()`
+    #: so callers and fixtures that build a `FiringEventBatch` without it
+    #: keep working.
     own_events: tuple[OwnWeaponRawEvent, ...] = ()
 
     @staticmethod
@@ -300,17 +279,15 @@ class FiringEventBatch:
         clock"` key (`FiringEventsReceiver` passes it in) -- `None` or a
         malformed sub-wire is dropped to `mission_clock=None` without
         failing the rest of the batch, same posture
-        `LineOfSightSnapshot.from_wire` already established for `probes`.
+        `LineOfSightSnapshot.from_wire` takes for `probes`.
 
-        **`payload` carries 3 segments (pre-`[[BL-B67]]` Stage 5) or 4**
-        (module docstring's "a 3-segment payload... parses with an empty
-        `own_events` tuple" paragraph) -- a malformed own-weapon entry
-        inside a present fourth segment *does* fail the whole batch
-        (unlike a malformed `mission_clock` sub-wire, which only drops
-        that one field): the own-weapon entries are produced by this same
-        feature's own Hook code, not a separately-evolving envelope key,
-        so a malformed one indicates a real wire-format mismatch worth
-        surfacing rather than silently swallowing."""
+        **`payload` carries 3 segments or 4** (module docstring) -- a
+        malformed own-weapon entry inside a present fourth segment *does*
+        fail the whole batch (unlike a malformed `mission_clock` sub-wire,
+        which only drops that one field): the own-weapon entries are
+        produced by this same feature's own Hook code, not a
+        separately-evolving envelope key, so a malformed one indicates a
+        real wire-format mismatch worth surfacing."""
         parts = payload.split("|", 3)
         if len(parts) not in (3, 4):
             raise FiringParseError(

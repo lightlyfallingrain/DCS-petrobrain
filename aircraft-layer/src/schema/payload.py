@@ -1,26 +1,23 @@
-"""The ownship loadout feed (`[[BL-B67]]`, `plans/bl-b67-atgm-run/plan.md`
-Stage 4) -- `Export.lua`'s `push_payload_state`, `LoGetPayloadInfo()` +
-`LoGetNameByType()` read at the same 5 Hz export tick as the telemetry
-line, sent only on change (wire key `"stations"`).
+"""The ownship loadout feed -- `Export.lua`'s `push_payload_state`,
+`LoGetPayloadInfo()` + `LoGetNameByType()` read at the same 5 Hz export
+tick as the telemetry line, sent only on change (wire key `"stations"`).
 
 `LoGetPayloadInfo()`'s own shape is documented (DCS's own shipped
 `Scripts/Export.lua` template comment block, reproduced in `aircraft-layer/
-research/2026-10-29-bl-b67-loadout-and-atgm-object-recon.md` Finding 1) but
-**not yet confirmed live against this project's own installed DCS version,
-let alone the Mi-24P specifically** -- the research note's Finding 1 flags
-Mi-24P/helicopter applicability as inferred, not probed (Stage 0 of the
-plan). This schema is deliberately tolerant of that uncertainty: `name` is
-whatever `LoGetNameByType()` returned (or `Export.lua`'s own `"?"`
-placeholder when that call itself failed -- see the Lua side), never
-validated against a known store-name set, and an empty `stations` list
-parses cleanly rather than erroring (an unloaded/no-ATGM aircraft, or a
-Stage 0 finding that the call returns an empty table on this airframe).
+research/2026-10-29-bl-b67-loadout-and-atgm-object-recon.md` Finding 1),
+but its Mi-24P applicability is inferred, not probed. This schema is
+deliberately tolerant of that uncertainty: `name` is whatever
+`LoGetNameByType()` returned (or `Export.lua`'s own `"?"` placeholder when
+that call itself failed -- see the Lua side), never validated against a
+known store-name set, and an empty `stations` list parses cleanly rather
+than erroring (an unloaded/no-ATGM aircraft, or an airframe where the call
+returns an empty table).
 
 This layer carries the raw values and decides nothing, the same rule every
 other schema here follows (see `sight_servo.py`'s own docstring) --
 `current_station`/station selection, family identification, and the
 "count dropped without a launch event" inference are body-layer's job
-(`belief/atgm_run.py`, Stage 3/5 of the plan), not this one's."""
+(`belief/atgm_run.py`), not this one's."""
 
 from __future__ import annotations
 

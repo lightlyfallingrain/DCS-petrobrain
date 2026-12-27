@@ -1,6 +1,5 @@
-// RC-3 (U29): tools-config.json carries its own documentation as comments (user, 2026-12-09:
-// "I'd need to see the rules and available config options in the config file itself as a block
-// comment documentation"). Plain JSON has no comments, so the page strips /* block */ and
+// tools-config.json carries its own documentation (rules and available options) as comments.
+// Plain JSON has no comments, so the page strips /* block */ and
 // // line comments before JSON.parse. Comment markers inside quoted strings are kept. An
 // unterminated block comment is an error, so a half-edited file is reported rather than read
 // silently as something else. Video game add-on context -- this is a browser viewer for DCS

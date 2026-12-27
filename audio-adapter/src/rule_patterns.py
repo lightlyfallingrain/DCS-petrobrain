@@ -1,16 +1,15 @@
 """Pattern grammar v1 and the typed slot-type registry for rule files
-(`plans/speech-rules/plan.md` D7, Stage 1b item 1) -- the adapter-side
-half of `[[BL-17]]`: body-layer loads `*.lua` and pushes `(id, patterns)`
-pairs here over `PUT /rules` (`patterns` widened from a single string,
-D21/D25); this module parses, compiles, matches, and
-runs the load-time collision check (D9) over them. Handlers run only in
+(`plans/speech-rules/plan.md` D7) -- the adapter-side half of the speech
+rules: body-layer loads `*.lua` and pushes `(id, patterns)` pairs here over
+`PUT /rules` (D21/D25); this module parses, compiles, matches, and runs
+the load-time collision check (D9) over them. Handlers run only in
 body-layer -- nothing here ever executes Lua.
 
 **Grammar** (D7): a pattern is a sequence of elements, each either
 
 - a bare literal word the pilot must say,
 - `[ ... ]`, an optional group that may itself contain literals and/or
-  slots (not nested optionals -- no shipped rule needs that yet),
+  slots (not nested optionals -- no shipped rule needs that),
 - `<name:type>`, a slot of a type in `SLOT_TYPES` below,
 - `<name:w1|w2>`, a word-set slot -- a **directive** from a small,
   closed set of alternatives ("left"/"right", a scan direction); the
@@ -23,99 +22,88 @@ body-layer -- nothing here ever executes Lua.
 **Matching**: a rule matches a transcript only on **full consumption** --
 every element must consume its words and nothing may be left over.
 `LiteralElement` and `WordSetElement` both accept the heard word on exact
-equality, or (`[[BL-17]]` D13/Stage 3a's literal fuzz, widened to
-word-sets by the E12 revision below) on a `_WORD_REPAIR_FLOOR`-or-better
-character ratio -- the same per-word repair floor the legacy matcher's
-own `_phrase_match_ratio` already uses, not a second hand-tuned number
-(`vocabulary._WORD_REPAIR_FLOOR`, relocated there specifically so both
-matching modules can import the one value, see that constant's own
-comment). **Only `SlotElement` never gets this fallback**: its own typed
-`consume` either succeeds exactly or the rule does not match at that
-position.
+equality, or (D13 and E12) on a `_WORD_REPAIR_FLOOR`-or-better character
+ratio -- the same per-word repair floor the legacy matcher's own
+`_phrase_match_ratio` uses, not a second hand-tuned number
+(`vocabulary._WORD_REPAIR_FLOOR`, declared there so both matching modules
+can import the one value). **Only `SlotElement` never gets this
+fallback**: its own typed `consume` either succeeds exactly or the rule
+does not match at that position.
 
-**E12, revised (user direction, 2026-11-17, overriding this module's own
-original reading of it):** *"fuzziness forgives the words, never the
-values"* originally read `WordSetElement` as a value (exact-only, same as
-a slot). The user corrected that distinction directly: *"Values would be
-numeric values, unit class/type, landmark name etc. -- things that can be
-truly arbitrary instead of like one of five options."* -- then corrected
-his own example a message later, once unit-class words were actually
-considered: a unit class ("armor", "truck", "air defence", "AAA", "tank",
-...) **is** a closed, limited list, so it wants the same fuzzy-plus-
-near-tie treatment a `WordSetElement` gets, not the exact treatment "a
-number, a unit class, a landmark" first suggested. So the real line is
-between **closed-set** (a handful of known alternatives -- fuzzy, with
+**E12 (user direction):** *"fuzziness forgives the words, never the
+values"* -- *"Values would be numeric values, unit class/type, landmark
+name etc. -- things that can be truly arbitrary instead of like one of
+five options."* A unit class ("armor", "truck", "air defence", "AAA",
+"tank", ...) **is** a closed, limited list, so it wants the same
+fuzzy-plus-near-tie treatment a `WordSetElement` gets. So the real line
+is between **closed-set** (a handful of known alternatives -- fuzzy, with
 the near-tie guard, since a mis-heard member of a short known list is
-still a command worth forgiving) and **open-ended** (a number, a
-landmark name; genuinely arbitrary, so there is nothing to fuzzy-match
-against and the exact parse stands). Today that line still happens to
-coincide with the element class -- `WordSetElement` is the only
-closed-set element this grammar has, every shipped `SlotType`
-(`angle`/`quantity`/`heading`/`oclock`/`speed_target`) is open-ended, so
-every `SlotElement` is exact in practice -- but it is **not** a
-per-element-class rule enforced anywhere in code, and must not be read as
-one: a future closed-set slot type (a unit class, built as a named
-`SlotType` rather than spelled out inline like a direction) would need
-`_resolve_word_set`'s own fuzzy-plus-near-tie mechanism wired into its
-own `consume`, the same mechanism `WordSetElement` already has, not a
-second one and not "exact by default because it's a `SlotElement`." No
-such slot type ships this stage (no rule needs one yet); this paragraph
-exists so a later implementer does not read the current code's
-accident -- every `SlotType` happens to be open-ended today -- as the
-rule itself. A match's own ratio folds in each resolved `WordSetElement`
-position alongside every `LiteralElement`'s own (both are now the same
-kind of fuzzy word), so a rule's match ratio is scored over its whole
-literal-plus-directive phrase, not each word in isolation -- see
-`match_pattern_with_ratio`. A `WordSetElement` position whose best and
-second-best alternatives land within `vocabulary.SEPARATION_MIN` of each
-other resolves to neither: "left" and "right" must never be silently
-guessed on a near-tie, so that position makes the whole match `ambiguous`
-(E3's existing "say again" disposition, not a new one) rather than
-picking one.
+still a command worth forgiving) and **open-ended** (a number, a landmark
+name; genuinely arbitrary, so there is nothing to fuzzy-match against and
+the exact parse stands). That line happens to coincide with the element
+class -- `WordSetElement` is the only closed-set element this grammar
+has, every shipped `SlotType` (`angle`/`quantity`/`heading`/`oclock`/`distance`/`snail_digits`/
+`speed_target`) is open-ended, so every `SlotElement` is exact in
+practice -- but it is **not** a per-element-class rule enforced anywhere
+in code, and must not be read as one: a closed-set slot type (a unit
+class, built as a named `SlotType` rather than spelled out inline like a
+direction) would need `_resolve_word_set`'s own fuzzy-plus-near-tie
+mechanism wired into its own `consume`, not a second one and not "exact
+by default because it's a `SlotElement`." A match's own ratio folds in
+each resolved `WordSetElement` position alongside every
+`LiteralElement`'s own (both are the same kind of fuzzy word), so a rule's
+match ratio is scored over its whole literal-plus-directive phrase, not
+each word in isolation -- see `match_pattern_with_ratio`. A
+`WordSetElement` position whose best and second-best alternatives land
+within `vocabulary.SEPARATION_MIN` of each other resolves to neither:
+"left" and "right" must never be silently guessed on a near-tie, so that
+position makes the whole match `ambiguous` (E3's "say again"
+disposition) rather than picking one.
 
-**`heading`/`bearing` (user direction, 2026-11-17, mid-Stage-1b):**
-*"Until I provide decisions about how to handle 'bearing', treat
-'heading' as the unit we mainly use. It is always a world compass three
-digit number in degrees 000-360."* So `heading` is built now (exactly 3
-digits, 0-359, 360 normalises to 0, no checksum); `bearing` stays
-unbuilt. Neither rename nor change the meaning of any *existing* spoken
-command (`"scan bearing"`/`"report bearing"` keep today's behaviour
-unchanged -- this module has no reader of either yet).
+**`heading` (user direction):** *"treat 'heading' as the unit we mainly
+use. It is always a world compass three digit number in degrees
+000-360."* So `heading` is exactly 3 digits, 0-359, 360 normalises to 0,
+no checksum; there is no `bearing` slot type. `"scan bearing"`/`"report
+bearing"` are legacy commands this module has no reader of.
 
-**`heading` is pure digits, not its own anchor word (`[[BL-B129]]` D6,
-main-loop decision 2026-11-18, correcting this slot type's original
-build):** the first version required the literal word "heading" inside
-the slot's own `consume`, duplicating the anchor a pattern author
-already writes as a literal in the grammar
-(`"<verb:turn|fly> heading <heading_deg:heading>"` in `flight.lua`) --
-the real shipped rule needed "turn heading **heading** three one five"
-to match at all, a defect found while implementing D3's digit-homophone
-fix and not before. `rule_words` walks a pattern's own
-`LiteralElement`/`WordSetElement` words for the whisper prompt bias
-(D10); an anchor word living only inside a slot type's `consume` never
-reached it either way -- this slot type's own entry in that function's
-docstring already named the hidden anchor as a wart, not a feature.
-The anchor belongs in the pattern, as a literal, like every other
-command's own anchor word."""
+**`heading` is pure digits, not its own anchor word:** the anchor belongs
+in the pattern, as a literal, like every other command's own anchor word
+(`"<verb:turn|fly> heading <heading_deg:heading>"` in `flight.lua`). A
+slot that also consumed the word "heading" would make the rule need
+"turn heading **heading** three one five" to match, and `rule_words`
+(the whisper prompt bias, D10) only walks a pattern's own
+`LiteralElement`/`WordSetElement` words."""
 
 from __future__ import annotations
 
-import difflib
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from speech_lexicon import LEXICON
 from vocabulary import (
     _WORD_DIGITS,
     _WORD_REPAIR_FLOOR,
-    DIGIT_SOUND_ALIKES,
     SEPARATION_MIN,
+    _has_unaccounted_number,
+    _parse_choose_group,
+    _parse_engage_slots,
+    _parse_follow_slots,
+    _parse_identification_slots,
+    _parse_point_slots,
+    _parse_referent_slots,
+    _parse_select_slots,
+    _parse_step_slots,
+    _parse_watch_slots,
+    _where_slot_count,
+    parse_bearing,
+    parse_report_slots,
     resolve_digit_word,
-    sound_key,
 )
 
 __all__ = [
+    "KNOWN_MODES",
     "NAMED_WORD_SETS",
     "SLOT_TYPES",
     "Alignment",
@@ -123,11 +111,11 @@ __all__ = [
     "CompiledPattern",
     "CompiledRule",
     "Element",
-    "LegacyProbe",
-    "LegacyProbeResult",
     "LiteralElement",
     "OptionalElement",
     "PatternError",
+    "RoutingProbe",
+    "RoutingProbeResult",
     "RuleRegistry",
     "RuleRejection",
     "SlotElement",
@@ -138,6 +126,7 @@ __all__ = [
     "continuation_matches",
     "digit_hazards",
     "generate_samples",
+    "has_letter_slot",
     "is_holdable",
     "likely_match",
     "match_pattern",
@@ -203,21 +192,6 @@ Element = LiteralElement | SlotElement | WordSetElement | OptionalElement
 # error. `sample` returns one concrete spoken form, for `generate_samples`
 # below.
 # ---------------------------------------------------------------------------
-
-#: Digit sound-alikes, read **only** inside an already-anchored numeric
-#: slot (`[[BL-B129]]` D3, user direction 2026-11-18: *"when numeric input
-#: is expected (heading <number>, speed <number>, etc) fuzzy match the part
-#: after the verb to numbers since that is expected there."*). The table
-#: and its sound-key fallback live in `vocabulary.resolve_digit_word`
-#: (`[[BL-B166]]`), shared with the legacy readers; this name stays for
-#: `command_matcher`'s filler-preserve set.
-#:
-#: **Spelling-ratio digit fuzz stays rejected** (measured for D3:
-#: `_char_ratio("right", "eight") == 0.8`, `("flight", "eight") == 0.727`,
-#: `("degrees", "three") == 0.5` -- "turn left two zero degrees" would have
-#: become angle 203). The `[[BL-B166]]` fallback compares *sound keys*,
-#: under which none of those reaches the floor.
-_DIGIT_WORD_HOMOPHONES: dict[str, str] = DIGIT_SOUND_ALIKES
 
 
 def _consume_digit_run(
@@ -328,16 +302,14 @@ def _consume_number_word_phrase(
     units** multiplier (1-9) + the literal "hundred" + an optional
     trailing small-number group ("three hundred twenty", "one hundred
     fifty three"). Only a bare units word multiplies "hundred" --
-    "twenty hundred"/"thirteen hundred" are not forms Q10 names, and
-    "thousand" composition is out of scope this stage (D14). **Superseded
-    for "thousand" by `[[BL-B166]]`, below.**
+    "twenty hundred"/"thirteen hundred" are not forms Q10 names.
 
-    **"X thousand" and "X thousand Y hundred"** (`[[BL-B166]]`, user
-    2026-12-17: *"A couple of exceptions: "X hundred" "X thousand" "X
-    thousand Y hundred" that are usefull for altitude commands."*) -- the
-    only composed forms beside the hundreds; digit-by-digit stays the
-    default spoken number. X and Y are single units, word, sound-alike or
-    one-digit numeral ("2 thousand").
+    **"X thousand" and "X thousand Y hundred"** (user: *"A couple of
+    exceptions: "X hundred" "X thousand" "X thousand Y hundred" that are
+    usefull for altitude commands."*) -- the only composed forms beside
+    the hundreds; digit-by-digit stays the default spoken number. X and Y
+    are single units, word, sound-alike or one-digit numeral ("2
+    thousand").
 
     **Terminates at the first complete number, never concatenates two**
     (D14's own design principle): a paired form like "three fifteen"
@@ -384,12 +356,12 @@ def _consume_natural_number(
     stop: frozenset[str] = frozenset(),
 ) -> tuple[int, int] | None:
     """A digit run (`_consume_digit_run`, bounded `[digit_min,
-    digit_max]` digits -- today's "315" = "3 1 5" = "three one five"
+    digit_max]` digits -- the "315" = "3 1 5" = "three one five"
     collapse) or a composed natural-number word/phrase
     (`_consume_number_word_phrase`), whichever actually captures more of
-    the utterance. Shared by `angle` and `quantity` (D14's "Corrected
-    2026-11-17" note: `angle` gains the same number-word grammar as
-    `quantity`, keeping its own digit bound and range check).
+    the utterance. Shared by `angle` and `quantity` (`angle` has the same
+    number-word grammar as `quantity`, with its own digit bound and range
+    check).
 
     **The one override**: a digit run that consumed a single word
     immediately followed by "hundred"/"thousand" defers to the word-phrase
@@ -419,9 +391,8 @@ def _consume_angle(
 ) -> tuple[object, int] | None:
     """1-3 digits or a composed number word, no anchor word of its own,
     value 1-359 (D7: the bare number in e.g. "turn left <degrees:angle>").
-    Gained the number-word grammar in D14's own "Corrected 2026-11-17"
-    note -- the user's own example for wanting number words at all is
-    this slot ("turn left thirty")."""
+    Number words too -- the user's own example for wanting number words
+    at all is this slot ("turn left thirty")."""
     result = _consume_natural_number(words, idx, 1, 3, stop)
     if result is None:
         return None
@@ -452,8 +423,7 @@ def _consume_speed_target(
     (`{"kind": "max"}`) or else `quantity`'s own grammar (`{"kind":
     "number", "value": N}`) -- what lets "speed max" and "speed two
     hundred" share one pattern slot. The tagged-table wire convention is
-    D7's own (pulled forward one stage early from the marks stage's
-    `direction`/`origin` union types)."""
+    D7's own."""
     if idx < len(words) and words[idx] == "max":
         return {"kind": "max"}, idx + 1
     quantity_result = _consume_quantity(words, idx, stop)
@@ -463,32 +433,28 @@ def _consume_speed_target(
     return {"kind": "number", "value": value}, next_idx
 
 
-#: Unit words `distance` accepts (`plans/set-mark/plan.md` Stage 1) --
-#: whatever Whisper emits, full word or shortened. "k"/"klicks" are
-#: deliberately excluded (a non-match, "say again"): the plan's own
-#: Amendment 1 names only these forms, and a wrong unit silently guessed
-#: on a real distance is worse than asking again.
+#: Unit words `distance` accepts (`plans/set-mark/plan.md`) -- whatever
+#: Whisper emits, full word or shortened. "k"/"klicks" are deliberately
+#: excluded (a non-match, "say again"): a wrong unit silently guessed on a
+#: real distance is worse than asking again.
 _KM_UNIT_WORDS = frozenset({"kilometer", "kilometers", "kilometre", "kilometres", "km"})
 _M_UNIT_WORDS = frozenset({"meter", "meters", "metre", "metres", "m"})
 
-#: Behaviour-affecting (BL-19's own mark-offset distance): caps a single
+#: Behaviour-affecting (the mark-offset distance): caps a single
 #: `distance` slot value so a misheard huge digit run cannot carry
 #: unbounded arithmetic into the mark-offset geometry before that code's
 #: own off-map bounds check runs (`plans/set-mark/plan.md` U27 -- the real
 #: backstop is that bounds check, not this ceiling, which exists only to
-#: bound the arithmetic ahead of it). Declared as an ordinary module
-#: constant, not through a `tuning.*` declaration: that loader exists only
-#: in `body-layer` today (root `CLAUDE.md`, "Behaviour-affecting
-#: constants"), and `audio-adapter` must stand alone -- flagged in the
-#: implementer's own report as wanting the mechanism if this subproject
-#: ever grows one.
+#: bound the arithmetic ahead of it). An ordinary module constant: the
+#: tuning loader exists only in `body-layer`, and `audio-adapter` must
+#: stand alone.
 MARK_MAX_DISTANCE_M: Final[int] = 1_000_000
 
 
 def _consume_distance(
     words: list[str], idx: int, stop: frozenset[str] = frozenset()
 ) -> tuple[object, int] | None:
-    """`distance` (`plans/set-mark/plan.md` Stage 1, Amendment 1):
+    """`distance` (`plans/set-mark/plan.md`):
     **spoken digits concatenate positionally into one integer** -- "1 5
     kilometers" is "1" then "5" read as "15", not 1.5 and not 1+5 --
     reusing `_consume_digit_run`'s own concatenation rule exactly as every
@@ -501,15 +467,11 @@ def _consume_distance(
     "point" with nothing after it, a missing/unknown unit word, or a
     value above `MARK_MAX_DISTANCE_M`.
 
-    **The literal "." form now reaches here too** (`plans/set-mark/
-    plan.md` Amendment 2, user direction 2026-12-11, fixing this
-    module's own earlier gap): `vocabulary.normalize_for_match` rewrites
-    a genuine `digits.digits` run to the word "point" before the rest of
-    its punctuation strip ever runs, so a transcript literally containing
-    "3.5" arrives here as "3 point 5", not the single merged word "35"
-    it used to. The function itself needed no change for this -- it
-    already read "point" as its only decimal marker; only the caller's
-    normalization changed."""
+    **The literal "." form reaches here too**:
+    `vocabulary.normalize_for_match` rewrites a genuine `digits.digits`
+    run to the word "point" before the rest of its punctuation strip ever
+    runs, so a transcript literally containing "3.5" arrives here as "3
+    point 5", not the single merged word "35"."""
     inner_stop = stop | _KM_UNIT_WORDS | _M_UNIT_WORDS | {"point"}
     int_result = _consume_digit_run(words, idx, 1, 6, inner_stop)
     if int_result is None:
@@ -542,8 +504,8 @@ def _consume_distance(
 
 #: The words `_consume_snail_digits` reads as the "dash" between two
 #: snail digits. "desk" and "task" are whisper's measured mishearings of
-#: it (speech log, 2026-12-17: *"six mark snail bravo victor to desk
-#: nine"*, *"set mark snail bravo victor to task nine"*). Only
+#: it (speech log: *"six mark snail bravo victor to desk nine"*, *"set
+#: mark snail bravo victor to task nine"*). Only
 #: read between two digits, so it cannot take a word from anything else.
 _SNAIL_DASH_WORDS: frozenset[str] = frozenset({"dash", "desk", "task"})
 
@@ -551,19 +513,19 @@ _SNAIL_DASH_WORDS: frozenset[str] = frozenset({"dash", "desk", "task"})
 def _consume_snail_digits(
     words: list[str], idx: int, stop: frozenset[str] = frozenset()
 ) -> tuple[object, int] | None:
-    """`snail_digits` (`plans/set-mark/plan.md` Stage 1, D8): 1-4 digits,
+    """`snail_digits` (`plans/set-mark/plan.md` D8): 1-4 digits,
     each 1-9 ("0" is not a snail digit) -- "five dash one dash six" ->
     `"5-1-6"`.
 
-    **"dash" between digits is optional** (user direction, 2026-12-17:
+    **"dash" between digits is optional** (user:
     *"make "dash" optional. So that "set mark bravo victor 2 9" is
     accepted"*): "five one six", "5 1 6" and "five dash one six" all read
     `"5-1-6"`. A recognizer writing the run back as one numeral word
     ("29", "516") is split into its digits the same way, since that is
     the same spoken form in a different representation. A digit
-    homophone (`_DIGIT_WORD_HOMOPHONES`, "to" -> 2) reads as its digit,
+    sound-alike ("to" -> 2) reads as its digit,
     as in every other numeric slot, and "desk"/"task" as "dash"
-    (`_SNAIL_DASH_WORDS`) -- both heard in flight, 2026-12-17: *"six mark
+    (`_SNAIL_DASH_WORDS`) -- both heard in flight: *"six mark
     snail bravo victor to desk nine"*.
 
     Greedy: stops after 4 digits, or at a 0/non-digit word, or before a
@@ -602,17 +564,12 @@ def _consume_heading(
     words: list[str], idx: int, stop: frozenset[str] = frozenset()
 ) -> tuple[object, int] | None:
     """Exactly 3 digits, 0-360 inclusive (360 normalises to 0), no
-    checksum -- user direction, 2026-11-17 (module docstring). **Pure
-    digits, no anchor word of its own** (`[[BL-B129]]` D6, module
-    docstring): the anchor "heading" is a `LiteralElement` in the
-    pattern itself (`flight.lua`'s own `"<verb:turn|fly> heading
-    <heading_deg:heading>"`), not consumed here -- this function used
-    to also require the literal word "heading" at `idx`, which meant
-    the real shipped rule needed it twice ("turn heading heading three
-    one five") to ever match at all.
+    checksum (module docstring). **Pure digits, no anchor word of its
+    own** (module docstring): the anchor "heading" is a `LiteralElement`
+    in the pattern itself (`flight.lua`'s own `"<verb:turn|fly> heading
+    <heading_deg:heading>"`), not consumed here.
 
-    **Takes only its own first three digits, never more**
-    (`plans/set-mark/plan.md` Amendment 2, user direction 2026-12-11:
+    **Takes only its own first three digits, never more** (user:
     *"there's already code that expects heading to be three digits ...
     use that"*) -- unlike `_consume_digit_run`'s own ordinary greedy-
     then-bounds-check shape (used by `angle`/`quantity`/`distance`'s own
@@ -623,24 +580,22 @@ def _consume_heading(
     run and failing outright.
 
     **Splits mid-word when the three digits end inside a longer numeral
-    token** ("01515" as one word, or "015"+"15" as two) -- a tried
-    alternative that relied on `vocabulary.normalize_for_match` first
-    exploding every digit after the anchor word into its own
-    single-character token was reverted (see that function's own
-    comment): widening the explosion to "heading" changed the word
-    *count* the legacy phrase-fuzzy matcher scores, and made a bare
-    "heading 315" (no verb) wrongly resolve to `scan_bearing_deg`. This
-    function instead gathers the whole contiguous digit run itself
-    (mirroring `_consume_digit_run`'s own walk, including the
-    `_DIGIT_WORD_HOMOPHONES` fuzz), gives back only the words its first
-    three *characters* fully cover, and -- if the third character falls
-    inside a word with digits left over -- splices that word's
-    remaining digit characters back into `words` as their own
+    token** ("01515" as one word, or "015"+"15" as two). Exploding every
+    digit after the anchor word into its own token in
+    `vocabulary.normalize_for_match` instead would change the word
+    *count* the legacy phrase-fuzzy matcher scores, and make a bare
+    "heading 315" (no verb) wrongly resolve to `scan_bearing_deg` (see
+    that function's own comment). This function instead gathers the whole
+    contiguous digit run itself (mirroring `_consume_digit_run`'s own
+    walk, including digits read by sound), gives back only
+    the words its first three *characters* fully cover, and -- if the
+    third character falls inside a word with digits left over -- splices
+    that word's remaining digit characters back into `words` as their own
     single-character tokens, positioned exactly where the next element
-    (typically a `distance` slot) will look for them. A run shorter
-    than three characters before a non-digit word (or the end of the
-    utterance) is still a non-match, exactly as `_consume_digit_run`'s
-    own `min_digits` bound would reject it."""
+    (typically a `distance` slot) will look for them. A run shorter than
+    three characters before a non-digit word (or the end of the
+    utterance) is a non-match, exactly as `_consume_digit_run`'s own
+    `min_digits` bound would reject it."""
     contributions: list[tuple[int, str]] = []
     i = idx
     while i < len(words):
@@ -719,7 +674,7 @@ def _consume_oclock(
 class SlotType:
     name: str
     #: `(words, idx, stop)` -- `stop` is the set of words the pattern's
-    #: next element could take, never read as a digit (`[[BL-B166]]`).
+    #: next element could take, never read as a digit.
     consume: Callable[[list[str], int, frozenset[str]], tuple[object, int] | None]
     #: One concrete spoken form, for `generate_samples`'s own collision
     #: probes (D9) -- not required to be the *only* legal form, just one
@@ -727,23 +682,129 @@ class SlotType:
     sample: Callable[[], str]
 
 
+def _consume_bearing(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
+    end = idx
+    while end < len(words) and resolve_digit_word(words[end]) is not None:
+        end += 1
+    value = parse_bearing("bearing " + " ".join(words[idx:end])).degrees
+    return (value, end) if value is not None else None
+
+
+def _consume_filters(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
+    if "bearing" in words[idx:]:
+        return None
+    slots = parse_report_slots(" ".join(words[idx:]))
+    if not slots or len({"relative", "clock", "sector"}.intersection(slots)) > 1:
+        return None
+    return slots, len(words)
+
+
+def _consume_targeting_tail(
+    parser: Callable[[str], dict[str, int | str] | None],
+    *,
+    prefix: str = "",
+    exclusive_frames: bool = False,
+) -> Callable[[list[str], int, frozenset[str]], tuple[object, int] | None]:
+    def consume(
+        words: list[str], idx: int, stop: frozenset[str]
+    ) -> tuple[object, int] | None:
+        tail = words[idx:]
+        if not tail or "boresight" in tail:
+            return None
+        parsed = parser(prefix + " ".join(tail))
+        if parsed is None:
+            return None
+        if (
+            exclusive_frames
+            and len({"relative", "clock", "sector", "mark"}.intersection(parsed)) > 1
+        ):
+            return None
+        return parsed, len(words)
+
+    return consume
+
+
+def _consume_group_option(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
+    if idx != len(words) - 1:
+        return None
+    option = _parse_choose_group(["group", words[idx]])
+    return (option, idx + 1) if option is not None else None
+
+
+def _parse_look_slots(text: str) -> dict[str, int | str] | None:
+    """`point`'s where/distance slots. Two directions, or a number with no
+    unit or "o'clock" ("right forty five" from a dropped "turn"), are a
+    detected error, not a look."""
+    slots = _parse_point_slots(text)
+    if slots is None:
+        return None
+    if _where_slot_count(slots) > 1 or _has_unaccounted_number(text.split()):
+        return None
+    return slots
+
+
+TARGETING_TAIL_SLOTS: dict[str, SlotType] = {
+    "follow_filters": SlotType(
+        "follow_filters",
+        _consume_targeting_tail(_parse_follow_slots),
+        lambda: "armor two o'clock",
+    ),
+    "watch_filters": SlotType(
+        "watch_filters", _consume_targeting_tail(_parse_watch_slots), lambda: "it"
+    ),
+    "target_filters": SlotType(
+        "target_filters",
+        _consume_targeting_tail(
+            _parse_select_slots, prefix="target ", exclusive_frames=True
+        ),
+        lambda: "armor north",
+    ),
+    "identification_filters": SlotType(
+        "identification_filters",
+        _consume_targeting_tail(_parse_identification_slots),
+        lambda: "identification armor is enemy",
+    ),
+    "step_filters": SlotType(
+        "step_filters", _consume_targeting_tail(_parse_step_slots), lambda: "two left"
+    ),
+    "engage_filters": SlotType(
+        "engage_filters",
+        _consume_targeting_tail(_parse_engage_slots, exclusive_frames=True),
+        lambda: "armor north rockets",
+    ),
+    "point_filters": SlotType(
+        "point_filters", _consume_targeting_tail(_parse_look_slots), lambda: "left"
+    ),
+    "referent_filters": SlotType(
+        "referent_filters", _consume_targeting_tail(_parse_referent_slots), lambda: "it"
+    ),
+}
+FLAT_TAIL_SLOT_TYPES = frozenset({"report_filters", *TARGETING_TAIL_SLOTS})
+
+
 SLOT_TYPES: dict[str, SlotType] = {
+    **TARGETING_TAIL_SLOTS,
+    "group_option": SlotType("group_option", _consume_group_option, lambda: "two"),
+    "bearing": SlotType("bearing", _consume_bearing, lambda: "two zero zero"),
+    "report_filters": SlotType(
+        "report_filters", _consume_filters, lambda: "armor north"
+    ),
     "angle": SlotType("angle", _consume_angle, lambda: "two zero"),
-    # `[[BL-17]]` Stage 4: this sample value, used only by the collision
-    # check's own probe (never the accepted grammar, which still takes
-    # any 0-359 value), must not coincide with one of
-    # `vocabulary.PHRASES["scan_bearing_deg"]`'s own hardcoded example
-    # bearings (every 45 degrees from 0) -- "heading three one five"
-    # (315) did, and the word-sequence scorer's own repair tolerance
-    # scored it a 0.6 collision against the real legacy `scan_bearing_deg`
-    # command (caught by this stage's own differential test against the
-    # real collision check). 200 is not in that list.
-    #
-    # `[[BL-B129]]` D6: the sample is pure digits now, no leading
-    # "heading" word -- the slot itself no longer consumes one (see
-    # `_consume_heading`'s own docstring); a pattern using this slot
-    # supplies its own "heading" literal, which `_sample_elements`
-    # already renders separately.
+    # This sample value, used only by the collision check's own probe
+    # (never the accepted grammar, which takes any 0-359 value), must not
+    # coincide with one of `vocabulary.PHRASES["scan_bearing_deg"]`'s own
+    # hardcoded example bearings (every 45 degrees from 0) -- "heading
+    # three one five" (315) scores a 0.6 collision against the legacy
+    # `scan_bearing_deg` command under the word-sequence scorer's repair
+    # tolerance. 200 is not in that list. The sample is pure digits: a
+    # pattern using this slot supplies its own "heading" literal, which
+    # `_sample_elements` renders separately.
     "heading": SlotType("heading", _consume_heading, lambda: "two zero zero"),
     "oclock": SlotType("oclock", _consume_oclock, lambda: "three o'clock"),
     "quantity": SlotType("quantity", _consume_quantity, lambda: "two zero zero"),
@@ -799,75 +860,40 @@ NAMED_WORD_SETS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
 }
 _IRSA_WORDS: Final[frozenset[str]] = frozenset(w for w, _ in NAMED_WORD_SETS["irsa"])
 
-#: Whisper's spellings of IRSA words the sound key cannot close (measured,
-#: `plans/bl-b166-command-repair/plan.md` Amendment 2) -- each maps to the
-#: IRSA word it sounds like. Read only where a letter is expected. Grows
-#: from the speech log's garbled words, as `DIGIT_SOUND_ALIKES` does.
-IRSA_SOUND_ALIKES: Final[dict[str, str]] = {
-    "alfa": "alpha",
-    "gulf": "golf",
-    "mic": "mike",
-    "juliet": "juliett",
-    "whisky": "whiskey",
-}
-
-#: IRSA words whisper writes as two words once `normalize_for_match` has
-#: split them ("x-ray" -> "x ray", "fox trot").
-IRSA_TWO_WORD_FORMS: Final[dict[tuple[str, str], str]] = {
-    ("x", "ray"): "xray",
-    ("ex", "ray"): "xray",
-    ("fox", "trot"): "foxtrot",
-    ("zoo", "loo"): "zulu",
-    ("zoo", "lu"): "zulu",
-}
-
-#: Sound-key ratio a non-table word needs against one IRSA word, and its
-#: lead over the next one. First cuts from Amendment 2's measurement: keeps
-#: "bearing" (0.36), "mark" (0.57), "the" (0.57) out, admits "leema",
-#: "yanky", "keylo" (0.89-1.0).
-IRSA_SOUND_KEY_FLOOR: Final[float] = 0.8
-IRSA_SOUND_KEY_MARGIN: Final[float] = 0.2
-
-_IRSA_SOUND_KEYS: Final[dict[str, str]] = {w: sound_key(w) for w in _IRSA_WORDS}
+#: Sound similarity (`speech_lexicon.LEXICON`) a heard word -- or two
+#: heard words, whisper splitting one ("x ray", "fox trot") -- needs against
+#: one IRSA word, and its lead over the next one ("kebec" 0.80 quebec).
+IRSA_SOUND_FLOOR: Final[float] = 0.75
+IRSA_SOUND_MARGIN: Final[float] = 0.1
 
 
 def resolve_irsa(
     words: list[str], idx: int, stop: frozenset[str] = frozenset()
 ) -> tuple[str, float, int] | None:
     """The IRSA word at `words[idx]` **where a letter is expected**, as
-    `(irsa_word, ratio, words_consumed)`, or `None`. User, 2026-12-17: *"the
+    `(irsa_word, ratio, words_consumed)`, or `None`. User: *"the
     IRSA phonetic alphabet may need similar fuzzy mathcing where it is
-    expected, similar to numbers."* Exact (1.0) -> a two-word form ->
-    `IRSA_SOUND_ALIKES` -> the sound key. A digit is never a letter, and
-    the sound key never reads a `stop` word (the pattern's next word)."""
+    expected, similar to numbers."* Exact (1.0), else the letter word it
+    sounds like, from one heard word or two. A digit is never a letter, and
+    a `stop` word (the pattern's next word) is never read as one."""
     if idx >= len(words):
         return None
     word = words[idx]
     if word in _IRSA_WORDS:
         return word, 1.0, 1
-    if idx + 1 < len(words):
-        joined = IRSA_TWO_WORD_FORMS.get((word, words[idx + 1]))
-        if joined is not None:
-            return joined, 1.0, 2
-    if word in IRSA_SOUND_ALIKES:
-        return IRSA_SOUND_ALIKES[word], 1.0, 1
-    if word in stop or resolve_digit_word(word) is not None or len(word) < 3:
+    if word in stop or resolve_digit_word(word) is not None:
         return None
-    key = sound_key(word)
-    scored = sorted(
-        (
-            (difflib.SequenceMatcher(None, key, spoken).ratio(), name)
-            for name, spoken in _IRSA_SOUND_KEYS.items()
-        ),
-        reverse=True,
-    )
-    (best_ratio, best_word), (second_ratio, _) = scored[0], scored[1]
-    if (
-        best_ratio < IRSA_SOUND_KEY_FLOOR
-        or best_ratio - second_ratio < IRSA_SOUND_KEY_MARGIN
-    ):
-        return None
-    return best_word, best_ratio, 1
+    best: tuple[str, float, int] | None = None
+    one = LEXICON.pick(word, _IRSA_WORDS, IRSA_SOUND_FLOOR, IRSA_SOUND_MARGIN)
+    if one is not None:
+        best = (one[0], one[1], 1)
+    if idx + 1 < len(words) and words[idx + 1] not in stop:
+        two = LEXICON.pick(
+            words[idx : idx + 2], _IRSA_WORDS, IRSA_SOUND_FLOOR, IRSA_SOUND_MARGIN
+        )
+        if two is not None and (best is None or two[1] > best[1]):
+            best = (two[0], two[1], 2)
+    return best
 
 
 def _is_irsa(element: WordSetElement) -> bool:
@@ -955,7 +981,16 @@ def parse_pattern(pattern: str) -> tuple[Element, ...]:
     tokens = _tokenize_pattern(pattern)
     if not tokens:
         raise PatternError("pattern has no elements")
-    return tuple(_parse_element(t) for t in tokens)
+    elements = tuple(_parse_element(t) for t in tokens)
+    # This aggregate consumes the entire tail and expands into flat fields.
+    # Do not let it overwrite a preceding slot or hide a later literal.
+    if any(f":{name}>" in pattern for name in FLAT_TAIL_SLOT_TYPES) and not (
+        isinstance(elements[-1], SlotElement)
+        and elements[-1].type_name in FLAT_TAIL_SLOT_TYPES
+        and all(isinstance(e, LiteralElement) for e in elements[:-1])
+    ):
+        raise PatternError("compound filters must follow literals and end the pattern")
+    return elements
 
 
 # ---------------------------------------------------------------------------
@@ -963,14 +998,22 @@ def parse_pattern(pattern: str) -> tuple[Element, ...]:
 # ---------------------------------------------------------------------------
 
 
-def _char_ratio(heard: str, candidate: str) -> float:
-    """`1.0` on an exact hit; otherwise the plain character ratio -- the
-    one comparison shared by `_literal_ratio` (a single candidate, with
-    its own `_WORD_REPAIR_FLOOR` gate) and `_resolve_word_set` (the best
-    of several candidates, gated once on the winner)."""
-    if heard == candidate:
-        return 1.0
-    return difflib.SequenceMatcher(None, heard, candidate).ratio()
+def _sound_ratio(heard: str, candidate: str) -> float:
+    """`1.0` on an exact hit; otherwise how alike the two sound
+    (`speech_lexicon.LEXICON`, `[[AA-B11]]`) -- the one comparison shared
+    by `_literal_ratio` (a single candidate, with its own
+    `_WORD_REPAIR_FLOOR` gate) and `_resolve_word_set` (the best of
+    several candidates, gated once on the winner).
+
+    A heard word that is itself an expected word ("stop") was said as
+    heard: it stands for another only on the same sound ("four" for
+    "for"), never on a near one ("step"), as in `Lexicon.pick`. Only a
+    word outside the expected vocabulary is a mishearing to repair
+    ("vest", "candle")."""
+    ratio = LEXICON.similarity(heard, candidate)
+    if ratio < 1.0 and LEXICON.covers(heard):
+        return 0.0
+    return ratio
 
 
 def _is_number_word(word: str) -> bool:
@@ -979,10 +1022,10 @@ def _is_number_word(word: str) -> bool:
 
 
 def _literal_ratio(heard: str, literal: str) -> float | None:
-    """`_char_ratio`, or `None` if it fails to clear `_WORD_REPAIR_FLOOR`
-    (`[[BL-17]]` D13) -- the one place a `LiteralElement` tolerates a
+    """`_sound_ratio`, or `None` if it fails to clear `_WORD_REPAIR_FLOOR`
+    (D13) -- the one place a `LiteralElement` tolerates a
     mis-transcribed word."""
-    ratio = _char_ratio(heard, literal)
+    ratio = _sound_ratio(heard, literal)
     if ratio < _WORD_REPAIR_FLOOR:
         return None
     return ratio
@@ -993,7 +1036,7 @@ def _resolve_word_set(
 ) -> tuple[str, float, bool] | None:
     """Fuzzy-resolve a `WordSetElement`'s own heard word against its
     closed set of alternatives (E12's revision, module docstring): each
-    alternative's own `_char_ratio` is computed and the best one wins,
+    alternative's own `_sound_ratio` is computed and the best one wins,
     same floor (`_WORD_REPAIR_FLOOR`) a `LiteralElement` uses. Returns
     `None` if nothing clears the floor at all -- the rule does not match
     at this position, same as a `LiteralElement`'s own rejection.
@@ -1005,12 +1048,12 @@ def _resolve_word_set(
     (it still returns the best word and its ratio, for the caller's own
     bookkeeping/samples, but folds `near_tie` into the overall match's
     `ambiguous` flag rather than committing to either alternative)."""
-    # A digit is never fuzzed into a word-set alternative (`[[BL-B166]]`:
-    # "five" scored 0.5 against IRSA "mike" and set the letter M).
+    # A digit is never fuzzed into a word-set alternative ("five" scores
+    # 0.5 against IRSA "mike" and would set the letter M).
     if heard not in options and resolve_digit_word(heard) is not None:
         return None
     scored = sorted(
-        ((_char_ratio(heard, option), option) for option in options),
+        ((_sound_ratio(heard, option), option) for option in options),
         key=lambda pair: -pair[0],
     )
     best_ratio, best_word = scored[0]
@@ -1024,8 +1067,8 @@ def _lead_words(elements: tuple[Element, ...], start: int) -> frozenset[str]:
     """Every word the element at `start` could open with -- a literal's
     word, a word-set's alternatives, an optional group's own lead words
     plus whatever follows it (it may be skipped). A numeric slot passes
-    these as `stop` so it never reads the next element's word as a digit
-    (`[[BL-B166]]`). Empty at the end of the pattern or before a slot."""
+    these as `stop` so it never reads the next element's word as a digit.
+    Empty at the end of the pattern or before a slot."""
     words: set[str] = set()
     for element in elements[start:]:
         if isinstance(element, LiteralElement):
@@ -1048,12 +1091,11 @@ def _match_elements(
     `word_ratios` is every `LiteralElement`/`WordSetElement` position's
     own match ratio encountered along the way (including inside an
     `OptionalElement`), for `match_pattern_with_ratio` to average (D13,
-    widened to word-sets by E12's revision -- both are fuzzy "directive"
-    words now, scored as one phrase, not independently). `ambiguous` is
-    `True` if any `WordSetElement` position resolved to a near-tie
-    (E12/E3: a directive word this close between two alternatives is
-    "say again," never a silent pick) -- `False` otherwise, including
-    every pre-existing case that has no word-set at all."""
+    E12 -- both are fuzzy "directive" words, scored as one phrase, not
+    independently). `ambiguous` is `True` if any `WordSetElement`
+    position resolved to a near-tie (E12/E3: a directive word this close
+    between two alternatives is "say again," never a silent pick) --
+    `False` otherwise, including every pattern with no word-set at all."""
     slots: dict[str, object] = {}
     word_ratios: list[float] = []
     ambiguous = False
@@ -1063,8 +1105,8 @@ def _match_elements(
             if i >= len(words):
                 return None
             ratio = _literal_ratio(words[i], element.word)
-            # **A command never opens with a number** (user direction,
-            # 2026-12-17: *"first word is never number -> "six" > "set""*,
+            # **A command never opens with a number** (user: *"first word
+            # is never number -> "six" > "set""*,
             # from the heard "six mark snail ..."). A number word where a
             # pattern's opening literal stands is read as that literal,
             # mis-heard, at the lowest ratio a repair may score -- the
@@ -1109,15 +1151,14 @@ def _match_elements(
             ambiguous = ambiguous or near_tie
             i += 1
         elif isinstance(element, SlotElement):
-            # Exact today because every shipped `SlotType` is open-ended
-            # (a number -- there is no closed set to fuzzy-match a
-            # number against). **Not a per-element-class rule**: a
-            # future closed-set slot type (a unit class) would need its
-            # own `consume` wired to `_resolve_word_set`'s mechanism, not
-            # an automatic exemption just for being a `SlotElement` (E12's
-            # revision, module docstring, its own later correction).
-            # Until one ships, a slot type's own `consume` either
-            # succeeds exactly or returns `None`; no ratio is computed.
+            # Exact because every shipped `SlotType` is open-ended (a
+            # number -- there is no closed set to fuzzy-match a number
+            # against). **Not a per-element-class rule**: a closed-set slot
+            # type (a unit class) would need its own `consume` wired to
+            # `_resolve_word_set`'s mechanism, not an automatic exemption
+            # just for being a `SlotElement` (E12, module docstring). A
+            # slot type's own `consume` either succeeds exactly or returns
+            # `None`; no ratio is computed.
             slot_type = SLOT_TYPES.get(element.type_name)
             if slot_type is None:
                 return None
@@ -1125,14 +1166,16 @@ def _match_elements(
             if result is None:
                 return None
             value, i = result
-            slots[element.name] = value
+            if element.type_name in FLAT_TAIL_SLOT_TYPES and isinstance(value, dict):
+                slots.update(value)
+            else:
+                slots[element.name] = value
         elif isinstance(element, OptionalElement):
             # Greedy, no backtracking across the rest of the pattern: try
             # matching the optional's own content first, fall back to
-            # skipping it entirely on failure. No shipped rule (Stage 1b/
-            # 2) exercises an optional group, so this is a documented
-            # limitation for a later grammar author, not a gap this
-            # stage's own tests can expose.
+            # skipping it entirely on failure. No shipped rule exercises
+            # an optional group, so this is a documented limitation for a
+            # grammar author, not a gap the tests expose.
             sub = _match_elements(element.elements, words, i)
             if sub is not None:
                 sub_slots, i, sub_ratios, sub_ambiguous = sub
@@ -1148,7 +1191,7 @@ def match_pattern_with_ratio(
     elements: tuple[Element, ...], words: list[str]
 ) -> tuple[dict[str, object], float, bool] | None:
     """Full-consumption match from word 0, plus the match's own ratio and
-    `ambiguous` flag (`[[BL-17]]` D13, E12's revision) -- `None` if any
+    `ambiguous` flag (D13, E12) -- `None` if any
     element fails or words remain unconsumed at the end. The ratio is the
     mean of every `LiteralElement`/`WordSetElement` position's own
     word-repair ratio (`1.0` for an exact hit) -- the command's own
@@ -1160,7 +1203,7 @@ def match_pattern_with_ratio(
     `MatchResult.ambiguous` a cross-rule near-tie already sets.
 
     **Matches against a private copy of `words`, never the caller's own
-    list** (`plans/set-mark/plan.md` Amendment 2): `_consume_heading`
+    list**: `_consume_heading`
     can splice a leftover digit back into its own word list mid-match
     (see its own docstring), and both `match_rule_with_ratio` (several
     patterns, one rule) and `command_matcher._match_rules` (every rule,
@@ -1198,25 +1241,30 @@ def match_pattern(
 
 @dataclass(frozen=True)
 class CompiledPattern:
-    """One of a rule's own spoken wordings (D21/D24, `[[BL-17]]`
-    multi-pattern stage): the raw string plus its parsed grammar. A rule
-    with a single string pattern (the shape every rule shipped before
-    this stage) still carries exactly one of these."""
+    """One of a rule's own spoken wordings (D21/D24): the raw string plus
+    its parsed grammar. A rule with a single string pattern carries
+    exactly one of these."""
 
     pattern: str
     elements: tuple[Element, ...]
 
 
+#: Petrovich's operating modes a rule may belong to and body-layer may
+#: report: `flying` -- he has the controls; `operator` --
+#: he sits in the operator seat (the 9K113 is his). Closed: an unknown mode
+#: on `PUT /rules` is a 400, on the poll it is ignored.
+KNOWN_MODES: Final[frozenset[str]] = frozenset({"flying", "operator"})
+
+
 @dataclass(frozen=True)
 class CompiledRule:
-    """`category` (`[[BL-17]]` D16/Stage 3b) rides along on `PUT /rules`'s
-    per-rule dict and is attached here by `server.py`'s `_handle_put_
-    rules` *after* `compile_rules` returns -- `compile_rules`'s own
-    matching/collision-check logic (id, patterns only) is unchanged,
-    since nothing in this stage reads category for matching. Defaults to
-    `"always"` only so this module's own tests, which build `CompiledRule`
-    directly for matcher/collision fixtures that predate categories, do
-    not need to supply one.
+    """`category` (D16) rides along on `PUT /rules`'s per-rule dict and is
+    attached here by `server.py`'s `_handle_put_rules` *after*
+    `compile_rules` returns -- `compile_rules`'s own matching/
+    collision-check logic reads id and patterns only; nothing reads
+    category for matching. Defaults to `"always"` only so this module's
+    own tests, which build `CompiledRule` directly for matcher/collision
+    fixtures, need not supply one.
 
     `patterns` (D21/D24) is at least one `CompiledPattern` -- a rule's
     own patterns always share this one `category`, there is no
@@ -1225,10 +1273,15 @@ class CompiledRule:
     id: str
     patterns: tuple[CompiledPattern, ...]
     category: str = "always"
+    #: The Petrovich mode this rule's command belongs to (`KNOWN_MODES`),
+    #: or `None` for a command that is in mode always. Sent by body-layer
+    #: beside `category`; read only by the whisper prompt
+    #: fitter, which cuts an out-of-mode rule's words first when over budget.
+    mode: str | None = None
 
     def first_literals(self) -> frozenset[str]:
         """The union of every pattern's own first-literal word (D8,
-        widened D24 from a single `first_literal()`) -- joins the
+        D24) -- joins the
         verb-anchor set, only for a pattern whose own *first* element is
         a plain literal. A pattern beginning with a slot/word-set/
         optional contributes no anchor word for that pattern; it is
@@ -1241,6 +1294,24 @@ class CompiledRule:
         return frozenset(words)
 
 
+# Require the declared wording before dispatching migrated targeting
+# commands. Recovery can still suggest an explicitly confirmed candidate.
+TARGETING_RULE_IDS = frozenset(
+    {
+        "watch_nearest",
+        "watch_nearest_air_defence",
+        "follow",
+        "select_target",
+        "choose_group",
+        "set_identification",
+        "drop_target",
+        "step",
+        "engage",
+        "disengage",
+    }
+)
+
+
 def match_rule_with_ratio(
     rule: CompiledRule, words: list[str]
 ) -> tuple[dict[str, object], float, bool] | None:
@@ -1251,13 +1322,11 @@ def match_rule_with_ratio(
     never flagged ambiguous, since it is the same id and the same
     handler either way, so there is nothing for the pilot to
     disambiguate between). `None` if no pattern matches at all.
-    `command_matcher._match_rules` calls this in place of
-    `match_pattern_with_ratio(rule.elements, words)` (D24's last
-    bullet)."""
+    `command_matcher._match_rules` calls this (D24)."""
     best: tuple[dict[str, object], float, bool] | None = None
     for pattern in rule.patterns:
         result = match_pattern_with_ratio(pattern.elements, words)
-        if result is None:
+        if result is None or (rule.id in TARGETING_RULE_IDS and result[1] != 1.0):
             continue
         if best is None or result[1] > best[1]:
             best = result
@@ -1265,17 +1334,17 @@ def match_rule_with_ratio(
 
 
 # ---------------------------------------------------------------------------
-# `[[BL-B166]]` -- the tolerant aligner: a long command whose *fixed* words
-# were mis-heard (Stage 1, "likely template"), or whose shape was heard but
-# a value was not (Stage 2, "partial"). Values are never guessed: a slot
-# consumes exactly as in `_match_elements`, a word-set resolves with the
-# same fuzzy floor, and a word that could be a value is never thrown away.
+# The tolerant aligner: a long command whose *fixed* words were mis-heard
+# ("likely template"), or whose shape was heard but a value was not
+# ("partial"). Values are never guessed: a slot consumes exactly as in
+# `_match_elements`, a word-set resolves with the same fuzzy floor, and a
+# word that could be a value is never thrown away.
 # `plans/bl-b166-command-repair/plan.md`, "Definitions".
 # ---------------------------------------------------------------------------
 
 #: How many fixed words of a long command may be mis-heard beyond repair
 #: (substituted, dropped, or one extra word in front of a fixed word) for it
-#: still to match as that command. First cut (plan, Stage 1). A matching
+#: still to match as that command. First cut. A matching
 #: constant: no tuning loader exists in this subproject.
 LIKELY_MAX_LITERAL_MISSES: Final[int] = 1
 
@@ -1283,18 +1352,26 @@ LIKELY_MAX_LITERAL_MISSES: Final[int] = 1
 #: this many fixed words.
 LIKELY_MIN_LITERALS_HEARD: Final[int] = 2
 
-#: `[[BL-B171]]`: a short rule's likely match needs one fixed word heard and
+#: A short rule's likely match needs one fixed word heard and
 #: at least this ratio -- `command_matcher.MATCH_FLOOR`'s value (not
 #: importable here, circular), so a short rule clears the bar a short phrase
-#: does. Measured over every logged say-again (2026-12-17): the wanted
+#: does. Measured over every logged say-again: the wanted
 #: repairs ("break right" 0.67, "brake left" 0.60, "you will have controls"
 #: 1.0) all sit at or above it, the noise ("you" 0.33, "uh" 0.25, "roll up"
 #: 0.50) below. A matching constant: no tuning loader in this subproject.
 LIKELY_SHORT_FLOOR: Final[float] = 0.6
 
+#: A repaired command (likely or sound step) acts only if one of the first
+#: two heard words sounds at least this much like its command word -- the
+#: pattern's leading fixed word (`speech_lexicon.LEXICON`).
+#: Otherwise a command missing its command word would act on its other
+#: words alone. User bar (2026-12-21): "tank", "range", "change" pass for
+#: "scan" (0.53, 0.56, 0.56); "trucks" (0.44) does not. A tie still asks.
+LIKELY_COMMAND_WORD_FLOOR: Final[float] = 0.52
+
 #: A rule is "holdable" -- long enough to repair rather than repeat -- when
-#: one of its patterns carries this many values (slots or word-sets). User,
-#: 2026-12-17 (U3): derived from the pattern, never a per-rule flag.
+#: one of its patterns carries this many values (slots or word-sets).
+#: Derived from the pattern, never a per-rule flag (U3).
 HOLDABLE_MIN_VALUES: Final[int] = 3
 
 
@@ -1348,9 +1425,18 @@ def _expansions(elements: tuple[Element, ...]) -> list[tuple[Element, ...]]:
 
 
 def _could_be_value(word: str, elements: tuple[Element, ...]) -> bool:
-    """A word the aligner must never discard: a digit by sound, an IRSA
-    letter, or an alternative of one of this pattern's own word-sets."""
-    if resolve_digit_word(word) is not None or resolve_irsa([word], 0) is not None:
+    """A word the aligner must never discard: a value one of this
+    pattern's own elements could take -- a digit by sound where it has a
+    slot, an IRSA letter where it has a letter set, or an alternative of
+    one of its word-sets. Where nothing takes a number, "line" is just an
+    extra word, though it sounds like "nine"."""
+    if any(isinstance(e, SlotElement) for e in elements) and (
+        resolve_digit_word(word) is not None
+    ):
+        return True
+    if any(isinstance(e, WordSetElement) and _is_irsa(e) for e in elements) and (
+        resolve_irsa([word], 0) is not None
+    ):
         return True
     return any(isinstance(e, WordSetElement) and word in e.words for e in elements)
 
@@ -1508,7 +1594,12 @@ def _align_flat(
                 if result is not None:
                     value, j = result
                     branch = path.fork()
-                    branch.slots[element.name] = value
+                    if element.type_name in FLAT_TAIL_SLOT_TYPES and isinstance(
+                        value, dict
+                    ):
+                        branch.slots.update(value)
+                    else:
+                        branch.slots[element.name] = value
                     walk(e + 1, j, local, branch)
             if allow_missing:
                 mark_missing(e, i, ws, path)
@@ -1557,14 +1648,23 @@ def align_pattern(
 def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
     """Every value heard, fixed words allowed `LIKELY_MAX_LITERAL_MISSES`
     misses. A holdable rule needs `LIKELY_MIN_LITERALS_HEARD` fixed words
-    heard ([[BL-B166]]); a short one needs one, and a ratio of at least
-    `LIKELY_SHORT_FLOOR` ([[BL-B171]] -- one miss in a two-word command is
-    half of it, so the floor is what keeps noise out)."""
+    heard; a short one needs one, and a ratio of at least
+    `LIKELY_SHORT_FLOOR` (one miss in a two-word command is half of it,
+    so the floor is what keeps noise out)."""
+    if rule.id in TARGETING_RULE_IDS:
+        return None
     holdable = is_holdable(rule)
     min_heard = LIKELY_MIN_LITERALS_HEARD if holdable else 1
     min_ratio = 0.0 if holdable else LIKELY_SHORT_FLOOR
     best: Alignment | None = None
     for pattern in rule.patterns:
+        # A one-word command is that word alone: with a miss allowed it
+        # would act on any sentence holding a sound-alike ("be careful"
+        # as "cancel", a `FREE_SPEECH_GUARD` sentence).
+        if len(pattern.elements) == 1 and isinstance(
+            pattern.elements[0], LiteralElement
+        ):
+            continue
         found = align_pattern(
             pattern.elements,
             words,
@@ -1578,10 +1678,27 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
     return best
 
 
+def command_word_heard(command_word: str, words: Sequence[str]) -> bool:
+    """`LIKELY_COMMAND_WORD_FLOOR`: `command_word` sounds like one of the
+    first two words heard (one may be an extra word in front)."""
+    return any(
+        LEXICON.similarity(word, command_word) >= LIKELY_COMMAND_WORD_FLOOR
+        for word in words[:2]
+    )
+
+
+def leading_word_heard(elements: tuple[Element, ...], words: Sequence[str]) -> bool:
+    """`command_word_heard` for a pattern; one opening with a value has no
+    command word to check."""
+    if not elements or not isinstance(elements[0], LiteralElement):
+        return True
+    return command_word_heard(elements[0].word, words)
+
+
 #: In a partial or a reply span, every fixed word and word-set value must
 #: be heard at least this clearly. The shared 0.5 repair floor let
-#: "charlie" pass for "altitude" and "bearing" for IRSA "tango" (measured,
-#: Stage 2 probe) -- loose enough to set a wrong letter from a reply.
+#: "charlie" pass for "altitude" and "bearing" for IRSA "tango"
+#: (measured) -- loose enough to set a wrong letter from a reply.
 #: First cut.
 REPAIR_WORD_FLOOR: Final[float] = 0.75
 
@@ -1686,7 +1803,7 @@ def _opening_missing(found: Alignment) -> bool:
 def partial_match(
     rules: tuple[CompiledRule, ...], words: list[str]
 ) -> dict[str, object] | None:
-    """Stage 2: the one rule whose every fixed word was heard but at least
+    """The one rule whose every fixed word was heard but at least
     one value was not -- with what was kept, what is missing, and how to
     ask for it. `None` if no rule fits, or two rules fit about equally
     ("set mark <garbage>" -- never pick)."""
@@ -1721,7 +1838,7 @@ def partial_match(
     # Rank by how much of the command was heard -- fixed words *and* kept
     # values: "turn heading banana" heard "turn" (a value of `turn_heading`)
     # and "heading", so it is that rule, not `turn <left|right>`, which
-    # heard "turn" alone (DoD card check, 2026-12-17).
+    # heard "turn" alone.
     def heard(found_alignment: Alignment) -> int:
         return found_alignment.literals_heard + len(found_alignment.slots)
 
@@ -1737,7 +1854,7 @@ def partial_match(
 def continuation_matches(
     rules: tuple[CompiledRule, ...], words: list[str]
 ) -> list[dict[str, object]]:
-    """Stage 2: every way the transcript could be a *span* of a holdable
+    """Every way the transcript could be a *span* of a holdable
     rule -- a reply repeating part of a long command ("five three one",
     "bearing three one five", "snail charlie uniform five three one").
     Strict: no fixed word mis-heard, no value missing. `covers` names the
@@ -1828,9 +1945,8 @@ def generate_samples(rule: CompiledRule) -> list[str]:
     produce, unioned across every pattern (D21/D24) -- every optional
     group included, and every optional group excluded (D9's own "one per
     optional branch", collapsed to these two extremes rather than the
-    full combinatorial cross product: no pattern shipped by Stage 1b/2
-    has more than the implicit "included/excluded" choice to make). A
-    single-pattern rule produces exactly what it always did."""
+    full combinatorial cross product: no shipped pattern has more than
+    the implicit "included/excluded" choice to make)."""
     samples: set[str] = set()
     for pattern in rule.patterns:
         samples |= _pattern_samples(pattern.elements)
@@ -1841,17 +1957,15 @@ def generate_samples(rule: CompiledRule) -> list[str]:
 #: not generated" posture `vocabulary.FREE_SPEECH_GUARD` already has --
 #: used to probe whether a *mis-transcribed* variant of a rule's own
 #: literal or word-set word could collide with a different rule or an
-#: existing legacy phrase (D13's widened D9 collision check, widened
-#: again by E12's revision to cover word-sets too, `_perturbed_sample`
-#: below). Deliberately generic rather than hand-picked near-misses of
+#: existing legacy phrase (the D9 collision check with D13's fuzz,
+#: covering word-sets too per E12, `_perturbed_sample` below). Deliberately generic rather than hand-picked near-misses of
 #: any one rule's own wording: a later rule's literal/word-set vocabulary
 #: is unknown in advance, and this list only needs to contain *some* word
 #: landing in `[_WORD_REPAIR_FLOOR, 1.0)` against whichever word is being
 #: probed -- `_perturbed_sample` skips a position with no hit at all
-#: (module docstring's own "Collision check (D9), widened"). Already
-#: carries both of `turn_heading_relative`'s own word-set alternatives'
-#: near-misses ("lift" for "left", "light"/"write"/"night" for "right")
-#: from before this widening -- convenient, not planned for it.
+#: (`_perturbed_sample`'s own docstring). Carries both of
+#: `turn_heading_relative`'s own word-set alternatives' near-misses
+#: ("lift" for "left", "light"/"write"/"night" for "right").
 _COLLISION_PROBE_WORDS: tuple[str, ...] = (
     "scam",
     "turn",
@@ -1897,7 +2011,7 @@ def _best_probe_word(literal: str) -> str | None:
     for candidate in _COLLISION_PROBE_WORDS:
         if candidate == literal:
             continue
-        ratio = difflib.SequenceMatcher(None, candidate, literal).ratio()
+        ratio = LEXICON.similarity(candidate, literal)
         if _WORD_REPAIR_FLOOR <= ratio < 1.0:
             return candidate
     return None
@@ -1929,16 +2043,14 @@ def _sample_words_with_fuzzable_flags(
 
 def _perturbed_sample(elements: tuple[Element, ...]) -> str | None:
     """One sample for one pattern's own `elements` (D9/D13's "one
-    perturbed sample per rule", widened by E12's revision to cover
-    `WordSetElement` positions too -- a mis-heard directive word is now
-    part of the fuzzable surface a collision can hide in, the same as a
-    mis-heard literal; widened again by D24 to run per-pattern rather
-    than per-rule, so a rule with several patterns gets a chance at a
-    perturbed probe from each one) with exactly one literal-or-word-set
+    perturbed sample", covering `WordSetElement` positions too per E12 --
+    a mis-heard directive word is part of the fuzzable surface a
+    collision can hide in, the same as a mis-heard literal; per-pattern
+    per D24, so a rule with several patterns gets a chance at a perturbed
+    probe from each one) with exactly one literal-or-word-set
     word replaced by a near-miss probe word -- tries each such position
-    in turn and stops at the first one with a usable probe word (module
-    docstring's "the perturbed probe is skipped for that word" is
-    per-position, not per-pattern: the next one, if any, still gets a
+    in turn and stops at the first one with a usable probe word (a
+    position without one is skipped; the next one, if any, still gets a
     chance). `None` if this pattern has no literal or word-set element
     at all, or none of them has a usable probe word."""
     parts = _sample_words_with_fuzzable_flags(elements, include_optionals=True)
@@ -1955,17 +2067,15 @@ def _perturbed_sample(elements: tuple[Element, ...]) -> str | None:
 
 
 def rule_anchor_words(rules: tuple[CompiledRule, ...]) -> frozenset[str]:
-    """Every active rule's own `first_literals()` (D8, widened D24) --
-    `()` gives the empty set, so `VERB_ANCHOR_WORDS | rule_anchor_words(
-    ())` is exactly `VERB_ANCHOR_WORDS`, the "no rules pushed" no-op
-    D7/Stage 1b's own acceptance test pins.
+    """Every active rule's own `first_literals()` (D8, D24) -- `()` gives
+    the empty set, so `VERB_ANCHOR_WORDS | rule_anchor_words(())` is
+    exactly `VERB_ANCHOR_WORDS`, the "no rules pushed" no-op.
 
-    **Lives here, not in `command_matcher.py` (its original home)**,
-    because it is a pure function of `CompiledRule` alone (D15) --
-    moving it next to `CompiledRule` is what lets `RuleRegistry.swap`
-    below compute it once, at the `PUT /rules` swap point, rather than
-    `command_matcher.match_transcript` rebuilding it from `rules` on
-    every transcript."""
+    **Lives here, not in `command_matcher.py`**, because it is a pure
+    function of `CompiledRule` alone (D15) -- next to `CompiledRule`,
+    `RuleRegistry.swap` below computes it once, at the `PUT /rules` swap
+    point, rather than `command_matcher.match_transcript` rebuilding it
+    from `rules` on every transcript."""
     words: set[str] = set()
     for rule in rules:
         words |= rule.first_literals()
@@ -1973,16 +2083,16 @@ def rule_anchor_words(rules: tuple[CompiledRule, ...]) -> frozenset[str]:
 
 
 @dataclass(frozen=True)
-class LegacyProbeResult:
-    """What the legacy matcher says about one collision-check probe
+class RoutingProbeResult:
+    """What the routing-word matcher says about one collision-check probe
     sentence -- `command_matcher`'s own `MatchResult` narrowed to the
     three fields D9 needs, so this module never imports `command_matcher`
     (which imports *this* module for its own D8 rule-matching branch --
     importing it back here would be a real import cycle, not a style
-    preference). `legacy_probe`, injected by the caller, is what actually
-    runs the real legacy pipeline. `match_ratio` (recalibration, 2026-11-17
-    -- see `_collides_with_legacy`'s own docstring) is the legacy
-    pipeline's own confidence in `token`, needed to compare against the
+    preference). `routing_probe`, injected by the caller, is what actually
+    runs the matcher without rules. `match_ratio` (see
+    `_collides_with_routing`'s own docstring) is that
+    matcher's own confidence in `token`, needed to compare against the
     probed rule's own ratio on the same sample."""
 
     token: str | None
@@ -1990,15 +2100,16 @@ class LegacyProbeResult:
     match_ratio: float
 
 
-LegacyProbe = Callable[[str], LegacyProbeResult]
+RoutingProbe = Callable[[str], RoutingProbeResult]
 
 
 def _samples_with_perturbation(rule: CompiledRule) -> list[str]:
-    """`generate_samples(rule)` plus (D13, widened D24) one perturbed
-    sample per pattern that has a usable one -- see `_perturbed_sample`'s
-    own docstring. A single-pattern rule gets at most one perturbed
-    sample, same as before this stage."""
+    """`generate_samples(rule)` plus (D13, D24) one perturbed sample per
+    pattern that has a usable one -- see `_perturbed_sample`'s own
+    docstring."""
     samples = set(generate_samples(rule))
+    if rule.id in TARGETING_RULE_IDS:
+        return sorted(samples)
     for pattern in rule.patterns:
         perturbed = _perturbed_sample(pattern.elements)
         if perturbed is not None:
@@ -2030,16 +2141,12 @@ def _is_genuine_collision(
     *,
     confident_loss_disables: bool = True,
 ) -> bool:
-    """`[[BL-17]]` Stage 4 recalibration (2026-11-17), replacing D9's
-    original "any hit disables both" criterion -- settled after measuring
-    that it also disabled rules whose *own* wording was never genuinely
-    at risk (`plans/speech-rules/implementation.md` Stage 4's "five real
-    wording collisions"). User's decision was **"two rules claiming the
-    same wording: both disabled"** (`body-layer/ROADMAP/BL-17.md`,
-    U10/`plans/speech-rules/plan.md`) -- the same wording, not merely
-    similar wording, which is exactly what D9's un-recalibrated check
-    failed to tell apart once D13 made every rule's own ratio something
-    other than always `1.0`.
+    """The D9 collision criterion. User's decision: **"two rules claiming
+    the same wording: both disabled"** (`plans/speech-rules/plan.md` U10)
+    -- the same wording, not merely similar wording ("any hit disables
+    both" also disables rules whose *own* wording is never genuinely at
+    risk, `plans/speech-rules/implementation.md`'s "five real wording
+    collisions").
 
     True when `sample` (one of `rule_id`'s own generated/perturbed
     samples) is a genuine collision against `other_id`, in either of two
@@ -2057,12 +2164,12 @@ def _is_genuine_collision(
       make Petrovich confidently act on `other_id` instead. **Only when
       `confident_loss_disables`** -- the rule x rule pass. Disabling
       either rule there removes the near-homophone pair an author wrote.
-      The rule x legacy pass passes `False` (2026-11-19, user-approved):
-      a legacy command cannot be disabled, so it wins that mis-hearing
-      whether or not the rule exists, and disabling the rule only lost a
-      working command -- measured on `cbtm_align` ("align" probed as
-      "light" -> legacy `point`) and `cbtm_break` ("break turn left" as
-      "repeat turn left" -> legacy `report`), both silently inactive in
+      The rule x legacy pass passes `False` (user-approved): a legacy
+      command cannot be disabled, so it wins that mis-hearing whether or
+      not the rule exists, and disabling the rule only loses a working
+      command -- measured on `cbtm_align` ("align" probed as "light" ->
+      legacy `point`) and `cbtm_break` ("break turn left" as "repeat turn
+      left" -> legacy `report`), which would be silently inactive in
       flight.
 
     A **fuzzy near-tie** (the gap is under `SEPARATION_MIN` and neither
@@ -2101,11 +2208,11 @@ def _rules_collide(
 ) -> bool:
     """`samples_a`/`samples_b` are each rule's own precomputed
     `_samples_with_perturbation` result -- passed in rather than
-    recomputed here (performance fix, 2026-11-17): `compile_rules`'s
-    rule x rule pass calls this once per pair, `C(n,2)` times, so
-    recomputing a pure per-rule value on every call rebuilt it
-    `~2(n-1)` times instead of once (measured 66-107x regression at
-    100-200 rules, `plans/speech-rules/performance-stage3-4.md`). D24:
+    recomputed here: `compile_rules`'s rule x rule pass calls this once
+    per pair, `C(n,2)` times, so recomputing a pure per-rule value on
+    every call would rebuild it `~2(n-1)` times instead of once (measured
+    66-107x slower at 100-200 rules,
+    `plans/speech-rules/performance-stage3-4.md`). D24:
     the other rule's own side is checked with `match_rule_with_ratio`,
     not `match_pattern_with_ratio` against one pattern -- a rule-against-
     rule probe must try every one of the *other* rule's own patterns
@@ -2129,33 +2236,32 @@ def _rules_collide(
     return False
 
 
-def _collides_with_legacy(
-    rule: CompiledRule, samples: list[str], legacy_probe: LegacyProbe
+def _collides_with_routing(
+    rule: CompiledRule, samples: list[str], routing_probe: RoutingProbe
 ) -> bool:
     """A hit counts only when the legacy probe resolves to a **different**
-    token than `rule`'s own id (`[[BL-17]]` Stage 4 fix) -- without this,
+    token than `rule`'s own id -- without this,
     every HVRT bare-word rule (`hvrt_translate_left`/`hvrt_hold`/...)
     always "collides" with itself: `command_matcher.match_transcript`'s
     own `_HVRT_BARE_WORD_TOKENS` shortcut resolves a bare "left"/"hold"/
     etc. to that exact same token id regardless of whether any rule is
-    pushed at all, so `legacy_probe` reports a non-`None` token for every
+    pushed at all, so `routing_probe` reports a non-`None` token for every
     one of these samples even when there is no genuine ambiguity -- the
     legacy pipeline and the rule agree on what the command *is*, which is
     the opposite of a collision.
 
-    **Recalibrated 2026-11-17** (see `_is_genuine_collision`'s own
-    docstring): a probe resolving to some *other* token is no longer
-    automatically a collision -- it is one only when that resolution
-    exactly ties `rule`'s own ratio on the same sample. (Until
-    2026-11-19 also when it beat it; see `confident_loss_disables`.)
+    A probe resolving to some *other* token is not automatically a
+    collision (see `_is_genuine_collision`'s own docstring) -- it is one
+    only when that resolution exactly ties `rule`'s own ratio on the same
+    sample (`confident_loss_disables` is `False` here).
 
     `samples` is `rule`'s own precomputed `_samples_with_perturbation`
-    result, passed in rather than recomputed here (same performance fix
-    as `_rules_collide` -- this pass is already O(n), one call per rule,
+    result, passed in rather than recomputed here (same as
+    `_rules_collide` -- this pass is already O(n), one call per rule,
     so the precomputation saves nothing here beyond letting `compile_
     rules` compute every rule's samples in one place)."""
     for sample in samples:
-        probe = legacy_probe(sample)
+        probe = routing_probe(sample)
         if probe.token is None or probe.token == rule.id:
             continue
         own_ratio = _own_ratio(rule, sample)
@@ -2179,64 +2285,70 @@ def _collides_with_free_speech(
     not just the first."""
     for sentence in free_speech_guard:
         words = sentence.split()
-        for pattern in rule.patterns:
-            if match_pattern(pattern.elements, words) is not None:
-                return True
+        if match_rule_with_ratio(rule, words) is not None:
+            return True
     return False
 
 
-def _words_in(elements: tuple[Element, ...]) -> list[str]:
+def _words_in(elements: tuple[Element, ...], letters: bool = True) -> list[str]:
     words: list[str] = []
     for element in elements:
         if isinstance(element, LiteralElement):
             words.append(element.word)
         elif isinstance(element, WordSetElement):
-            words.extend(element.words)
+            if letters or not _is_irsa(element):
+                words.extend(element.words)
         elif isinstance(element, OptionalElement):
-            words.extend(_words_in(element.elements))
+            words.extend(_words_in(element.elements, letters))
     return words
 
 
-def rule_words(rule: CompiledRule) -> list[str]:
+def _has_letters(elements: tuple[Element, ...]) -> bool:
+    for element in elements:
+        if isinstance(element, WordSetElement) and _is_irsa(element):
+            return True
+        if isinstance(element, OptionalElement) and _has_letters(element.elements):
+            return True
+    return False
+
+
+def has_letter_slot(rule: CompiledRule) -> bool:
+    """Any of `rule`'s patterns has an IRSA word set (such
+    a rule always gets the second whisper pass, prompted with the alphabet)."""
+    return any(_has_letters(pattern.elements) for pattern in rule.patterns)
+
+
+def rule_words(rule: CompiledRule, letters: bool = True) -> list[str]:
     """Every literal/word-set word this rule's pattern can produce --
     what `server.py` adds to the whisper prompt bias (D10) alongside the
     existing vocabulary. A slot's own *value* words are never included,
-    by deliberate decision, not just the pre-D14 default: review
-    (`plans/speech-rules/review-stage3a.md` Required Fix 1) flagged that
-    `angle`/`quantity`/`speed_target`'s D14 composed number words
-    ("thirty", "hundred", ...) reach neither `vocabulary.py`'s static
-    tables nor this prompt bias; user direction (2026-11-17, overriding
-    the review's suggested per-slot-type vocabulary list) kept it that
-    way -- spelling every number-word permutation into the prompt is
-    impractical. Whisper is expected to write numbers as numerals, but
-    that is only measured for a single digit word (`research/
-    2026-09-19-whisper-contract-and-grammar-probe.md`: "three o'clock"
-    decodes to `"3 o'clock"` on both benched models); composed numbers
-    ("thirty", "three hundred twenty") are unmeasured until Stage 3c's
-    corpus bench on the user's voice. Either form is safe: the
-    numeral-token path through `_consume_digit_run` (`word.isdigit()`)
-    already parses whatever whisper hands back -- `test_whole_number`
-    (`tests/test_rule_patterns.py`) pins this for a bare "45". So D14's
-    word grammar stays a parser-level fallback, intentionally unbiased.
-    **`heading`'s own anchor word, "heading", used to live inside the
-    slot type's own `consume` rather than the grammar, and this
-    paragraph used to say it was therefore never picked up here.** That
-    was wrong on both counts, corrected by `[[BL-B129]]` D6: `flight.lua`
-    already writes "heading" as an ordinary `LiteralElement` in its
-    pattern (`"<verb:turn|fly> heading <heading_deg:heading>"`), which
-    this function's own `_words_in` call picks up exactly like any other
-    literal -- D6 also removed the slot's own hidden, duplicate copy of
-    that same word, which had made the real shipped rule need "heading"
-    twice to match at all. A pattern using this slot supplies the anchor
-    itself, as a literal, the same way any other command's anchor word
-    is added. D24 widens this to every one of `rule`'s own patterns,
-    unioned (concatenated, duplicates kept, same as a single pattern's
-    own word-set alternatives already could repeat) -- a rule with
-    several patterns must bias the prompt with every one's own words,
-    not just its first."""
+    by deliberate decision (`plans/speech-rules/review-stage3a.md`
+    Required Fix 1, and the user's direction overriding its suggested
+    per-slot-type vocabulary list): `angle`/`quantity`/`speed_target`'s
+    D14 composed number words ("thirty", "hundred", ...) reach neither
+    `vocabulary.py`'s static tables nor this prompt bias -- spelling every
+    number-word permutation into the prompt is impractical. Whisper is
+    expected to write numbers as numerals, but that is only measured for
+    a single digit word (`research/2026-09-19-whisper-contract-and-grammar-
+    probe.md`: "three o'clock" decodes to `"3 o'clock"` on both benched
+    models); composed numbers ("thirty", "three hundred twenty") are
+    unmeasured. Either form is safe: the numeral-token path through
+    `_consume_digit_run` (`word.isdigit()`) parses whatever whisper hands
+    back -- `test_whole_number` (`tests/test_rule_patterns.py`) pins this
+    for a bare "45". So D14's word grammar stays a parser-level fallback,
+    intentionally unbiased. A slot's anchor word ("heading") is a literal
+    in the pattern (module docstring), picked up by `_words_in` like any
+    other literal. D24: every one of `rule`'s own patterns, unioned
+    (concatenated, duplicates kept, same as a single pattern's own
+    word-set alternatives could repeat) -- a rule with several patterns
+    biases the prompt with every one's own words, not just its first.
+
+    `letters=False` leaves IRSA word sets out: the first whisper pass
+    carries no spelling alphabet; a rule with letters gets its own second
+    pass for them."""
     words: list[str] = []
     for pattern in rule.patterns:
-        words.extend(_words_in(pattern.elements))
+        words.extend(_words_in(pattern.elements, letters))
     return words
 
 
@@ -2252,7 +2364,7 @@ class RuleRegistry:
     concurrently, and a reader must always see either the old tuple or
     the new one, never a partially-built one.
 
-    `anchor_words` (`[[BL-17]]` D15) is `rule_anchor_words(rules)`,
+    `anchor_words` (D15) is `rule_anchor_words(rules)`,
     computed once by `swap` below rather than by every caller that
     reads `rules` -- `command_matcher.match_transcript`'s own hot path
     passes it straight through instead of rebuilding it per transcript."""
@@ -2260,6 +2372,10 @@ class RuleRegistry:
     rules: tuple[CompiledRule, ...] = ()
     version: str | None = None
     anchor_words: frozenset[str] = frozenset()
+    #: Petrovich's current modes (`KNOWN_MODES`), as body-layer's last
+    #: transcript poll reported them. Replaced whole,
+    #: never mutated, for the same reason as `rules`.
+    modes: frozenset[str] = frozenset()
 
     def swap(self, rules: tuple[CompiledRule, ...], version: str) -> None:
         """The one state transition `PUT /rules` performs (D8/D15):
@@ -2273,19 +2389,19 @@ class RuleRegistry:
 
 def compile_rules(
     raw: list[tuple[str, tuple[str, ...]]],
-    legacy_probe: LegacyProbe,
+    routing_probe: RoutingProbe,
     free_speech_guard: tuple[str, ...],
 ) -> tuple[list[CompiledRule], list[RuleRejection]]:
     """Parses every `(id, patterns)` pair (`patterns` widened from a
     single string D21/D25), then runs the three collision checks in
-    order (D9): rule x rule, rule x legacy, the free-speech guard. A hit
+    order (D9): rule x rule, rule x routing word, the free-speech guard. A hit
     in any of the three disables every rule it names -- checked against
     the still-standing candidate set as each pass narrows it, so a rule
     already disabled by an earlier pass is not re-reported in a later
     one.
 
-    `legacy_probe`/`free_speech_guard` are injected (not imported) --
-    see `LegacyProbeResult`'s own docstring for why.
+    `routing_probe`/`free_speech_guard` are injected (not imported) --
+    see `RoutingProbeResult`'s own docstring for why.
 
     A duplicate id within `raw` is rejected defensively here too, even
     though body-layer's own loader should already have deduped it
@@ -2325,12 +2441,11 @@ def compile_rules(
             continue
         accepted[rule_id] = CompiledRule(id=rule_id, patterns=tuple(compiled_patterns))
 
-    # Performance fix, 2026-11-17 (`plans/speech-rules/performance-stage3-4.md`
-    # Required Fix 1): each accepted rule's own perturbed-sample set is a
-    # pure function of that rule alone, computed once here rather than
-    # inside the O(n^2) rule x rule pass below -- the un-memoized version
-    # rebuilt it ~2(n-1) times per rule across that pass's C(n,2) pairs,
-    # measured as a 66-107x regression at 100-200 rules.
+    # Each accepted rule's own perturbed-sample set is a pure function of
+    # that rule alone, computed once here rather than inside the O(n^2)
+    # rule x rule pass below -- otherwise it is rebuilt ~2(n-1) times per
+    # rule across that pass's C(n,2) pairs, measured 66-107x slower at
+    # 100-200 rules (`plans/speech-rules/performance-stage3-4.md`).
     samples_by_id: dict[str, list[str]] = {
         rid: _samples_with_perturbation(r) for rid, r in accepted.items()
     }
@@ -2355,8 +2470,8 @@ def compile_rules(
     for rule_id in ids:
         if rule_id in disabled:
             continue
-        if _collides_with_legacy(
-            accepted[rule_id], samples_by_id[rule_id], legacy_probe
+        if _collides_with_routing(
+            accepted[rule_id], samples_by_id[rule_id], routing_probe
         ):
             disabled.add(rule_id)
 
@@ -2399,11 +2514,9 @@ def _slot_followers(
 def digit_hazards(rules: tuple[CompiledRule, ...] | list[CompiledRule]) -> list[str]:
     """Words a rule lets follow a numeric slot that would themselves be
     read as a digit -- the "warn me if we're about to create command
-    structures that cause problems when fuzzy matching" check (user,
-    2026-12-17, `[[BL-B166]]`). At match time such a word is kept out of
-    the digit run when it is a sound-key match (`stop`), but a
-    `DIGIT_SOUND_ALIKES` word ("to", "for") is not, and either way the
-    pilot's own speech is ambiguous there. One line per hazard, for the
+    structures that cause problems when fuzzy matching" check (user). At
+    match time such a word is kept out of
+    the digit run (`stop`), but the pilot's own speech is ambiguous there. One line per hazard, for the
     `PUT /rules` response."""
     hazards: list[str] = []
     for rule in rules:
@@ -2422,34 +2535,38 @@ def digit_hazards(rules: tuple[CompiledRule, ...] | list[CompiledRule]) -> list[
 class CachedRulePromptProvider:
     """A whisper-prompt provider (`server.py`'s `stt_engine` prompt
     callable) that only rebuilds the prompt when `registry.version`
-    actually changes (`[[BL-17]]` D15) -- the static legacy-vocabulary
+    actually changes (D15) -- the static legacy-vocabulary
     word list the prompt walks never changes at runtime, and the active
     rule set only changes when a `PUT /rules` swaps `registry.rules`
     (via `RuleRegistry.swap`), so rebuilding on every `/transcribe` call
     (one per utterance) bought nothing.
 
     `build_prompt` is injected -- `whisper_prompt.RulePromptFitter` (the
-    prompt fitted inside whisper's 224-token budget, `[[BL-B130]]`) when a
+    prompt fitted inside whisper's 224-token budget) when a
     whisper model is configured, plain `vocabulary.to_prompt` otherwise;
-    this class owns only the version-keyed caching, so it is testable with
-    a plain call-count spy rather than needing a live server."""
+    this class owns only the caching, so it is testable with a plain
+    call-count spy rather than needing a live server.
+
+    Keyed by `(version, modes)`: a handover changes which
+    rule words may be cut when over budget. Version and modes are read
+    before the rules, so a push landing mid-build is rebuilt on the next
+    call rather than cached under the new key."""
 
     def __init__(
-        self, registry: RuleRegistry, build_prompt: Callable[[list[str]], str]
+        self,
+        registry: RuleRegistry,
+        build_prompt: Callable[[tuple[CompiledRule, ...], frozenset[str]], str],
     ) -> None:
         self._registry = registry
         self._build_prompt = build_prompt
         self._initialized = False
-        self._cached_version: str | None = None
+        self._cached_key: tuple[str | None, frozenset[str]] = (None, frozenset())
         self._cached_prompt = ""
 
     def __call__(self) -> str:
-        version = self._registry.version
-        if not self._initialized or version != self._cached_version:
-            extra_words = [
-                word for rule in self._registry.rules for word in rule_words(rule)
-            ]
-            self._cached_prompt = self._build_prompt(extra_words)
-            self._cached_version = version
+        key = (self._registry.version, self._registry.modes)
+        if not self._initialized or key != self._cached_key:
+            self._cached_prompt = self._build_prompt(self._registry.rules, key[1])
+            self._cached_key = key
             self._initialized = True
         return self._cached_prompt

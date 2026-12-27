@@ -1,19 +1,12 @@
-// RC-2/RC-3: unit tests for drawing.js's pure core (no DOM). Video game add-on context -- this
-// tests a browser drawing layer over DCS World's own RasterCharts, nothing here touches real
-// hardware.
+// Unit tests for drawing.js's pure core (no DOM). Video game add-on context -- this tests a
+// browser drawing layer over DCS World's own RasterCharts, nothing here touches real hardware.
 //
-// U24 (RC-3, 2026-12-08) rewrote the store's own shape from a flat `{strokes}` list to
-// `{layers, activeLayerId}` -- "there still needs to be a drawing layer (support having several
-// layers)", the user's own words. beginStroke/undoStroke/cancelStroke/clearStrokes now all act on
-// the *active* layer; serializeStrokes/parseStrokes became serializeStore/parseStore, the latter
-// also migrating a pre-U24 bare stroke array into one default layer so an existing session is
-// never silently dropped. This rewrite was not named in the plan's own "Stages" test-impact list
-// (only ruler.test.mjs and chart-tools.test.mjs were) -- flagged in
-// plans/rc3-chart-measuring/implementation.md, since it is a direct, unavoidable consequence of
-// the store-shape change U24 requires, not a scope decision made here.
+// The store is `{layers, activeLayerId}`: beginStroke/undoStroke/cancelStroke/clearStrokes act on
+// the *active* layer; parseStore also migrates a pre-layers bare stroke array into one default
+// layer so an existing session is never silently dropped.
 //
-// RC-3 next stage (snap-spec.md) added the marker-snap-to-ruler-edge pure core (geometry +
-// snapped-to-freehand state machine) at the bottom of this file -- see that section's own comment.
+// The marker-snap-to-ruler-edge pure core (geometry + snapped-to-freehand state machine) is
+// tested in its own section -- see that section's own comment.
 //
 // Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
 // (the bare directory form fails to discover .mjs files on Node 22 here)
@@ -156,7 +149,7 @@ test("isFinitePoint accepts a finite [x, y] pair and rejects everything else", (
   assert.equal(Drawing.isFinitePoint("1,2"), false);
 });
 
-// -- layers (U24) -------------------------------------------------------------------------------
+// -- layers -------------------------------------------------------------------------------
 
 test("addLayer appends a new layer, named by position, and makes it active", () => {
   const store = Drawing.createStore();
@@ -212,9 +205,7 @@ test("setLayerVisible returns false for an unknown layer id", () => {
   assert.equal(Drawing.setLayerVisible(store, "no-such-layer", false), false);
 });
 
-// Extended for HQ chart layers (plan Stage 4, [[RC-4]]) with `hqSheetId`, a direct consequence of
-// that stage's own requirement (listLayers.test below) -- not a scope decision made here, same as
-// this file's own module comment on the U24 store-shape rewrite.
+// Includes `hqSheetId` for HQ chart layers (listLayers.test below).
 test("listLayers reports id/name/visible/active/hqSheetId for every layer, in layer order", () => {
   const store = Drawing.createStore();
   const second = Drawing.addLayer(store, "Targets");
@@ -327,7 +318,7 @@ test("parseStore defaults a missing/non-string name to the layer's own id, and a
   assert.equal(parsed.layers[0].visible, true);
 });
 
-// -- HQ chart layers (plan Stage 4, [[RC-4]]): hq.marks / hqSeen round-tripping -------------
+// -- HQ chart layers: hq.marks / hqSeen round-tripping ---------------------------------------
 
 test("createStore starts with an empty hqSeen list", () => {
   assert.deepEqual(Drawing.createStore().hqSeen, []);
@@ -428,7 +419,7 @@ test("an eraser stroke on an HQ layer lands in strokes, never touching hq.marks 
   assert.equal(Drawing.activeLayer(store).hq.marks, hqMarks);
 });
 
-// -- RC-3 next stage (snap-spec.md): marker-snap-to-ruler-edge pure core ----
+// -- marker-snap-to-ruler-edge pure core ------------------------------------
 // Duplicated geometry (projectPointOnSegment/distanceBetweenPoints) from chart-tools.js's own --
 // see chart-tools.test.mjs for the cross-instance "nearest edge wins" tests (pickNearestEdge),
 // which live there since only chart-tools.js has the instance list to aggregate over.
@@ -533,7 +524,7 @@ test("setSnappedEndpoint returns false for a malformed stroke/point (sane values
   assert.equal(Drawing.setSnappedEndpoint({ points: [] }, [NaN, 0]), false);
 });
 
-// -- U33: pen colour keys from tools-config.json ----------------------------------------------
+// -- pen colour keys from tools-config.json ---------------------------------------------------
 
 test("colorKeysFromConfig: defaults 1/2/3, eraser 0, when keys is left out", () => {
   const r = Drawing.colorKeysFromConfig({});
@@ -562,7 +553,7 @@ test("the shipped tools-config.json's keys are valid", async () => {
   assert.equal(Drawing.colorKeysFromConfig(config).error, null);
 });
 
-// -- RC-3 eraser (eraser-spec.md E1-E4) --------------------------------------
+// -- eraser -------------------------------------------------------------------
 
 const K = Drawing.CHART_PX_PER_KM;
 
@@ -737,8 +728,8 @@ test("renameLayer trims, caps the length, refuses empty names and unknown ids (L
   assert.equal(Drawing.renameLayer(store, "L1", null), false);
 });
 
-// Until 2026-12-14 the page's own mark painting threw on its first mark (a `scale` not in scope),
-// so no HQ sheet ever drew, and no test ran it.
+// Mark painting runs here, so an out-of-scope reference (e.g. `scale`) fails a test rather than
+// the first HQ sheet drawn.
 test("paintHqMarks draws every mark kind at the given scale (RC-4)", () => {
   const calls = [];
   const ctx = {
@@ -815,7 +806,7 @@ test("parseStore keeps an HQ polyline's fill through serializeStore and drops an
   assert.equal(hq.marks[0].fill, "backdrop");
 });
 
-// -- Kneeboard sync (plan Stage 1/3, [[RC-5]]): stroke ids, deleteStroke, ops ---------------------
+// -- Kneeboard sync: stroke ids, deleteStroke, ops ------------------------------------------------
 
 test("beginStroke mints a stable, per-layer-scoped S<n> id, never colliding with a stroke still on the layer", () => {
   const store = Drawing.createStore();
@@ -1003,7 +994,7 @@ test("applyMissionSnapshot is a no-op on malformed input (no layers array), neve
   assert.deepEqual(store, before);
 });
 
-// -- RC-5 review round 1: the two main-loop amendment rules, extracted for testability ------------
+// -- the two snapshot rules (defer mid-stroke, replay pending ops), extracted for testability ----
 // (`onMissionSnapshot`/`applyMissionSnapshotNow` themselves stay inside createController, which
 // is DOM-gated and untested here, same convention as hq-sheets.test.mjs/calibration.test.mjs's
 // own header comments -- but the branch/replay logic they delegate to is pure core, below.)
@@ -1068,10 +1059,10 @@ test("applyMissionSnapshotAndReplay tolerates an empty or absent pending list, w
   assert.equal(Drawing.activeLayer(store).strokes.length, 0);
 });
 
-// -- RC-5 review round 1, required fix 1: sendMissionOps's ordering guarantee ----------------------
-// sendMissionOps itself stays inside createController (DOM-gated, untested here); the sequential
-// queue it relies on (makeSequentialQueue, pure core) is the actual ordering mechanism, and is
-// tested directly.
+// -- sendMissionOps's ordering guarantee
+// ----------------------------------------------------------- sendMissionOps itself stays inside
+// createController (DOM-gated, untested here); the sequential queue it relies on
+// (makeSequentialQueue, pure core) is the actual ordering mechanism, and is tested directly.
 
 test("makeSequentialQueue: a later task is never started until every earlier task's own promise has settled", async () => {
   const enqueue = Drawing.makeSequentialQueue();
@@ -1113,11 +1104,11 @@ test("makeSequentialQueue: an earlier task rejecting neither stalls nor skips a 
   assert.deepEqual(order, ["first", "second"]);
 });
 
-// -- RC-5 review round 2, required fix 1: sendMissionOps's fetch must have a bounded lifetime ----
+// -- sendMissionOps's fetch must have a bounded lifetime ------------------------------------------
 // sendMissionOps itself stays inside createController (DOM-gated, untested here); the helper it
-// now wraps every fetch with (fetchWithTimeout, pure core) is the actual bound, tested directly --
-// including combined with makeSequentialQueue, which is the exact regression the fix closes: a
-// hung fetch must not block every later queued op indefinitely.
+// wraps every fetch with (fetchWithTimeout, pure core) is the actual bound, tested directly --
+// including combined with makeSequentialQueue: a hung fetch must not block every later queued op
+// indefinitely.
 
 test("fetchWithTimeout: a fetch that never settles is rejected once the timeout elapses", async () => {
   const neverSettles = () => new Promise(() => {});

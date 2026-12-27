@@ -6,10 +6,10 @@ Decision 4/5).
 directly on this machine -- `afplay` on macOS/Linux, `winsound` on Windows
 (`local_playback.make_local_sink`'s platform dispatch, Decision 2/6). This
 is both the fastest way to iterate on voice/wording quality and the
-permanent guaranteed-deliverable local-dev path body-layer's crew session
-(speech out is unconditional, `BL-B96`) needs to be testable without a
-live Windows/DCS session, per `body-layer/CLAUDE.md`'s "testable without a
-live DCS session" requirement.
+guaranteed-deliverable local-dev path body-layer's crew session (speech
+out is unconditional) needs to be testable without a live Windows/DCS
+session, per `body-layer/CLAUDE.md`'s "testable without a live DCS
+session" requirement.
 
 `--target aircraft-layer` instead POSTs the WAV to a running aircraft-layer
 collector's `POST /audio/play`, which plays it through `winsound` on the
@@ -19,34 +19,35 @@ decides which machine it plays on.
 Synthesis is always via `tts_engine.PiperEngine`, an HTTP client for
 Piper's own long-lived `piper.http_server` process (started separately by
 `run-scripts/run-piper-mac.sh`/`run-piper-windows.sh`, Decision 1/5) --
-never spawned, supervised, or health-checked by this process. `--piper-url`
-replaces nothing; `--piper-voice` replaces the old macOS-only `--voice`,
-which has no meaning for Piper's HTTP contract.
+never spawned, supervised, or health-checked by this process.
+`--piper-url` and `--piper-voice` select the server and voice;
+`--wingman-voice` is the wingmen's radio readback voice (`[[WB-4]]`).
 
-**Inbound speech** (`plans/inbound-speech/plan.md` Stage 3): passing
+**Inbound speech** (`plans/inbound-speech/plan.md`): passing
 `--whisper-model` also wires a `WhisperCliEngine` into the server, enabling
-`POST /transcribe`/`GET /transcripts/poll`. Uses Stage 1's settled
-configuration -- `--prompt` biasing (`vocabulary.to_prompt()`), never
-`--grammar` (Decision 1 REVISED/Decision 4 REVISED: a grammar cannot
-decline, so its failures are confident wrong commands rather than
-detectable misses). Without `--whisper-model`, `POST /transcribe` answers
-`503` and `GET /transcripts/poll` always drains empty -- a true no-op,
-same posture as `--target aircraft-layer` requiring `--aircraft-layer-url`.
+`POST /transcribe`/`GET /transcripts/poll`. Uses `--prompt` biasing
+(`vocabulary.to_prompt()`), never `--grammar` (a grammar cannot decline,
+so its failures are confident wrong commands rather than detectable
+misses). Without `--whisper-model`, `POST /transcribe` answers `503` and
+`GET /transcripts/poll` always drains empty -- a true no-op, same posture
+as `--target aircraft-layer` requiring `--aircraft-layer-url`.
 
-**Rules** (`plans/speech-rules/plan.md`, `[[BL-17]]`): `PUT /rules`/
+**Rules** (`plans/speech-rules/plan.md`): `PUT /rules`/
 `GET /transcripts/poll`'s `X-Rules-Version` header are always on (no
 flag) -- body-layer pushes its loaded `config/rules/*.lua` set here,
 and the whisper prompt (when `--whisper-model` is given) is rebuilt from
-the active rule set's own words on every recognition, via a *provider*
-callable rather than a fixed string computed once at startup.
+the active rule set's own words when the rules or Petrovich's modes
+change, via a *provider* callable rather than a fixed string computed
+once at startup.
 
-**Clip log** (`[[BL-B175]]` D, testing aid): with `--whisper-model`, every
-recognised clip is kept as a WAV plus a `clips.jsonl` row in
+**Clip log** (testing aid): with `--whisper-model`, every recognised clip
+is kept as a WAV plus a `clips.jsonl` row in
 `audio-adapter/logs/clips-<stamp>/` (`clip_log.py`); `--no-clip-log` turns
 it off.
 
 Usage: python -m audio_adapter [--host HOST] [--port PORT] [--target local]
-       [--piper-url URL] [--piper-voice VOICE] [--whisper-model PATH]
+       [--piper-url URL] [--piper-voice VOICE] [--wingman-voice VOICE]
+       [--whisper-model PATH]
        [--whisper-binary NAME]
    or: python -m audio_adapter --target aircraft-layer --aircraft-layer-url URL
 """
@@ -58,15 +59,27 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from body_events import BodyEventPusher
 from clip_log import ClipLogWriter
 from latency_log import LatencyLogWriter
 from local_playback import make_local_sink
 from rule_patterns import CachedRulePromptProvider, RuleRegistry
 from server import DEFAULT_HOST, DEFAULT_PORT, AudioSink, TTSAdapterServer
 from stt_engine import DEFAULT_WHISPER_BINARY, WhisperCliEngine
-from tts_engine import DEFAULT_PIPER_URL, DEFAULT_PIPER_VOICE, PiperEngine
-from vocabulary import to_prompt
-from whisper_prompt import RulePromptFitter, WhisperTokenCounter
+from transcript_queue import TranscriptQueue
+from tts_engine import (
+    DEFAULT_PIPER_URL,
+    DEFAULT_PIPER_VOICE,
+    DEFAULT_WINGMAN_VOICE,
+    PiperEngine,
+)
+from whisper_prompt import (
+    RulePromptFitter,
+    WhisperTokenCounter,
+    first_pass_prompt,
+    radio_prompt,
+    radio_prompt_overflow,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +129,12 @@ def main() -> None:
         "/synthesize request (e.g. en_GB-northern_english_male-medium)",
     )
     parser.add_argument(
+        "--wingman-voice",
+        default=DEFAULT_WINGMAN_VOICE,
+        help="Piper voice for the wingmen's radio readbacks; download it into "
+        "the Piper voices folder like the default",
+    )
+    parser.add_argument(
         "--whisper-binary",
         default=DEFAULT_WHISPER_BINARY,
         help=(
@@ -128,8 +147,8 @@ def main() -> None:
         "--whisper-model",
         default="",
         help=(
-            "path to a whisper.cpp GGUF/GGML model file (Stage 1 settled "
-            "on ggml-small.en, research/2026-09-19-whisper-model-sweep.md) "
+            "path to a whisper.cpp GGUF/GGML model file (ggml-small.en, "
+            "research/2026-09-19-whisper-model-sweep.md) "
             "-- when given, wires POST /transcribe and GET /transcripts/"
             "poll. Omitted (default): both answer as if no recogniser is "
             "configured, a true no-op."
@@ -165,11 +184,20 @@ def main() -> None:
         type=Path,
         default=DEFAULT_CLIP_LOG_DIR,
         help=(
-            "testing aid ([[BL-B175]] D): keep every recognised clip as a WAV "
+            "testing aid: keep every recognised clip as a WAV "
             "plus a clips.jsonl row (transcript, match, the whisper prompt it "
             "was decoded with) in DIR/clips-<stamp>/, one directory per run. "
             "On by default when --whisper-model is given; default DIR is "
             "audio-adapter/logs (git-ignored)."
+        ),
+    )
+    parser.add_argument(
+        "--body-layer-url",
+        default=None,
+        help=(
+            "body-layer's event listener, e.g. http://127.0.0.1:7806; push "
+            "each spoken line's end and each recognised command there "
+            "(off when absent; commands then wait for the poll)"
         ),
     )
     parser.add_argument(
@@ -189,43 +217,55 @@ def main() -> None:
 
     engine = PiperEngine(base_url=args.piper_url, voice=args.piper_voice)
 
+    # Each spoken line's end, relayed to body-layer
+    # (`plans/ac-b6-playback-stopped/plan.md`); off without --body-layer-url.
+    body_events: BodyEventPusher | None = None
+    if args.body_layer_url is not None:
+        body_events = BodyEventPusher(args.body_layer_url)
+        body_events.open()
+    playback_event_sink = body_events.push_playback if body_events is not None else None
+
     sink: AudioSink
     if args.target == "aircraft-layer":
         from aircraft_client import AircraftLayerAudioSink
 
         sink = AircraftLayerAudioSink(base_url=args.aircraft_layer_url)
     else:
-        sink = make_local_sink()
+        sink = make_local_sink(on_event=playback_event_sink)
 
-    # `[[BL-17]]` D1/D10 -- one `RuleRegistry`, shared between the server
+    # D1/D10 -- one `RuleRegistry`, shared between the server
     # (writes it on every `PUT /rules`) and the prompt provider below
     # (reads it on every recognition). `rule_prompt_provider` closes over
     # it rather than capturing a snapshot, so a rule pushed mid-sortie
     # changes the very next `/transcribe` call's prompt.
     rule_registry = RuleRegistry()
+    # The radio channel's own rule set and prompt (`[[WB-4]]`): the wingmen's
+    # commands, matched apart from Petrovich's.
+    radio_registry = RuleRegistry()
+    radio_prompt_provider = CachedRulePromptProvider(radio_registry, radio_prompt)
 
-    # `[[BL-B130]]` -- the prompt is fitted inside whisper.cpp's 224-token
-    # prompt budget, counted with the model's own vocabulary (read from
-    # the same file whisper runs), so a rule push that would overflow it
-    # drops the IRSA alphabet first and a remaining overflow is reported
-    # back on `PUT /rules` rather than whisper silently cutting the front.
+    # The prompt is fitted inside whisper.cpp's 224-token prompt budget,
+    # counted with the model's own vocabulary (read from the same file
+    # whisper runs). Out-of-mode rule words are cut first, and an overflow in any mode is reported back on
+    # `PUT /rules` rather than whisper silently cutting the front.
     fitter = (
         RulePromptFitter(WhisperTokenCounter.from_ggml(args.whisper_model))
         if args.whisper_model
         else None
     )
 
-    # D15: only rebuilds the prompt when `rule_registry.version` actually
-    # changes (a `PUT /rules`), not on every `/transcribe` call -- see
+    # D15: only rebuilds the prompt when the rules or Petrovich's modes
+    # change, not on every `/transcribe` call -- see
     # `CachedRulePromptProvider`'s own docstring.
     rule_prompt_provider = CachedRulePromptProvider(
-        rule_registry, fitter if fitter is not None else to_prompt
+        rule_registry, fitter if fitter is not None else first_pass_prompt
     )
 
     def _prompt_truncation() -> tuple[str, ...]:
-        rule_prompt_provider()  # rebuilds for the version just swapped in
-        assert fitter is not None and fitter.last is not None
-        return fitter.last.truncated
+        assert fitter is not None
+        return fitter.overflow(rule_registry.rules) + radio_prompt_overflow(
+            radio_registry.rules, fitter.counter
+        )
 
     stt_engine = (
         WhisperCliEngine(
@@ -253,6 +293,7 @@ def main() -> None:
         info: dict[str, Any] = {
             "prompt": rule_prompt_provider(),
             "rules_version": rule_registry.version,
+            "modes": sorted(rule_registry.modes),
         }
         if fitter is not None and fitter.last is not None:
             info["prompt_tokens"] = fitter.last.tokens
@@ -260,18 +301,29 @@ def main() -> None:
             info["prompt_truncated"] = list(fitter.last.truncated)
         return info
 
+    # Recognised commands go to body-layer at once when it listens
+    # (`[[AA-B10]]`); a failed push falls back to `GET /transcripts/poll`.
+    transcript_queue = TranscriptQueue(
+        pusher=body_events.push_transcript if body_events is not None else None
+    )
+
     server = TTSAdapterServer(
         engine,
         sink,
         host=args.host,
         port=args.port,
         stt_engine=stt_engine,
+        transcript_queue=transcript_queue,
         latency_log=latency_log,
         rule_registry=rule_registry,
         debug_api=args.debug_api,
         prompt_truncation=_prompt_truncation if fitter is not None else None,
         clip_log=clip_log,
         prompt_info=_prompt_info,
+        playback_event_sink=playback_event_sink,
+        radio_registry=radio_registry,
+        radio_prompt=radio_prompt_provider,
+        voices={"wingman": args.wingman_voice},
     )
     server.open()
     logger.info(
@@ -285,6 +337,8 @@ def main() -> None:
         pass
     finally:
         server.close()
+        if body_events is not None:
+            body_events.close()
 
 
 if __name__ == "__main__":

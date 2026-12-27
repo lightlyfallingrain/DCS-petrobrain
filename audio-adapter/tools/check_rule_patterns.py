@@ -1,7 +1,7 @@
-"""Offline half of the rule checker (`[[BL-17]]`, "Rule checker, without
-flying"): reads the rules body-layer loaded -- a JSON list of
-`{"id", "patterns", "category"}` on stdin (`patterns` widened from a
-single string, D21/D25) -- and runs the same `compile_rules` collision
+"""Offline half of the rule checker ("Rule checker, without flying"):
+reads the rules body-layer loaded -- a JSON list of
+`{"id", "patterns", "category", "channel"?}` on stdin (D21/D25; `channel`
+`[[WB-4]]`, each channel checked on its own) -- and runs the same `compile_rules` collision
 check `PUT /rules` runs, with no server and no whisper. Also expands
 every accepted rule's own patterns into concrete sample utterances (each
 word-set alternative, optional groups in and out, every pattern) and
@@ -31,9 +31,9 @@ from rule_patterns import (
     SLOT_TYPES,
     CompiledRule,
     Element,
-    LegacyProbeResult,
     LiteralElement,
     OptionalElement,
+    RoutingProbeResult,
     SlotElement,
     WordSetElement,
     compile_rules,
@@ -47,17 +47,17 @@ _EXTRA_SLOT_SAMPLES: dict[str, tuple[str, ...]] = {
 }
 
 #: Bound on samples per rule, across the union of every one of the
-#: rule's own patterns, not per pattern (`[[BL-17]]` D21/D24) -- a
+#: rule's own patterns, not per pattern (D21/D24) -- a
 #: pattern with several word-sets and optionals multiplies quickly, and
 #: a few dozen cover every branch a shipped rule has, so a rule with
 #: several patterns still gets at most this many samples total.
 _MAX_SAMPLES_PER_RULE = 32
 
 
-def _legacy_probe(text: str) -> LegacyProbeResult:
-    # Same as `server._legacy_probe`, without importing the server.
+def _routing_probe(text: str) -> RoutingProbeResult:
+    # Same as `server._routing_probe`, without importing the server.
     result = match_transcript(text)
-    return LegacyProbeResult(
+    return RoutingProbeResult(
         token=result.token,
         verb_anchored=result.verb_anchored,
         match_ratio=result.match_ratio,
@@ -90,7 +90,7 @@ def _expand(elements: tuple[Element, ...]) -> list[list[str]]:
 
 def _samples(rule: CompiledRule) -> list[dict[str, Any]]:
     """Every pattern's own expansion, unioned across `rule.patterns`
-    (`[[BL-17]]` D21/D24) -- a rule with several patterns still gets at
+    (D21/D24) -- a rule with several patterns still gets at
     most `_MAX_SAMPLES_PER_RULE` dry-run samples total, not per
     pattern."""
     out: list[dict[str, Any]] = []
@@ -112,12 +112,22 @@ def _samples(rule: CompiledRule) -> list[dict[str, Any]]:
 
 def main() -> int:
     raw = json.load(sys.stdin)
-    pairs = [(str(item["id"]), tuple(str(p) for p in item["patterns"])) for item in raw]
-    accepted, rejected = compile_rules(
-        pairs,
-        legacy_probe=_legacy_probe,
-        free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
-    )
+    accepted: list[CompiledRule] = []
+    rejected: list[Any] = []
+    # One collision check per talk channel, as `PUT /rules` does (`[[WB-4]]`).
+    for channel in sorted({str(item.get("channel", "ics")) for item in raw}):
+        pairs = [
+            (str(item["id"]), tuple(str(p) for p in item["patterns"]))
+            for item in raw
+            if str(item.get("channel", "ics")) == channel
+        ]
+        channel_accepted, channel_rejected = compile_rules(
+            pairs,
+            routing_probe=_routing_probe,
+            free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
+        )
+        accepted.extend(channel_accepted)
+        rejected.extend(channel_rejected)
     result = {
         "rejected": [{"id": r.id, "reason": r.reason} for r in rejected],
         "samples": {rule.id: _samples(rule) for rule in accepted},

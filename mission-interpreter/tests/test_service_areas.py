@@ -1,4 +1,4 @@
-"""BL-B12 Stage 1: the brief page's questions box -- `service.areas` against
+"""The brief page's questions box -- `service.areas` against
 a synthetic mission placed in a real theatre, then the `edits/areas` and
 `airborne` routes end to end. DCS World video game add-on; the areas are
 simulated mission ground."""
@@ -108,7 +108,7 @@ def test_malformed_document_raises(miz: Path) -> None:
 
 
 def test_compile_alone_does_not_read_the_free_text(miz: Path) -> None:
-    # The model reads it before compile (Stage 3); without a reading the
+    # The model reads it before compile; without a reading the
     # text is stored and counts for nothing.
     out = compile_areas(miz, {"free_text": "CU 5 is friendly"})
     assert out["input"]["free_text"] == "CU 5 is friendly"

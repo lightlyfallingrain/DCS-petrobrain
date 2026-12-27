@@ -1,26 +1,25 @@
 """`python -m audio_adapter.capture` -- the push-to-talk capture process.
 
-`plans/inbound-speech/plan.md` Stage 4. Runs where the microphone is:
-the Windows box in flight, or the Mac while developing. It records while
-the talk control is held, gates the clip, and POSTs it to a running
-adapter's `POST /transcribe`; body-layer picks the result up from
-`GET /transcripts/poll` as it already does.
+`plans/inbound-speech/plan.md`. Runs where the microphone is: the Windows
+box in flight, or the Mac while developing. It records while the talk
+control is held, gates the clip, and POSTs it to a running adapter's
+`POST /transcribe`; body-layer picks the result up from
+`GET /transcripts/poll`.
 
-**Two PTT sources, same protocol.**
+**Three PTT sources, same protocol.**
 
-- `--ptt key` (default off Windows): space starts, space stops. Press to
-  start / press to stop rather than a true hold, because a terminal gets
-  no key-release event -- `tools/record_corpus.py` hit the same wall and
-  made the same choice. This is what makes the whole chain runnable on
-  the Mac with no joystick and no sim.
+- `--ptt key` (the default): space starts, space stops. Press to start /
+  press to stop rather than a true hold, because a terminal gets no
+  key-release event -- `tools/record_corpus.py` hit the same wall and made
+  the same choice. This is what makes the whole chain runnable on the Mac
+  with no joystick and no sim.
 - `--ptt joystick --joystick-button N`: a real held button, read through
   `winmm` on Windows. Run `tools/probe_joystick.py` first to get the
   device id and the button number -- and note it numbers from 0 while
   DCS's binding UI numbers from 1, so the probe's button 7 is DCS's
   "JOY_BTN8".
-
-Stage 5 adds a third (the real Mi-24P intercom trigger, arg 738 via the
-collector) and nothing else in this file changes.
+- `--ptt dcs`: the real Mi-24P intercom trigger, arg 738, read from the
+  collector's `GET /ptt/state` (`--collector-url`).
 
     # Mac, everything local: adapter in one terminal, capture in another
     PYTHONPATH=src .venv/bin/python -m audio_adapter --whisper-model <model.bin>
@@ -218,19 +217,18 @@ def main(argv: list[str] | None = None) -> int:
     client = TranscribeClient(args.adapter_url)
 
     key_ptt: KeyTogglePTT | None = None
-    discard_if: Callable[[], bool] | None = None
+    channel_of: Callable[[], str] | None = None
     ptt: PTTSource
     if args.ptt == "dcs":
         dcs_ptt = DcsPTT(args.collector_url)
         ptt = dcs_ptt
         # Only this source can say a clip was for the radio, so only this
         # branch wires the hook.
-        discard_if = dcs_ptt.discard_requested
+        channel_of = dcs_ptt.take_channel
         print(
             f"PTT: the aircraft's intercom trigger, via {args.collector_url}/ptt/state.\n"
-            "  Right-press the stick trigger (the intercom stop) and hold.\n"
-            "  A full press is the radio -- it will not talk to Petrovich, and\n"
-            "  reaching it mid-utterance discards the clip."
+            "  Right-press the stick trigger (the intercom stop) and hold to talk\n"
+            "  to Petrovich. A full press is the radio: it talks to the wingmen."
         )
     elif args.ptt == "joystick":
         try:
@@ -262,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         gate=gate,
         sink=client.transcribe,
         tail_s=args.tail_s,
-        discard_if=discard_if,
+        channel_of=channel_of,
     )
     poll_hz = _resolve_poll_hz(args.ptt, args.poll_hz)
     interval = 1.0 / poll_hz if poll_hz > 0 else 0.0
@@ -296,16 +294,17 @@ def _run(
     """Poll until interrupted, surviving a talk control that stops
     answering.
 
-    **A dead feed used to kill this process.** `CaptureLoop` raises on a
+    **A dead feed must not kill this process.** `CaptureLoop` raises on a
     `PTTError` deliberately -- a dead trigger must not look like silence --
-    but propagating that all the way out meant a collector restart, a DCS
-    crash or a mission reload left the pilot with no capture at all and a
-    traceback they could not act on mid-flight. The right handling is here
-    rather than in the loop: report it, drop any in-flight clip, and keep
-    trying. The loop keeps its loud failure; the process keeps running.
+    but propagating that all the way out would leave the pilot with no
+    capture at all after a collector restart, a DCS crash or a mission
+    reload, and a traceback they could not act on mid-flight. So the
+    handling is here rather than in the loop: report it, drop any
+    in-flight clip, and keep trying. The loop keeps its loud failure; the
+    process keeps running.
 
     `latency_log` (`--latency-log`, `plans/voice-latency-instrumentation/
-    plan.md` Stage 1) is `None` by default -- a true no-op. When set, every
+    plan.md`) is `None` by default -- a true no-op. When set, every
     `sent`/`dropped`/`error` event (every outcome `CaptureLoop` attaches a
     `correlation_id` to -- see that class's docstring) becomes one row,
     `stage: "capture"`."""

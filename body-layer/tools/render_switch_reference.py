@@ -1,18 +1,15 @@
 """Renders `body-layer/config/sequences/mi-24p/switch-reference.md`, a
 human-readable reference of every Mi-24P control the generated raw dump
 (`config/effectors-raw/mi-24p.toml`) knows about, for someone writing or
-editing a sequence file in `config/sequences/mi-24p/*.md` -- user
-direction, 2026-10-23 (`plans/effector-sequences/explore-notes.md`'s
-"File locations and the switch reference"): *"build a full list of
-switches that are available. Save to file so I can reference it when
-building/modifying sequence files."*
+editing a sequence file in `config/sequences/mi-24p/*.md` -- user: *"build
+a full list of switches that are available. Save to file so I can
+reference it when building/modifying sequence files."*
 
-**Per-aircraft paths (R13, Stage 2, 2026-10-23)**: still hard-coded to
-the one aircraft that exists (`"mi-24p"`), same posture as `generate_
-effector_registry.py`'s own `--scripts-dir` default -- adding a second
-aircraft directory is a path-constant change here, not a redesign,
-since this tool already takes its three paths as module constants
-rather than deriving them from a scan.
+**Per-aircraft paths**: hard-coded to the one aircraft that exists
+(`"mi-24p"`), same posture as `generate_effector_registry.py`'s own
+`--scripts-dir` default -- adding a second aircraft directory is a
+path-constant change here, not a redesign, since this tool already takes
+its three paths as module constants rather than deriving them from a scan.
 
 Same generator convention as `tools/generate_defaults.py`: a static
 read of the two already-committed TOML files (never executes anything
@@ -22,8 +19,8 @@ raw dump's own sha256 so the reference and the dump it was rendered
 from can never silently diverge, and deterministic output (sorted by
 device id, then seat, then element name) so a regeneration diffs
 cleanly. There is no staleness test: the output depends on the
-hand-edited `effectors.toml`, so a test failed on every sequence edit
-(removed 2026-10-30, user direction). Instead the pre-commit hook
+hand-edited `effectors.toml`, so such a test would fail on every sequence
+edit. Instead the pre-commit hook
 `.claude/scripts/switch-reference-regen.sh` reruns `--write` and stages
 the result whenever a commit touches either source TOML.
 
@@ -71,9 +68,9 @@ class _Element:
     arg_values: list[float] | None
     #: One entry per `args`, same convention as the raw dump itself
     #: (`generate_effector_registry.py`'s "value ranges" section) --
-    #: `None` for a dump that predates the 2026-10-23 value-ranges
-    #: follow-up, in which case the rendered cell is blank rather than
-    #: "unknown" (there was never a recon attempt to report on).
+    #: `None` for a dump without value ranges, in which case the rendered
+    #: cell is blank rather than "unknown" (there was never a recon attempt
+    #: to report on).
     values: list[dict[str, Any]] | None
 
 

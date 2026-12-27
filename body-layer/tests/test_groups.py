@@ -1,4 +1,4 @@
-"""Tests for `belief.groups` -- `plans/group-reporting/plan.md` Stage 2.
+"""Tests for `belief.groups`.
 
 Builds `Contact` fixtures directly (mirroring `test_cardinality.py`'s
 `_contact_with_cardinality` pattern) rather than going through
@@ -49,20 +49,18 @@ def _contact(
     motion_state: MotionState | None = None,
     fold_displacement_m: float = 0.0,
 ) -> Contact:
-    """`class_raw` defaults to `OP_TRUCK` (unchanged for every pre-existing
-    caller) -- the `EAGER`/installation-cohesion tests below pass a real
-    `object_model` keyword string (`"infantry"`, `"osa"`, `"s-125"`, ...) to
-    exercise a specific per-class backstop policy or `installation_
-    component` flag via `object_model.profile_for`.
+    """`class_raw` defaults to `OP_TRUCK` -- the `EAGER`/installation-
+    cohesion tests below pass a real `object_model` keyword string
+    (`"infantry"`, `"osa"`, `"s-125"`, ...) to exercise a specific
+    per-class backstop policy or `installation_component` flag via
+    `object_model.profile_for`.
 
-    `uncertainty_m` (new, BL-12 Stage 1) sets `covariance` so `PositionEstimate.
-    radius_m()` returns exactly this value (`xx = zz = uncertainty_m**2 / 2`,
-    since `radius_m() = sqrt(xx + zz)`) -- defaults to 0.0, unchanged for
-    every pre-existing caller. `motion_state` (new) sets `Contact.motion`
-    to a `MotionBelief` in that state, or leaves it `None` (unobserved for
-    movement) by default. `fold_displacement_m` (new, BL-12 Stage 3.5,
-    `BL-B58`) sets `Contact.fold_displacement_m` directly -- defaults to
-    0.0, unchanged for every pre-existing caller."""
+    `uncertainty_m` sets `covariance` so `PositionEstimate.radius_m()`
+    returns exactly this value (`xx = zz = uncertainty_m**2 / 2`, since
+    `radius_m() = sqrt(xx + zz)`) -- defaults to 0.0. `motion_state` sets
+    `Contact.motion` to a `MotionBelief` in that state, or leaves it `None`
+    (unobserved for movement) by default. `fold_displacement_m` sets
+    `Contact.fold_displacement_m` directly -- defaults to 0.0."""
     half_variance = 0.5 * uncertainty_m * uncertainty_m
     return Contact(
         id=contact_id,
@@ -103,9 +101,7 @@ def test_a_lone_contact_never_forms_a_group() -> None:
 
 def test_two_tightly_spaced_contacts_form_a_group() -> None:
     """Two already-individuated contacts belonging together *is* a
-    reportable group as of `GROUP_REPORTING_MIN_MEMBERS` (2) -- user
-    direction 2026-09-28, overturning the earlier "a pair is a pair, not a
-    formation" reasoning (module docstring)."""
+    reportable group: `GROUP_REPORTING_MIN_MEMBERS` is 2 (user's rule)."""
     store = GroupStore()
     contacts = [_contact("C1", 0.0, 0.0), _contact("C2", 10.0, 0.0)]
 
@@ -125,8 +121,7 @@ def test_two_distant_contacts_do_not_form_a_group() -> None:
     size. `_contact`'s fixtures are `OP_TRUCK` (6 m, `object_model.
     profile_for("OP_TRUCK")` matches the "truck" keyword directly), so the
     backstop here is `20.0 * 6.0 = 120.0` m. 500 km is the distance the
-    defect was originally confirmed at (`plans/group-reporting/
-    implementation.md`)."""
+    defect was confirmed at."""
     store = GroupStore()
     contacts = [_contact("C1", 0.0, 0.0), _contact("C2", 500_000.0, 0.0)]
 
@@ -178,20 +173,17 @@ def test_sparse_desert_group_can_span_a_wide_gap() -> None:
     """The figure-ground cue (module docstring): with only these three
     contacts in the whole scene, their own mutual spacing sets a
     proportionally wide cohesion threshold, so a much larger absolute gap
-    than the tight-cluster test's 10 m still coheres -- but, unlike before
-    the unit-width backstop applied at every scene density, not without
-    limit. 110 m is picked close to, but under, the 120 m backstop
-    (`OP_TRUCK`, 6 m, `20.0 * 6.0`) -- at this spacing the relative rule
-    alone would already permit it (`3 * 110 = 330`, comfortably above
-    `110`), so the backstop is not what is binding here, but a span this
-    wide has nowhere near as much headroom as the old, unbounded version of
-    this test had (400 m per gap, 800 m end to end) -- see `plans/
-    group-reporting/review.md`'s n>=3 finding and the module docstring for
-    why an unbounded relative rule is not safe at any n. A companion
-    negative case (a gap that clears the relative rule but exceeds the
-    backstop) is `test_two_distant_contacts_do_not_form_a_group`'s n=2
-    case; this test's job is only to show the *relative* rule's
-    scene-density scaling still does real work below the bound."""
+    than the tight-cluster test's 10 m still coheres -- but not without
+    limit, because the unit-width backstop applies at every scene density.
+    110 m is picked close to, but under, the 120 m backstop (`OP_TRUCK`,
+    6 m, `20.0 * 6.0`) -- at this spacing the relative rule alone would
+    already permit it (`3 * 110 = 330`, comfortably above `110`), so the
+    backstop is not what is binding here. An unbounded relative rule is not
+    safe at any n (module docstring). A companion negative case (a gap
+    that clears the relative rule but exceeds the backstop) is
+    `test_two_distant_contacts_do_not_form_a_group`'s n=2 case; this
+    test's job is only to show the *relative* rule's scene-density scaling
+    still does real work below the bound."""
     store = GroupStore()
     contacts = [
         _contact("C1", 0.0, 0.0),
@@ -250,12 +242,11 @@ def test_group_established_sim_persists_across_unchanged_reconciliation() -> Non
 def test_split_majority_child_keeps_the_id_minority_pair_founds_a_new_group() -> None:
     """A five-member group loses its tail (destroyed in DCS terms) and
     splits into a three-member remainder and a two-member remnant. With
-    `GROUP_REPORTING_MIN_MEMBERS` at 2 (user direction 2026-09-28), that
-    remnant pair is itself enough to report -- it does not simply
-    disappear the way a below-floor remnant used to. The majority trio
-    keeps the original id (highest overlap); the pair founds a genuinely
-    fresh group (unclaimed `established_sim`/`last_spoken_signature`), not
-    a continuation of anything."""
+    `GROUP_REPORTING_MIN_MEMBERS` at 2, that remnant pair is itself enough
+    to report -- it does not simply disappear. The majority trio keeps the
+    original id (highest overlap); the pair founds a genuinely fresh group
+    (unclaimed `established_sim`/`last_spoken_signature`), not a
+    continuation of anything."""
     store = GroupStore()
     contacts = [
         _contact("C1", 0.0, 0.0),
@@ -400,26 +391,23 @@ def test_constants_are_the_stated_assumptions() -> None:
     group_salience.GROUP_COHESION_GAP_UNIT_WIDTHS`'s 10.0 -- same reason,
     different currency, see module docstring.
 
-    **`AIR_DEFENSE_OP_CLASSES` was pinned here and is not any more**: it
-    moved to `belief.classification` as `BL-B51`'s one copy, and its `==`
-    form was the change detector that consolidation exists to replace.
-    `tests/test_classification.py` now holds both the `<=` drift guard and
-    the `==`-is-not-a-guard companion."""
+    `AIR_DEFENSE_OP_CLASSES` lives in `belief.classification`;
+    `tests/test_classification.py` holds both its `<=` drift guard and the
+    `==`-is-not-a-guard companion."""
     assert GROUP_PROXIMITY_GAP_RATIO == 3.0
     assert GROUP_REPORTING_MIN_MEMBERS == 2
     assert GROUP_REPORTING_COHESION_GAP_UNIT_WIDTHS == 20.0
     assert GROUP_REPORTING_UNKNOWN_SIZE_M == 7.0
     assert GROUP_REPORTING_INSTALLATION_COHESION_CAP_M == 500.0
-    # BL-12 Stage 0b. Equal to the installation cap by coincidence, from
-    # unrelated evidence -- see that constant's docstring, and
+    # Equal to the installation cap by coincidence, from unrelated
+    # evidence -- see that constant's docstring, and
     # `test_the_eager_cap_and_the_installation_cap_do_not_move_together`.
     assert GROUP_REPORTING_EAGER_COHESION_CAP_M == 500.0
 
 
-# --- Stage 1: per-class cohesion policy (the infantry release) --------------
-# `plans/group-cohesion-redesign/plan.md` -- user direction 2026-10-01: "Ok
-# to merge infantry too eagerly. Infantry is the least detectable and also
-# least important of unit types."
+# --- per-class cohesion policy (the infantry release) ------------------------
+# User's rule: "Ok to merge infantry too eagerly. Infantry is the least
+# detectable and also least important of unit types."
 
 
 def test_infantry_pair_merges_eagerly_past_the_ordinary_backstop() -> None:
@@ -442,8 +430,8 @@ def test_infantry_pair_merges_eagerly_past_the_ordinary_backstop() -> None:
 
 
 def test_non_infantry_pair_at_the_identical_geometry_still_does_not_merge() -> None:
-    """The regression guard the plan's own Stage 1 acceptance calls for: a
-    non-infantry pair at the *identical* 260 m/n=2 geometry still splits --
+    """The regression guard for the infantry release: a non-infantry pair
+    at the *identical* 260 m/n=2 geometry still splits --
     `CohesionBackstop.STRICT`'s ordinary unit-widths backstop is unaffected
     by the infantry release. `OP_TRUCK` (6 m) backstop is `20.0 * 6.0 =
     120.0` m, well under the 260 m gap."""
@@ -461,25 +449,21 @@ def test_non_infantry_pair_at_the_identical_geometry_still_does_not_merge() -> N
 def test_infantry_no_longer_bridges_a_non_infantry_pair_that_would_not_merge_alone() -> (
     None
 ):
-    """**Inverted for `BL-B48` (BL-12 Stage 0a), and this test used to
-    assert the defect.** It was written to pin single-link chaining plus
-    the `any`-member `EAGER` reading: an infantry contact sitting between
-    two *non*-infantry contacts that would not themselves clear the
-    ordinary backstop bridged them into one group, because each
-    infantry-involving edge had no backstop at all.
+    """An infantry contact sitting between two *non*-infantry contacts that
+    would not themselves clear the ordinary backstop must not bridge them
+    into one group.
 
-    That bridging is what `BL-B48` is, and at sortie scales it is not
-    small -- the same mechanism merged armour at 1 km with infantry at
-    7 km into one group 6,000 m across (`test_armor_and_distant_infantry_
-    do_not_merge` below). Requiring **both** members `EAGER` makes a mixed
-    pair fall through to the ordinary unit-widths backstop, so the
-    truck-infantry edges are now bounded (`20.0 * mean(6.0, 1.8) = 78.0`
-    m, under the 115 m gap) and nothing merges.
+    Such bridging is not small at sortie scales -- the same mechanism would
+    merge armour at 1 km with infantry at 7 km into one group 6,000 m
+    across (`test_armor_and_distant_infantry_do_not_merge` below).
+    Requiring **both** members `EAGER` makes a mixed pair fall through to
+    the ordinary unit-widths backstop, so the truck-infantry edges are
+    bounded (`20.0 * mean(6.0, 1.8) = 78.0` m, under the 115 m gap) and
+    nothing merges.
 
-    Single-link chaining itself is unchanged and still lets a convoy
-    cohere end-to-end past its own span (`_cluster_contacts`'s docstring);
-    what changed is that an unbounded edge is no longer available to chain
-    *through*."""
+    Single-link chaining still lets a convoy cohere end-to-end past its own
+    span (`_cluster_contacts`'s docstring); what matters is that no
+    unbounded edge is available to chain *through*."""
     store = GroupStore()
     # truck<->truck gap is 230 m, past the 120 m OP_TRUCK backstop --
     # confirmed they would NOT merge directly (see the previous test's own
@@ -496,18 +480,16 @@ def test_infantry_no_longer_bridges_a_non_infantry_pair_that_would_not_merge_alo
     assert store.groups == []
 
 
-# --- Stage 0a: the eagerness is infantry-pair-only (BL-B48) -----------------
-# `plans/group-contact-identity/plan.md` amendment A2 / Q-A, answered by the
-# user 2026-10-11: *"ok to merge infantry too eagerly"* does not extend to
-# bridging non-infantry contacts. The four scenes below are that answer's
-# own acceptance table, at the amendment's own measured geometry.
+# --- the eagerness is infantry-pair-only --------------------------------------
+# User's rule: *"ok to merge infantry too eagerly"* does not extend to
+# bridging non-infantry contacts. The four scenes below are that rule's
+# acceptance table, at measured geometry.
 
 
 def test_armor_and_truck_two_kilometres_apart_stay_separate() -> None:
-    """The control row: no infantry in the scene at all, so Stage 0a
-    cannot have touched it. Armour at 1 km and a truck at 3 km are 2,000 m
-    apart against a pair backstop of `20.0 * mean(7.0, 6.0) = 130.0` m --
-    correctly two separate things before the change and after it."""
+    """The control row: no infantry in the scene at all. Armour at 1 km and
+    a truck at 3 km are 2,000 m apart against a pair backstop of
+    `20.0 * mean(7.0, 6.0) = 130.0` m -- correctly two separate things."""
     store = GroupStore()
     contacts = [
         _contact("ARMOR", 1000.0, 0.0, class_raw="T-72B"),
@@ -520,14 +502,13 @@ def test_armor_and_truck_two_kilometres_apart_stay_separate() -> None:
 
 
 def test_armor_and_distant_infantry_do_not_merge() -> None:
-    """`BL-B48`'s headline measurement, at its own geometry: armour at
-    1 km and infantry at 7 km -- 6,000 m apart -- formed **one group
-    6,000 m across** under the `any`-member reading, and the relative test
-    could not reject it either, because at n = 2 both nearest-neighbour
-    gaps *are* the pair's own distance, so `relative_threshold =
-    3 x 6,000 = 18,000` m exceeded the gap by design. With the absolute
-    backstop restored for a mixed pair (`20.0 * mean(7.0, 1.8) = 88.0` m),
-    the pair is rejected on the backstop and no group forms."""
+    """Armour at 1 km and infantry at 7 km -- 6,000 m apart -- must not
+    form one group 6,000 m across. The relative test cannot reject it,
+    because at n = 2 both nearest-neighbour gaps *are* the pair's own
+    distance, so `relative_threshold = 3 x 6,000 = 18,000` m exceeds the
+    gap by design. With the absolute backstop for a mixed pair
+    (`20.0 * mean(7.0, 1.8) = 88.0` m), the pair is rejected on the
+    backstop and no group forms."""
     store = GroupStore()
     contacts = [
         _contact("ARMOR", 1000.0, 0.0, class_raw="T-72B"),
@@ -560,9 +541,8 @@ def test_infantry_does_not_bridge_armor_and_truck_at_sortie_scale() -> None:
 
 
 def test_infantry_only_scene_keeps_identical_thresholds_and_unions() -> None:
-    """The regression guard that makes Stage 0a a correction rather than a
-    policy change: *"ok to merge infantry too eagerly"* is left literally
-    true about infantry.
+    """The regression guard that keeps *"ok to merge infantry too eagerly"*
+    literally true about infantry.
 
     Asserted as thresholds, not only as the resulting union, because the
     union alone would still pass if the backstop had merely become large.
@@ -570,15 +550,13 @@ def test_infantry_only_scene_keeps_identical_thresholds_and_unions() -> None:
     relative threshold here (`3.0 * 30 = 90` m) is far tighter than it, so
     `pair_threshold == min(90, eager cap) == relative_threshold` for every
     pair -- and `relative_threshold` is computed from positions alone and
-    never reads a backstop, so every pair's threshold is bit-identical to
-    the pre-Stage-0 value. The three contacts 30 m apart therefore form
-    the one 60 m-extent group they always did.
+    never reads a backstop. The three contacts 30 m apart therefore form
+    one 60 m-extent group.
 
-    **The eager backstop is `GROUP_REPORTING_EAGER_COHESION_CAP_M` here,
-    not `math.inf`** -- it was `math.inf` through Stage 0a and became
-    finite at Stage 0b. The assertion reads the constant rather than the
-    number, so retuning the cap cannot make this test lie; what it pins is
-    that the *relative* test is what binds at this spacing."""
+    **The eager backstop is `GROUP_REPORTING_EAGER_COHESION_CAP_M`, not
+    `math.inf`.** The assertion reads the constant rather than the number,
+    so retuning the cap cannot make this test lie; what it pins is that
+    the *relative* test is what binds at this spacing."""
     store = GroupStore()
     contacts = [
         _contact("I1", 0.0, 0.0, class_raw="Infantry AK"),
@@ -604,24 +582,22 @@ def test_infantry_only_scene_keeps_identical_thresholds_and_unions() -> None:
     assert groups[0].member_contact_ids == frozenset({"I1", "I2", "I3"})
 
 
-# --- Stage 0b: a group gets a maximum extent (the finite eager cap) --------
-# `plans/group-contact-identity/plan.md` amendment Q-B, answered by the user
-# 2026-10-11. Calibration only -- the mechanism (which pairs are eager at
-# all) is Stage 0a above and is unchanged by these.
+# --- a group gets a maximum extent (the finite eager cap) ---------------------
+# User's choice. Calibration only -- the mechanism (which pairs are eager at
+# all) is the section above and is unchanged by these.
 
 
 def test_two_infantry_five_kilometres_apart_no_longer_form_a_group() -> None:
-    """The case Stage 0a deliberately left open, and the reason a finite
-    cap was asked for.
+    """Why the eager cap is finite.
 
-    An infantry-infantry pair is still eager, so Stage 0a did not touch
-    it; and at n = 2 the relative test cannot reject anything, because
-    both nearest-neighbour gaps *are* the pair's own distance, so
-    `relative_threshold = 3 x 5,000 = 15,000` m. With the eager backstop
-    at `math.inf` there was no third gate, so two infantry formed one
-    group at any separation whatsoever -- and infantry is often the only
-    class held at range, which is why this was not a corner case.
-    `GROUP_REPORTING_EAGER_COHESION_CAP_M` is that third gate."""
+    An infantry-infantry pair is eager; and at n = 2 the relative test
+    cannot reject anything, because both nearest-neighbour gaps *are* the
+    pair's own distance, so `relative_threshold = 3 x 5,000 = 15,000` m.
+    With an infinite eager backstop there would be no third gate, so two
+    infantry would form one group at any separation whatsoever -- and
+    infantry is often the only class held at range, so this is not a
+    corner case. `GROUP_REPORTING_EAGER_COHESION_CAP_M` is that third
+    gate."""
     store = GroupStore()
     contacts = [
         _contact("I1", 0.0, 0.0, class_raw="Infantry AK"),
@@ -673,7 +649,7 @@ def test_the_eager_cap_still_chains_a_long_infantry_line() -> None:
     """The cap bounds a *pair*, not a group's total span, and that is
     deliberate -- single-link chaining letting a convoy cohere end to end
     past its own extent is `_cluster_contacts`'s own documented property
-    and is not what Stage 0b narrows. Four infantry at 400 m spacing span
+    and is not what the cap narrows. Four infantry at 400 m spacing span
     1,200 m, above the cap, and still form one group because every
     *neighbour* gap is inside it.
 
@@ -698,22 +674,19 @@ def test_the_eager_cap_still_chains_a_long_infantry_line() -> None:
     assert groups[0].member_contact_ids == frozenset({"I1", "I2", "I3", "I4"})
 
 
-# --- BL-12 Stage 3.5: the cohesion admission gate (`BL-B58`) ---------------
-# `plans/group-cohesion-admission-gate/plan.md` §4's six-row table, reusing
-# that plan's own probe geometry/budgets rather than re-deriving them --
-# `scratchpad/probe_b58_candidate.py` is the same predicate, run against the
-# real module's constants, and `implementation.md` records the matching
-# output from running that probe against this commit.
+# --- the cohesion admission gate -----------------------------------------------
+# A six-row table at measured probe geometry/budgets, run against the real
+# module's constants.
 
 
 def test_admission_gate_excludes_the_2c_incidents_absorbed_member() -> None:
-    """Row A of the plan's table: the 2C fixture's own geometry at t=12,
-    after the fold (`CONTACT_1`'s 219.4 m and `CONTACT_2`'s 142.4 m fold
-    budgets, read off `probe_b58_geometry.py`). `CONTACT_1-CONTACT_4`'s raw
-    gap (82.2 m) already clears the 88.0 m pair backstop -- the no-op the
-    plan's §1 measures -- so only the inflated admission test excludes it.
-    `CONTACT_4` becomes ungrouped (below `GROUP_REPORTING_MIN_MEMBERS`),
-    never evicted from anywhere and never founding anything."""
+    """Row A: the 2C fixture's own geometry at t=12, after the fold
+    (`CONTACT_1`'s 219.4 m and `CONTACT_2`'s 142.4 m fold budgets, from the
+    probe geometry). `CONTACT_1-CONTACT_4`'s raw gap (82.2 m) already
+    clears the 88.0 m pair backstop, so only the inflated admission test
+    excludes it. `CONTACT_4` becomes ungrouped (below
+    `GROUP_REPORTING_MIN_MEMBERS`), never evicted from anywhere and never
+    founding anything."""
     contacts = [
         _contact(
             "CONTACT_1",
@@ -772,21 +745,19 @@ def test_admission_gate_excludes_incident_2s_absorbed_air_defence_member() -> No
 
 
 def test_admission_gate_is_a_no_op_once_the_fold_is_bounded() -> None:
-    """`plans/bounded-fold-displacement/plan.md` §2d -- the same row B
-    geometry as the test above, but with `fold_displacement_m` and
-    `CONTACT_1`'s own position at the values `Contact.record`'s new
-    `ambiguous_fold` bound actually produces (`plausible_speed_mps(
-    OP_INFANTRY)=2.0 m/s * 20s elapsed = 40.0 m`, read off a real
-    `ContactStore`/`GroupStore` run, not hand-derived) rather than the
-    unbounded fuse's 132.4/145.8 m and (868, 10). The admission gate is
-    the identical function call as the test above; what changed is only
-    its input. At this input the gate no longer excludes anyone -- the
+    """The same row B geometry as the test above, but with
+    `fold_displacement_m` and `CONTACT_1`'s own position at the values
+    `Contact.record`'s `ambiguous_fold` bound actually produces
+    (`plausible_speed_mps(OP_INFANTRY)=2.0 m/s * 20s elapsed = 40.0 m`,
+    read off a real `ContactStore`/`GroupStore` run, not hand-derived)
+    rather than an unbounded fuse's 132.4/145.8 m and (868, 10). The
+    admission gate is the identical function call as the test above; only
+    its input differs. At this input the gate excludes no one -- the
     ordinary rule alone already keeps the ZSU separate, since the bounded
-    fold no longer pulls `CONTACT_1` close enough to absorb it (the
-    absorbing edge is 155.0 m against its own 78.0 m backstop, per that
-    plan's §2d). Stage 3.5's gate is a safety net for an *uncalibrated*
-    bound (load-bearing again at `k=3`, same plan), not a no-op generally
-    -- this pins the one case this plan's own acceptance table measures."""
+    fold does not pull `CONTACT_1` close enough to absorb it (the absorbing
+    edge is 155.0 m against its own 78.0 m backstop). The admission gate is
+    a safety net for an *uncalibrated* bound (load-bearing again at
+    `k=3`), not a no-op generally."""
     contacts = [
         _contact(
             "CONTACT_1", 960.1, 3.1, class_raw="OP_INFANTRY", fold_displacement_m=40.0
@@ -874,8 +845,8 @@ def test_admission_gate_still_chains_around_a_tainted_member_via_single_link() -
     past the 140 m pair backstop), but `A3` still joins the group via the
     untainted `A2` -- single-link routing around one tainted member is
     exactly what keeps this gate from freezing a group's otherwise-
-    legitimate growth (plan §3, the third reason `_cluster_contacts` is the
-    right seam)."""
+    legitimate growth (one reason `_cluster_contacts` is the right
+    seam)."""
     contacts = [
         _contact("A1", 0.0, 0.0, class_raw="T-72B", fold_displacement_m=130.0),
         _contact("A2", 100.0, 0.0, class_raw="T-72B"),
@@ -939,13 +910,13 @@ def test_the_eager_cap_and_the_installation_cap_do_not_move_together(
 def test_a_mixed_infantry_pair_falls_through_exactly_as_a_mixed_installation_pair_does() -> (
     None
 ):
-    """Stage 0a's precedent, asserted as the equivalence it claims rather
-    than as prose: `_pair_backstop_m`'s rule 1 already makes a *mixed*
-    installation pair fall through to the ordinary unit-widths backstop,
-    and rule 2 now does the same for a mixed eager pair. Both mixed pairs
-    return the ordinary `GROUP_REPORTING_COHESION_GAP_UNIT_WIDTHS *
-    mean(size)` value, computed here from the sizes rather than written
-    out, so a retuning of that constant cannot make this test lie."""
+    """Asserted as the equivalence it claims rather than as prose:
+    `_pair_backstop_m`'s rule 1 makes a *mixed* installation pair fall
+    through to the ordinary unit-widths backstop, and rule 2 does the same
+    for a mixed eager pair. Both mixed pairs return the ordinary
+    `GROUP_REPORTING_COHESION_GAP_UNIT_WIDTHS * mean(size)` value, computed
+    here from the sizes rather than written out, so a retuning of that
+    constant cannot make this test lie."""
     infantry = _profile_for_contact(_contact("I", 0.0, 0.0, class_raw="Infantry AK"))
     truck = _profile_for_contact(_contact("T", 0.0, 0.0, class_raw="Ural-375"))
     s125 = _profile_for_contact(_contact("S", 0.0, 0.0, class_raw="s-125"))
@@ -971,21 +942,19 @@ def test_a_mixed_infantry_pair_falls_through_exactly_as_a_mixed_installation_pai
     assert mixed_installation == ordinary(s125, osa)
 
 
-# --- Stage 2: kind-coherence for air-defence installations ------------------
-# `plans/group-cohesion-redesign/plan.md` §1 -- `installation_component`,
-# not `op_class`, is the membership key, precisely so an Osa (single-
-# vehicle) and an S-125 launcher (fixed multi-component site) are never
-# merged as "one installation."
+# --- kind-coherence for air-defence installations ------------------------------
+# `installation_component`, not `op_class`, is the membership key,
+# precisely so an Osa (single-vehicle) and an S-125 launcher (fixed
+# multi-component site) are never merged as "one installation."
 
 
 def test_osa_and_s125_launcher_400m_apart_do_not_merge_as_an_installation() -> None:
-    """The regression test for the bug this plan's §1 found: under the
-    first draft's `op_class`-keyed design (`OP_SRSAM` covering both), this
-    pair would have incorrectly merged as "one installation." Under the
-    corrected `installation_component` key, Osa (`False`) and S-125
-    (`True`) is a *mixed* pair, which falls through to the ordinary
-    size-relative backstop (`20.0 * mean(9.0, 9.0) = 180.0` m for this
-    pair, both profiles sized 9.0 m) -- well under the 400 m gap."""
+    """Under an `op_class`-keyed design (`OP_SRSAM` covering both), this
+    pair would incorrectly merge as "one installation." Under the
+    `installation_component` key, Osa (`False`) and S-125 (`True`) is a
+    *mixed* pair, which falls through to the ordinary size-relative
+    backstop (`20.0 * mean(9.0, 9.0) = 180.0` m for this pair, both
+    profiles sized 9.0 m) -- well under the 400 m gap."""
     store = GroupStore()
     contacts = [
         _contact("OSA", 0.0, 0.0, class_raw="osa"),
@@ -1034,29 +1003,22 @@ def test_two_s125_launchers_past_the_500m_cap_do_not_merge() -> None:
 def test_real_s300_site_ground_truth_geometry_forms_a_three_member_cluster() -> None:
     """A real emplacement, not a hand-built geometry -- the four S-300
     components' true (x, z) positions (metres, local projection) extracted
-    directly from `/Users/sg/dcs-belief-truth.jsonl`'s `true_x`/`true_z`
-    fields for the 2026-10-01 trace's S-300 battery (object ids 16785152
+    from a sortie belief-truth log's (`dcs-belief-truth.jsonl`)
+    `true_x`/`true_z` fields for one S-300 battery (object ids 16785152
     "S-300PS 40B6M tr", 16784640 "S-300PS 64H6E sr", 16784896 "S-300PS 54K6
     cp", 16785408 "S-300PS 40B6MD sr_19J6"), offset here by a constant so
     the fixture does not depend on the trace's own absolute DCS-world
-    coordinate origin. Pairwise spacing is 262-830 m -- close to, and
-    consistent with, `debug.md`'s own 236-838 m figure for this same
-    battery and the user's own verdict that this placement is unrealistic
-    test geometry, not real doctrine (`body-layer/research/2026-10-01-sam-
-    site-geometry.md`).
+    coordinate origin. Pairwise spacing is 262-830 m -- unrealistic test
+    geometry, not real doctrine (user's verdict; `body-layer/research/
+    2026-10-01-sam-site-geometry.md`).
 
-    **This does NOT reproduce `plans/group-cohesion-redesign/plan.md`'s own
-    Stage 2 acceptance wording** ("confirmed to form one four-member
-    group") -- that wording is stale, carried over from before this
-    revision's own §1 finding narrowed `installation_component` to
-    `"s-125"`/`"kub "` only. S-300/`OP_LRSAM` is explicitly NOT in that set
-    (§1's settled list), so no pair here ever gets the 500 m installation
-    cap; only the ordinary per-pair unit-widths backstop applies, and only
-    two of the four real components (`"s-300ps 40b6m tr"`/`"s-300ps 64h6e
-    sr"`) have their own keyword entry at all -- the other two (`"54K6
-    cp"`, `"40B6MD sr_19J6"`) fall back to the generic 7 m size. Flagged to
-    the user rather than silently worked around: see the implementation
-    report."""
+    S-300/`OP_LRSAM` is not an `installation_component` class (only
+    `"s-125"`/`"kub "` are), so no pair here ever gets the 500 m
+    installation cap; only the ordinary per-pair unit-widths backstop
+    applies, and only two of the four real components (`"s-300ps 40b6m
+    tr"`/`"s-300ps 64h6e sr"`) have their own keyword entry at all -- the
+    other two (`"54K6 cp"`, `"40B6MD sr_19J6"`) fall back to the generic
+    7 m size."""
     store = GroupStore()
     # Real true_x/true_z, each with a constant -380000/387000 offset
     # subtracted (see docstring) -- tr/sr/cp/sr_19j6.
@@ -1079,8 +1041,7 @@ def test_cohesion_backstop_enum_members() -> None:
     assert {policy.value for policy in CohesionBackstop} == {"strict", "eager"}
 
 
-# --- BL-12 Stage 1: remembered properties, computed on reconcile -----------
-# `plans/group-contact-identity/plan.md`, "Group" field table.
+# --- remembered properties, computed on reconcile ------------------------------
 
 
 def test_a_freshly_formed_group_carries_its_remembered_properties() -> None:
@@ -1106,12 +1067,12 @@ def test_a_freshly_formed_group_carries_its_remembered_properties() -> None:
 
 
 def test_air_defence_composition_resolves_through_the_lattice_at_class_level() -> None:
-    """Amendment A3's correction, exercised through a real reconcile: a
-    contact whose `last_class_raw` is the bare `op_class` string
-    `"OP_MRSAM"` (a *class*-level belief -- what a contact holds before it
-    is identified to type) still counts as air defence here, even though
-    `object_model.profile_for("OP_MRSAM")` cannot resolve it (it is not a
-    keyword `profile_for` matches -- it is the bucket name itself)."""
+    """Exercised through a real reconcile: a contact whose `last_class_raw`
+    is the bare `op_class` string `"OP_MRSAM"` (a *class*-level belief --
+    what a contact holds before it is identified to type) still counts as
+    air defence here, even though `object_model.profile_for("OP_MRSAM")`
+    cannot resolve it (it is not a keyword `profile_for` matches -- it is
+    the bucket name itself)."""
     assert (
         object_model.profile_for("OP_MRSAM").op_class == object_model.DEFAULT_OP_CLASS
     )
@@ -1162,7 +1123,7 @@ def test_centroid_uncertainty_is_the_rms_of_member_radii() -> None:
     assert store.groups[0].centroid_uncertainty_m == pytest.approx(expected)
 
 
-# --- BL-12 Stage 1: group identity survives member-id replacement ----------
+# --- group identity survives member-id replacement -----------------------------
 
 
 def test_a_group_survives_total_member_id_replacement_via_property_match() -> None:
@@ -1245,10 +1206,9 @@ def test_a_reclaimed_group_is_no_longer_in_remembered_groups_alongside_groups() 
 
 
 def test_group_for_contact_only_considers_currently_observed_groups() -> None:
-    """The sharpest silent-failure surface the plan names: `group_for_
-    contact` (and therefore `tools.py`/`crew_console.py`/`callouts.py`)
-    must not resolve a contact into a merely-remembered, not-currently-
-    observed group."""
+    """The sharpest silent-failure surface: `group_for_contact` (and
+    therefore `tools.py`/`crew_console.py`/`callouts.py`) must not resolve
+    a contact into a merely-remembered, not-currently-observed group."""
     store = GroupStore()
     store.reconcile([_contact("C1", 0.0, 0.0), _contact("C2", 10.0, 0.0)], now_sim=0.0)
     store.reconcile([], now_sim=5.0)
@@ -1257,7 +1217,7 @@ def test_group_for_contact_only_considers_currently_observed_groups() -> None:
     assert store.group_for_contact("C1") is None
 
 
-# --- BL-12 Stage 1: `group_matches`'s hard tests, in isolation --------------
+# --- `group_matches`'s hard tests, in isolation --------------------------------
 
 
 def _group(
@@ -1295,8 +1255,8 @@ def test_group_matches_rejects_past_the_reidentify_window() -> None:
 
 
 def test_group_matches_rejects_a_mismatched_installation_flag() -> None:
-    """Test 2, kind coherence (D4): an entrenched installation and a
-    mobile cluster never match, however close and however compatible their
+    """Test 2, kind coherence: an entrenched installation and a mobile
+    cluster never match, however close and however compatible their
     composition otherwise looks."""
     group = _group(installation=True)
     observed = _cluster_properties(
@@ -1310,8 +1270,8 @@ def test_group_matches_rejects_a_mismatched_installation_flag() -> None:
 
 
 def test_group_matches_requires_air_defence_confirmation_both_ways() -> None:
-    """Test 3, D6: positive confirmation is required, in *both* directions
-    -- a remembered SAM cluster must not inherit into a cluster that is no
+    """Test 3: positive confirmation is required, in *both* directions --
+    a remembered SAM cluster must not inherit into a cluster that is no
     longer confirmed air defence, and a cluster that is newly confirmed air
     defence must not inherit a non-air-defence group's identity, either."""
     sam_group = _group(
@@ -1333,11 +1293,10 @@ def test_group_matches_requires_air_defence_confirmation_both_ways() -> None:
 
 
 def test_group_matches_composition_compatibility_is_subset_either_direction() -> None:
-    """Test 4, D4: count is deliberately not gated -- more members than
-    memory (new detections of a continuing group) and fewer (occlusion)
-    both pass, as long as one side's non-air-defence classes is a subset
-    of the other's. A genuinely new *kind* of member -- neither subset --
-    fails."""
+    """Test 4: count is deliberately not gated -- more members than memory
+    (new detections of a continuing group) and fewer (occlusion) both
+    pass, as long as one side's non-air-defence classes is a subset of the
+    other's. A genuinely new *kind* of member -- neither subset -- fails."""
     group = _group(composition=(("OP_TRUCK", 2),))
 
     more_members = _cluster_properties(
@@ -1368,21 +1327,19 @@ def test_group_matches_composition_compatibility_is_subset_either_direction() ->
 def test_group_matches_composition_still_excludes_air_defence_via_class_group_of() -> (
     None
 ):
-    """`plans/group-collapse/plan.md` Stage 4 -- test 4 now reads
-    `classification.CLASS_GROUP_OF` rather than its own inline
-    `AIR_DEFENSE_OP_CLASSES` carve-out. Measured behaviour-identical
-    (`probe_matcher_independence.py` §3): `CLASS_GROUP_OF`'s domain *is*
-    `AIR_DEFENSE_OP_CLASSES`, so an `OP_LRSAM` member is still excluded
-    from the non-air-defence subset check.
+    """Test 4 reads `classification.CLASS_GROUP_OF` for its air-defence
+    exclusion: `CLASS_GROUP_OF`'s domain *is* `AIR_DEFENSE_OP_CLASSES`, so
+    an `OP_LRSAM` member is excluded from the non-air-defence subset
+    check.
 
     `group`'s `air_defence_composition` is deliberately left empty here
     (a fixture-only inconsistency with its `composition`, isolating test 4
     from test 3's own, separate air-defence-confirmation gate) so this
-    test exercises *only* the exclusion line test 4 itself changed: with
-    `OP_LRSAM` filtered out, `group`'s non-air-defence set is empty, a
-    subset of `observed`'s `{OP_TRUCK}` either way -- the match that would
-    *not* hold were `OP_LRSAM` left unfiltered (`{OP_LRSAM}` is not a
-    subset of, and does not contain, `{OP_TRUCK}`)."""
+    test exercises *only* test 4's exclusion line: with `OP_LRSAM`
+    filtered out, `group`'s non-air-defence set is empty, a subset of
+    `observed`'s `{OP_TRUCK}` either way -- the match that would *not*
+    hold were `OP_LRSAM` left unfiltered (`{OP_LRSAM}` is not a subset of,
+    and does not contain, `{OP_TRUCK}`)."""
     group = _group(composition=(("OP_LRSAM", 1),), air_defence_composition=())
     observed = _cluster_properties(
         [_contact("Y1", 0.0, 0.0), _contact("Y2", 10.0, 0.0)]  # both OP_TRUCK
@@ -1403,13 +1360,12 @@ def test_group_matches_rejects_an_implausible_displacement() -> None:
 
 
 def test_group_matches_zero_speed_bound_when_the_observed_cluster_is_stopped() -> None:
-    """D4: *"if I see no movement, then I especially expect that the
-    units I remember have not moved."* Stage 1 reads this one-sidedly (see
+    """User's rule: *"if I see no movement, then I especially expect that
+    the units I remember have not moved."* Read one-sidedly (see
     `group_matches`'s own comment) -- only the *observed* side's motion is
-    known, since `Group` carries no persisted movement state until Stage
-    4. A displacement inside the ordinary moving bound but outside the
-    zero-speed bound is accepted when motion is unknown and rejected only
-    once the observed cluster is confirmed stopped."""
+    used. A displacement inside the ordinary moving bound but outside the
+    zero-speed bound is accepted when the observed cluster is moving and
+    rejected once it is confirmed stopped."""
     group = _group(centroid_x=0.0, centroid_z=0.0)
     elapsed_s = 10.0
     # Chosen to sit strictly between the zero-speed bound (just slack, 0 m
@@ -1441,14 +1397,13 @@ def test_group_match_score_orders_nearest_first() -> None:
     assert group_match_score(group, near) > group_match_score(group, far)
 
 
-# --- BL-12 Stage 1: ambiguity resolution and its observability counter -----
+# --- ambiguity resolution and its observability counter ------------------------
 
 
 def test_ambiguity_resolution_prefers_nearest_centroid_then_lowest_id() -> None:
-    """Test 6, D5's inversion: when more than one remembered group passes
-    every hard test for the same cluster, the nearer one wins -- and the
-    attempt is counted, so the rarity D5's acceptance rests on is
-    observable rather than assumed.
+    """Test 6: when more than one remembered group passes every hard test
+    for the same cluster, the nearer one wins -- and the attempt is
+    counted, so its rarity is observable rather than assumed.
 
     Group A (centroid x=5) and group B (centroid x=65) must form as two
     *separate* clusters in one reconcile call -- far enough apart (60 m
@@ -1458,13 +1413,9 @@ def test_ambiguity_resolution_prefers_nearest_centroid_then_lowest_id() -> None:
     later cluster at x=32 is within the displacement bound of both.
 
     Elapsed time is 4 s and the bound is `OP_TRUCK`'s plausible-speed
-    bound (15 m/s, BL-12 Stage 2b -- `_contact`'s default class) * 4 s =
-    60 m; this used to be 2 s against the old flat `GATE_GROWTH_RATE_MPS`
-    (20 m/s) for a 40 m bound, with the candidate at x=26 (21 m from A,
-    39 m from B). Stage 2b's narrower per-class rate shrinks the bound
-    enough that the old candidate's 39 m to B no longer clears it, so both
-    the elapsed time and the candidate's position are rescaled here to
-    keep the same ambiguity (nearer-wins, not a boundary-exact tie)."""
+    bound (15 m/s, `_contact`'s default class) * 4 s = 60 m, so the
+    candidate is inside both bounds without a boundary-exact tie
+    (nearer-wins)."""
     store = GroupStore()
     store.reconcile(
         [
@@ -1497,14 +1448,14 @@ def test_ambiguity_resolution_prefers_nearest_centroid_then_lowest_id() -> None:
     assert far_id in {g.id for g in store.remembered_groups}
 
 
-# --- BL-12 Stage 1: the group-identity sortie trace line (amendment A4) ----
+# --- the group-identity sortie trace line ----------------------------------------
 
 
 def test_reconcile_emits_a_trace_record_for_each_resolution_phase() -> None:
-    """Minimum fields per amendment A4: `group_id`, the resolving phase,
-    the roster, the centroid, the cluster's extent, and composition. A
-    `None` `trace_sink` (every pre-existing caller) is a true no-op --
-    exercised by every other test in this file never passing one."""
+    """Minimum fields: `group_id`, the resolving phase, the roster, the
+    centroid, the cluster's extent, and composition. A `None` `trace_sink`
+    is a true no-op -- exercised by every other test in this file never
+    passing one."""
     store = GroupStore()
     records: list[dict[str, object]] = []
 
@@ -1525,8 +1476,7 @@ def test_reconcile_emits_a_trace_record_for_each_resolution_phase() -> None:
 
 
 def test_reconcile_trace_carries_each_members_fold_displacement_budget() -> None:
-    """`plans/bounded-fold-displacement/plan.md` Stage 4 -- `fold_budgets`
-    rides on a phase 1/2/3 trace record, `[[contact_id,
+    """`fold_budgets` rides on a phase 1/2/3 trace record, `[[contact_id,
     Contact.fold_displacement_m], ...]` sorted the same way as
     `member_contact_ids`, so a sortie log can tell a cluster resolved with
     an unretired fold in play from one where every member was clean,
@@ -1580,7 +1530,7 @@ def test_reconcile_trace_distinguishes_overlap_property_and_expired() -> None:
     assert [r["phase"] for r in records[-1:]] == ["expired"]
 
 
-# --- BL-12 Stage 4: movement state and direction (D7's spoken identity) ---
+# --- movement state and direction (the spoken identity) ------------------------
 
 
 def test_movement_state_is_the_majority_of_members_motion() -> None:
@@ -1687,11 +1637,11 @@ def test_heading_is_a_smoothed_circular_mean_of_consistent_steps() -> None:
 
 
 def test_heading_circular_mean_handles_the_0_360_wrap() -> None:
-    """BL-12 Stage 4 review, required fix 2: every other heading fixture in
-    this module uses due-north (`0.0`) steps exclusively, so a regression
-    from the circular mean (`atan2(sum sin, sum cos)`) to a naive arithmetic
-    mean passes the whole suite with zero failures -- it breaks precisely
-    at the wrap, which due-north steps never exercise.
+    """Every other heading fixture in this module uses due-north (`0.0`)
+    steps exclusively, so a regression from the circular mean
+    (`atan2(sum sin, sum cos)`) to a naive arithmetic mean would pass the
+    rest of the suite -- it breaks precisely at the wrap, which due-north
+    steps never exercise.
 
     Two per-step headings straddling the wrap, `350.0` deg then `10.0` deg
     (`dz = 100 * tan(10 deg)`, first step angled slightly south of east,
@@ -1787,12 +1737,12 @@ def test_heading_is_cleared_on_a_confirmed_stop() -> None:
 
 
 def test_extent_m_is_persisted_on_the_group() -> None:
-    """`Group.extent_m` -- the same `_extent_of` figure the Stage 1 sortie
-    trace already carries (A4), now also readable off the `Group` itself
-    without recomputing it from the current roster. Three infantry at
-    300 m spacing (the `test_the_eager_cap_still_chains_a_long_infantry_
-    line` geometry, scaled down) so the pair backstop still admits every
-    link while the chain's own extent (600 m) is well past it."""
+    """`Group.extent_m` -- the same `_extent_of` figure the sortie trace
+    carries, also readable off the `Group` itself without recomputing it
+    from the current roster. Three infantry at 300 m spacing (the
+    `test_the_eager_cap_still_chains_a_long_infantry_line` geometry,
+    scaled down) so the pair backstop still admits every link while the
+    chain's own extent (600 m) is well past it."""
     store = GroupStore()
 
     store.reconcile(
@@ -1807,10 +1757,9 @@ def test_extent_m_is_persisted_on_the_group() -> None:
     assert store.groups[0].extent_m == pytest.approx(600.0)
 
 
-# --- BL-B108 Stage 3: the cohesion formula is unchanged -- it is already
-# a top-down world gap (<=140 m backstop, <=500 m caps), so already
-# circular; relative distance's own tightening of the inputs is what was
-# missing (finding 1), not this formula. Pin tests only.
+# --- The cohesion formula is already a top-down world gap (<=140 m backstop,
+# <=500 m caps), so already circular; relative distance tightens its inputs,
+# not this formula. Pin tests only.
 
 
 def test_two_contacts_1500m_apart_along_one_los_never_form_a_group() -> None:
@@ -1828,10 +1777,10 @@ def test_two_contacts_1500m_apart_along_one_los_never_form_a_group() -> None:
 
 
 def test_1km_column_with_60m_gaps_is_one_group() -> None:
-    """Q2 (user: "one group") -- a column ~1 km long, each neighbour only
-    60 m from the next: single-link chaining keeps the whole column one
-    `Group`, the same mechanism `test_the_eager_cap_still_chains_a_long_
-    infantry_line` already relies on for a different class."""
+    """User's choice: "one group" -- a column ~1 km long, each neighbour
+    only 60 m from the next: single-link chaining keeps the whole column
+    one `Group`, the same mechanism `test_the_eager_cap_still_chains_a_
+    long_infantry_line` already relies on for a different class."""
     store = GroupStore()
     contacts = [_contact(f"C{i}", 0.0, i * 60.0) for i in range(17)]
 

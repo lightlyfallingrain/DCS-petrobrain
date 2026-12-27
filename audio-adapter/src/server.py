@@ -1,8 +1,8 @@
 """`audio-adapter`'s own inbound HTTP server -- `POST /speak`, the one call
 body-layer's `AudioAdapterClient` makes for outbound speech
-(`plans/tts-voice-output/plan.md` stage 1/4) -- plus, since Stage 3 of
-`plans/inbound-speech/plan.md`, the inbound-speech pair `POST /transcribe`
-and `GET /transcripts/poll`.
+(`plans/tts-voice-output/plan.md`) -- plus the inbound-speech pair
+`POST /transcribe` and `GET /transcripts/poll`
+(`plans/inbound-speech/plan.md`).
 
 Structurally a direct copy of `aircraft-layer/src/api/server.py`'s
 `/text/push` handler shape (validate the JSON body, forward to a
@@ -11,20 +11,22 @@ than inventing a second request-parsing idiom. `GET /transcripts/poll`
 copies that same file's `GET /f10_commands/poll` shape instead: drain a
 bounded FIFO queue on every call, empty state `[]`, never `null`.
 
-`POST /stop` (`plans/inbound-speech/plan.md` Stage 3 follow-up) is the
-interrupt-only counterpart to `/speak`: no body, no synthesis, just
-`AudioSink.interrupt()` -- stop whatever is currently playing/queued on the
-configured target and say nothing new. It exists because `stop_talking` is
-a stated exception to this project's usual readback/confirm rule (user
-direction, 2026-09-20: "no readback or confirmation, just stop talking...
-more of a debug tool than crew feature") -- reaching the aircraft-layer's
-`AudioPlaybackSender._interrupt_playback`/`_clear_queue` previously required
-pushing a new urgent audio line through `/speak`, which is what produced an
-audible "Copy." every time. `AudioSink.interrupt()` reaches the same
-mechanism (for `--target aircraft-layer`, forwarding to the aircraft
-layer's own new `POST /audio/stop`; for `--target local`, killing whatever
-`afplay` process is in flight) without ever synthesizing or delivering
-anything.
+`POST /stop` is the interrupt-only counterpart to `/speak`: no body, no
+synthesis, just `AudioSink.interrupt()` -- stop whatever is currently
+playing/queued on the configured target and say nothing new. It exists
+because `stop_talking` is a stated exception to this project's usual
+readback/confirm rule (user direction: "no readback or confirmation, just
+stop talking... more of a debug tool than crew feature") -- pushing an
+urgent audio line through `/speak` to reach the aircraft-layer's
+interrupt would be heard as "Copy." every time. `AudioSink.interrupt()`
+reaches the same mechanism (for `--target aircraft-layer`, forwarding to
+the aircraft layer's own `POST /audio/stop`; for `--target local`,
+killing whatever `afplay` process is in flight) without ever synthesizing
+or delivering anything.
+
+`POST /playback/events` is the collector's report that one spoken line
+ended (`plans/ac-b6-playback-stopped/plan.md`); it is validated and handed to
+`playback_event_sink`, which relays it to body-layer (`body_events.py`).
 
 This server is target-agnostic: it always synthesizes via a `TTSEngine`
 (`tts_engine.py`) and then calls one `AudioSink.deliver`, without knowing
@@ -38,8 +40,7 @@ passes an `STTEngine` -- without one (`stt_engine=None`, the constructor
 default), `POST /transcribe` answers `503` and `GET /transcripts/poll`
 always drains an empty queue, the same "optional collaborator, 503 when
 absent" posture `aircraft-layer/src/api/server.py`'s `text_sender`/
-`command_sender`/`audio_sender` already use for their own optional
-collaborators.
+`command_sender`/`audio_sender` use for their own optional collaborators.
 
 **Body-layer never sees audio, WAV paths, or engine names across this
 seam** (`plans/inbound-speech/plan.md` Decision 6) -- `POST /transcribe`
@@ -55,32 +56,37 @@ import binascii
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
 from typing import Any, Protocol, Self
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import vocabulary
+from body_events import validate_playback_event
 from clip_log import ClipLogWriter
-from command_matcher import match_transcript
+from command_matcher import MatchResult, match_radio_transcript, match_transcript
 from latency_log import LatencyLogWriter
 from rule_patterns import (
-    LegacyProbeResult,
+    KNOWN_MODES,
+    CompiledRule,
+    RoutingProbeResult,
     RuleRegistry,
+    RuleRejection,
     compile_rules,
     digit_hazards,
 )
-from stt_engine import STTEngine, STTRecognitionError
+from second_pass import SecondPass, choose, plan_second_pass, targeted_prompt
+from stt_engine import STTEngine, STTRecognitionError, Transcript
 from transcript_queue import TranscriptEvent, TranscriptQueue
 from tts_engine import TTSEngine, TTSSynthesisError
+from whisper_prompt import radio_prompt as build_radio_prompt
 
 logger = logging.getLogger(__name__)
 
 #: Loopback only -- body-layer's `AudioAdapterClient` is expected to run on
-#: the same box as this server for now (mirrors the compute-topology note
-#: in root `CLAUDE.md`: Mac runs both Ollama/brain and, now, TTS).
+#: the same box as this server (the Mac runs both Ollama/brain and TTS).
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7795
 
@@ -89,12 +95,17 @@ _TRANSCRIBE_PATH = "/transcribe"
 _TRANSCRIPTS_POLL_PATH = "/transcripts/poll"
 _STOP_PATH = "/stop"
 _RULES_PATH = "/rules"
-#: Testing aid (debug API, user direction 2026-12-04): typed text through
+#: The collector's report that one spoken line ended
+#: (`plans/ac-b6-playback-stopped/plan.md`), relayed to body-layer.
+_PLAYBACK_EVENTS_PATH = "/playback/events"
+#: One small JSON object; anything larger is refused unread.
+_MAX_PLAYBACK_EVENT_BYTES = 4096
+#: Testing aid (debug API): typed text through
 #: the same matcher and queue as a spoken command. Only with `--debug-api`.
 _DEBUG_SAY_PATH = "/debug/say"
 _MAX_DEBUG_SAY_LEN = 200
 
-#: `X-Rules-Version` header name (`[[BL-17]]` D2). Module independence
+#: `X-Rules-Version` header name (D2). Module independence
 #: forbids importing this constant into body-layer's own `belief.
 #: audio_client.AudioAdapterClient` (the header's other reader) -- that
 #: side spells the literal string itself; keeping it as a named constant
@@ -105,10 +116,33 @@ RULES_VERSION_HEADER = "X-Rules-Version"
 #: `capture_loop.CaptureLoop`) -- a generous cap on what this server
 #: accepts from any caller costs nothing and forecloses an attacker-
 #: controlled LAN peer growing `--latency-log`/`--speech-log` without
-#: bound (security plan review, `plans/voice-latency-instrumentation/
-#: plan.md`: low-probability/low-impact on this project's single-user LAN
+#: bound (low-probability/low-impact on this project's single-user LAN
 #: scope, but cheap to close outright).
 _MAX_CORRELATION_ID_LEN = 128
+
+#: The talk channels a clip may arrive on (`[[WB-4]]`): the intercom
+#: (Petrovich) and the radio (the wingmen). Each has its own rule set,
+#: collision-checked, matched and prompted apart, so the same wording may
+#: mean one thing to Petrovich and another to the wingmen.
+KNOWN_CHANNELS: tuple[str, ...] = ("ics", "radio")
+DEFAULT_CHANNEL = "ics"
+#: Longest voice role name `/speak` accepts.
+_MAX_VOICE_LEN = 32
+
+
+def _parse_modes(query: str, unknown_seen: set[str]) -> frozenset[str] | None:
+    """`modes=flying,operator` from the poll's query string -> the known
+    modes in it; `None` when the caller sent no `modes` (an older
+    body-layer), so the current modes stay as they are. An unknown mode is
+    dropped and logged once per name."""
+    values = parse_qs(query, keep_blank_values=True).get("modes")
+    if values is None:
+        return None
+    names = {n for v in values for n in v.split(",") if n}
+    for name in sorted(names - KNOWN_MODES - unknown_seen):
+        unknown_seen.add(name)
+        logger.warning("ignoring unknown Petrovich mode %r on the poll", name)
+    return frozenset(names & KNOWN_MODES)
 
 
 def _validate_correlation_id(value: object) -> tuple[str | None, str | None]:
@@ -169,20 +203,18 @@ class AudioSink(Protocol):
         anything; `_handle_speak` below is where the swallow-vs-fail
         decision for the HTTP response is made (plan Decision 5).
 
-        `correlation_id` (`plans/voice-latency-instrumentation/plan.md`
-        Stage 1-4) is accepted and forwarded by every implementation of
-        this protocol, purely for logging -- it never changes delivery
+        `correlation_id` (`plans/voice-latency-instrumentation/plan.md`)
+        is accepted and forwarded by every implementation of this
+        protocol, purely for logging -- it never changes delivery
         behaviour. `None` (the default) for every caller that has none to
-        give, which is every call site before this plan and every local-
-        target call site after it; only `AircraftLayerAudioSink` actually
-        has anywhere to send it (the aircraft-layer worker thread's own
-        enqueue/playback-start/playback-finish log lines)."""
+        give; only `AircraftLayerAudioSink` actually has anywhere to send
+        it (the aircraft-layer worker thread's own enqueue/playback-start/
+        playback-finish log lines)."""
         ...
 
     def interrupt(self) -> None:
         """Stop whatever this sink is currently delivering/playing and drop
-        anything queued, without delivering anything new (`plans/
-        inbound-speech/plan.md` Stage 3 follow-up -- `POST /stop`'s
+        anything queued, without delivering anything new (`POST /stop`'s
         interrupt-only path, `stop_talking`'s stated exception to this
         project's usual readback/confirm rule). Raises `AudioDeliveryError`
         on failure, same contract as `deliver` -- `_handle_stop` below
@@ -191,15 +223,15 @@ class AudioSink(Protocol):
         ...
 
 
-def _legacy_probe(text: str) -> LegacyProbeResult:
+def _routing_probe(text: str) -> RoutingProbeResult:
     """The collision check's own injected callable (D9) -- runs the
-    *real* legacy matcher (no `rules=` argument, so it is unaffected by
+    *real* matcher with no rules -- the routing words alone -- so it is unaffected by
     whatever candidate rule is being checked) over one probe sentence.
     Lives here, not in `rule_patterns.py`, specifically to avoid the
-    import cycle `rule_patterns`'s own `LegacyProbeResult` docstring
+    import cycle `rule_patterns`'s own `RoutingProbeResult` docstring
     explains."""
     result = match_transcript(text)
-    return LegacyProbeResult(
+    return RoutingProbeResult(
         token=result.token,
         verb_anchored=result.verb_anchored,
         match_ratio=result.match_ratio,
@@ -217,13 +249,33 @@ def _make_handler(
     prompt_truncation: Callable[[], tuple[str, ...]] | None = None,
     clip_log: ClipLogWriter | None = None,
     prompt_info: Callable[[], dict[str, Any]] | None = None,
+    playback_event_sink: Callable[[str, str, str], None] | None = None,
+    radio_registry: RuleRegistry | None = None,
+    radio_prompt: Callable[[], str] | None = None,
+    voices: Mapping[str, str] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     rule_state = rule_registry if rule_registry is not None else RuleRegistry()
+    radio_state = radio_registry if radio_registry is not None else RuleRegistry()
+    channel_states = {"ics": rule_state, "radio": radio_state}
+    voice_names: Mapping[str, str] = voices if voices is not None else {}
+
+    def radio_prompt_text() -> str:
+        if radio_prompt is not None:
+            return radio_prompt()
+        return build_radio_prompt(radio_state.rules, frozenset())
+
+    unknown_modes_seen: set[str] = set()
 
     class SpeakRequestHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
             if path == _TRANSCRIPTS_POLL_PATH:
+                # Body-layer reports Petrovich's modes on every poll; the
+                # prompt provider re-fits on a change.
+                modes = _parse_modes(parsed.query, unknown_modes_seen)
+                if modes is not None and modes != rule_state.modes:
+                    rule_state.modes = modes
                 self._respond_json(
                     200,
                     [event.to_dict() for event in transcript_queue.drain_all()],
@@ -254,6 +306,9 @@ def _make_handler(
             if path == _STOP_PATH:
                 self._handle_stop()
                 return
+            if path == _PLAYBACK_EVENTS_PATH:
+                self._handle_playback_event()
+                return
             if debug_api and path == _DEBUG_SAY_PATH:
                 self._handle_debug_say()
                 return
@@ -263,12 +318,12 @@ def _make_handler(
             """Read the request body per `Content-Length`, guarding the
             header itself before touching `rfile`.
 
-            A missing header reads as zero bytes, same as before. A
-            non-numeric value used to raise `ValueError` straight out of
-            `do_POST` -- `ThreadingHTTPServer` isolates that to a stray
-            traceback on one connection rather than a crash, but a
-            malformed request should get a clean `400`, not a traceback. A
-            *negative* value is worse than cosmetic: `self.rfile.read(n)`
+            A missing header reads as zero bytes. A non-numeric value
+            would raise `ValueError` straight out of `do_POST` --
+            `ThreadingHTTPServer` isolates that to a stray traceback on one
+            connection rather than a crash, but a malformed request should
+            get a clean `400`, not a traceback. A *negative* value is worse
+            than cosmetic: `self.rfile.read(n)`
             with a negative `n` reads until EOF rather than a bounded
             amount, so on a connection with no EOF forthcoming that
             handler thread blocks indefinitely on a single bad request.
@@ -287,6 +342,37 @@ def _make_handler(
                 )
                 return None
             return self.rfile.read(length) if length > 0 else b""
+
+        def _handle_playback_event(self) -> None:
+            """`POST /playback/events` -- validate one playback-ended event
+            and hand it to `playback_event_sink` (body-layer relay). With no
+            sink configured it is accepted and discarded: the collector
+            need not know whether body-layer listens."""
+            raw_header = self.headers.get("Content-Length", "0") or "0"
+            try:
+                length = int(raw_header)
+            except ValueError:
+                length = -1
+            if length < 0 or length > _MAX_PLAYBACK_EVENT_BYTES:
+                self._respond_json(
+                    400, {"error": f"invalid Content-Length: {raw_header!r}"}
+                )
+                return
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                data = json.loads(raw_body.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            event, error = validate_playback_event(data)
+            if event is None:
+                self._respond_json(400, {"error": error})
+                return
+            if playback_event_sink is not None:
+                playback_event_sink(
+                    event["correlation_id"], event["outcome"], event["reason"]
+                )
+            self._respond_json(200, {"ok": True})
 
         def _handle_speak(self) -> None:
             raw_body = self._read_body()
@@ -316,9 +402,28 @@ def _make_handler(
                 self._respond_json(400, {"error": error})
                 return
 
+            # Optional voice role (`[[WB-4]]`: "wingman"); absent is
+            # Petrovich's voice. The role names a configured Piper voice,
+            # never a model name taken from the request.
+            voice_role = data.get("voice")
+            if voice_role is not None and (
+                not isinstance(voice_role, str)
+                or len(voice_role) > _MAX_VOICE_LEN
+                or voice_role not in voice_names
+            ):
+                self._respond_json(
+                    400,
+                    {"error": f"'voice' must be one of {sorted(voice_names)}"},
+                )
+                return
+
             synth_start = time.monotonic()
             try:
-                audio = engine.synthesize(text)
+                audio = (
+                    engine.synthesize(text)
+                    if voice_role is None
+                    else engine.synthesize(text, voice=voice_names[voice_role])
+                )
             except TTSSynthesisError as exc:
                 logger.warning("TTS synthesis failed for %r: %s", text, exc)
                 _log_latency(
@@ -367,7 +472,7 @@ def _make_handler(
             self._respond_json(200, {"ok": True})
 
         def _handle_transcribe(self) -> None:
-            """`POST /transcribe` (`{"wav_b64": str}`) -- decode -> `STTEngine.
+            """`POST /transcribe` (`{"wav_b64": str, "channel"?: "ics"|"radio"}`) -- decode -> `STTEngine.
             transcribe` -> `command_matcher.match_transcript` -> enqueue one
             `TranscriptEvent`. Mirrors `_handle_audio_play`'s own base64
             decode shape (`aircraft-layer/src/api/server.py`), the existing
@@ -414,6 +519,12 @@ def _make_handler(
             if error is not None:
                 self._respond_json(400, {"error": error})
                 return
+            channel = data.get("channel", DEFAULT_CHANNEL)
+            if channel not in KNOWN_CHANNELS:
+                self._respond_json(
+                    400, {"error": f"no vocabulary for channel {channel!r}"}
+                )
+                return
             t_ptt_release_wall = data.get("t_ptt_release_wall")
             if t_ptt_release_wall is not None and (
                 not isinstance(t_ptt_release_wall, (int, float))
@@ -424,16 +535,31 @@ def _make_handler(
                 )
                 return
 
-            # `[[BL-B175]]` D: the prompt this clip is decoded with, read
-            # before the decode so a mid-decode `PUT /rules` cannot mislabel it.
-            clip_prompt = (
-                prompt_info()
-                if clip_log is not None and prompt_info is not None
-                else {}
-            )
+            # The prompt this clip is decoded with, read before the decode
+            # so a mid-decode `PUT /rules` cannot mislabel it. A radio clip
+            # is decoded with the radio rules' own prompt.
+            state = channel_states[channel]
+            explicit_prompt = radio_prompt_text() if channel == "radio" else None
+            clip_prompt: dict[str, Any]
+            if channel == "radio":
+                clip_prompt = {
+                    "prompt": explicit_prompt,
+                    "rules_version": state.version,
+                }
+            else:
+                clip_prompt = (
+                    prompt_info()
+                    if clip_log is not None and prompt_info is not None
+                    else {}
+                )
+            clip_prompt["channel"] = channel
             transcribe_start = time.monotonic()
             try:
-                transcript = stt_engine.transcribe(wav)
+                transcript = (
+                    stt_engine.transcribe(wav)
+                    if explicit_prompt is None
+                    else stt_engine.transcribe(wav, prompt=explicit_prompt)
+                )
             except STTRecognitionError as exc:
                 logger.warning("speech recognition failed: %s", exc)
                 if clip_log is not None:
@@ -457,28 +583,42 @@ def _make_handler(
                 return
             transcribe_duration_s = time.monotonic() - transcribe_start
 
+            rules = state.rules
+            anchor_words = state.anchor_words
             match_start = time.monotonic()
-            match = match_transcript(
-                transcript.text,
-                rules=rule_state.rules,
-                anchor_words=rule_state.anchor_words,
+            match = (
+                match_radio_transcript(transcript.text, rules)
+                if channel == "radio"
+                else match_transcript(
+                    transcript.text, rules=rules, anchor_words=anchor_words
+                )
             )
             match_duration_s = time.monotonic() - match_start
+            first_transcript, first_match = transcript, match
+            # The second pass re-decodes with Petrovich's spelling-alphabet
+            # prompt; radio rules have no letter slots.
+            second = plan_second_pass(match, rules) if channel == "ics" else None
+            second_row: dict[str, Any] | None = None
+            if second is not None:
+                transcript, match, second_row = self._second_pass(
+                    wav, second, transcript, match, rules, anchor_words
+                )
             if clip_log is not None:
                 clip_log.write(
                     wav,
                     correlation_id,
                     {
                         "outcome": "ok",
-                        "transcript": transcript.text,
-                        "confidence": transcript.confidence,
-                        "token": match.token,
-                        "match_ratio": match.match_ratio,
-                        "ambiguous": match.ambiguous,
-                        "partial": match.partial,
-                        "slots": match.slots,
+                        "transcript": first_transcript.text,
+                        "confidence": first_transcript.confidence,
+                        "token": first_match.token,
+                        "match_ratio": first_match.match_ratio,
+                        "ambiguous": first_match.ambiguous,
+                        "partial": first_match.partial,
+                        "slots": first_match.slots,
                         "transcribe_duration_s": transcribe_duration_s,
                         **clip_prompt,
+                        "second_pass": second_row,
                     },
                 )
 
@@ -499,15 +639,15 @@ def _make_handler(
                     match_step=match.match_step,
                     alternatives=match.alternatives,
                     pick_candidates=match.pick_candidates,
-                    # `plans/set-mark/plan.md` Stage 3 -- already parsed
-                    # above for the latency log; now also carried onto
-                    # the row itself (`TranscriptEvent.t_ptt_release_wall`'s
+                    # Already parsed above for the latency log; also
+                    # carried onto the row itself (`TranscriptEvent.t_ptt_release_wall`'s
                     # own docstring on why).
                     t_ptt_release_wall=(
                         float(t_ptt_release_wall)
                         if t_ptt_release_wall is not None
                         else None
                     ),
+                    channel=channel,
                 )
             )
             _log_latency(
@@ -517,6 +657,9 @@ def _make_handler(
                 outcome="ok",
                 transcribe_duration_s=transcribe_duration_s,
                 match_duration_s=match_duration_s,
+                second_pass_duration_s=(
+                    second_row["duration_s"] if second_row is not None else None
+                ),
                 t_ptt_release_wall=(
                     float(t_ptt_release_wall)
                     if t_ptt_release_wall is not None
@@ -525,13 +668,55 @@ def _make_handler(
             )
             self._respond_json(200, {"ok": True})
 
+        def _second_pass(
+            self,
+            wav: bytes,
+            second: SecondPass,
+            transcript: Transcript,
+            match: MatchResult,
+            rules: tuple[CompiledRule, ...],
+            anchor_words: frozenset[str],
+        ) -> tuple[Transcript, MatchResult, dict[str, Any]]:
+            """Decode `wav` again with `second.rule`'s
+            targeted prompt and keep whichever result `second_pass.choose`
+            picks. A failed pass 2 keeps pass 1. Returns the result to send
+            and the clip log's `second_pass` row."""
+            assert stt_engine is not None
+            prompt = targeted_prompt(second.rule)
+            row: dict[str, Any] = {
+                "trigger": second.trigger,
+                "rule": second.rule.id,
+                "kind": second.kind,
+                "prompt": prompt,
+                "transcript": None,
+                "token": None,
+                "used": False,
+            }
+            start = time.monotonic()
+            try:
+                transcript_2 = stt_engine.transcribe(wav, prompt=prompt)
+            except STTRecognitionError as exc:
+                logger.warning("second whisper pass failed: %s", exc)
+                row["error"] = str(exc)
+                row["duration_s"] = time.monotonic() - start
+                return transcript, match, row
+            match_2 = match_transcript(
+                transcript_2.text, rules=rules, anchor_words=anchor_words
+            )
+            row["duration_s"] = time.monotonic() - start
+            row["transcript"] = transcript_2.text
+            row["token"] = match_2.token
+            chosen, used = choose(match, match_2, second)
+            row["used"] = used
+            return (transcript_2 if used else transcript), chosen, row
+
         def _handle_debug_say(self) -> None:
-            """`POST /debug/say` (`{"text": str}`, testing aid) -- the text
-            goes through `command_matcher.match_transcript` with the rules in
-            force and onto `TranscriptQueue` exactly as `_handle_transcribe`
-            does after speech recognition, at confidence 1.0, so body-layer
-            acts on it as a spoken command. Answers with what the matcher
-            made of it."""
+            """`POST /debug/say` (`{"text": str, "channel"?: "ics"|"radio"}`,
+            testing aid) -- the text goes through `command_matcher.
+            match_transcript` with that channel's rules and onto
+            `TranscriptQueue` exactly as `_handle_transcribe` does after
+            speech recognition, at confidence 1.0, so body-layer acts on it
+            as a spoken command. Answers with what the matcher made of it."""
             raw_body = self._read_body()
             if raw_body is None:
                 return
@@ -549,9 +734,19 @@ def _make_handler(
                     400, {"error": f"'text' is over {_MAX_DEBUG_SAY_LEN} characters"}
                 )
                 return
+            assert isinstance(data, dict)  # `text` was read from it
+            channel = data.get("channel", DEFAULT_CHANNEL)
+            if channel not in KNOWN_CHANNELS:
+                self._respond_json(400, {"error": f"unknown channel {channel!r}"})
+                return
+            state = channel_states[channel]
             text = text.strip()
-            match = match_transcript(
-                text, rules=rule_state.rules, anchor_words=rule_state.anchor_words
+            match = (
+                match_radio_transcript(text, state.rules)
+                if channel == "radio"
+                else match_transcript(
+                    text, rules=state.rules, anchor_words=state.anchor_words
+                )
             )
             transcript_queue.push(
                 TranscriptEvent(
@@ -570,9 +765,10 @@ def _make_handler(
                     match_step=match.match_step,
                     alternatives=match.alternatives,
                     pick_candidates=match.pick_candidates,
+                    channel=channel,
                 )
             )
-            logger.info("debug say: %r -> %s", text, match.token)
+            logger.info("debug say (%s): %r -> %s", channel, text, match.token)
             self._respond_json(
                 200,
                 {
@@ -601,19 +797,17 @@ def _make_handler(
 
         def _handle_put_rules(self) -> None:
             """`PUT /rules` (`{"version": str, "rules": [{"id", "patterns",
-            "category"}, ...]}`, `[[BL-17]]` D1/D2; `category` added
-            D16/Stage 3b; `pattern` -> `patterns` D21/D25, multi-pattern
-            stage, deliberately not kept backward-compatible -- both ends
-            of this wire are reloaded together on every push) -- parses
-            and runs the collision check (`rule_patterns.compile_rules`,
-            D9) over the full set body-layer currently has loaded, then
-            swaps `rule_state`'s `rules`/`version`/`anchor_words` in via
-            `RuleRegistry.swap` (D8, widened by D15 to also recompute
-            `anchor_words` here, once, rather than per transcript).
-            Answers `{"version", "accepted":
-            [ids], "rejected": [{"id", "reason"}], "warnings": [str],
-            "prompt_truncated": [words whisper will drop, `[[BL-B130]]`]}`
-            -- `version` is always
+            "category", "mode"?, "channel"?}, ...]}`, D1/D2/D16/D21/D25; no backward
+            compatibility -- both ends of this wire are reloaded together
+            on every push) -- parses and runs the collision check
+            (`rule_patterns.compile_rules`, D9) over the full set body-layer
+            currently has loaded, then swaps `rule_state`'s `rules`/
+            `version`/`anchor_words` in via `RuleRegistry.swap` (D8, D15:
+            `anchor_words` recomputed here, once, rather than per
+            transcript). Answers `{"version", "accepted": [ids],
+            "rejected": [{"id", "reason"}], "warnings": [str],
+            "prompt_truncated": [words whisper will drop]}` -- `version` is
+            always
             the value the caller sent, even when every rule in the push
             was rejected, so body-layer can tell "the adapter is current
             with this push" from "the adapter never got the push at all"
@@ -624,8 +818,11 @@ def _make_handler(
             plays no part in `compile_rules`'s own matching/collision
             logic -- it is attached to each accepted `CompiledRule` by
             `dataclasses.replace` *after* `compile_rules` returns, purely
-            so it can ride along for Stage 3c's benefit; nothing reads it
-            back off the wire in this stage."""
+            so it rides along; nothing in this subproject reads it.
+
+            `channel` (`[[WB-4]]`, default `"ics"`) splits the push into one
+            rule set per talk channel: each is collision-checked on its own
+            and swapped into its own registry under the same version."""
             raw_body = self._read_body()
             if raw_body is None:
                 return
@@ -649,8 +846,11 @@ def _make_handler(
                 self._respond_json(400, {"error": "'rules' must be a list"})
                 return
 
-            raw_pairs: list[tuple[str, tuple[str, ...]]] = []
+            raw_pairs: dict[str, list[tuple[str, tuple[str, ...]]]] = {
+                name: [] for name in KNOWN_CHANNELS
+            }
             categories: dict[str, str] = {}
+            rule_modes: dict[str, str | None] = {}
             for entry in rules_raw:
                 if not isinstance(entry, dict):
                     self._respond_json(
@@ -684,21 +884,57 @@ def _make_handler(
                     )
                     return
                 assert isinstance(patterns_raw, list)  # patterns_valid narrowed it
-                raw_pairs.append((rule_id, tuple(patterns_raw)))
+                # Optional; absent or null is "always in mode".
+                mode = entry.get("mode")
+                if mode is not None and mode not in KNOWN_MODES:
+                    self._respond_json(
+                        400,
+                        {
+                            "error": (
+                                f"rule {rule_id!r}: 'mode' must be null or one "
+                                f"of {sorted(KNOWN_MODES)}"
+                            )
+                        },
+                    )
+                    return
+                channel = entry.get("channel", DEFAULT_CHANNEL)
+                if channel not in KNOWN_CHANNELS:
+                    self._respond_json(
+                        400,
+                        {
+                            "error": (
+                                f"rule {rule_id!r}: 'channel' must be one of "
+                                f"{list(KNOWN_CHANNELS)}"
+                            )
+                        },
+                    )
+                    return
+                raw_pairs[channel].append((rule_id, tuple(patterns_raw)))
                 categories[rule_id] = category
+                rule_modes[rule_id] = mode
 
-            accepted, rejected = compile_rules(
-                raw_pairs,
-                legacy_probe=_legacy_probe,
-                free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
-            )
-            accepted = [
-                replace(rule, category=categories[rule.id]) for rule in accepted
-            ]
-            rule_state.swap(tuple(accepted), version)
-            # `[[BL-B130]]` -- the words whisper will still cut off the
-            # front of the prompt even after fitting it; non-empty is a
-            # failure body-layer reports loudly, never silently.
+            accepted: list[CompiledRule] = []
+            rejected: list[RuleRejection] = []
+            for name in KNOWN_CHANNELS:
+                channel_accepted, channel_rejected = compile_rules(
+                    raw_pairs[name],
+                    routing_probe=_routing_probe,
+                    free_speech_guard=vocabulary.FREE_SPEECH_GUARD,
+                )
+                channel_accepted = [
+                    replace(
+                        rule, category=categories[rule.id], mode=rule_modes[rule.id]
+                    )
+                    for rule in channel_accepted
+                ]
+                channel_states[name].swap(tuple(channel_accepted), version)
+                accepted.extend(channel_accepted)
+                rejected.extend(channel_rejected)
+            # The words whisper would still cut off the front of the
+            # prompt in some mode, even after fitting it; non-empty is a
+            # failure body-layer reports loudly, never silently. Judged
+            # here, over every mode, so a handover in flight never raises
+            # it.
             truncated = prompt_truncation() if prompt_truncation is not None else ()
             hazards = digit_hazards(accepted)
             for hazard in hazards:
@@ -743,16 +979,15 @@ class TTSAdapterServer:
     + `PUT /rules` HTTP server; mirrors `aircraft-layer`'s
     `TelemetryAPIServer` open()/close()/serve_forever() shape.
 
-    `stt_engine`/`transcript_queue` are Stage 3 additions
-    (`plans/inbound-speech/plan.md`). `stt_engine` defaults to `None` --
-    outbound-speech-only callers (this project's existing tests, and any
-    future run with no recogniser configured) need not construct one;
+    `stt_engine` defaults to `None` -- outbound-speech-only callers
+    (tests, and any run with no recogniser configured) need not construct
+    one;
     `_handle_transcribe` answers `503` in that case (module docstring).
     `transcript_queue` defaults to a fresh, empty `TranscriptQueue` --
     always constructed so `GET /transcripts/poll` always has something to
     drain (an empty list, not a 503), whether or not `stt_engine` is set.
 
-    `rule_registry` (`[[BL-17]]` D1/D2) defaults to a fresh, empty
+    `rule_registry` (D1/D2) defaults to a fresh, empty
     `rule_patterns.RuleRegistry` -- `PUT /rules` has nothing accepted yet
     and `/transcripts/poll` carries no `X-Rules-Version` header, the same
     "additive, true no-op until something is pushed" posture every other
@@ -774,14 +1009,27 @@ class TTSAdapterServer:
         prompt_truncation: Callable[[], tuple[str, ...]] | None = None,
         clip_log: ClipLogWriter | None = None,
         prompt_info: Callable[[], dict[str, Any]] | None = None,
+        playback_event_sink: Callable[[str, str, str], None] | None = None,
+        radio_registry: RuleRegistry | None = None,
+        radio_prompt: Callable[[], str] | None = None,
+        voices: Mapping[str, str] | None = None,
     ) -> None:
         self._engine = engine
-        #: `--clip-log` (`[[BL-B175]]` D, testing aid): every `/transcribe`
+        #: The radio channel's rules and prompt (`[[WB-4]]`); `None` is a
+        #: fresh empty registry and a prompt built from it.
+        self._radio_registry = radio_registry
+        self._radio_prompt = radio_prompt
+        #: `/speak`'s voice roles -> Piper voice names (`"wingman"`).
+        self._voices = voices
+        #: Where `POST /playback/events` goes (`BodyEventPusher.
+        #: push_playback`); `None` accepts and discards.
+        self._playback_event_sink = playback_event_sink
+        #: `--clip-log` (testing aid): every `/transcribe`
         #: clip and what was heard, with the prompt from `prompt_info`.
         #: `None` is a true no-op.
         self._clip_log = clip_log
         self._prompt_info = prompt_info
-        #: `[[BL-B130]]` -- reports what whisper will cut from the fitted
+        #: Reports what whisper will cut from the fitted
         #: prompt after each `PUT /rules`; `None` (no whisper model) is a
         #: true no-op and `prompt_truncated` answers empty.
         self._prompt_truncation = prompt_truncation
@@ -793,8 +1041,8 @@ class TTSAdapterServer:
         self._transcript_queue = (
             transcript_queue if transcript_queue is not None else TranscriptQueue()
         )
-        #: `--latency-log` (`plans/voice-latency-instrumentation/plan.md`
-        #: Stage 2) -- `None` (the default) is a true no-op, same posture as
+        #: `--latency-log` (`plans/voice-latency-instrumentation/plan.md`)
+        #: -- `None` (the default) is a true no-op, same posture as
         #: every other optional collaborator on this class.
         self._latency_log = latency_log
         self._rule_registry = (
@@ -836,6 +1084,10 @@ class TTSAdapterServer:
                 self._prompt_truncation,
                 self._clip_log,
                 self._prompt_info,
+                self._playback_event_sink,
+                self._radio_registry,
+                self._radio_prompt,
+                self._voices,
             ),
         )
         logger.info("audio-adapter listening on %s:%d", self._host, self.port)

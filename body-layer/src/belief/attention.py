@@ -1,42 +1,32 @@
-"""`Attention` and area-attention machinery -- BL-4 (`plans/
-bl4-attention-events/plan.md`), replacing BL-2 Stage 4's bare two-state
-`Literal["normal", "watch"]` (previously declared on `belief.contacts.
-Contact`) with the four-state form `plans/body-layer/plan.md` §3.3 already
-fixes as `set_attention`'s signature: `"ignore" | "normal" | "watch" |
-"priority"`. `"track"` (`docs/concept/PETROBRAIN_RUNTIME.md`'s fuller list)
-is deliberately not built here -- the runtime doc itself defers it to a
-future threat-priority lookup (BL-6+), and the plan's Q1 resolves this
-without escalation.
+"""`Attention` and area-attention machinery: the four-state `set_attention`
+form `"ignore" | "normal" | "watch" | "priority"`. `"track"`
+(`docs/concept/PETROBRAIN_RUNTIME.md`'s fuller list) is deliberately not
+built here -- the runtime doc defers it to a future threat-priority lookup.
 
 `AttentionArea` is a bearing/range-derived circle (optionally narrowed to
-an angular wedge), never a polygon or a place-name reference -- `find_place`
-(turning "the village" into a position) is BL-5/BL-6 work this milestone
-does not build (see the plan's "watch_area's place-name gap" risk).
+an angular wedge), never a polygon or a place-name reference (turning "the
+village" into a position is not built).
 `area_contains`'s wedge check reads `perception.geometry.bearing_deg` from
 the *area's own center* to the candidate position, never from ownship: the
 predicate is pure geometry over absolute values, with no dependency on live
 state.
 
 **`RelativeSector`/`RELATIVE_SECTORS`/the relative-sector wedge table, and
-the shortest-angle helper `area_contains` uses, now live in `perception.
-gaze`/`perception.geometry` (slice 2B, `plans/detection-cones-slice2/
-plan.md`, hard parts 5 and 8).** `perception.gaze.Gaze` (a filter
-`perception.visibility.check_visibility` applies) needed the exact same
-ownship-relative wedge vocabulary this module already had for
-`AttentionArea.relative_sector`, and `perception` must not import `belief`
--- so the vocabulary moved down and this module re-imports it, rather than
-the gate moving up. This module's own `AttentionArea`/`area_contains`/
-`project_relative_area` are otherwise unchanged: `area_contains` stays a
-pure absolute-geometry predicate over `GeoPosition`s, with no dependency on
-`perception.gaze.Gaze`'s body-relative frame (that module's own docstring,
-hard part 5, on why the two wedge tests cannot share more than the
-shortest-angle arithmetic).
+the shortest-angle helper `area_contains` uses, live in `perception.
+gaze`/`perception.geometry`.** `perception.gaze.Gaze` (a filter
+`perception.visibility.check_visibility` applies) needs the same
+ownship-relative wedge vocabulary as `AttentionArea.relative_sector`, and
+`perception` must not import `belief` -- so the vocabulary lives below and
+this module imports it. `area_contains` stays a pure absolute-geometry
+predicate over `GeoPosition`s, with no dependency on
+`perception.gaze.Gaze`'s body-relative frame (that module's own docstring
+on why the two wedge tests cannot share more than the shortest-angle
+arithmetic).
 
-**Two kinds of area, and the second one moves** (`plans/
-f10-command-vocabulary/plan.md` D1-D3). BL-4's original areas are fixed
-patches of *ground* -- a bearing/range circle, optionally narrowed to one
+**Two kinds of area, and the second one moves.** The first kind is a fixed
+patch of *ground* -- a bearing/range circle, optionally narrowed to one
 of eight cardinal/intercardinal `Sector` wedges, which must not swing
-around as ownship moves. The F10 command vocabulary adds a second kind: an
+around as ownship moves. The second kind is
 ownship-anchored patch of *view*, holding an ownship-relative sector
 (`ahead`/`left`/`right`/`full`, the crew-facing o'clock frame from
 `docs/concept/state-transitions.jpg`) that keeps following the nose through
@@ -50,16 +40,15 @@ this module: an ownship-anchored area additionally carries its
 `center`, new absolute `wedge_deg` -- via `project_relative_area` below,
 before the same tick's contacts are judged against it. That re-projection
 is the *only* thing that makes a relative area track ownship; nothing here
-reads live state. The alternative, giving `area_contains`/
-`effective_attention` an ownship-pose parameter, was rejected in the plan
-(D2): it would churn every one of this module's call sites and make a pure
-geometric predicate depend on live state.
+reads live state. Giving `area_contains`/`effective_attention` an
+ownship-pose parameter instead would make a pure geometric predicate
+depend on live state.
 
 `effective_attention` is the one place a contact's own direct mark and area
 membership are combined into a single value: an explicit `"ignore"` on the
 contact always wins over any area, since deliberate suppression must not be
-silently overridden by wandering into a watched area (the plan's own
-judgment call, flagged there as reversible). Otherwise the higher-ranked of
+silently overridden by wandering into a watched area (a reversible
+judgment call). Otherwise the higher-ranked of
 the direct mark and the best-matching area's level applies. This module is
 imported by both `contacts.py` (`ContactStore.tick`'s attention-changed-event
 comparison) and `tools.py` (`facts.attention`/`facts.attention_source`), so
@@ -157,8 +146,8 @@ class AttentionArea:
     #: **absolute** degrees, taking precedence over `sector` in
     #: `area_contains`. Exists because the relative sectors are 60/60/60/180
     #: degree wedges at an arbitrary heading, which no `Sector` literal can
-    #: express (plan D3) -- `sector` keeps its exact original meaning, so no
-    #: BL-4-era caller changes. Set on every re-projection of an
+    #: express -- `sector` keeps its fixed-wedge meaning. Set on every
+    #: re-projection of an
     #: ownship-anchored area; may also be set directly for a one-off wedge.
     wedge_deg: tuple[float, float] | None = None
 
@@ -172,8 +161,7 @@ class AttentionArea:
     relative_sector: RelativeSector | None = None
 
     #: Set iff this is an ownship-anchored area narrowed to a single
-    #: o'clock hour (Stage 5, `plans/voice-command-completeness/plan.md`
-    #: Decision 5) -- `relative_sector`'s finer-grained sibling for
+    #: o'clock hour -- `relative_sector`'s finer-grained sibling for
     #: `scan_clock_1`..`scan_clock_12` rather than widening
     #: `perception.gaze.RelativeSector` itself (that module's own
     #: reasoning: a single hour is not one of the four named sectors, and
@@ -189,7 +177,7 @@ def area_wedge_deg(area: AttentionArea) -> tuple[float, float] | None:
     """`area`'s effective angular wedge as `(center, half_width)` in
     absolute degrees, or `None` if it has no angular filter at all.
 
-    Precedence (plan D3): an explicit `wedge_deg` wins, then the `sector`
+    Precedence: an explicit `wedge_deg` wins, then the `sector`
     literal's fixed 90-degree wedge, then no filter. The explicit form
     exists for wedges no `Sector` can express -- notably every projection of
     an ownship-relative sector. An ownship-anchored area that has not been
@@ -211,8 +199,8 @@ def project_relative_area(
 ) -> AttentionArea:
     """Re-anchor an ownship-relative `area` onto ownship's current pose,
     returning a new frozen `AttentionArea` whose `center` is
-    `ownship_position` and whose `wedge_deg` is `area.relative_sector` (or,
-    Stage 5, `area.relative_clock_hour`) rotated by `heading_true_deg` into
+    `ownship_position` and whose `wedge_deg` is `area.relative_sector` (or
+    `area.relative_clock_hour`) rotated by `heading_true_deg` into
     absolute bearings.
 
     Returns `area` unchanged when neither `relative_sector` nor
@@ -221,9 +209,8 @@ def project_relative_area(
     indiscriminately.
 
     This is the single function that makes a relative area track ownship;
-    see D2 in `plans/f10-command-vocabulary/plan.md` for why the tracking
-    lives here and on `body.py`'s tick rather than inside
-    `area_contains`."""
+    the tracking lives here and on `body.py`'s tick rather than inside
+    `area_contains` so that predicate stays pure (module docstring)."""
     if area.relative_sector is not None:
         relative_center, half_width = _RELATIVE_SECTOR_WEDGE_DEG[area.relative_sector]
     elif area.relative_clock_hour is not None:

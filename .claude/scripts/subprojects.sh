@@ -8,11 +8,10 @@
 #
 # One directory name per line, sorted. Run from anywhere inside the repo or a worktree of it.
 #
-# Why this exists (2026-12-02 integrity audit, Tier 1 #5): root CLAUDE.md named two sources as
-# "equivalent" -- root ROADMAP.md's status table and `git ls-files '*/pyproject.toml'` -- and they
-# came apart in both directions. launcher has code but, by user direction, no roadmap (X-B40);
-# wingbrain has a roadmap but no code. Anyone taking the check list from the table never ran
-# launcher's checks. Two questions, two derived answers:
+# Why this exists: a status table and the tracked code can come apart in both directions --
+# launcher has code but, by user direction, no roadmap; wingbrain has a roadmap but no code.
+# Taking the check list from the table would skip launcher's checks. Two questions, two
+# derived answers:
 #
 #   --code      "what do I run ruff/mypy/pytest in?"  -> tracked <dir>/pyproject.toml
 #   --roadmaps  "where does milestone status live?"   -> tracked <dir>/ROADMAP/*

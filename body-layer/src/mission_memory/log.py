@@ -2,8 +2,8 @@
 SpeechLogWriter`: unbuffered (one `open(..., "a")` per write), and a write
 failure is reported once, then this writer gives up for the rest of the
 run -- mission-memory entries are a handful to a few dozen per sortie
-(plan's "Risks & Unknowns": ~3600 in a worst-case two-hour sortie at the
-tightest `RESIGHT_MIN_INTERVAL_S`), nowhere near detection-trace volumes,
+(~3600 in a worst-case two-hour sortie at the tightest
+`RESIGHT_MIN_INTERVAL_S`), nowhere near detection-trace volumes,
 so there is no buffering cost to amortise and every row is worth not
 losing to a crash mid-write."""
 

@@ -1,5 +1,4 @@
-"""The one law through the whole `flight_control.lua` frame loop (BL-B154; since Stage 8,
-`plans/flight-law-one-law/plan.md` 1.28, the only law): every take is the one law's, a take
+"""The one law through the whole `flight_control.lua` frame loop (the only law): every take is the one law's, a take
 with no law to fly is refused, the hand-back, the speed-up for control, the pedal stop handed to
 the law, and the one law's trace fields.
 
@@ -7,15 +6,15 @@ Petrobrain is a hobby add-on for the DCS World flight-simulation video game; the
 the Lua code that flies the simulated Mi-24P for the player's AI copilot. Nothing here controls
 real hardware.
 
-Until Stage 8 this file held the selection seam between today's law and the one law (the flag
-file, `min_take_ias_kmh`, today's law's bit-for-bit digest). Those went with today's law; the
-one law's own digest through the frame loop is `test_flight_control_one_law_gate.py`."""
+The one law's own digest through the frame loop is `test_flight_control_one_law_gate.py`."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import test_flight_control_lua as module
+
+from schema.flight_control import FlightControlState
 
 _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
 _PROFILE_LUA = _PETROBRAIN_DIR / "flight_profile.lua"
@@ -91,7 +90,7 @@ report("R4", 4.5)
 def test_every_take_is_the_one_laws_for_the_whole_take() -> None:
     """Section 5's "the law for this whole take", and 1.28 (2): a take at 200 km/h is the one
     law's; slowing to 50 km/h does not swap the law in the air; the next take, at 50 km/h, is
-    the one law's again (until Stage 8 it was today's law under `min_take_ias_kmh`)."""
+    the one law's again."""
     reports = _reports(_TAKE_AT_200_THEN_SLOW)
     init, update, outputs, status = reports["R1"]
     assert (init, module._field(status, "fc_mode")) == ("1", "active")
@@ -454,3 +453,92 @@ def test_cx_the_one_law_at_40_kmh_reads_pedal_left_from_the_seed() -> None:
             lams.append(float(values["ol_lam"]))
     # The slow-flight content is in play (λ under 1 at 40 km/h).
     assert lams and max(lams) < 1.0
+
+
+#: BL-B144: a stand-in one law flying a move up for four steps (the height plan rising 1 m a
+#: step), then ending it itself at the stop (`hover_end = "floor"`, the plan held at 15 m).
+_HOVER_MOVE_LAW = """
+ups = 0
+flight_law_one = {
+    init_at_take = function(measured, limits, command, seed, profile)
+        return { alt_goal_m = 10.0, alt_goal_ref = "agl" }
+    end,
+    update = function(state, dt, measured, limits, profile)
+        ups = ups + 1
+        print("SEEN_END " .. tostring(state.hover_end))
+        local nx = { alt_goal_m = state.alt_goal_m, alt_goal_ref = "agl" }
+        if ups <= 4 then
+            nx.hover_v = { rate = 2.0, stop_m = 15.0 }
+            nx.alt_goal_m = 10.0 + ups
+        elseif ups == 5 then
+            nx.alt_goal_m = 15.0
+            nx.hover_end = "floor"
+        end
+        return nx
+    end,
+    outputs = function(state, measured, profile)
+        return { pitch = 0.0, roll = 0.0, pedals = 0.0, collective = 0.0 }
+    end,
+}
+ap_seat = "pilot"
+ap_parked = false
+heading_rad = 0.0
+ias_mps = 120.0 / 3.6
+flight_control.run_flight_control(0.0)
+flight_control.request_take(1, 0.0)
+local last = nil
+for i = 1, 30 do
+    flight_control.run_flight_control(i * 0.05)
+    if ups ~= last then
+        last = ups
+        print("STEP " .. ups .. " " .. tostring(desired.alt_m) .. " " .. tostring(desired.hover_end))
+    end
+end
+print("ENDS " .. tostring(desired.hover_end_n))
+"""
+
+
+def test_a_move_up_or_down_carries_its_height_plan_into_the_desired_state() -> None:
+    """BL-B144: while a move up or down runs, the desired height follows the law's plan every
+    step (the status, a later "climb ..." and a park carry it); the law's own end (the stop)
+    reaches the desired state once, with the height it holds, and is not seen by the law again."""
+    lines = module._run(_HOVER_MOVE_LAW)
+    steps = {
+        int(parts[1]): (parts[2], parts[3])
+        for parts in (line.split() for line in lines if line.startswith("STEP "))
+    }
+    for n in range(1, 5):
+        assert float(steps[n][0]) == 10.0 + n
+    assert float(steps[5][0]) == 15.0
+    assert steps[5][1] == "floor"
+    assert next(line for line in lines if line.startswith("ENDS ")) == "ENDS 1"
+    assert all(line == "SEEN_END nil" for line in lines if line.startswith("SEEN_END"))
+
+
+_PEDAL_NOTICE = """
+report("R0", 0.0)
+ias_mps = 200.0 / 3.6
+flight_control.run_flight_control(0.0)
+flight_control.request_take(1, 0.0)
+for i = 1, 30 do flight_control.run_flight_control(i * 0.05) end
+report("R1", 1.5)
+flight_law_one.update = function(state, dt, measured, limits, profile)
+    return { fake = true, steps = state.steps + 1, ped_margin_blocked = true, ped_notice_n = 1 }
+end
+for i = 31, 32 do flight_control.run_flight_control(i * 0.05) end
+report("R2", 1.6)
+"""
+
+
+def test_the_no_right_pedal_readings_reach_the_api() -> None:
+    """From the law through the wire line to what `GET /flight_control/latest` answers. The count
+    is 0, not null, from a take on: body-layer takes a change from null as no edge, so the first
+    "Unable, no right pedal." of a take would be lost."""
+    reports = _reports(_PEDAL_NOTICE)
+    readings = []
+    for tag in ("R0", "R1", "R2"):
+        api = FlightControlState.from_json_line(
+            reports[tag][3], received_wall_clock_s=0.0
+        ).to_api_dict()
+        readings.append((api["fc_ped_margin_blocked"], api["fc_ped_notice_n"]))
+    assert readings == [(None, None), (None, 0), (True, 1)]

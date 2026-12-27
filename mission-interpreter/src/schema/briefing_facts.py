@@ -1,6 +1,5 @@
 """`BriefingFacts`: the pilot's printed-brief facts, built by pure
-deterministic code -- `plans/mi-briefing-reading/plan.md` Stage 4. No
-model, no judgment; every value traces to one `.miz` field or a fixed,
+deterministic code. No model, no judgment; every value traces to one `.miz` field or a fixed,
 documented conversion (date/time, weather unit conversions, true-course
 nav bearings, loadout/radio passthrough, the two world-model-resolved
 place names).
@@ -17,7 +16,7 @@ plain values, not a second import of this module's own dependency chain.
 
 **Own-side only.** `friendly_flights` walks `enriched`'s own coalition's
 groups only; by the time `enriched` reaches this function, `filter.
-crew_available`'s Stage 2 side-aware rule has already dropped every other
+crew_available`'s side-aware rule has already dropped every other
 side's group entirely, so "every remaining group besides ownship's own"
 *is* "every other known own-side flight" with no further filtering needed
 here.
@@ -61,29 +60,25 @@ _WIND_LEVEL_ALTITUDES_M: dict[str, float] = {
 }
 
 #: mmHg -> hPa / inHg, the two fixed conversion factors -- checked against
-#: the explore notes' own worked example (760 mmHg -> 1013.25 hPa /
-#: 29.92 inHg).
+#: 760 mmHg -> 1013.25 hPa / 29.92 inHg.
 _HPA_PER_MMHG = 1.33322368
 _INHG_PER_MMHG = 0.0393701
 
 #: `weather.groundTurbulence` is in DCS's own internal unit; ×0.1 is the
-#: conversion to m/s (explore notes' worked example: 13 -> 1.3 m/s).
+#: conversion to m/s (worked example: 13 -> 1.3 m/s).
 _TURBULENCE_MPS_PER_UNIT = 0.1
 
 #: How close a route waypoint must be to a settlement/airfield/runway
 #: before its own route-point label gets that place's name appended
-#: (user, 2026-12-08, `docs/acceptance/2026-12-08-brief-route-loadout-
-#: feedback.md`: "within a few hundred metres" -- taken as 400 m, a
-#: main-loop first cut, not a measured figure).
+#: (user: "within a few hundred metres" -- taken as 400 m, a first cut,
+#: not a measured figure).
 _WAYPOINT_LABEL_RADIUS_M = 400.0
 
 
 @dataclass(frozen=True, slots=True)
 class WindReading:
     """One `weather.wind.<level>` entry, converted to the *from* (meteo)
-    bearing the pilot wants -- the file's own `dir` is the *to* bearing
-    (explore notes: "here I want to know the bearing wind is blowing
-    *from* not *to*")."""
+    bearing the pilot wants -- the file's own `dir` is the *to* bearing."""
 
     level: str
     altitude_m: float
@@ -107,18 +102,15 @@ class NavLeg:
     """One leg of the own-side route: true bearing (planar `atan2`, DCS
     coordinates are already a flat projection, no geodesy needed) and
     distance between two consecutive waypoints. Never reconciled against
-    the author's own prose heading (explore notes: Flaming Aleppo's
-    "057° vs. 062° disagreement" is never consulted here).
+    the author's own prose heading (Flaming Aleppo's prose says 057° where
+    the waypoints give 062°; the prose is never consulted here).
 
-    `from_place_name`/`to_place_name` (added for Stage 7's rendering,
-    `plans/mi-briefing-reading/plan.md`) reuse the same already-enriched
-    `world_ref` each route point already carries (MI-2) -- not a new
+    `from_place_name`/`to_place_name` reuse the same already-enriched
+    `world_ref` each route point already carries -- not a new
     world-model lookup, the same "already-enriched" reuse `departure_
     field_name`/`friendly_flights` waypoints already rely on.
 
-    **A route-point's own label is always `WP<index>`** (user, 2026-12-08,
-    `docs/acceptance/2026-12-08-brief-route-loadout-feedback.md`); these
-    two fields hold a place name to *append* to that label -- "inside the
+    **A route-point's own label is always `WP<index>`**; these two fields hold a place name to *append* to that label -- "inside the
     place or within `_WAYPOINT_LABEL_RADIUS_M`" (`_route_point_name`) --
     never a replacement for it, and `None` when the waypoint doesn't
     qualify. Not the same rule as `_place_name` (used for the departure
@@ -132,16 +124,14 @@ class NavLeg:
     distance_m: float
     from_place_name: str | None = None
     to_place_name: str | None = None
-    #: `plans/mi-brief-prose/plan.md` Stage 6 ("MGRS as last column") --
-    #: the leg's destination waypoint's own MGRS grid reference, from the
-    #: world-model's `describe_position` (same call `_bullseye_name`/the
-    #: legend join already make), `None` when the world-model build in
-    #: use doesn't carry the `mgrs` field.
+    #: The leg's destination waypoint's own MGRS grid reference (the nav
+    #: table's last column), converted in-process (`coords.
+    #: position_to_mgrs`); `None` for an unknown theatre or a point with no MGRS.
     to_mgrs: str | None = None
     #: The leg's own *origin* waypoint's MGRS, same lookup as `to_mgrs`
-    #: against the other end of the leg (2026-12-08 late follow-up: the
-    #: page's per-waypoint nav rows need each waypoint's own position,
-    #: not only where each leg ends -- `schema.pilot_brief_page._nav_table`
+    #: against the other end of the leg (the page's per-waypoint nav rows
+    #: need each waypoint's own position, not only where each leg ends --
+    #: `schema.pilot_brief_page._nav_table`
     #: reads a waypoint's `from_mgrs` off the leg that starts there, and
     #: the route's own last waypoint's `to_mgrs` off the leg that ends
     #: there, since no leg starts at the last waypoint).
@@ -170,9 +160,8 @@ class WaypointTask:
     (`params.groupId`). `WrappedAction` entries (editor-option toggles --
     ROE, reaction-to-threat, and the like -- never a real order) are
     never captured here, see `_parse_waypoint_tasks`. Read by
-    `filter.relevance` for the order/operating-in-area tests; a later
-    Follow-grouping stage reuses this same field rather than re-walking
-    the route (plan Stage 3's own note)."""
+    `filter.relevance` for the order/operating-in-area tests and by the
+    Follow-grouping, rather than re-walking the route."""
 
     id: str
     group_id: int | None = None
@@ -184,8 +173,8 @@ class FriendlyWaypoint:
     number (its index), the already-enriched place name, altitude, speed,
     ETA and action, i.e. `RoutePoint`'s own fields plus the enrichment
     WP0 already gets. `x`/`y` (DCS's native planar coordinates) and
-    `tasks` (Stage 3 above) were added so `filter.relevance` can test
-    geometry/orders without a second pass over the raw route."""
+    `tasks` let `filter.relevance` test geometry/orders without a second
+    pass over the raw route."""
 
     index: int
     place_name: str | None
@@ -200,28 +189,27 @@ class FriendlyWaypoint:
 
 @dataclass(frozen=True, slots=True)
 class FriendlyFlight:
-    """One other known own-side flight (U3) -- callsign, aircraft type,
-    unit count, comms, and its route. **Carried, not rendered this pass**
-    (U3: "prose for now... bring the data in for later use") --
-    `service/briefing_text.py` (Stage 7) has no code path reading this.
+    """One other known own-side flight -- callsign, aircraft type, unit
+    count, comms, and its route. `service/briefing_text.py`'s console text
+    does not read this; the pilot brief page does
+    (`schema.pilot_brief_page`).
 
-    `relevant` (Stage 3, `filter.relevance.is_relevant_flight`) is
-    computed and stored for **every** known own-side flight -- the page
-    (Stage 6, not built yet) is the only place that filters on it (plan
-    Invariants: "Code owns facts; the page filters, the data doesn't").
+    `relevant` (`filter.relevance.is_relevant_flight`) is computed and
+    stored for **every** known own-side flight -- the page is the only
+    place that filters on it ("Code owns facts; the page filters, the data
+    doesn't").
     `group_id` is the flight's own `Group.group_id` -- needed by
     `filter.relevance`'s order test (naming this flight from ownship's
-    own route) and by a later Follow-grouping stage.
+    own route) and by the Follow-grouping.
 
-    `mission_label` (Stage 4) is the *lead* group's own editor "Task"
-    dropdown (`Group.task`, e.g. `"Transport"`) when this entry already
-    folds a `Follow`-linked group into the one it follows (explore
-    notes: *"that's a DCS limitation, use editor task name"* -- never an
-    inferred label like "SAR"). `target_place_name` (Stage 4) is the
-    place name of this flight's attack-task target, resolved only when
-    that target's `category == "static"` (a fixed site) -- `None` for a
-    mobile target (per the explore notes' "known unit" rule) or a flight
-    with no attack task at all."""
+    `mission_label` is the *lead* group's own editor "Task" dropdown
+    (`Group.task`, e.g. `"Transport"`) when this entry already folds a
+    `Follow`-linked group into the one it follows (a DCS limitation: the
+    editor task name is all there is -- never an inferred label like
+    "SAR"). `target_place_name` is the place name of this flight's
+    attack-task target, resolved only when that target's `category ==
+    "static"` (a fixed site, a known position) -- `None` for a mobile
+    target or a flight with no attack task at all."""
 
     callsign: str | None
     aircraft_type: str
@@ -238,8 +226,7 @@ class FriendlyFlight:
 @dataclass(frozen=True, slots=True)
 class FriendlyGround:
     """One own-side `vehicle`/`ship` group kept as data regardless of
-    relevance (`plans/mi-brief-prose/plan.md` Stage 4, E10) -- the page
-    (Stage 6) shows only `relevant` ones, one line each: `'Friendly
+    relevance -- the page shows only `relevant` ones, one line each: `'Friendly
     ground: <type> group "<name>" beside WP<n>, <MGRS>'`. Built from
     every own-side group `filter.crew_available` already keeps (own
     side, not late-activation -- HQ knows its own units), not filtered
@@ -261,14 +248,14 @@ class FriendlyGround:
     y: float
     mgrs: str | None
     relevant: bool
-    #: Every unit's `Unit.type`, in unit order (MI-B12: the chart label
-    #: summarises the group's main categories). Defaulted so a reading
+    #: Every unit's `Unit.type`, in unit order (the chart label summarises
+    #: the group's main categories). Defaulted so a reading
     #: stored before this field existed still loads; its readers fall back
     #: to `unit_type`.
     unit_types: tuple[str, ...] = ()
     #: The first unit's callsign that has one (`_callsign_display`), for the
-    #: chart tag (user, 2026-12-16: "most don't, mission important ones may
-    #: have"). `None` for most ground groups.
+    #: chart tag -- most ground groups have none, mission-important ones
+    #: may. `None` for most ground groups.
     callsign: str | None = None
 
 
@@ -282,8 +269,7 @@ class BriefingFacts:
     side: str | None
     flight: str | None
     task: str | None
-    #: The pilot brief page's title (2026-12-08 brief-page feedback, item
-    #: 1): the mission's own `sortie` field (dictionary-resolved,
+    #: The pilot brief page's title: the mission's own `sortie` field (dictionary-resolved,
     #: `RawMission.briefing.sortie`), or `raw.theatre` when `sortie` is
     #: absent/empty -- **never** the mission's storage key hash, which
     #: has no relation to the mission's own content at all.
@@ -295,13 +281,12 @@ class BriefingFacts:
     loadout: Loadout | None
     radio_presets: Mapping[str, Any] | None
     friendly_flights: tuple[FriendlyFlight, ...]
-    #: `plans/mi-brief-prose/plan.md` Stage 4, E10 -- every own-side
-    #: `vehicle`/`ship` group, kept as data regardless of relevance (same
+    #: Every own-side `vehicle`/`ship` group, kept as data regardless of
+    #: relevance (same
     #: "code owns facts; the page filters" posture as `friendly_flights`).
     friendly_ground: tuple[FriendlyGround, ...] = ()
-    #: The player's own aircraft's callsign display string (Stage 7's
-    #: rendering, added for the "Flight: 1 * Mi-8 callsign 800" / "group
-    #: name: 800" lines in the explore notes' worked example) -- resolved
+    #: The player's own aircraft's callsign display string (for "Flight:
+    #: 1 * Mi-8 callsign 800" / "group name: 800" lines) -- resolved
     #: the same way as `_callsign_display` already resolves every other
     #: unit's callsign (`Unit.callsign`'s two real shapes). `None` when
     #: the player's own unit has no callsign.
@@ -490,10 +475,9 @@ def _named_within(entry: Any, name_key: str, radius_m: float) -> str | None:
 
 
 def _route_point_name(world_ref: WorldRef) -> str | None:
-    """The name to append to a route point's own `WP<N>` label (user,
-    2026-12-08, `docs/acceptance/2026-12-08-brief-route-loadout-
-    feedback.md`): "always WP<N>; append apt/settlement name if
-    waypoint is inside it or within a few hundred metres"
+    """The name to append to a route point's own `WP<N>` label: "always
+    WP<N>; append apt/settlement name if waypoint is inside it or within a
+    few hundred metres"
     (`_WAYPOINT_LABEL_RADIUS_M`). A distinct rule from `_place_name`
     (used for the departure field, bullseye, and other flights'
     waypoints, which has no distance threshold) -- scoped to this one
@@ -504,10 +488,10 @@ def _route_point_name(world_ref: WorldRef) -> str | None:
     already zero when present, so it always qualifies), `nearest_
     settlement`, `nearest_airfield`, and `nearest_runway` (whose own name
     field is `airfield_name`, not `name`). **An airfield/runway match
-    wins over a settlement match when both qualify** (user's own
-    "accepted" example: WP0/WP5 sit 242 m from Kobuleti's own airfield
-    and 2.7 km from the nearest *named* settlement -- the airfield name
-    is the one printed)."""
+    wins over a settlement match when both qualify** (user-accepted
+    example: WP0/WP5 sit 242 m from Kobuleti's own airfield and 2.7 km
+    from the nearest *named* settlement -- the airfield name is the one
+    printed)."""
     position = world_ref.position
     if not isinstance(position, dict):
         return None
@@ -553,8 +537,7 @@ def _bullseye_name(
 
 
 def _mission_name(raw: RawMission) -> str | None:
-    """The page's title (2026-12-08 brief-page feedback, item 1): the
-    mission's own `sortie` field, already DictKey-resolved
+    """The page's title: the mission's own `sortie` field, already DictKey-resolved
     (`RawMission.briefing.sortie`), or `raw.theatre` when `sortie` is
     absent or empty -- never the mission's storage key hash, which this
     function has no access to and which carries no relation to the
@@ -578,9 +561,8 @@ def leg_bearing_distance_m(
     """`(true_bearing_deg, distance_m)` for the leg `(start_x, start_y)`
     -> `(end_x, end_y)` -- the planar `atan2`/`hypot` math every nav leg
     in this pipeline uses (DCS coordinates are already a flat projection,
-    no geodesy needed). Factored out of `_build_nav_table` (`plans/
-    mi-brief-nav-edit/plan.md`, Implementation Plan step 2) so the pilot
-    page's edit-mode recompute endpoint (`service.nav_edit.
+    no geodesy needed). Shared with `_build_nav_table` so the pilot page's
+    edit-mode recompute endpoint (`service.nav_edit.
     recompute_nav_table`) calls this exact function too, rather than a
     second, independently-maintained copy of the formula -- "lookup-only,
     nothing drifts" only holds if both callers share one implementation."""
@@ -611,7 +593,7 @@ def _build_nav_table(
                 from_place_name=_route_point_name(points[index].world_ref),
                 to_place_name=_route_point_name(points[index + 1].world_ref),
                 # MGRS converted in-process (`coords`), not read off the
-                # world-model's `describe_position` answer (user, 2026-12-11).
+                # world-model's `describe_position` answer.
                 to_mgrs=position_to_mgrs(theatre, end.x, end.y),
                 from_mgrs=position_to_mgrs(theatre, start.x, start.y),
             )
@@ -638,7 +620,7 @@ def _build_loadout(ownship_group: EnrichedGroup | None) -> Loadout | None:
     fuel = payload.get("fuel")
     pylons_raw = payload.get("pylons")
     # The pylon table's key is the station number (`pylons = {[1] = {CLSID
-    # = ...}, ...}` in a real Syria `.miz`, 2026-12-07); an explicit `num`
+    # = ...}, ...}` in a real Syria `.miz`); an explicit `num`
     # field wins where an exporter writes one.
     loaded = [
         (key, pylon)
@@ -760,32 +742,29 @@ def _build_waypoints(
     )
 
 
-#: Folds a followed-by group into the group it follows (plan Stage 4) --
+#: Folds a followed-by group into the group it follows --
 #: deliberately narrower than `filter.relevance._ORDER_TASK_IDS`
 #: (`Follow`/`Escort`), since only an explicit `Follow` on a *known
 #: own-side* group is a "this is really the same flight" signal; an
 #: `Escort` order relates two genuinely separate flights, not one
-#: flight's own second aircraft (the plan's own worked example, 21+252,
-#: is `Follow`).
+#: flight's own second aircraft (the 21+252 sample pair is `Follow`).
 _FOLLOW_TASK_ID = "Follow"
 
 #: An own-side flight's attack-task ids this module resolves a target
-#: name for (Stage 4) -- real-bytes-confirmed `AttackGroup` (the CSAR
-#: Su-25 pair); `EngageTargets` is the plan's own second named id,
-#: narrower than `filter.relevance._ATTACK_TASK_IDS` (which exists for a
+#: name for -- real-bytes-confirmed `AttackGroup` (the CSAR Su-25 pair)
+#: and `EngageTargets`; narrower than `filter.relevance._ATTACK_TASK_IDS` (which exists for a
 #: different purpose -- "is this flight operating nearby," not "name its
 #: target").
 _TARGET_TASK_IDS: tuple[str, ...] = ("AttackGroup", "EngageTargets")
 
-#: `plans/mi-brief-prose/plan.md` Stage 4, E10 -- own-side ground/naval
-#: groups a "Friendly ground" line is built for.
+#: Own-side ground/naval groups a "Friendly ground" line is built for.
 _GROUND_CATEGORIES: frozenset[str] = frozenset({"vehicle", "ship"})
 
 #: Own-side categories that can fly a route and carry an order -- a
 #: "friendly flight" line is built only for these. Of `miz.reader.
 #: _UNIT_CATEGORIES`'s other three values, `"static"` is scenery, never a
-#: flight (performance review, `plans/mi-brief-prose/performance.md`: 451
-#: of 459 own-side candidates on the real CSAR mission were static), and
+#: flight (451 of 459 own-side candidates on the real CSAR mission were
+#: static), and
 #: `"vehicle"`/`"ship"` are already covered by `_GROUND_CATEGORIES`.
 _FLIGHT_CATEGORIES: frozenset[str] = frozenset({"helicopter", "plane"})
 
@@ -826,9 +805,8 @@ def _follow_leads(
     """`{group_id: root_lead_group_id}` for every group in `members` --
     a group that follows no known-own-side group (or follows one not in
     `members`) is its own root. One hop is resolved past any cycle
-    (guarded, never an infinite loop) -- the plan's own worked case (21
-    follows 252... actually 252 follows 21) is a single hop; nothing in
-    either sample mission chains deeper."""
+    (guarded, never an infinite loop) -- the sample pair (252 follows 21)
+    is a single hop; nothing in either sample mission chains deeper."""
     group_ids = {group.group_id for group, _ in members}
     follow_target: dict[int, int] = {}
     for group, waypoints in members:
@@ -868,13 +846,13 @@ def _build_friendly_flights(
     """Returns `(flights, own_wingman_units)` -- `own_wingman_units` is
     the unit count of every own-side flight directly linked to
     *ownship's own group* by a `Follow`/`Escort` order, either direction
-    (`filter.relevance.named_in_order`, 2026-12-08 brief-page feedback,
-    item 3: "the Flight line counts the whole flight ... and that lead
-    group leaves the Allied operations table"). Such a flight is not an
+    (`filter.relevance.named_in_order`): the Flight line counts the whole
+    flight, and that lead group leaves the Allied operations table. Such a
+    flight is not an
     ally -- it is folded into the Flight line by the caller and never
     appears in `flights` or in the ordinary Follow-fold clustering below
     (which is for two *other* own-side groups folding into each other,
-    e.g. the predecessor plan's 21+252 worked example)."""
+    e.g. the 21+252 sample pair)."""
     if own_side is None:
         return (), 0
 

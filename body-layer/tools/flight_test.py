@@ -4,11 +4,10 @@ markers and recording (testing aid; DCS World video game add-on, nothing here
 controls real hardware). The `debug-flight` skill (`.claude/skills/
 debug-flight/SKILL.md`) is how to use it; `dbg.py` stays the raw one-call tool.
 
-Written after the BL-B154 Stage 0 flight (2026-12-04), from what went wrong
-there: an inverted collective found mid-flight, the pitch sign checked only
-afterwards, `climb N` stacking relative goals to 1900 m, a start with the
-collective nearly on its stop, no guard while a manoeuvre ran, run times noted
-by hand and a recorder started ad hoc.
+Guards against what goes wrong when flights are flown by hand calls: an
+inverted collective found mid-flight, a sign checked only afterwards, `climb N`
+stacking relative goals, a start with the collective nearly on its stop, no
+guard while a manoeuvre runs, run times noted by hand and an ad hoc recorder.
 
     PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python tools/flight_test.py <cmd>
 
@@ -29,17 +28,16 @@ runs, a marker with metrics; axes in physical terms):
     steps [--size 0.05]     +-size, 1 s each, on pitch, roll, pedals, collective
     move AXIS DELTA [--ramp R] [--hold S] [--back B] [--stick-held] [--to V]
     spooldown [--eng 82] [--raise 0.4] [--ramp R]
-    break left|right|away  through the voice matcher, tracked and printed
-                            (BL-B154 amendment 16, plan 1.27 D16-7(2)); a
-                            control left under 0.4 ends the row (D16-7(3))
+    break left|right|away  through the voice matcher, tracked and printed; a
+                            control left under 0.4 ends the row
     release                 hand every hold back to the law now (ramped)
     settle [--timeout S]
     law KEY VALUE | law reset
                             set one of the one law's in-flight values
-                            (BL-B154; `debug_api.lua` lists and bounds them),
-                            marked in events.jsonl; restored at mission stop
+                            (`debug_api.lua` lists and bounds them), marked in
+                            events.jsonl; restored at mission stop
 
-Axes, physical terms (measured 2026-12-04 from block B's +-0.05 steps):
+Axes, physical terms (measured 2026-12-04 from +-0.05 steps):
 pitch + = aft stick, nose up; roll + = right; pedals + = right yaw;
 collective + = up, more lift. The written-command domain is the same except
 the collective, which is inverted there (`SIGN.collective = -1`); this tool
@@ -64,38 +62,33 @@ from dbg import BODY_URL, _adapter, _call, _collector
 
 AXES = ("pitch", "roll", "pedals", "collective")
 STICK = ("pitch", "roll", "pedals")
-#: Guard limits while a manoeuvre runs: U71's abnormal attitude (nose +-30 deg,
-#: bank 60 deg), a sink and a floor. Crossing one releases every hold.
+#: Guard limits while a manoeuvre runs: the abnormal attitude (nose +-30
+#: deg, bank 60 deg), a sink and a floor. Crossing one releases every hold.
 GUARD_PITCH_DEG = 30.0
 GUARD_BANK_DEG = 60.0
 GUARD_SINK_MPS = 15.0
-#: Hover guards (BL-B154 Stage 7, card 12; testing aid). The sink guard
-#: follows the old law's own sink limit by speed (user, 2026-12-11: "the
-#: old law had a gradual change ... use the same approach"): 8 m/s at
+#: Hover guards (testing aid). The sink guard varies with speed (user:
+#: "the old law had a gradual change ... use the same approach"): 8 m/s at
 #: 80 km/h and up, linear to 4 m/s at 50 km/h, 4 m/s to 25 km/h, linear to
-#: 2 m/s at 0, plus `GUARD_SINK_MARGIN_MPS` (the old law's own sink-wall
-#: excess, 10 - 8 m/s). These numbers are the tool's own: the law they came
-#: from went at Stage 8 (plan 1.28 (2)), and card 12 flew them. From 80
-#: km/h it ramps to
+#: 2 m/s at 0, plus `GUARD_SINK_MARGIN_MPS` (2 m/s). These numbers are the
+#: tool's own and have been flown. From 80 km/h it ramps to
 #: `GUARD_SINK_MPS` at `GUARD_SINK_FULL_KMH`. A yaw rate over
 #: `GUARD_YAW_DEG_S` for `GUARD_YAW_S`, or the pedal on its learnt stop
 #: (`pedal_binding`) for `GUARD_PEDAL_S`, also ends the manoeuvre. First
-#: cuts, plan 1.25 (7).
+#: cuts.
 GUARD_SINK_MARGIN_MPS = 2.0
 GUARD_SINK_FULL_KMH = 120.0
 GUARD_YAW_DEG_S = 30.0
 GUARD_YAW_S = 1.0
 GUARD_PEDAL_S = 3.0
-#: BL-B154 amendment 16 (plan 1.27 D16-7(3), card 13): control left under
-#: this ends the row and the card ("amendment 3's rule", carried into the
-#: break cards). `ol_left` is the one law's own trace field (`flight_law_
+#: Control left under this ends the row and the card (the break cards'
+#: rule). `ol_left` is the one law's own trace field (`flight_law_
 #: one.lua`'s `M.trace_fields`); absent -- a number only while the one
 #: law flies -- the check is silently skipped.
 GUARD_CONTROL_LEFT_MIN = 0.4
 #: The floor the guard and the collector's hold/pulse safety use, metres AGL.
-#: 300 by default; the top-level `--floor M` sets it, 0 for none (user,
-#: 2026-12-06: *"ok to modify flight tool to allow any altitude"*, for the
-#: BL-B154 ground card).
+#: 300 by default; the top-level `--floor M` sets it, 0 for none (user:
+#: *"ok to modify flight tool to allow any altitude"*, for ground cards).
 GUARD_FLOOR_M = 300.0
 #: A manoeuvre starts only from here: steady, high enough, collective with
 #: room both ways (the lost run started at lift 0.98).
@@ -163,9 +156,9 @@ def latest() -> dict[str, Any]:
 
 def with_ias(row: dict[str, Any]) -> dict[str, Any]:
     """`ias` (km/h) for the guard, the settle check and the status line, from the
-    measured `m_ias` (m/s) alone (BL-B154 Stage 8, plan 1.28 (2)): the same
-    reading whether a law flies or not. A non-finite or non-numeric `m_ias`
-    leaves `ias` empty (no speed), never a number."""
+    measured `m_ias` (m/s) alone: the same reading whether a law flies or not.
+    A non-finite or non-numeric `m_ias` leaves `ias` empty (no speed), never a
+    number."""
     m_ias = row.get("m_ias")
     if (
         isinstance(m_ias, (int, float))
@@ -181,7 +174,7 @@ def with_ias(row: dict[str, Any]) -> dict[str, Any]:
 def lift(row: dict[str, Any]) -> float:
     """Collective in lift terms (+ = up) from what was written, else the
     cockpit position; NaN when neither is in the trace (the player flying,
-    or a build without the Stage 0 fields)."""
+    or a build without those fields)."""
     for key in ("out_collective", "ck_c"):
         value = row.get(key)
         if isinstance(value, (int, float)):
@@ -688,11 +681,10 @@ def cmd_spooldown(args: argparse.Namespace) -> None:
     )
 
 
-#: BL-B154 amendment 16 (plan 1.27 D16-7(2), card 13), testing aid: `break
-#: left|right|away` through the voice matcher (`config/rules/flight.lua`'s
-#: `cbtm_break`/`cbtm_break_away`), tracked for up to this long after the
-#: call (the longest base-table band time, 1.27's D16-0, is under 18 s; this
-#: leaves headroom for a low or power-short break).
+#: Testing aid: `break left|right|away` through the voice matcher
+#: (`config/rules/flight.lua`'s `cbtm_break`/`cbtm_break_away`), tracked
+#: for up to this long after the call (the longest base-table band time is
+#: under 18 s; this leaves headroom for a low or power-short break).
 BREAK_TRACK_MAX_S = 60.0
 #: How long after the roll-out (below) to keep sampling for the "height 20 s
 #: after the end" reading.
@@ -700,11 +692,12 @@ BREAK_POST_END_S = 20.0
 
 
 def _break_poll(guard: Guard, h0: float | None) -> dict[str, float | None]:
-    """Polls `latest()` once a step and tracks D16-7(2)'s own list: seconds
-    to the band, the bank's top and its overshoot, the lowest height and at
-    20 s after the end, the speed's lowest/highest, the collective's top,
-    control left's lowest, the largest pitch rate and nose swing, pedal
-    left's lowest, the rotor RPM's lowest, and `ol_spare`'s lowest.
+    """Polls `latest()` once a step and tracks the break card's list:
+    seconds to the band, the bank's top and its overshoot, the lowest
+    height and at 20 s after the end, the speed's lowest/highest, the
+    collective's top, control left's lowest, the largest pitch rate and
+    nose swing, pedal left's lowest, the rotor RPM's lowest, and
+    `ol_spare`'s lowest.
 
     "The band" has no field of its own on this trace row (`fc_in_band_
     heading` lives on a different status channel this tool does not poll);
@@ -844,7 +837,7 @@ def _fmt(v: float | None) -> str:
 
 
 def cmd_law(args: argparse.Namespace) -> None:
-    """Set one of the one law's in-flight values (BL-B154; Export.lua's
+    """Set one of the one law's in-flight values (Export.lua's
     `debug_api.lua` lists which, and bounds each), or `reset` them all, and
     mark it in events.jsonl. The ack says what was set or why not."""
     if args.key == "reset":

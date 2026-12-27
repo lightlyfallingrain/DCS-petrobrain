@@ -6,19 +6,17 @@ chart viewer's HQ-sheet marks and lays them on the chart: create a draft
 sheet, add the marks, publish (`raster-chart-viewer/CLAUDE.md`, "API"):
 
 - the Navigation plan's resolved `NavEditRow`s -> sheet "FPL"
-  (`plans/mi-b10-draw-route/plan.md`, `POST /missions/{key}/draw-route`);
+  (`POST /missions/{key}/draw-route`);
 - Allied operations' listed flights -> "allied flights" (route lines) and
   friendly ground -> "allied ground" (1 km circles, close ones merged into
-  one), in the own coalition's
-  colour (`plans/mi-b13-draw-allied/plan.md`,
-  `POST /missions/{key}/draw-allied`);
-- the questions box's sent front and areas -> "areas" (BL-B12,
-  `plans/bl-b12-iff/plan.md` Stage 2, `POST /missions/{key}/draw-areas`).
+  one), in the own coalition's colour (`POST /missions/{key}/draw-allied`);
+- the questions box's sent front and areas -> "areas"
+  (`POST /missions/{key}/draw-areas`).
 
 Called only when the pilot presses a button.
 
 Every press makes a new sheet; nothing is replaced, the player bins the old
-one in the viewer (user, `plans/hq-chart-layers/plan.md` explore round 3).
+one in the viewer.
 The call is made here, server-side, because the viewer sends no CORS headers
 -- the brief page's browser could not reach its API directly.
 
@@ -44,49 +42,47 @@ from service.nav_edit import NavEditRow
 #: precedent).
 SEND_TIMEOUT_S = 3.0
 
-#: The sheet's name, as the viewer's layer list shows it (user, 2026-12-15).
+#: The sheet's name, as the viewer's layer list shows it.
 SHEET_NAME = "FPL"
 
-#: Mark colour (user, 2026-12-15: "use black color").
+#: Mark colour (user's choice).
 COLOR = "black"
 
-#: Waypoint circle radius (user, 2026-12-15, plan U2: "use 300 m"; 50 m was
-#: ~3 screen px across at the viewer's full zoom on the 32 m/px chart. Then,
-#: once the line was 256 m wide: "double the WP circle radius").
+#: Waypoint circle radius (user's choice): 50 m is ~3 screen px across at
+#: the viewer's full zoom on the 32 m/px chart, and the circle must stay
+#: clear of the 256 m-wide route line.
 WAYPOINT_RADIUS_M = 600.0
 
 #: Pen width for circles and the route line. Must be given: the viewer's
 #: default is 512 m (16 chart px), which buries the circles. 256 m = 8 chart
-#: px at 32 m/px, half the viewer's own pen (user, 2026-12-15: the first cut,
-#: 64 m = 2 chart px, drew "very thin"; "256m").
+#: px at 32 m/px, half the viewer's own pen (user's choice; 64 m = 2 chart
+#: px draws very thin).
 LINE_WIDTH_M = 256.0
 
 
-#: Allied operations sheet names (user, 2026-12-15).
+#: Allied operations sheet names.
 ALLIED_FLIGHTS_SHEET_NAME = "allied flights"
 ALLIED_GROUND_SHEET_NAME = "allied ground"
 
-#: Circle radius on a friendly ground group's position (user, 2026-12-15:
-#: "draw circle at ground unit group positions (r=1km)").
+#: Circle radius on a friendly ground group's position (user's choice).
 ALLIED_GROUND_RADIUS_M = 1000.0
 
 #: Friendly ground groups whose centres lie closer than this are drawn as
-#: one circle (user, 2026-12-16: "if allied ground circles overlap (they
-#: are close to each other in coordinates) just draw a larger circle").
-#: Strict overlap (2 radii) is too tight: in the user's example an SA-11
+#: one larger circle. Strict overlap (2 radii) is too tight: in the user's
+#: example an SA-11
 #: search radar / Tor pair sat ~2.3 km from a T-80 and four SKP-11s, drawn
 #: as one tangle, and the user asked for one circle over all seven. So:
 #: circles less than one radius apart. A first cut, from that one case.
 ALLIED_GROUND_MERGE_DISTANCE_M = 3 * ALLIED_GROUND_RADIUS_M
 
 #: Own coalition -> mark colour; anything else (`"neutrals"`, unknown) is
-#: black (plan U3, user: "use black"). The viewer's palette is red/blue/black.
+#: black (user's choice). The viewer's palette is red/blue/black.
 _COALITION_COLORS = {"red": "red", "blue": "blue"}
 _FALLBACK_COLOR = "black"
 
 
-#: Text label height for every drawn label (user, 2026-12-15, MI-B12 U1:
-#: "use waypoint circle diameter").
+#: Text label height for every drawn label: the waypoint circle diameter
+#: (user's choice).
 LABEL_SIZE_M = 2 * WAYPOINT_RADIUS_M
 
 #: Gap between a mark and the start of its label. The viewer draws text
@@ -94,10 +90,8 @@ LABEL_SIZE_M = 2 * WAYPOINT_RADIUS_M
 #: east (`.miz` +y) of a mark reads beside it. A first cut.
 LABEL_GAP_M = 200.0
 
-#: Allied flight callsign tag (user, 2026-12-15, after seeing the first
-#: build: "The allied flight callsign gets mixed in with the other lines
-#: and is nearly invisible. We'll need a tag and tag line pointing to the
-#: route. Kinda like navaids"): a boxed label set `TAG_DISTANCE_M` back
+#: Allied flight callsign tag -- a bare label gets lost among the route
+#: lines, so, like navaids: a boxed label set `TAG_DISTANCE_M` back
 #: from the route's start, opposite its first leg, joined to the start by a
 #: leader line. First cuts, not measured.
 TAG_DISTANCE_M = 4000.0
@@ -116,8 +110,8 @@ _NORTH_EAST = (math.sqrt(0.5), math.sqrt(0.5))
 _LABEL_MAX_CHARS = 40
 
 #: `filter.type_prior` op_class -> friendly ground label category, in tie
-#: order (user, 2026-12-15: "MBT"/"APC"/"IFV"/"AAA"/"SAM"/"INF", then "just
-#: use "armor" for now"). Trucks and unmapped types contribute nothing.
+#: order (user's categories; armour is one "armor" class). Trucks and
+#: unmapped types contribute nothing.
 _GROUND_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("OP_ARMORED", "armor"),
     ("OP_SPAAG", "AAA"),
@@ -252,10 +246,8 @@ def _tag(
             ],
             "width_m": TAG_LINE_WIDTH_M,
             "color": color,
-            # The viewer's translucent backdrop (user, 2026-12-16: "add
-            # dark grey transparent bg to those boxes so that they are easier
-            # to read"; then "replace grey with white"). A viewer that predates
-            # `fill` ignores it.
+            # The viewer's translucent white backdrop, so the boxes are
+            # easier to read. A viewer without `fill` ignores it.
             "fill": "backdrop",
         },
     ]
@@ -355,10 +347,10 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
     """One polyline per listed (`relevant`) friendly flight, through its
     route points in order -- the same filter the page's Allied operations
     table applies, so the chart shows what the page lists. A flight with
-    fewer than two route points has no route to draw and is skipped
-    (MI-B13 U2). No circles and no waypoint labels; one tag (`_tag`) on the
-    route's start: callsign over aircraft type, either alone when the other
-    is missing, no tag when both are (MI-B12 U3)."""
+    fewer than two route points has no route to draw and is skipped. No
+    circles and no waypoint labels; one tag (`_tag`) on the route's start:
+    callsign over aircraft type, either alone when the other is missing, no
+    tag when both are."""
     marks: list[dict[str, object]] = []
     if not isinstance(flights, Sequence):
         return marks
@@ -370,8 +362,7 @@ def allied_flight_marks(flights: Any, color: str) -> list[dict[str, object]]:
             continue
         callsign = _non_empty_str(flight.get("callsign"))
         aircraft_type = _non_empty_str(flight.get("aircraft_type"))
-        # Callsign over aircraft type (user, 2026-12-16: "add aircraft type
-        # below callsign"); whichever is missing is left out.
+        # Callsign over aircraft type; whichever is missing is left out.
         tag_lines = [
             line
             for line in (callsign, aircraft_type)
@@ -400,13 +391,12 @@ def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
     """One circle of `ALLIED_GROUND_RADIUS_M` per listed (`relevant`)
     friendly ground group -- the page's Friendly ground table's filter --
     with a tag: callsign over main categories (`ground_label`). `unit_types` is
-    absent from a reading stored before MI-B12; the first unit's
-    `unit_type` stands in for it.
+    absent from older stored readings; the first unit's `unit_type` stands
+    in for it.
 
     Groups closer than `ALLIED_GROUND_MERGE_DISTANCE_M` are drawn as one
-    (user, 2026-12-16: "if allied ground circles overlap (they are close to
-    each other in coordinates) just draw a larger circle to cover the area
-    and then list the (unique) classes in the label box"). Closeness chains:
+    larger circle covering the area, the label box listing the unique
+    classes. Closeness chains:
     a group joins a cluster when it is close to any member. The cluster's circle is
     centred on its members' bounding box and just covers every member's
     circle; its tag lists the members' unique callsigns, then their unique
@@ -435,9 +425,7 @@ def allied_ground_marks(grounds: Any, color: str) -> list[dict[str, object]]:
         if len(members) == 1:
             x, y, callsign, types = members[0]
             radius = ALLIED_GROUND_RADIUS_M
-            # A tag like the flights' (user, 2026-12-16: "do similar box for
-            # allied ground units. If they have a callsign, show, if not just
-            # class(/type)"): callsign over class, or class alone.
+            # A tag like the flights': callsign over class, or class alone.
             candidates = [callsign, ground_label(types)]
         else:
             xs = [m[0] for m in members]
@@ -549,7 +537,7 @@ def _exchange(
     return payload
 
 
-#: BL-B12 Stage 2: the questions box's sheet name.
+#: The questions box's sheet name.
 AREAS_SHEET_NAME = "areas"
 #: Word drawn in each area, so a kind never depends on colour alone (the
 #: viewer has three pens).

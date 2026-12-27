@@ -1,4 +1,4 @@
-"""Snail grid references (user, 2026-12-11), checked against the user's own
+"""Snail grid references, checked against the user's own
 worked example and the spiral layout, not against the code itself."""
 
 import pytest

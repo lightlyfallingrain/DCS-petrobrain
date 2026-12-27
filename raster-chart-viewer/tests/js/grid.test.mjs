@@ -1,4 +1,4 @@
-// RC-3 U50: unit tests for grid.js's pure core -- the MGRS grid overlay's labels, its fixed
+// Unit tests for grid.js's pure core -- the MGRS grid overlay's labels, its fixed
 // 100 km size, hitting only its lines, and Shift-drag rotation. Video game add-on context: a
 // browser measuring tool over DCS World's own RasterCharts; nothing here touches real hardware.
 //

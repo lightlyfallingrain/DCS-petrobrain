@@ -614,3 +614,133 @@ def test_no_correlation_id_means_no_correlation_log_lines(
 
     messages = [record.message for record in caplog.records]
     assert not any("correlation_id" in message for message in messages)
+
+
+# --- playback-ended events (plans/ac-b6-playback-stopped/plan.md) -----------
+
+
+class _EventLog:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str, str]] = []
+        self._lock = threading.Lock()
+
+    def __call__(self, correlation_id: str, outcome: str, reason: str) -> None:
+        with self._lock:
+            self.events.append((correlation_id, outcome, reason))
+
+
+def test_a_played_line_reports_finished() -> None:
+    log = _EventLog()
+    sender = AudioPlaybackSender(player=_FakePlayer(), on_event=log)
+    sender.open()
+    try:
+        sender.play_audio(b"ONE", urgent=False, correlation_id="a")
+        assert _wait_until(lambda: len(log.events) == 1)
+    finally:
+        sender.close()
+    assert log.events == [("a", "finished", "played")]
+
+
+def test_a_line_without_an_id_reports_nothing() -> None:
+    log = _EventLog()
+    player = _FakePlayer()
+    sender = AudioPlaybackSender(player=player, on_event=log)
+    sender.open()
+    try:
+        sender.play_audio(b"ONE", urgent=False)
+        assert _wait_until(lambda: player.played == ["ONE"])
+    finally:
+        sender.close()
+    assert log.events == []
+
+
+def test_urgent_reports_cleared_and_cut_lines_before_its_own_end() -> None:
+    log = _EventLog()
+    player = _FakePlayer()
+    player.play_gate = threading.Event()
+    sender = AudioPlaybackSender(player=player, on_event=log)
+    sender.open()
+    try:
+        sender.play_audio(b"FIRST", urgent=False, correlation_id="a")
+        time.sleep(0.1)
+        sender.play_audio(b"SECOND", urgent=False, correlation_id="b")
+        sender.play_audio(b"URGENT", urgent=True, correlation_id="u")
+        assert _wait_until(lambda: len(log.events) == 3)
+    finally:
+        sender.close()
+    assert log.events == [
+        ("b", "dropped", "preempted"),
+        ("a", "interrupted", "cut"),
+        ("u", "finished", "played"),
+    ]
+
+
+def test_stop_reports_queued_lines_as_stopped() -> None:
+    log = _EventLog()
+    player = _FakePlayer()
+    player.play_gate = threading.Event()
+    sender = AudioPlaybackSender(player=player, on_event=log)
+    sender.open()
+    try:
+        sender.play_audio(b"FIRST", urgent=False, correlation_id="a")
+        time.sleep(0.1)
+        sender.play_audio(b"SECOND", urgent=False, correlation_id="b")
+        sender.interrupt()
+        assert _wait_until(lambda: len(log.events) == 2)
+    finally:
+        sender.close()
+    assert log.events == [("b", "dropped", "stopped"), ("a", "interrupted", "cut")]
+
+
+def test_a_closed_gate_reports_dropped() -> None:
+    log = _EventLog()
+    sender = AudioPlaybackSender(
+        player=_FakePlayer(),
+        gate_state=lambda: Spu8GateState(gate_open=False, volume=1.0),
+        on_event=log,
+    )
+    sender.open()
+    try:
+        sender.play_audio(b"ONE", urgent=False, correlation_id="a")
+        assert _wait_until(lambda: len(log.events) == 1)
+    finally:
+        sender.close()
+    assert log.events == [("a", "dropped", "gate_closed")]
+
+
+def test_a_failed_play_reports_dropped() -> None:
+    log = _EventLog()
+    sender = AudioPlaybackSender(player=_FlakyPlayer(), on_event=log)
+    sender.open()
+    try:
+        sender.play_audio(b"ONE", urgent=False, correlation_id="a")
+        sender.play_audio(b"TWO", urgent=False, correlation_id="b")
+        assert _wait_until(lambda: len(log.events) == 2)
+    finally:
+        sender.close()
+    assert log.events == [("a", "dropped", "play_failed"), ("b", "finished", "played")]
+
+
+def test_overflow_reports_the_dropped_oldest_line() -> None:
+    log = _EventLog()
+    sender = AudioPlaybackSender(player=_FakePlayer(), on_event=log)
+    # Not opened: nothing dequeues, so the queue fills.
+    for i in range(_MAX_QUEUE_LEN + 1):
+        sender.play_audio(b"X", urgent=False, correlation_id=f"id{i}")
+    assert log.events == [("id0", "dropped", "queue_overflow")]
+
+
+def test_a_failing_event_sink_never_stops_playback() -> None:
+    player = _FakePlayer()
+
+    def broken(correlation_id: str, outcome: str, reason: str) -> None:
+        raise RuntimeError("sink down")
+
+    sender = AudioPlaybackSender(player=player, on_event=broken)
+    sender.open()
+    try:
+        sender.play_audio(b"ONE", urgent=False, correlation_id="a")
+        sender.play_audio(b"TWO", urgent=False, correlation_id="b")
+        assert _wait_until(lambda: player.played == ["ONE", "TWO"])
+    finally:
+        sender.close()

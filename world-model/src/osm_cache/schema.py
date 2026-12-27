@@ -8,7 +8,7 @@ one must never be conflated with a version bump to the other. **This
 constant must be bumped whenever `store.models.StoredFeature`'s shape
 changes incompatibly** -- the cache's `feature` table mirrors that
 dataclass field-for-field, and nothing enforces the two staying in sync
-except this comment (same drift-risk class M8 flagged for
+except this comment (same drift-risk class as
 `probe_store.reader._load_grid_meta`).
 
 The `feature` table is shaped like `store.schema`'s `feature` table with two

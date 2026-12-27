@@ -1,6 +1,5 @@
 """Tests for `build.ingest_beacons.ingest_beacons` -- the derivation rules,
-which are where the airfield layer can go wrong quietly (see
-`plans/m5-first-persistent-model/plan.md`'s test spec for this module).
+which are where the airfield layer can go wrong quietly.
 
 Beacon values are the real Latakia `airfield21` group (see
 `test_beacons_lua.py`'s provenance note for the source), constructed

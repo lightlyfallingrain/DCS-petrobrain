@@ -1,4 +1,4 @@
-"""Tests for `belief.group_view` -- `plans/group-collapse/plan.md` Stage 1.
+"""Tests for `belief.group_view`.
 
 Builds `Contact` fixtures directly, mirroring `test_groups.py`'s own
 `_contact` pattern -- this module only ever reads `Contact.classification`/
@@ -116,9 +116,9 @@ def test_collapse_members_air_defence_classes_collapse_to_one_class_branch() -> 
 def test_collapse_members_resolves_class_level_air_defence_the_lattice_way() -> None:
     """`Group.composition` buckets `OP_LRSAM`/`OP_SRSAM`/`OP_MRSAM`/
     `OP_SPAAG`/`OP_ARMORED` all to `OP_GROUPSOMETHING` because it resolves
-    through `object_model.profile_for` (`BL-B61`). This derivation reads
-    the lattice instead and tells them apart at class level -- the whole
-    point of Decision 3/finding B."""
+    through `object_model.profile_for` (`[[BL-B61]]`). This derivation
+    reads the lattice instead and tells them apart at class level -- its
+    whole point."""
     members = [
         _contact("C1", class_raw="OP_LRSAM", level=SpecificityLevel.CLASS),
         _contact("C2", class_raw="OP_LRSAM", level=SpecificityLevel.CLASS),
@@ -165,10 +165,9 @@ def test_collapse_members_mixed_class_and_type_keeps_both_as_siblings() -> None:
 
 
 def test_collapse_members_is_order_independent() -> None:
-    """The plan's own probe found this as a live bug in its first draft:
-    a nested dict built by insertion order split the same multiset into
-    two different keys. Every level here sorts, so member order never
-    matters."""
+    """A nested dict built by insertion order would split the same
+    multiset into two different keys. Every level here sorts, so member
+    order never matters."""
     a = _contact("A", class_raw="OP_SPAAG", level=SpecificityLevel.CLASS)
     b = _contact("B", class_raw="OP_LRSAM", level=SpecificityLevel.CLASS)
     node_ab = collapse_members([a, b], CollapseDepth.CONTACT, now_sim=0.0)

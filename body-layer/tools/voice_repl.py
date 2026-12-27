@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Drive the voice command path from the keyboard, with no audio and no DCS.
 
-Stage 2 of `plans/inbound-speech/plan.md` is deliberately testable without
-hardware: body-layer receives `{transcript, confidence, token, match_ratio,
-verb_anchored, ambiguous}` and decides what to do with it. This script builds
-a `CrewConsole` over an empty `ContactStore` and drops you into its REPL, so
-the act/confirm/say-again bands can be exercised by typing.
+Body-layer receives `{transcript, confidence, token, match_ratio,
+verb_anchored, ambiguous}` and decides what to do with it, which is
+testable without hardware. This script builds a `CrewConsole` over an
+empty `ContactStore` and drops you into its REPL, so the
+act/confirm/say-again bands can be exercised by typing.
 
 It exists because the obvious route -- `python -m body` -- needs
-`--aircraft-layer-url`, `--theatre`/`--world-model-db`, and (BL-B96)
+`--aircraft-layer-url`, `--theatre`/`--world-model-db`, and
 `--audio-adapter-url`, all required, which means a running aircraft layer
 and therefore the Windows box. That would gate a behaviour that has no
 hardware in it on hardware being available, the same wrong dependency

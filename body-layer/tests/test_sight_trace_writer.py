@@ -1,10 +1,6 @@
-"""Tests for `sight_trace_writer.SightTraceWriter` -- `--slew-trace`
-(`BL-B66` Stage 4b, extended by `[[BL-B80]]` v2).
-
-v1's "874/876 preferred as readback" tests are gone with that code (the
-Removal commit) -- these cover the v2 shape: desired/actual (body),
-the simulated head's own world-frame state, and the DCS-servo columns
-sourced from an optional `sight_servo_latest` dict."""
+"""Tests for `sight_trace_writer.SightTraceWriter` -- `--slew-trace`:
+desired/actual (body), the simulated head's own world-frame state, and the
+DCS-servo columns sourced from an optional `sight_servo_latest` dict."""
 
 from __future__ import annotations
 
@@ -75,9 +71,8 @@ class TestFieldSelection:
     def test_observ_commanded_and_observed_are_carried_through(
         self, tmp_path: Path
     ) -> None:
-        """`observ_commanded` moved off `GuidanceUnitState` onto the
-        engine's own `EffectorRunState.commanded_values` (`plans/
-        effector-sequences/plan.md` Stage 2, "What moves, what stays")."""
+        """`observ_commanded` lives on the engine's own
+        `EffectorRunState.commanded_values`, not on `GuidanceUnitState`."""
         writer = SightTraceWriter(tmp_path / "slew.jsonl")
         guidance_unit_state = GuidanceUnitState(observ_observed=False)
         writer.write_poll(

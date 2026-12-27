@@ -1,5 +1,5 @@
-"""`[[BL-20]]`, `plans/use-marks/plan.md` D6/D8 -- `CrewConsole.
-fly_to_mark`/`drain_mark_flight` and the Co-moving Fields clears.
+"""`CrewConsole.fly_to_mark`/`drain_mark_flight` and the fields that clear
+a standing "fly to mark N".
 
 Video game add-on context: Petrobrain is a hobby add-on for the DCS
 World flight-simulation video game; a mark is an in-game map position,
@@ -96,8 +96,7 @@ class TestDrainMarkFlight:
 
 class TestMarkFlightGoalCoMovingFields:
     """A later voice heading/turn/level-off command, or either handover,
-    ends a standing "fly to mark N" (the plan's own Co-moving Fields
-    table)."""
+    ends a standing "fly to mark N"."""
 
     def test_set_heading_clears_it(self) -> None:
         console = _console_mode2()
@@ -136,10 +135,9 @@ class TestMarkFlightGoalCoMovingFields:
         assert console.mark_flight_goal is None
 
     def test_cbtm_break_clears_it(self) -> None:
-        """Review fix, `plans/use-marks/review-fly.md` Required Fix 1 --
-        a break turn (mode 2) must end a standing "fly to mark N" (E10:
-        any new heading or turn command ends it), not re-fight it on the
-        next poll."""
+        """A break turn (mode 2) must end a standing "fly to mark N" (any
+        new heading or turn command ends it), not re-fight it on the next
+        poll."""
         console = _console_mode2()
         console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
         console.cbtm_break(1)
@@ -211,10 +209,9 @@ class TestMarkFlightGoalCoMovingFields:
         assert console.mark_flight_goal is None
 
     def test_hvrt_translate_clears_it(self) -> None:
-        """Review-fix round 2, `plans/use-marks/review-fly.md` fix-round
-        -- every hover command ends fly-to-mark (main-loop decision):
-        hovering near a mark is the pilot taking over the approach, the
-        same reasoning as `cbtm_break`'s own clear."""
+        """Every hover command ends fly-to-mark: hovering near a mark is
+        the pilot taking over the approach, the same reasoning as
+        `cbtm_break`'s own clear."""
         console = _console_mode2()
         console.parked_flight_state = replace(
             console.parked_flight_state, ai_mode="HVR"
@@ -255,12 +252,12 @@ class TestMarkFlightGoalCoMovingFields:
         assert console.mark_flight_goal is None
 
     def test_mark_flight_goal_survives_park_unpark_mode_switch(self) -> None:
-        """The one transition that must *not* clear it (Decision 24,
-        U5: park/unpark changes only the mode, never who has the
-        controls) -- nothing in either mode's own switch path touches
-        this field, so it simply survives by construction. Pinned here
-        as a regression guard: a future mode-switch change that adds a
-        clear here would break this."""
+        """The one transition that must *not* clear it (park/unpark
+        changes only the mode, never who has the controls) -- nothing in
+        either mode's own switch path touches this field, so it simply
+        survives by construction. Pinned here as a regression guard: a
+        future mode-switch change that adds a clear here would break
+        this."""
         console = _console_mode2()
         console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
         console.flight_authority_state = replace(
@@ -283,16 +280,14 @@ class _FakeAircraftClient:
 
 
 class TestHvrtTranslateEndsMarkFlight:
-    """End-to-end review-fix round 2: the reviewer's own repro
-    (`plans/use-marks/review-fly.md` fix-round) -- mode 2, parked, HVRT
-    translating left, with a standing "fly to mark N" 2000 m out --
-    through the real `_apply_ai_pilot_wheel_goal`/`drain_mark_flight`
-    poll-loop path. Before the fix, `drain_mark_flight`'s automatic
-    re-issue (first-poll, no `last_issued_heading_deg` yet, so it fires
-    unconditionally) silently ended the translate. With the fix,
-    `hvrt_translate` ends the standing mark-flight goal at the moment
-    the hover command starts, so the later drain is a no-op and the
-    translate survives."""
+    """End to end: mode 2, parked, HVRT translating left, with a standing
+    "fly to mark N" 2000 m out -- through the real
+    `_apply_ai_pilot_wheel_goal`/`drain_mark_flight` poll-loop path.
+    `drain_mark_flight`'s automatic re-issue (first poll, no
+    `last_issued_heading_deg` yet, so it fires unconditionally) would
+    silently end the translate; `hvrt_translate` ends the standing
+    mark-flight goal at the moment the hover command starts, so the later
+    drain is a no-op and the translate survives."""
 
     def test_translate_survives_a_standing_fly_to_mark(self) -> None:
         client = _FakeAircraftClient()

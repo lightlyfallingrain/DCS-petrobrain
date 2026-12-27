@@ -1,16 +1,12 @@
-// RC-3: unit tests for chart-tools.js's pure core (no DOM) -- the mechanics shared by every chart
-// tool (the ruler now; the compass rose and harppi later). Video game add-on context -- this
+// Unit tests for chart-tools.js's pure core (no DOM) -- the mechanics shared by every chart
+// tool. Video game add-on context -- this
 // tests a browser measuring-tool mechanism over DCS World's own RasterCharts, nothing here
 // touches real hardware.
 //
-// Renamed from glass-tools.test.mjs (C8). The first two passes' pure core (normalizeAngleDeg,
-// clampCenter -- and before that, wheel rotation/momentum/twist) is gone entirely: angle
-// normalisation moved into ruler.js (see ruler.test.mjs), and viewport-clamping has no reason to
-// exist once a tool is chart-anchored rather than screen-anchored (U20) -- a tool going off
-// screen after a pan is correct, exactly like an RC-2 stroke. What remains here is the two
-// DOM-free pieces of bookkeeping the manager still needs: point-in-rect (for the "drop an
-// instance on its toolbar button to remove it" gesture, U22) and z-order (U17/U22's "last touched
-// comes to the top").
+// Angle normalisation lives in ruler.js (see ruler.test.mjs); a chart-anchored tool needs no
+// viewport-clamping. Tested here: the DOM-free bookkeeping the manager needs -- point-in-rect
+// (for the "drop an instance on its toolbar button to remove it" gesture), z-order ("last touched
+// comes to the top"), snap-edge geometry and the two-finger grab.
 //
 // Run with: node --test raster-chart-viewer/tests/js/*.test.mjs
 // (the bare directory form fails to discover .mjs files on Node 22 here)
@@ -45,7 +41,7 @@ test("pointInRect rejects non-finite point or rect input (sane values)", () => {
   assert.equal(ChartTools.pointInRect({ x: 50, y: 25 }, { left: 0, top: 0, right: Infinity, bottom: 50 }), false);
 });
 
-// -- moveToEnd ("last touched comes to the top", U17/U22) --------------------
+// -- moveToEnd ("last touched comes to the top") --------------------
 
 test("moveToEnd moves a found item to the end, preserving the others' relative order", () => {
   const list = ["a", "b", "c"];
@@ -77,7 +73,7 @@ test("moveToEnd moves only the first identity match, by reference not value", ()
 });
 
 // -- projectPointOnSegment, distanceToEdge, pickNearestEdge -----------------
-// (RC-3 next stage, snap-spec.md: marker-snap-to-ruler-edge. chart-tools.js's own job is
+// (Marker-snap-to-ruler-edge. chart-tools.js's own job is
 // aggregating across every tool instance's edge and picking the nearest one -- drawing.js's own
 // ongoing per-stroke state machine duplicates these two geometry primitives, see drawing.test.mjs.)
 
@@ -132,7 +128,7 @@ test("pickNearestEdge picks the closer of two qualifying candidates (S2: nearest
 test("pickNearestEdge excludes a candidate whose projection falls past either end, even if numerically closer", () => {
   // (150, 1): its clamped projection onto offEnd (ending at x=140) is only ~10.05 px away -- the
   // numerically nearest candidate -- but that projection clamps past the segment's own end (t >
-  // 1), so it is not "between the ruler's ends" (S2) and must not win, leaving onEnds (whose own
+  // 1), so it is not "between the ruler's ends" and must not win, leaving onEnds (whose own
   // projection, t = 150/200 = 0.75, is in range) as the only qualifying candidate despite being
   // farther away (29 px, perpendicular).
   const offEnd = { edge: { zero: { x: 0, y: 0 }, end: { x: 140, y: 0 } }, snapDistancePx: 50 };
@@ -153,7 +149,7 @@ test("pickNearestEdge returns null for an empty or all-malformed candidate list 
   assert.equal(ChartTools.pickNearestEdge({ x: 0, y: 0 }, undefined), null);
 });
 
-// -- Two-finger grab (user, 2026-12-12): both press points keep following their fingers --------
+// -- Two-finger grab: both press points keep following their fingers -------------------------
 
 function rigidMap(p, center0, angle0, res) {
   // A point fixed to the tool: its offset from the tool centre, turned by the angle change.

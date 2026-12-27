@@ -1,27 +1,23 @@
 """Cross-subproject drift check for mission-interpreter's `type_prior.py`
-identification-category copy (`plans/mi-briefing-reading/review-
-stages1-4.md`, required fix 1).
+identification-category copy.
 
 `type_prior.py`'s own `_TYPE_TO_OP_CLASS` is a hand-maintained copy of
 `perception.object_model.profile_for`'s result for a fixed set of real
 DCS unit-type strings (module independence -- mission-interpreter does
-not import body-layer). The two tables used to be pinned against *each
-other* inside mission-interpreter's own test file alone, which is not a
-drift guard: both "sides" of that comparison lived in the same file,
-maintained by the same hand, so a real drift in either table could not
-fail it.
+not import body-layer). Pinning the two tables against *each other* inside
+one subproject's test file is not a drift guard: both "sides" of that
+comparison would live in the same file, maintained by the same hand, so a
+real drift in either table could not fail it.
 
-**The fix, mirroring `mission-interpreter/tests/test_miz_mission_key.py`'s
-own precedent for its shared hex constant**: one anchor table, computed
-once by running `profile_for` directly against each string below
-(checked 2026-12-07) and copied verbatim into *both*
-`mission-interpreter/tests/test_filter_type_prior.py`
-(`_PINNED_TYPE_TO_OP_CLASS`) and this file. Neither subproject imports
-the other's test or source for this comparison -- each side asserts its
-own real implementation against the same externally-fixed literal, so a
-future change to either side's table that isn't mirrored in the other
-now fails *that side's own* test, not silently. Keep both literal tuples
-identical.
+**Mirroring `mission-interpreter/tests/test_miz_mission_key.py`'s own
+precedent for its shared hex constant**: one anchor table, computed once by
+running `profile_for` directly against each string below and copied
+verbatim into *both* `mission-interpreter/tests/test_filter_type_prior.py`
+(`_PINNED_TYPE_TO_OP_CLASS`) and this file. Neither subproject imports the
+other's test or source for this comparison -- each side asserts its own
+real implementation against the same externally-fixed literal, so a
+change to either side's table that isn't mirrored in the other fails
+*that side's own* test, not silently. Keep both literal tuples identical.
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
-"""The paper-sheet calibration store and its routes (plan "Stage 2,
-revised (U10/U11)", Stage 2.2/2.3): `GET /api/v1/calibration/<terrain>/<tier>`,
+"""The paper-sheet calibration store and its routes:
+`GET /api/v1/calibration/<terrain>/<tier>`,
 `PUT .../results`, `POST`/`DELETE .../clicks`. Schema, non-finite numbers,
 caps, atomic persist, the stale-revision refusals and the click/undo
 revision bumps. Synthetic charts only -- a DCS World video game add-on,
@@ -94,7 +94,7 @@ def test_parse_results_accepts_a_valid_document() -> None:
     assert parsed["navaid_gate"] == []  # absent in the doc -- defaults, not refused
 
 
-# --- Stage 2.5 (U15): navaid_gate rings -----------------------------------
+# --- navaid_gate rings -----------------------------------------------------
 
 
 def _ring(**overrides: Any) -> dict[str, Any]:
@@ -216,10 +216,10 @@ def test_parse_results_cell_side_may_lie_beyond_the_image() -> None:
 
 
 def test_parse_results_requested_click_names_a_cell() -> None:
-    """Stage 2.4b (U20): a requested click is keyed by cell, not by
-    paper sheet -- a cell outside the document's own whole-degree
-    range is still accepted (no cross-validation against `cells`, by
-    design: `implementation.md`), but a malformed one is refused."""
+    """A requested click is keyed by cell, not by paper sheet -- a cell
+    outside the document's own whole-degree range is still accepted (no
+    cross-validation against `cells`, by design), but a malformed one is
+    refused."""
     doc = _doc(
         requested_clicks=[
             {
@@ -252,7 +252,7 @@ def test_parse_results_caps_trace_length_and_segment_count(
     assert _bad_path(doc) == "$.segments"
 
 
-# --- parse_click_request (plan "Stage 2.3: clicks") ----------------------------
+# --- parse_click_request -------------------------------------------------------
 
 
 def _seam_toggle(**overrides: Any) -> dict[str, Any]:
@@ -329,8 +329,7 @@ def test_parse_click_request_accepts_every_crossing_kind(kind: str) -> None:
 
 
 def test_parse_click_request_accepts_a_navaid_click() -> None:
-    # Stage 2.5 (U20 adaptation, not fully spelled out by the plan): a
-    # navaid is almost never *on* a whole-degree crossing, so it is
+    # A navaid is almost never *on* a whole-degree crossing, so it is
     # identified by `navaid_id`, not `lat`/`lon` -- unlike the other
     # crossing kinds (`_CROSSING_CLICK_KINDS`), which really are exactly
     # a graticule intersection.
@@ -380,7 +379,7 @@ def test_parse_click_request_refuses_a_non_object_body() -> None:
     assert path == "$"
 
 
-# --- the store: clicks (plan "Stage 2.3: clicks") -------------------------------
+# --- the store: clicks -----------------------------------------------------------
 
 
 def test_store_add_click_assigns_an_id_and_bumps_the_clicks_revision(
@@ -647,7 +646,7 @@ def test_route_put_body_between_sheets_cap_and_results_cap_succeeds(
     calib_server: RasterChartViewerServer,
 ) -> None:
     """Regression for the 2 MiB cap being *reachable*, not only bounded
-    above (reviewer, Stage 2.1/2.2 review, Optional Refinements): a body
+    above: a body
     over `sheets.BODY_MAX_BYTES` (256 KiB) -- the cap every other route
     on this server still uses -- but under `RESULTS_BODY_MAX_BYTES`
     succeeds here, which it would not if this route were still silently
@@ -666,7 +665,7 @@ def test_route_unknown_tier_is_404(calib_server: RasterChartViewerServer) -> Non
     assert _call(calib_server, "GET", "/api/v1/calibration/Nowhere/32m")[0] == 404
 
 
-# --- the click routes (plan "Stage 2.3: clicks") --------------------------------
+# --- the click routes ------------------------------------------------------------
 
 
 def test_route_post_click_then_delete_bumps_revision_each_time(

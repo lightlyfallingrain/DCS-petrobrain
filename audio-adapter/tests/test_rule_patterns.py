@@ -9,19 +9,21 @@ from __future__ import annotations
 import pytest
 
 import rule_patterns
+import vocabulary
 from rule_patterns import (
     CachedRulePromptProvider,
     CompiledPattern,
     CompiledRule,
-    LegacyProbeResult,
     LiteralElement,
     OptionalElement,
     PatternError,
+    RoutingProbeResult,
     RuleRegistry,
     SlotElement,
     WordSetElement,
     compile_rules,
     generate_samples,
+    has_letter_slot,
     match_pattern,
     match_pattern_with_ratio,
     match_rule_with_ratio,
@@ -29,6 +31,7 @@ from rule_patterns import (
     rule_anchor_words,
     rule_words,
 )
+from speech_lexicon import LEXICON
 from vocabulary import normalize_for_match
 
 
@@ -68,7 +71,7 @@ class TestParsePattern:
 
     def test_unknown_slot_type_raises(self) -> None:
         with pytest.raises(PatternError):
-            parse_pattern("scan <deg:bearing>")
+            parse_pattern("scan <deg:unknown_deg>")
 
     def test_unmatched_bracket_raises(self) -> None:
         with pytest.raises(PatternError):
@@ -497,8 +500,8 @@ class TestMatchRuleWithRatio:
 
 
 class TestCompileRules:
-    def _no_legacy_hit(self, text: str) -> LegacyProbeResult:
-        return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+    def _no_legacy_hit(self, text: str) -> RoutingProbeResult:
+        return RoutingProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
     def test_a_rules_own_several_patterns_never_collide_with_each_other(
         self,
@@ -513,7 +516,7 @@ class TestCompileRules:
         here is a bug comparing the rule to itself."""
         accepted, rejected = compile_rules(
             [("mark_here", ("mark here", "mark here"))],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert [r.id for r in accepted] == ["mark_here"]
@@ -523,8 +526,8 @@ class TestCompileRules:
         self,
     ) -> None:
         accepted, rejected = compile_rules(
-            [("mark_here", ("mark here", "scan <deg:bearing>"))],
-            legacy_probe=self._no_legacy_hit,
+            [("mark_here", ("mark here", "scan <deg:unknown_deg>"))],
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -544,7 +547,7 @@ class TestCompileRules:
                 ("mark_here", ("mark here", "scan left")),
                 ("scan_left_other", ("scan left",)),
             ],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -558,7 +561,7 @@ class TestCompileRules:
                     ("turn <direction:left|right> <degrees:angle>",),
                 )
             ],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert [r.id for r in accepted] == ["turn_heading_relative"]
@@ -566,8 +569,8 @@ class TestCompileRules:
 
     def test_bad_grammar_is_rejected_with_a_reason(self) -> None:
         accepted, rejected = compile_rules(
-            [("bad", ("scan <deg:bearing>",))],
-            legacy_probe=self._no_legacy_hit,
+            [("bad", ("scan <deg:unknown_deg>",))],
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -578,7 +581,7 @@ class TestCompileRules:
     def test_duplicate_id_rejects_both(self) -> None:
         accepted, rejected = compile_rules(
             [("dup", ("a",)), ("dup", ("b",))],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -588,7 +591,7 @@ class TestCompileRules:
     def test_two_rules_that_can_both_match_are_both_disabled(self) -> None:
         accepted, rejected = compile_rules(
             [("a", ("scan left",)), ("b", ("scan left",))],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -604,22 +607,22 @@ class TestCompileRules:
         safely absorb, since it recurs on *every* utterance of this
         wording, not just an occasional mis-hearing)."""
 
-        def legacy_hits_scan_left(text: str) -> LegacyProbeResult:
+        def legacy_hits_scan_left(text: str) -> RoutingProbeResult:
             if text == "scan left":
-                return LegacyProbeResult(
+                return RoutingProbeResult(
                     token="scan_left", verb_anchored=True, match_ratio=1.0
                 )
-            return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+            return RoutingProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
             [("new_rule", ("scan left",))],
-            legacy_probe=legacy_hits_scan_left,
+            routing_probe=legacy_hits_scan_left,
             free_speech_guard=(),
         )
         assert accepted == []
         assert rejected[0].id == "new_rule"
 
-    def test_a_legacy_probe_resolving_to_the_rules_own_id_is_not_a_collision(
+    def test_a_routing_probe_resolving_to_the_rules_own_id_is_not_a_collision(
         self,
     ) -> None:
         """`[[BL-17]]` Stage 4's own fix -- a rule whose sample the legacy
@@ -633,7 +636,7 @@ class TestCompileRules:
         disabled`, just above)."""
         accepted, rejected = compile_rules(
             [("hvrt_translate_left", ("left",))],
-            legacy_probe=lambda text: LegacyProbeResult(
+            routing_probe=lambda text: RoutingProbeResult(
                 token="hvrt_translate_left", verb_anchored=True, match_ratio=1.0
             ),
             free_speech_guard=(),
@@ -641,7 +644,7 @@ class TestCompileRules:
         assert [r.id for r in accepted] == ["hvrt_translate_left"]
         assert rejected == []
 
-    def test_legacy_probe_resolving_with_a_fuzzy_near_tie_is_not_a_collision(
+    def test_routing_probe_resolving_with_a_fuzzy_near_tie_is_not_a_collision(
         self,
     ) -> None:
         """`[[BL-17]]` Stage 4 recalibration -- a legacy resolution that
@@ -663,24 +666,24 @@ class TestCompileRules:
         # value rather than assumed.
         near_tie_ratio = measured_own_ratio + (rule_patterns.SEPARATION_MIN / 2)
 
-        def legacy_near_tie(text: str) -> LegacyProbeResult:
+        def legacy_near_tie(text: str) -> RoutingProbeResult:
             if text == "scam two zero":
-                return LegacyProbeResult(
+                return RoutingProbeResult(
                     token="some_other_command",
                     verb_anchored=True,
                     match_ratio=near_tie_ratio,
                 )
-            return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+            return RoutingProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
             [("scan_rule", ("scan <degrees:angle>",))],
-            legacy_probe=legacy_near_tie,
+            routing_probe=legacy_near_tie,
             free_speech_guard=(),
         )
         assert [r.id for r in accepted] == ["scan_rule"]
         assert rejected == []
 
-    def test_legacy_probe_confidently_beating_a_perturbed_sample_keeps_the_rule(
+    def test_routing_probe_confidently_beating_a_perturbed_sample_keeps_the_rule(
         self,
     ) -> None:
         """A legacy resolution beating the rule's own *perturbed* ratio by
@@ -692,16 +695,16 @@ class TestCompileRules:
         stricter check: `test_a_perturbed_sample_confidently_resolving_
         to_another_rule_is_rejected` below."""
 
-        def legacy_confidently_wrong(text: str) -> LegacyProbeResult:
+        def legacy_confidently_wrong(text: str) -> RoutingProbeResult:
             if text == "scam two zero":
-                return LegacyProbeResult(
+                return RoutingProbeResult(
                     token="some_other_command", verb_anchored=True, match_ratio=1.0
                 )
-            return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+            return RoutingProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
             [("scan_rule", ("scan <degrees:angle>",))],
-            legacy_probe=legacy_confidently_wrong,
+            routing_probe=legacy_confidently_wrong,
             free_speech_guard=(),
         )
         assert [r.id for r in accepted] == ["scan_rule"]
@@ -713,16 +716,16 @@ class TestCompileRules:
         """The case U10 names, unchanged: the rule's own clean wording is
         claimed exactly by a legacy command too."""
 
-        def legacy_claims_clean_wording(text: str) -> LegacyProbeResult:
+        def legacy_claims_clean_wording(text: str) -> RoutingProbeResult:
             if text == "scan two zero":
-                return LegacyProbeResult(
+                return RoutingProbeResult(
                     token="some_other_command", verb_anchored=True, match_ratio=1.0
                 )
-            return LegacyProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
+            return RoutingProbeResult(token=None, verb_anchored=False, match_ratio=0.0)
 
         accepted, rejected = compile_rules(
             [("scan_rule", ("scan <degrees:angle>",))],
-            legacy_probe=legacy_claims_clean_wording,
+            routing_probe=legacy_claims_clean_wording,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -731,7 +734,7 @@ class TestCompileRules:
     def test_rule_matching_a_free_speech_guard_sentence_is_disabled(self) -> None:
         accepted, rejected = compile_rules(
             [("attack_rule", ("attack <target:tanks|trucks>",))],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=("attack tanks",),
         )
         assert accepted == []
@@ -749,7 +752,7 @@ class TestCompileRules:
                     ("turn <direction:left|right> <degrees:angle>",),
                 ),
             ],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert [r.id for r in accepted] == ["turn_heading_relative"]
@@ -758,25 +761,23 @@ class TestCompileRules:
     def test_a_rule_pair_colliding_only_after_fuzzy_tolerance_is_caught(
         self,
     ) -> None:
-        """`[[BL-17]]` D13's own "widened D9" case: "scan <degrees:angle>"
-        and "team <degrees:angle>" do not collide on their own exact
-        samples ("scan two zero" vs "team two zero" -- neither's literal
-        is within `_WORD_REPAIR_FLOOR` of the other's), but the perturbed
-        probe word "scam" sits in the fuzzy band against *both* ("scam"
-        vs "scan" and "scam" vs "team"), so the perturbed sample ("scam
-        two zero") matches the other rule's pattern and the pair is
-        caught at load time -- a synthetic fixture pair, since the one
-        real shipped rule has no such partner yet (Stage 3a's own note)."""
+        """`[[BL-17]]` D13's own "widened D9" case: "set <degrees:angle>"
+        and "sin <degrees:angle>" do not collide on their own exact
+        samples (neither literal sounds within `_WORD_REPAIR_FLOOR` of the
+        other), but the perturbed probe word "sit" sounds near *both*, so
+        the perturbed sample ("sit two zero") matches the other rule's
+        pattern and the pair is caught at load time -- a synthetic pair."""
+        assert LEXICON.similarity("set", "sin") < vocabulary._WORD_REPAIR_FLOOR
         accepted, rejected = compile_rules(
             [
-                ("scan_rule", ("scan <degrees:angle>",)),
-                ("team_rule", ("team <degrees:angle>",)),
+                ("set_rule", ("set <degrees:angle>",)),
+                ("sin_rule", ("sin <degrees:angle>",)),
             ],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
-        assert {r.id for r in rejected} == {"scan_rule", "team_rule"}
+        assert {r.id for r in rejected} == {"set_rule", "sin_rule"}
 
     def test_the_same_pair_does_not_collide_without_perturbation(self) -> None:
         """The counterfactual for the test above: the two rules' own
@@ -809,7 +810,7 @@ class TestCompileRules:
                 ("scan_rule", ("scan <degrees:angle>",)),
                 ("scam_rule", ("scam <degrees:angle>",)),
             ],
-            legacy_probe=self._no_legacy_hit,
+            routing_probe=self._no_legacy_hit,
             free_speech_guard=(),
         )
         assert accepted == []
@@ -822,7 +823,7 @@ class TestCompileRules:
         performance-stage3-4.md` Required Fix 1) -- `compile_rules`
         precomputes each accepted rule's `_samples_with_perturbation`
         once, before the O(n^2) rule x rule pass, rather than letting
-        `_rules_collide`/`_collides_with_legacy` recompute it on every
+        `_rules_collide`/`_collides_with_routing` recompute it on every
         pair/rule they are called with. Same call-count-spy style as
         `TestRuleAnchorWordsAndRegistrySwap.
         test_swap_computes_anchor_words_exactly_once` above. Four of the
@@ -854,7 +855,7 @@ class TestCompileRules:
             ("hold_altitude", ("hold altitude",)),
         ]
         accepted, rejected = compile_rules(
-            raw, legacy_probe=self._no_legacy_hit, free_speech_guard=()
+            raw, routing_probe=self._no_legacy_hit, free_speech_guard=()
         )
         assert {r.id for r in accepted} == {rid for rid, _ in raw}
         assert rejected == []
@@ -869,22 +870,21 @@ class TestLiteralFuzz:
     ("left"/"right") is part of the command's own short phrase, fuzzy
     like a literal, while a `SlotElement`'s own open-ended value (a
     number, a landmark name -- genuinely arbitrary, unlike a unit class,
-    which the module docstring's own later correction moved to the
-    closed-set/fuzzy side) stays exact -- every shipped slot type is
-    open-ended today, not by any rule tied to `SlotElement` itself."""
+    which the module docstring puts on the closed-set/fuzzy side) stays
+    exact -- because every shipped slot type is open-ended, not by any
+    rule tied to `SlotElement` itself."""
 
     _PATTERN = "turn <direction:left|right> <degrees:angle>"
 
     def test_mis_transcribed_literal_still_matches(self) -> None:
-        """Ratio is 0.875, not "turn"/"tern"'s own 0.75: E12's revision
-        folds "left"'s exact word-set hit (`1.0`) into the same average,
-        the whole literal-plus-directive phrase scored together."""
+        """ "tern" sounds exactly like "turn" (`[[AA-B11]]`): the phrase
+        scores as heard right."""
         elements = parse_pattern(self._PATTERN)
         result = match_pattern_with_ratio(elements, _words("tern left two zero"))
         assert result is not None
         slots, ratio, ambiguous = result
         assert slots == {"direction": "left", "degrees": 20}
-        assert ratio == pytest.approx(0.875)
+        assert ratio == 1.0
         assert ambiguous is False
 
     def test_exact_literal_still_scores_1_0(self) -> None:
@@ -900,17 +900,16 @@ class TestLiteralFuzz:
         assert match_pattern(elements, _words("xyzzy left two zero")) is None
 
     def test_mis_transcribed_word_set_value_now_resolves_fuzzily(self) -> None:
-        """E12's revision flips the old pin (this test used to assert
-        `None`): "lift" scores 0.75 against "left" -- clears
-        `_WORD_REPAIR_FLOOR` -- and `direction` is a closed-set directive
-        now, not an exact-only value, so it resolves to the canonical
+        """E12: "lift" sounds near "left" -- clears
+        `_WORD_REPAIR_FLOOR` -- and `direction` is a closed-set directive,
+        not an exact-only value, so it resolves to the canonical
         "left", not the mis-heard "lift" itself."""
         elements = parse_pattern(self._PATTERN)
         result = match_pattern_with_ratio(elements, _words("turn lift two zero"))
         assert result is not None
         slots, ratio, ambiguous = result
         assert slots == {"direction": "left", "degrees": 20}
-        assert ratio == pytest.approx((1.0 + 0.75) / 2)
+        assert ratio == pytest.approx((1.0 + LEXICON.similarity("lift", "left")) / 2)
         assert ambiguous is False
 
     def test_word_set_never_silently_flips_the_wrong_way(self) -> None:
@@ -933,48 +932,38 @@ class TestLiteralFuzz:
         caller has a best guess to describe in a confirm question) but
         is flagged `near_tie=True`, folding into the same `ambiguous`
         disposition two competing rules already get at a near-tie.
-        Constructed directly against `_resolve_word_set` with synthetic
-        options engineered to tie exactly (measured: "cab" scores
-        0.6667 against both "cap" and "cat") rather than hunting real
-        English words for a contrived near-rhyme, since the point is the
-        near-tie *mechanism*, not any specific word pair -- "left"/
-        "right" themselves are different enough in spelling that no
-        natural mishearing lands this close to both at once."""
+        Synthetic options that tie exactly by sound: "bat" is one
+        voicing flip from both "pat" and "bad"."""
         best_word, ratio, near_tie = rule_patterns._resolve_word_set(
-            "cab", ("cap", "cat")
+            "bat", ("pat", "bad")
         )
-        assert best_word == "cap"  # first-seen wins a genuine tie, deterministically
+        assert best_word == "pat"  # first-seen wins a genuine tie, deterministically
         assert near_tie is True
-        assert ratio == pytest.approx(2 / 3)
+        assert ratio == pytest.approx(LEXICON.similarity("bat", "bad"))
         assert ratio >= rule_patterns._WORD_REPAIR_FLOOR
 
     def test_word_set_match_folds_near_tie_into_match_ambiguous(self) -> None:
         """The same near-tie, now through the full grammar: a rule using
-        a synthetic `<choice:cap|cat>` word-set must come back
-        `ambiguous=True` on "cab" even though there is only one rule and
+        a synthetic `<choice:pat|bad>` word-set must come back
+        `ambiguous=True` on "bat" even though there is only one rule and
         one slot -- E12's whole point is that this can happen with no
         second rule competing at all."""
-        elements = parse_pattern("set <choice:cap|cat>")
-        result = match_pattern_with_ratio(elements, _words("set cab"))
+        elements = parse_pattern("set <choice:pat|bad>")
+        result = match_pattern_with_ratio(elements, _words("set bat"))
         assert result is not None
         _slots, _ratio, ambiguous = result
         assert ambiguous is True
 
     def test_slot_value_is_never_fuzzy_repaired(self) -> None:
         """Same pin, for a `SlotElement` rather than a `WordSetElement`
-        -- narrowed by `[[BL-B129]]` D3, which is a deliberate, named
-        exception, not a reopening of this test's own claim. **D3 adds
-        a small, deterministic homophone *table*
-        (`_DIGIT_WORD_HOMOPHONES`, `TestDigitWordHomophones` above),
-        never a character-ratio fallback** -- "free" used to be this
-        test's own example precisely because it scored 0.667 against
-        "three" with nothing to forgive it; D3's own table now maps
-        "free" to "three" by name (the plan's own homophone list), so
-        it is no longer a case of "not a digit at all." "degrees" is
-        not in that table and scores only 0.5 against "three" (the same
-        ballpark "free" used to sit in) -- it still fails to parse,
-        pinning that a digit run has no *general* ratio-based fallback,
-        only the one named table D3 ships."""
+        -- narrowed by D3, a deliberate, named exception, not a reopening
+        of this test's own claim. **D3 is a small, deterministic homophone
+        *table* (`_DIGIT_WORD_HOMOPHONES`, `TestDigitWordHomophones`
+        above), never a character-ratio fallback** -- the table maps
+        "free" (0.667 against "three") to "three" by name. "degrees" is
+        not in that table and scores only 0.5 against "three" -- it fails
+        to parse, pinning that a digit run has no *general* ratio-based
+        fallback, only the one named table D3 ships."""
         elements = parse_pattern("<deg:heading>")
         assert match_pattern(elements, _words("heading degrees one five")) is None
 
@@ -1153,9 +1142,8 @@ class TestDistanceSlot:
         """`vocabulary.normalize_for_match` rewrites a genuine
         `digits.digits` run to the word "point" before this slot ever
         sees the words (`plans/set-mark/plan.md` Amendment 2) -- a
-        transcript literally containing "3.5" now reads as the decimal
-        3.5, no longer the digit-by-digit concatenation "35" a former
-        version of this test pinned as a known gap."""
+        transcript literally containing "3.5" reads as the decimal 3.5,
+        not the digit-by-digit concatenation "35"."""
         assert self._parse("3.5 km") == {"d": 3500}
 
     def test_a_dotted_bearing_chain_is_not_mistaken_for_a_decimal(self) -> None:
@@ -1312,30 +1300,67 @@ class TestRuleAnchorWordsAndRegistrySwap:
 
 class TestCachedRulePromptProvider:
     """`[[BL-17]]` D15 item 2 -- the prompt builder is only called again
-    when `registry.version` changes."""
+    when `registry.version` changes, or (`[[BL-B175]]`) Petrovich's modes."""
+
+    @staticmethod
+    def _provider(
+        registry: RuleRegistry,
+    ) -> tuple[CachedRulePromptProvider, list[tuple[str, ...]]]:
+        calls: list[tuple[str, ...]] = []
+
+        def build(rules: tuple[CompiledRule, ...], modes: frozenset[str]) -> str:
+            calls.append(tuple(sorted(modes)))
+            return (
+                "PROMPT:"
+                + ",".join(r.id for r in rules)
+                + ":"
+                + ",".join(sorted(modes))
+            )
+
+        return CachedRulePromptProvider(registry, build), calls
 
     def test_caches_until_version_changes(self) -> None:
         registry = RuleRegistry()
-        calls: list[list[str]] = []
-
-        def build(extra_words: list[str]) -> str:
-            calls.append(extra_words)
-            return "PROMPT:" + ",".join(extra_words)
-
-        provider = CachedRulePromptProvider(registry, build)
-        assert provider() == "PROMPT:"
-        assert provider() == "PROMPT:"
+        provider, calls = self._provider(registry)
+        assert provider() == "PROMPT::"
+        assert provider() == "PROMPT::"
         assert len(calls) == 1
 
         scan_rule = _rule("scan_rule", "scan <degrees:angle>")
         registry.swap((scan_rule,), "v2")
-        assert provider() == "PROMPT:scan"
+        assert provider() == "PROMPT:scan_rule:"
         assert len(calls) == 2
 
         # Calling again with the same (now non-empty) version is still
         # cached.
-        assert provider() == "PROMPT:scan"
+        assert provider() == "PROMPT:scan_rule:"
         assert len(calls) == 2
+
+    def test_rebuilds_when_modes_change(self) -> None:
+        registry = RuleRegistry()
+        provider, calls = self._provider(registry)
+        provider()
+        registry.modes = frozenset({"flying"})
+        assert provider() == "PROMPT::flying"
+        assert provider() == "PROMPT::flying"
+        registry.modes = frozenset()
+        assert provider() == "PROMPT::"
+        assert calls == [(), ("flying",), ()]
+
+
+class TestLetterSlots:
+    """`[[BL-B175]]` -- letters leave the first pass; a rule with letters is
+    known so it can get its own second pass."""
+
+    def test_rule_words_without_letters(self) -> None:
+        snail = _rule("snail", "set mark snail <a:IRSA> [<b:IRSA>]")
+        words = rule_words(snail, letters=False)
+        assert words == ["set", "mark", "snail"]
+        assert "foxtrot" in rule_words(snail)
+
+    def test_has_letter_slot(self) -> None:
+        assert has_letter_slot(_rule("snail", "snail [<b:IRSA>]"))
+        assert not has_letter_slot(_rule("turn", "turn <direction:left|right>"))
 
 
 class TestNamedWordSetIrsa:

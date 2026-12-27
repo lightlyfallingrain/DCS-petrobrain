@@ -1,7 +1,6 @@
 """`rules.loader.load_rules` -- reading `*.lua` files in sorted order and
-collecting registrations/failures (`plans/speech-rules/plan.md` Stage 1b
-item 4: "a syntax error disables only that file, a duplicate id disables
-both, a bad `when.speech` disables the rule")."""
+collecting registrations/failures: a syntax error disables only that file,
+a duplicate id disables both, a bad `when.speech` disables the rule."""
 
 from __future__ import annotations
 

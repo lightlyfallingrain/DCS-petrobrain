@@ -1,5 +1,4 @@
-"""Tests for `filter.relevance.is_relevant_flight` (`plans/mi-brief-
-prose/plan.md` Stage 3).
+"""Tests for `filter.relevance.is_relevant_flight`.
 
 The four tests are pinned with clean, boundary-exact synthetic
 coordinates (mirroring `body-layer/tests/test_association.py`'s own
@@ -8,8 +7,8 @@ deterministic and don't depend on disputed real-mission geometry. A
 second block reproduces the real CSAR mission's own measured numbers
 (`mission-interpreter/research/2026-12-08-pilot-brief-real-bytes.md`),
 asserting the **measured** outcome -- which, for three of the six real
-flights, disagrees with the plan's own worked table; see that research
-note and `filter/relevance.py`'s own module docstring for the two
+flights, disagrees with a hand-worked expectation; see that research
+note and `filter/relevance.py`'s own module docstring for the
 documented discrepancies this file does not paper over.
 """
 
@@ -198,8 +197,8 @@ def test_operating_in_area_false_when_task_waypoint_is_outside_bubble() -> None:
 
 def test_high_altitude_transit_near_route_is_not_relevant() -> None:
     """A high-altitude waypoint near the route but carrying no Orbit/
-    attack task is a transient pass, not "operating" -- explore notes:
-    "I'm not interested in friendly jets passing over at high alt."
+    attack task is a transient pass, not "operating" -- friendly jets
+    passing over at high altitude are not of interest.
     """
     flight = (_waypoint(0, 5_000.0, 1_000.0, altitude_m=9000.0),)
 
@@ -241,8 +240,7 @@ def test_single_waypoint_flight_near_departure_is_not_relevant() -> None:
     leaves the ground, parked near ownship's own departure point, is
     excluded from every geometry test -- without this a parked flight at
     the shared base would trivially pass "low and in area" through base
-    proximity alone (rejected explicitly by the explore notes: "same
-    base may launch very different flights - no")."""
+    proximity alone (the same base may launch very different flights)."""
     flight = (_waypoint(0, 100.0, 50.0, altitude_m=29.0),)  # one waypoint only
 
     assert (
@@ -276,7 +274,7 @@ def test_no_own_route_is_never_relevant() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Real CSAR mission geometry (research note, 2026-12-08) -- own route is
+# Real CSAR mission geometry (research note) -- own route is
 # WP0 (Khmeimim) -> WP1, matching the mock's own "15 deg, 28.0 km".
 # ---------------------------------------------------------------------------
 
@@ -330,9 +328,8 @@ def test_real_wingloong_uav_operating_in_area_despite_6000m_altitude() -> None:
 
 def test_real_parked_mi26_not_relevant_with_the_documented_guard() -> None:
     """`Rotary-3` (group 530): one waypoint ("From Parking Area"),
-    parked 904 m from ownship's own departure leg -- the plan's own
-    worked table says `False`; either documented fix alone makes this
-    hold (the ground-action exclusion, or the single-waypoint guard --
+    parked 904 m from ownship's own departure leg -- not relevant;
+    either documented guard alone makes this hold (the ground-action exclusion, or the single-waypoint guard --
     see the module docstring and the research note's "found
     discrepancy": a strict reading of the four tests alone reads `True`
     here)."""
@@ -364,8 +361,8 @@ def test_real_su33_cap_reads_relevant_despite_the_plans_own_table() -> None:
     """`SU-35-23` (group 729): orbits only 3 323 m from ownship's own
     departure leg -- well inside the 10 km bubble -- while flying a real
     `Orbit` task. Under the four tests exactly as written this reads
-    `True`; the plan's own worked table says `False`. No guard in this
-    module changes this (see module docstring and the research note's
+    `True`, though a hand-worked expectation said `False`. No guard in
+    this module changes this (see module docstring and the research note's
     second documented discrepancy) -- asserting the measured outcome
     rather than papering over it."""
     flight = (
@@ -385,8 +382,8 @@ def test_real_su33_cap_reads_relevant_despite_the_plans_own_table() -> None:
 def test_real_su25_attack_task_reads_not_relevant_despite_the_plans_amendment() -> None:
     """`SU-25-30` (group 730): its `AttackGroup` task sits at
     `(82214, 2791)`, 16 117 m from ownship's own route -- outside the
-    10 km bubble. The plan's own amendment describes this pair as
-    relevant ("~4 km from the pickup"), but that distance is measured
+    10 km bubble. A hand-worked reading called this pair relevant
+    ("~4 km from the pickup"), but that distance is measured
     from the **target group's** actual position (never read by this
     filter, no-omniscience) to the pickup, not from the Su-25's own task
     waypoint to ownship's route -- the only distance this filter can
@@ -413,7 +410,7 @@ def test_real_su25_attack_task_reads_not_relevant_despite_the_plans_amendment() 
 
 
 def test_player_bubble_radius_m_pinned_against_body_layer() -> None:
-    """**The shared anchor (module independence, root `CLAUDE.md`).**
+    """**The shared anchor (module independence).**
     `PLAYER_BUBBLE_RADIUS_M` is a copied literal, not an import, from
     body-layer's `perception.association.PLAYER_BUBBLE_RADIUS_M` -- this
     pins this side's own copy against the externally-fixed value;

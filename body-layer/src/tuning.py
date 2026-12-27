@@ -1,8 +1,7 @@
-"""The behaviour-constant tuning loader -- `plans/configurable-constants/
-plan.md` Stage 1. Every behaviour-affecting constant this project exposes
+"""The behaviour-constant tuning loader. Every behaviour-affecting constant this project exposes
 resolves to one of these accessors at module import, so the value is fixed
-before anything else in the process runs (the module docstring's own
-reasoning: body-layer binds constants by value at import -- `from belief.
+before anything else in the process runs (body-layer binds constants by
+value at import -- `from belief.
 decay import OBSERVED_WINDOW_S` in `contacts.py` -- so a later `setattr` on
 the defining module never reaches an importer that already ran. Resolving
 at the declaration, not after, is the only workable choice).
@@ -11,30 +10,27 @@ at the declaration, not after, is the only workable choice).
 first accessor call or `validate_against_defaults()` call -- never from a
 CLI flag.** `argparse` in `main()` runs after every import has completed,
 so a `--tuning PATH` flag would be parsed too late to affect anything it
-named, and would fail silently. Put this lapse condition here, not only in
-the plan, per the plan's own "Risks & Unknowns": if a future change reads
-the path from `argparse` instead, every override becomes a silent no-op.
+named, and would fail silently: if a change reads the path from `argparse`
+instead, every override becomes a silent no-op.
 
-**Decision 4 REVISED (plan, 2026-10-15): every bad value warns and
-continues on the code default. Nothing refuses to start.** The one
-exception the plan's Decision 4a resolves: `PETROBRAIN_TUNING` named but
-the file is missing or unreadable is *also* not fatal -- it warns loudly
+**Every bad value warns and continues on the code default. Nothing refuses
+to start.** That includes `PETROBRAIN_TUNING` named but the file missing or
+unreadable -- it warns loudly
 (the whole override set is absent, not one key) and runs on defaults, same
 as every other case. There is no case in this module that raises past
 accessor/`validate_against_defaults()` call time.
 
-**The one cross-key coupling this loader knows about (review's Required
-Fix 1, `plans/configurable-constants/review.md`): `belief.decay`'s
-`OBSERVED_WINDOW_S < POSITION_HALF_LIFE_S` invariant.** `OBSERVED_WINDOW_S`
+**The cross-key couplings this loader knows about: `belief.decay`'s
+`OBSERVED_WINDOW_S < POSITION_HALF_LIFE_S` invariant** (and a second one,
+see `_check_scan_decay_coupling`). `OBSERVED_WINDOW_S`
 is `len(perception.gaze.SCAN_PLAN) * perception.gaze.FOCUS_DWELL_S`, not a
 key of its own, so no per-key `lo`/`hi` bound can see the coupling between
 `perception.gaze.FOCUS_DWELL_S`, `perception.gaze.SCAN_PLAN`, and
 `belief.decay.POSITION_HALF_LIFE_S` -- two overrides that are each inside
-their own declared bounds can still violate it, and `belief.decay` used to
-enforce it with a bare `assert`, i.e. a disguised refusal to start, exactly
-the thing Decision 4 REVISED exists to prevent. `_check_scan_decay_coupling`
-below is the fix: a single targeted check for this one known relationship
-(not a general cross-key framework, out of scope per the review), run from
+their own declared bounds can still violate it, and a bare `assert` on a
+tuned value would be a disguised refusal to start. `_check_scan_decay_coupling`
+below is a targeted check for the known relationships (not a general
+cross-key framework), run from
 inside `real`/`sequence` for exactly these three keys, before either of
 `perception.gaze`'s two accessor calls returns -- it has to run there,
 not in `belief.decay` where the invariant conceptually lives, because
@@ -92,7 +88,7 @@ from typing import Any, Literal
 from perception.geometry import n_sectors_for_legs
 
 #: The one environment variable this module reads. Not a CLI flag -- see
-#: the module docstring and plan Decision 2.
+#: the module docstring.
 _ENV_VAR = "PETROBRAIN_TUNING"
 
 #: Where the generated, committed registry lives relative to this file
@@ -126,12 +122,11 @@ class RejectedEntry:
     code default is in force instead. `reason` is one of "unknown key",
     "wrong type", "out of range", "unrecognised table entry" -- the
     classification the startup block and `--print-tuning` both render,
-    per the plan's "Failure behaviour" distinction between a typo (the
-    edit was never read) and an out-of-range value (the edit was read and
-    rejected). "invariant violation" is the one addition past the plan
-    (review's Required Fix 1): the key's own value was fine on its own
+    distinguishing a typo (the edit was never read) from an out-of-range
+    value (the edit was read and rejected). "invariant violation": the
+    key's own value was fine on its own
     terms, but combined with another key's override it would break the
-    one cross-key coupling `_check_scan_decay_coupling` knows about --
+    cross-key couplings `_check_scan_decay_coupling` knows about --
     `detail` names the invariant and every key rejected alongside it."""
 
     key: str
@@ -149,7 +144,7 @@ class RejectedEntry:
 @dataclass(frozen=True, slots=True)
 class DefaultedEntry:
     """A key with no override present -- the sparse-file normal case,
-    never warned about (plan's "Failure behaviour" table)."""
+    never warned about."""
 
     key: str
     default: Any
@@ -160,7 +155,7 @@ class DefaultedEntry:
 class Resolution:
     """The one object both the startup block and `--print-tuning` render
     from, so there is exactly one place that classifies a key, never two
-    that could disagree (plan, "Making a rejection visible")."""
+    that could disagree."""
 
     tuning_path: str | None
     file_status: FileStatus
@@ -300,15 +295,12 @@ def _coerce_number(raw_value: Any) -> float | None:
     return None
 
 
-#: The one cross-key coupling this loader knows about -- see the module
+#: The cross-key couplings this loader knows about -- see the module
 #: docstring and `_check_scan_decay_coupling` below. Not a general
 #: mechanism: these five dotted keys are named literally, nowhere else in
-#: this module, and nothing generalises this to a second coupling without
-#: writing a second named check. **Extended from three to five keys**
-#: (`plans/expected-area-check/plan.md` Stage 1, "Cross-key coupling"):
-#: `GLASS_BUDGET_PER_CYCLE_S`/`LOST_THRESHOLD_S` join the original three,
-#: for the second invariant (I2) `_check_scan_decay_coupling` now also
-#: enforces.
+#: this module, and a further coupling needs its own named check.
+#: `GLASS_BUDGET_PER_CYCLE_S`/`LOST_THRESHOLD_S` serve the second
+#: invariant (I2).
 _FOCUS_DWELL_S_KEY = "perception.gaze.FOCUS_DWELL_S"
 _SCAN_PLAN_KEY = "perception.gaze.SCAN_PLAN"
 _GLASS_BUDGET_PER_CYCLE_S_KEY = "perception.gaze.GLASS_BUDGET_PER_CYCLE_S"
@@ -354,22 +346,18 @@ def _coupling_effective_value(state: _State, key: str) -> Any:
 
 
 def _check_scan_decay_coupling(state: _State) -> None:
-    """The targeted fix for review's Required Fix 1, **extended to two
-    invariants over five keys** (`plans/expected-area-check/plan.md`
-    Stage 1, "Cross-key coupling"): before any of the five coupled keys'
+    """The targeted cross-key check, **two invariants over five keys**:
+    before any of the five coupled keys'
     own accessor call returns, check whether the combination they would
     resolve to violates either of `belief.decay`'s two invariants --
 
-    - **I1 (original; code unchanged, re-purposed by `[[BL-B112]]`)**:
-      `OBSERVED_WINDOW_S` (`len(SCAN_PLAN) * FOCUS_DWELL_S`) must stay
-      below `POSITION_HALF_LIFE_S`. No longer protects `certainty_of`'s
-      tracked/estimated split, which is now growth-distance-based and
-      does not read `POSITION_HALF_LIFE_S` at all (`belief.decay.
-      certainty_of`'s own docstring) -- it protects `position_confidence`'s
-      decay curve instead: at or above `POSITION_HALF_LIFE_S`, a contact
+    - **I1**: `OBSERVED_WINDOW_S` (`len(SCAN_PLAN) * FOCUS_DWELL_S`) must
+      stay below `POSITION_HALF_LIFE_S`. It protects `position_confidence`'s
+      decay curve (`certainty_of`'s tracked/estimated split is
+      growth-distance-based and does not read `POSITION_HALF_LIFE_S`): at or above `POSITION_HALF_LIFE_S`, a contact
       still being actively watched would already read numerically
       doubted.
-    - **I2 (new)**: `WORST_REVISIT_S` (`OBSERVED_WINDOW_S +
+    - **I2**: `WORST_REVISIT_S` (`OBSERVED_WINDOW_S +
       GLASS_BUDGET_PER_CYCLE_S + n_sectors(SCAN_PLAN) * 1.0`, the real
       cliff a *busy* revisit can fall off, not just a quiet sweep) must
       stay below both `LOST_THRESHOLD_S` and `GROUP_REIDENTIFY_WINDOW_S`
@@ -461,7 +449,7 @@ def _check_scan_decay_coupling(state: _State) -> None:
 def real(key: str, default: float, *, lo: float, hi: float, status: Status) -> float:
     """A scalar float tunable. Composition: the override replaces the
     default if present and valid; otherwise the default stays in force,
-    reported per the plan's "Failure behaviour" table."""
+    reported as a rejection."""
     state = _get_state()
     if key in _COUPLED_KEYS:
         _check_scan_decay_coupling(state)
@@ -570,8 +558,7 @@ def table(
     """A table-valued tunable. Composition: merge **per entry** -- an
     entry key with no match in `default` is rejected as its own key
     (`f"{key}.{entry_key}"`), that entry stays at its code default, and
-    the rest of the table's valid entries still apply (plan's "Failure
-    behaviour", table-entry row)."""
+    the rest of the table's valid entries still apply."""
     state = _get_state()
     result = dict(default)
 
@@ -660,7 +647,7 @@ def validate_against_defaults(defaults_path: Path | None = None) -> Resolution:
     Validates the override file's keys against `config/defaults.toml`,
     the committed, generated registry -- not against whatever this
     process happens to have imported, so there is no import-order
-    dependency (plan, "Where the files live and how they compose")."""
+    dependency."""
     state = _get_state()
     if state.file_status != "loaded":
         return state.resolution
@@ -690,15 +677,14 @@ _BLOCK_RULE = "=" * 63
 
 def render_startup_block(resolution: Resolution) -> str:
     """The startup block -- printed once, not interleaved with ordinary
-    log lines (plan, "Making a rejection visible"). An empty `rejected`
+    log lines. An empty `rejected`
     section reads as confirmation, not absence of information."""
     if resolution.file_status == "unset":
         return f"tuning: no override file ({_ENV_VAR} unset)"
 
     if resolution.file_status in ("missing", "unreadable"):
-        # Decision 4a's resolution: a named-but-unreadable file is not
-        # fatal, same policy as every other bad value (Decision 4
-        # REVISED) -- but it is the one case where *all* overrides are
+        # A named-but-unreadable file is not fatal, same policy as every
+        # other bad value -- but it is the one case where *all* overrides are
         # absent rather than one, so the message says so plainly rather
         # than looking like an ordinary single-key rejection.
         return (

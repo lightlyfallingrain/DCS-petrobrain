@@ -1,7 +1,7 @@
 """Which services exist on this machine, and how a start command is built from toggled options.
 
 The launcher drives the existing `run-scripts/run-*.sh` scripts and does not hold a second copy of
-their command lines (X-B40 plan): a toggled option is appended, and reaches the service through the
+their command lines: a toggled option is appended, and reaches the service through the
 script's own `"$@"`.
 """
 
@@ -15,7 +15,6 @@ from pathlib import Path
 from launcher.helpparse import HelpOption
 
 # Flags that draw on the terminal (no place for them in a 10-line log pane), or that print and exit.
-# User, 2026-11-19: "terminal draw debug option not available in launcher."
 _BODY_HIDDEN = frozenset(
     {
         "--eyesight-view",
@@ -33,7 +32,7 @@ class Service:
     script: str
     hidden: frozenset[str] = field(default_factory=frozenset)
     # Windows-side services only: a fragment of the `python.exe` command line, used to kill a
-    # leftover Windows process if stopping the WSL side did not end it (X-B40, unverified).
+    # leftover Windows process if stopping the WSL side did not end it (unverified).
     windows_marker: str | None = None
 
 
@@ -41,15 +40,9 @@ _MAC: tuple[Service, ...] = (
     Service("audio-adapter", "run-audio-adapter.sh"),
     Service("piper", "run-piper-mac.sh"),
     Service("brain", "run-brain.sh"),
-    # BL-15 Stage 2 (plans/bl15-mission-start/plan-stage2.md Stage 3):
     # world-model's multi-theatre API, which body-layer and MI talk to.
     Service("world-model", "run-world-model-api.sh"),
-    # MI was kept out while its player-intent questions were typed into its
-    # stdin (U3). Questions are off (run-mission-interpreter.sh passes
-    # --no-questions), so stdin is never read and it can run here (user,
-    # 2026-12-15). Superseded 2026-12-16 by BL-B12: the console and
-    # --no-questions are gone; MI never reads stdin, the pilot answers on the
-    # brief page.
+    # MI never reads stdin (the pilot answers on the brief page), so it can run here.
     Service("mission-interpreter", "run-mission-interpreter.sh"),
     Service("body-layer", "run-body-layer.sh", _BODY_HIDDEN),
 )
@@ -74,7 +67,7 @@ _WSL: tuple[Service, ...] = (
 
 
 def detect_platform() -> str:
-    """'wsl' or 'mac' -- the two shells the launcher supports (user, 2026-11-17)."""
+    """'wsl' or 'mac' -- the two shells the launcher supports."""
     try:
         if "microsoft" in Path("/proc/version").read_text().lower():
             return "wsl"

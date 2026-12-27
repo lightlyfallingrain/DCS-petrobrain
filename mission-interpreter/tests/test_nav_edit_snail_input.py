@@ -1,4 +1,4 @@
-"""`nav_edit.snail_input.complete_snail` (user, 2026-12-11)."""
+"""`nav_edit.snail_input.complete_snail`."""
 
 import pytest
 

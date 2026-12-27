@@ -1,6 +1,5 @@
-"""`plans/set-mark/plan.md` Stage 3 -- `ConsolePerceptionRunner.
-ownship_history` (the PTT-release ring buffer) and `body.
-ownship_at_or_before`."""
+"""`ConsolePerceptionRunner.ownship_history` (the PTT-release ring buffer)
+and `body.ownship_at_or_before`."""
 
 from __future__ import annotations
 
@@ -33,6 +32,7 @@ def _telemetry(x: float, z: float) -> dict[str, Any]:
         "bank_rad": 0.0,
         "altitude_msl_m": 350.0,
         "altitude_agl_m": 350.0,
+        "aircraft_type": "Mi-24P",
     }
 
 

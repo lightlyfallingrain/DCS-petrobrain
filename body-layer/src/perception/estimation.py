@@ -1,19 +1,15 @@
-"""The perception-side error model and perturbation -- `plans/
-precise-position-belief/plan.md`, restructured by `plans/
-relative-distance-grouping/plan.md` (`BL-B108`) Stage 1. Replaces
-`naked_eye_source.py`'s reporting-vocabulary quantisation (the deleted
-`_quantise_bearing`/`_quantise_range_m`), which snapped every estimate onto
-one of a small number of buckets and, worse, snapped range onto the
-bucket's *upper bound* -- a systematic long bias of up to a full bucket
-width, not a conservative coarsening (plan's "The diagnosis, verified").
+"""The perception-side error model and perturbation. Estimates are
+continuous, never snapped onto reporting-vocabulary buckets: snapping range
+onto a bucket's *upper bound* is a systematic long bias of up to a full
+bucket width, not a conservative coarsening.
 
-**The model, as of `BL-B108`.** A look's down-range (along line-of-sight)
-error is no longer one independent-per-look draw plus a never-redrawn
-per-object bias. A real observer judges *relative* distance -- which of two
-things is further, whether a sighting is the thing seen before -- far
-better than he judges the absolute number, via size, depression angle and
-terrain cues that are shared by everything seen from about the same place.
-The down-range error is now three parts, as a fraction of a look's own
+**The model.** A look's down-range (along line-of-sight) error is not one
+independent-per-look draw plus a never-redrawn per-object bias. A real
+observer judges *relative* distance -- which of two things is further,
+whether a sighting is the thing seen before -- far better than he judges
+the absolute number, via size, depression angle and terrain cues that are
+shared by everything seen from about the same place. The down-range error
+is three parts, as a fraction of a look's own
 `sigma_down_m = RANGE_FRACTIONAL_SIGMA * true_range_m * optic_scale`:
 
     e_range = sigma_down_m * ( s * Z_view(bearing, ln R)
@@ -36,8 +32,7 @@ what a repeat look from the *same* geometry still varies by, bounded to a
 small share (`RANGE_LOOK_SHARE`) of the total, since a repeat look mostly
 sees the same cues.
 
-**Cross-optic correlation, as of the `BL-B108` amendment (2026-10-31,
-"cross-optic error model").** `Z_view`/`Z_near` are built from a *tiered*
+**Cross-optic correlation.** `Z_view`/`Z_near` are built from a *tiered*
 (nested) field, not a flat per-optic key: a better optic sees the same
 scene with less blur, so the tightest optic in the range-scale ladder
 (`sight_narrow < sight_wide < binocular < unaided`, by `_RANGE_SIGMA_
@@ -49,15 +44,9 @@ where fusing them never extrapolates past either (see `optic_range_
 correlation`'s own docstring for why this ladder, not a flat shared
 fraction, is the only structure that keeps that true). The `"scope"`
 class (hybrid source) is outside the ladder and keeps its own fully
-independent field, as before. `z_look` stays per-optic, per-poll,
-independent, unchanged. This *replaces* the review follow-up's flat
-`CROSS_OPTIC_RANGE_SHARE` scale (retired, `plan.md` amendment
-"Verification of the current code"): that scale let belief declare a
-cross-optic correlation the noise itself did not have, which review
-round 2 found reopened the plan's own same-optic "clear case" guarantee
-at ordinary tactical spacing. See `stable_range_correlation`'s and
-`optic_range_correlation`'s own docstrings for the closed form belief
-needs.
+independent field. `z_look` stays per-optic, per-poll, independent. See
+`stable_range_correlation`'s and `optic_range_correlation`'s own
+docstrings for the closed form belief needs.
 
 `stable_range_correlation` is the **only** place `belief/` learns how two
 looks' down-range errors correlate -- it reads these model parameters
@@ -65,47 +54,44 @@ looks' down-range errors correlate -- it reads these model parameters
 realisation functions below (`_field_value`, `_stable_fraction`) are
 private to this module.
 
-**Per-optic range scale, as of `BL-B64` Stage 1b (`BL-B55`).** `look_sigma_
-m` scales `sigma_down_m`/`sigma_cross_m` by the active `Optic`.
-`UNAIDED_OPTIC` is unaffected by construction (both scales 1.0, pinned by
-`test_estimation.py`). `BINOCULAR_OPTIC` now gets a declared range scale
-too (`BINOCULAR_RANGE_SIGMA_SCALE`, `BL-B108`, Q3) -- better apparent-size
-judgement through glass tightens the absolute number as well as the
-relative one, between naked eye (1.0, loosest) and the two sight optics
-(0.5/0.3, tightest, stadimeter-aided). Cross-range from the sight's own
-field of view relative to binocular `BEARING_SIGMA_DEG` is itself
-calibrated against (`_SIGHT_BEARING_SIGMA_SCALE_BY_OPTIC`, derived from the
-FOV ratio, not an independent judgement call). **Never derived from
-`UNAIDED_OPTIC`'s own `fov_half_angle_deg`** -- that field is a
-peripheral-vision envelope as of direction §14, not a measure of pointing
-precision, so it has no bearing on this scale at all.
+**Per-optic range scale.** `look_sigma_m` scales `sigma_down_m`/
+`sigma_cross_m` by the active `Optic`. `UNAIDED_OPTIC` is unaffected by
+construction (both scales 1.0, pinned by `test_estimation.py`).
+`BINOCULAR_OPTIC` gets a declared range scale (`BINOCULAR_RANGE_SIGMA_
+SCALE`) -- better apparent-size judgement through glass tightens the
+absolute number as well as the relative one, between naked eye (1.0,
+loosest) and the two sight optics (0.5/0.3, tightest, stadimeter-aided).
+Cross-range from the sight's own field of view relative to binocular
+`BEARING_SIGMA_DEG` is itself calibrated against
+(`_SIGHT_BEARING_SIGMA_SCALE_BY_OPTIC`, derived from the FOV ratio, not an
+independent judgement call). **Never derived from `UNAIDED_OPTIC`'s own
+`fov_half_angle_deg`** -- that field is a peripheral-vision envelope, not a
+measure of pointing precision, so it has no bearing on this scale at all.
 
 **A group is ranged once, with a shared draw, by construction, not by a
-special case here** (direction §11). `naked_eye_source._build_observation`
-calls `look_sigma_m`/`perturbed_bearing_range` exactly once per cluster
-already (one `Observation` per group), so threading the active optic
-through that one existing call is what makes a group's position error a
-single shared draw -- nothing in this module has to know what a "group" is
-for that to hold. The field model above goes further: it also makes two
-*different* clusters seen together share most of their down-range error,
-without either call knowing about the other.
+special case here.** `naked_eye_source._build_observation` calls
+`look_sigma_m`/`perturbed_bearing_range` exactly once per cluster (one
+`Observation` per group), so threading the active optic through that one
+call is what makes a group's position error a single shared draw --
+nothing in this module has to know what a "group" is for that to hold. The
+field model above goes further: it also makes two *different* clusters seen
+together share most of their down-range error, without either call knowing
+about the other.
 
-**Perturb, don't just declare** (plan Decision 1, user-approved): stating
-an uncertainty on an exact-truth number would make `belief/percept.py`'s
-no-omniscience boundary a comment, not a mechanism -- a heavily-observed
-contact would converge exactly onto truth. Every reported bearing/range is
-therefore perturbed by a draw from its own declared error ellipse, computed
-here and combined by `perturbed_bearing_range`:
+**Perturb, don't just declare** (user's rule): stating an uncertainty on an
+exact-truth number would make `belief/percept.py`'s no-omniscience boundary
+a comment, not a mechanism -- a heavily-observed contact would converge
+exactly onto truth. Every reported bearing/range is therefore perturbed by
+a draw from its own declared error ellipse, computed here and combined by
+`perturbed_bearing_range`:
 
-- **Cross-range (bearing)** keeps its own per-observation draw
+- **Cross-range (bearing)** has its own per-observation draw
   (`_deterministic_unit_gaussian_pair`, hashed off the observation id) plus
   a never-redrawn per-object systematic bias (`systematic_bias_m`, hashed
-  off the object id). Unchanged by `BL-B108` -- bearing's stable structure
-  is out of scope (plan's "Bearing ... is out of scope and unchanged").
-- **Down-range (range)** is the three-part draw above. **The per-object
-  systematic bias on this axis is retired** (`BL-B108`) -- the correlated
-  field model replaces it: a group's down-range error is now stable
-  because it is drawn from a geometry-keyed field, not because an
+  off the object id). Bearing correlation across looks is not modelled.
+- **Down-range (range)** is the three-part draw above, with **no
+  per-object systematic bias** on this axis: a group's down-range error is
+  stable because it is drawn from a geometry-keyed field, not because an
   object-keyed bias never changes.
 
 No `belief` import anywhere in this module -- `perception` must not import
@@ -130,12 +116,11 @@ from perception.visibility import NAKED_EYE_RANGE_CAP_M
 
 #: Down-range (along line-of-sight) 1-sigma error as a fraction of true
 #: range. Derived, not invented, from ED's own `OP_D*` range-bucket ladder
-#: (`perception.naked_eye_source`'s former `_RANGE_BUCKETS_M`, now
-#: deleted) -- the ladder steps 100m to 1km, then 500m, then 1000m, which
+#: -- the ladder steps 100m to 1km, then 500m, then 1000m, which
 #: as a fraction of range is 10-33%, clustered ~15-20%. The ladder
 #: *coarsens as range grows*, the signature of an estimation error that
 #: grows with range -- the vocabulary carries information about the
-#: underlying ability even though this module no longer reads the table
+#: underlying ability even though this module does not read the table
 #: itself.
 RANGE_FRACTIONAL_SIGMA: Final[float] = 0.17
 
@@ -145,8 +130,8 @@ RANGE_FRACTIONAL_SIGMA: Final[float] = 0.17
 #: things (above the optical resolution floor,
 #: `perception.clustering.RESOLUTION_ANGULAR_RADIUS_RAD`; well below the
 #: 15deg clock half-bucket) but the exact value is a declared judgement
-#: constant (plan Decision 3, user-approved at 3.0). **This is what sets
-#: the binocular sweep width in `belief.optic_policy`** (Stage 5) -- if a
+#: constant (user's choice: 3.0). **This is what sets
+#: the binocular sweep width in `belief.optic_policy`** -- if a
 #: live sortie says Petrovich's callouts point at the wrong place, this is
 #: the number to move. The load-bearing claim is the *ratio* to `RANGE_
 #: FRACTIONAL_SIGMA`-derived down-range error (cross-range is several times
@@ -157,39 +142,34 @@ BEARING_SIGMA_DEG: Final[float] = tuning.real(
 
 #: Fraction of a look's own single-look sigma the never-redrawn per-object
 #: cross-range (bearing) systematic bias is scaled to. This is what keeps a
-#: heavily-observed contact's *bearing* from converging on truth (plan's
-#: "Precision is not omniscience, made structural") -- `belief.
+#: heavily-observed contact's *bearing* from converging on truth
+#: (precision is not omniscience, made structural) -- `belief.
 #: position_belief`'s fused-estimate floor is this same fraction of a
 #: single-look sigma, since the bias never averages out across repeated
-#: looks. **`BL-B108`: the down-range half of this bias is retired** -- see
-#: module docstring -- so this fraction now governs only the cross-range
-#: floor; the down-range floor is `stable_down_sigma_m` below.
+#: looks. There is no down-range half of this bias -- see module
+#: docstring -- so this fraction governs only the cross-range floor; the
+#: down-range floor is `stable_down_sigma_m` below.
 SYSTEMATIC_BIAS_FRACTION: Final[float] = 0.4
 
-#: The ownship-relative observation channel's own noise term
-#: (`plans/attack-run/plan.md` Decision 16 item 5, settled by the user's
-#: own §20, 2026-10-14: *"Relative direction while he's looking at it ->
-#: exact."*). `0.0` makes `perturbed_relative_direction` below an identity
-#: function -- present as a parameter, not a structural property, so a
-#: future non-zero value is a one-line change rather than a rewrite
-#: (Decision 11 REVISED). **Not the same error model as `BEARING_SIGMA_
+#: The ownship-relative observation channel's own noise term (user's rule:
+#: *"Relative direction while he's looking at it -> exact."*). `0.0` makes
+#: `perturbed_relative_direction` below an identity function -- present as
+#: a parameter, not a structural property, so a non-zero value is a
+#: one-line change rather than a rewrite. **Not the same error model as `BEARING_SIGMA_
 #: DEG` above, and must never be set from it**: that constant models
 #: *stating* a bearing from memory, this one models *pointing* at a
-#: target while looking straight at it -- the plan's own "two mechanisms"
-#: argument (§18). At 1 km, 1 degree of pointing error is 17 m against
+#: target while looking straight at it -- two different mechanisms. At 1 km, 1 degree of pointing error is 17 m against
 #: the proposed 5-degree lined-up band, which is why a non-zero value
 #: would be felt as chatter near the band edge rather than being free.
 RELATIVE_DIRECTION_SIGMA_DEG: Final[float] = 0.0
 
-#: Down-range fractional-sigma coefficient for a 9K113 wide look --
-#: `BL-B64` Stage 1b (`plans/9k113-sight/plan.md` §14). Mirrors
+#: Down-range fractional-sigma coefficient for a 9K113 wide look. Mirrors
 #: `RANGE_FRACTIONAL_SIGMA`'s own shape (a fraction of true range), with a
 #: smaller coefficient reflecting the stadiametric aid the sight carries
 #: that the naked eye does not -- the Mi-24P manual's own reticle
 #: calibration (5000 m / 2.5 m, 1000 m / 2.5 m; `body-layer/research/
 #: 2026-09-20-9k113-sight-optics-from-manual.md`). **A stated assumption,
-#: not a measurement** -- the plan's own phrase -- tuned from flying like
-#: every perception constant before its first sortie.
+#: not a measurement** -- tuned from flying like every perception constant.
 SIGHT_WIDE_RANGE_SIGMA_SCALE: Final[float] = tuning.real(
     "perception.estimation.SIGHT_WIDE_RANGE_SIGMA_SCALE",
     0.5,
@@ -209,17 +189,13 @@ SIGHT_NARROW_RANGE_SIGMA_SCALE: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: Down-range scale for a binocular look, relative to naked eye --
-#: `BL-B108` Q3 (user, 2026-10-31: *"With binoculars you see better and so
-#: can judge unit apparent size better. That'd give a better range
-#: estimate."*). Between naked eye (1.0, unchanged) and the two sight
-#: optics below (0.5/0.3, stadiametric-aided) -- a judgement default, not
-#: measured, `#needs-flight`. **This makes absolute binocular range
-#: tighter than naked eye for the first time** (the module docstring's
-#: "Per-optic range scale" paragraph) -- the live asymmetry `BL-B55`'s own
-#: roadmap entry once flagged (seeing further while believed no more
-#: precisely) is closed by this value, not left open as that entry
-#: originally deferred.
+#: Down-range scale for a binocular look, relative to naked eye (user's
+#: rule: with binoculars you judge apparent size better, so range better).
+#: Between naked eye (1.0) and the two sight optics below (0.5/0.3,
+#: stadiametric-aided) -- a judgement default, not measured,
+#: `#needs-flight`. **Absolute binocular range is tighter than naked eye**
+#: (the module docstring's "Per-optic range scale" paragraph), so seeing
+#: further through glass also means believing range more precisely.
 BINOCULAR_RANGE_SIGMA_SCALE: Final[float] = tuning.real(
     "perception.estimation.BINOCULAR_RANGE_SIGMA_SCALE",
     0.7,
@@ -229,8 +205,8 @@ BINOCULAR_RANGE_SIGMA_SCALE: Final[float] = tuning.real(
 )
 
 #: Down-range scale per optic for `look_sigma_m` below -- `1.0` (no
-#: change) for every optic not named here, which as of `BL-B108` is only
-#: `UNAIDED_OPTIC` (module docstring's "unaffected by construction").
+#: change) for every optic not named here, which is only `UNAIDED_OPTIC`
+#: (module docstring's "unaffected by construction").
 _RANGE_SIGMA_SCALE_BY_OPTIC: Final[dict[str, float]] = {
     BINOCULAR_OPTIC.name: BINOCULAR_RANGE_SIGMA_SCALE,
     SIGHT_WIDE_OPTIC.name: SIGHT_WIDE_RANGE_SIGMA_SCALE,
@@ -267,8 +243,8 @@ def range_sigma_scale_for_optic(optic_class: str) -> float:
     """The range-scale ladder's own `k` for `optic_class` -- `1.0` (the
     unaided/no-advantage default) for anything not a declared ladder
     member, including the `"scope"` class. Exposed so `belief.
-    position_belief`'s revised floor (`BL-B108` amendment, "Belief side")
-    can compute `min(1, k_anchor / k_look)` without reaching into this
+    position_belief`'s floor can compute `min(1, k_anchor / k_look)`
+    without reaching into this
     module's own private `_RANGE_SIGMA_SCALE_LADDER`."""
     return _RANGE_SIGMA_SCALE_LADDER.get(optic_class, 1.0)
 
@@ -277,8 +253,7 @@ def optic_range_correlation(optic_a: str, optic_b: str) -> float:
     """How correlated two optics' stable-field *realisations* are, by
     construction -- the one function the realisation (`_tiered_field`)
     and the declared correlation `belief/` fuses with (`stable_range_
-    correlation`) both read, so **the two cannot disagree** (`BL-B108`
-    amendment, "cross-optic error model"): `1.0` for the same optic
+    correlation`) both read, so **the two cannot disagree**: `1.0` for the same optic
     class, `min(k_a, k_b) / max(k_a, k_b)` for two different optics both
     in the range-scale ladder (`_RANGE_SIGMA_SCALE_LADDER`), `0.0` if
     either class is not a ladder member at all (the `"scope"` class, or
@@ -291,9 +266,9 @@ def optic_range_correlation(optic_a: str, optic_b: str) -> float:
     make the *declared* correlation between optics `o`/`p` the same
     `c` regardless of how tight either one's own scale is, which lets
     the fused estimate extrapolate past both inputs whenever `c` exceeds
-    the optics' own honest agreement ceiling `min(k)/max(k)` -- review
-    round 2's finding against the old `CROSS_OPTIC_RANGE_SHARE`. The
-    ladder ratio *is* that ceiling, so fusing any two ladder optics can
+    the optics' own honest agreement ceiling `min(k)/max(k)` (it reopens
+    the same-optic "clear case" guarantee at ordinary tactical spacing).
+    The ladder ratio *is* that ceiling, so fusing any two ladder optics can
     never claim better than the tighter one alone (see `_tiered_field`'s
     own docstring for the derivation)."""
     if optic_a == optic_b:
@@ -329,14 +304,12 @@ _SIGHT_BEARING_SIGMA_SCALE_BY_OPTIC: Final[dict[str, float]] = {
 #: judgement cue -- raising it widens the depression cue's own spread,
 #: which the fusion below weighs against cue A automatically, so
 #: Petrovich firms up on a ground unit's range more slowly while closing;
-#: lower it for the opposite effect. `plans/
-#: bl-b104-ground-contacts-on-ground/plan.md` Stage 3: the default (3.0,
-#: the bearing error's own value) is not applied naively -- fused in
-#: inverse distance against cue A, it reconciles the user's *"same range
-#: as the azimuth angular error"* to the ground error he confirmed as
-#: sensible (~700 m at 300 m AGL / 4 km) rather than the several-kilometre
-#: error a naive metre-domain application of the same angle would give at
-#: that geometry (`alignment.md` finding 1).
+#: lower it for the opposite effect. The default (3.0, the bearing error's
+#: own value) is not applied naively -- fused in inverse distance against
+#: cue A, it reconciles the user's *"same range as the azimuth angular
+#: error"* to the ground error the user confirmed as sensible (~700 m at
+#: 300 m AGL / 4 km) rather than the several-kilometre error a naive
+#: metre-domain application of the same angle would give at that geometry.
 DEPRESSION_SIGMA_DEG: Final[float] = tuning.real(
     "perception.estimation.DEPRESSION_SIGMA_DEG",
     3.0,
@@ -349,14 +322,12 @@ DEPRESSION_SIGMA_DEG: Final[float] = tuning.real(
 #: to `RANGE_RELATIVE_SHARE` below (both bounded `lo=0.0, hi=0.6` keeps
 #: `f*f + a*a <= 0.72 < 1`, so `s = sqrt(1 - f*f - a*a)` can never go
 #: imaginary from any combination of independently-valid overrides of the
-#: two -- the X-T26 cross-key trap, closed by the shared bound rather than
-#: a runtime assertion): how much a *repeat* look from the same geometry
+#: two -- a cross-key trap closed by the shared bound rather than a
+#: runtime assertion): how much a *repeat* look from the same geometry
 #: still varies, even though the scene and terrain cues are the same.
 #: Raising it makes repeated looks jitter more; lowering it makes them
-#: read as nearly identical (the user's own E4: "getting the same cues
-#: ... same estimate"). Judgement default, `#needs-flight` -- "only
-#: actual flights will tell" (explore-notes.md, answer 3). `BL-B108`
-#: Stage 1.
+#: read as nearly identical (the user's rule: the same cues give the same
+#: estimate). Judgement default, `#needs-flight`.
 RANGE_LOOK_SHARE: Final[float] = tuning.real(
     "perception.estimation.RANGE_LOOK_SHARE", 0.2, lo=0.0, hi=0.6, status="judgement"
 )
@@ -366,9 +337,9 @@ RANGE_LOOK_SHARE: Final[float] = tuning.real(
 #: shared bound that keeps `f*f + a*a < 1`): how much two *different*
 #: things seen in the same look, at about the same distance, still differ
 #: in their down-range error. This is the knob the ambiguous "2.0 km vs
-#: 2.5 km" case (E6) moves on -- raising it widens the merge zone and the
+#: 2.5 km" case moves on -- raising it widens the merge zone and the
 #: two can read as one group; lowering it narrows it. Judgement default,
-#: `#needs-flight`. `BL-B108` Stage 1.
+#: `#needs-flight`.
 RANGE_RELATIVE_SHARE: Final[float] = tuning.real(
     "perception.estimation.RANGE_RELATIVE_SHARE",
     0.2,
@@ -377,15 +348,15 @@ RANGE_RELATIVE_SHARE: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: `BL-B108` Stage 1 -- how many degrees of line-of-sight rotation it takes
+#: How many degrees of line-of-sight rotation it takes
 #: for the `Z_view` field's down-range correlation to fall to about `1/e`
 #: (holding range fixed): a smaller value means ownship turning past a
 #: group updates its range estimate (via `belief.position_belief`'s
 #: correlated fusion/gate) sooner; a larger value means the estimate stays
 #: "the same look" longer, through a shallow orbit for instance. Judgement
-#: default, `#needs-flight` -- the user's own "a different angle to look
-#: from, triangulation by ownship movement" (explore-notes.md, answer 2)
-#: is what this constant makes happen.
+#: default, `#needs-flight` -- the user's "a different angle to look
+#: from, triangulation by ownship movement" is what this constant makes
+#: happen.
 RANGE_DECORRELATION_BEARING_DEG: Final[float] = tuning.real(
     "perception.estimation.RANGE_DECORRELATION_BEARING_DEG",
     30.0,
@@ -400,13 +371,10 @@ RANGE_DECORRELATION_BEARING_DEG: Final[float] = tuning.real(
 #: bearing fixed). Higher keeps two groups on one bearing in the right
 #: order and spacing, and keeps a group's range error consistent while
 #: closing; lower makes the estimate tighten sooner as ownship closes.
-#: `BL-B108` amendment, "Calibration" -- raised from the plan's own
-#: original `1.5` default to `4.0`: the user's own words
-#: (`explore-notes.md`: "2 or 2.5 km and 5 are easy to tell apart at any
-#: altitude") need the stable error shared across a range ratio of about
-#: 2, which at `1.5` is only 8% correlated -- contradicting both the user
-#: and the plan's own worked-numbers table -- but is about 80% correlated
-#: at `4.0`. Judgement default, `#needs-flight`.
+#: `4.0`, not `1.5`: the user's rule ("2 or 2.5 km and 5 are easy to tell
+#: apart at any altitude") needs the stable error shared across a range
+#: ratio of about 2, which at `1.5` is only 8% correlated but at `4.0`
+#: about 80%. Judgement default, `#needs-flight`.
 RANGE_DECORRELATION_RANGE_RATIO: Final[float] = tuning.real(
     "perception.estimation.RANGE_DECORRELATION_RANGE_RATIO",
     4.0,
@@ -420,11 +388,11 @@ RANGE_DECORRELATION_RANGE_RATIO: Final[float] = tuning.real(
 #: than the `Z_view` field's own decorrelation range ratio (declared
 #: above this one), so two things ~200 m apart along a line at a few km
 #: (ratio close to 1.0) share nearly all of their `Z_near` term (one real
-#: group, E3) while two groups at a 1.2-1.5 ratio or more do not (E1/E2).
-#: This is the second lever the ambiguous case (E6) moves on, alongside
+#: group) while two groups at a 1.2-1.5 ratio or more do not.
+#: This is the second lever the ambiguous case moves on, alongside
 #: this module's own relative-share constant -- raising it widens the
 #: ratio at which two things still read as one group. Judgement default,
-#: `#needs-flight`. `BL-B108` Stage 1.
+#: `#needs-flight`.
 RANGE_NEAR_DECORRELATION_RANGE_RATIO: Final[float] = tuning.real(
     "perception.estimation.RANGE_NEAR_DECORRELATION_RANGE_RATIO",
     1.15,
@@ -433,19 +401,17 @@ RANGE_NEAR_DECORRELATION_RANGE_RATIO: Final[float] = tuning.real(
     status="judgement",
 )
 
-#: Test-only seam (`BL-B108` amendment, "Stage A") -- folded into `_field_
+#: Test-only seam -- folded into `_field_
 #: frequencies`'s own seed and cache key, never read by any production
 #: code path's actual behaviour (an empty salt is the only value any real
 #: run ever uses, and the arithmetic does not depend on its *value*, only
-#: on it being included in the hash) -- so this is not a tuning key (the
-#: X-T26 inclusion test: no value in this range changes what Petrovich
-#: does). A mutable module literal, not `Final`, so tests can `monkeypatch.
+#: on it being included in the hash) -- so this is not a tuning key (no
+#: value changes what Petrovich does). A mutable module literal, not `Final`, so tests can `monkeypatch.
 #: setattr` a fresh string per realisation and `_field_frequencies.cache_
 #: clear()` to force a fresh draw -- the only way to get an *ensemble* of
 #: field realisations rather than the one fixed draw any geometry would
-#: otherwise always see (review round 2's root-cause finding: the old
-#: single-realisation tests could not tell a calibration fix from a lucky
-#: hash).
+#: otherwise always see (single-realisation tests cannot tell a
+#: calibration fix from a lucky hash).
 _FIELD_REALISATION_SALT: str = ""
 
 #: Number of random-Fourier-feature cosines each field realisation sums --
@@ -453,8 +419,7 @@ _FIELD_REALISATION_SALT: str = ""
 #: constant (no value in this range changes what Petrovich does, only how
 #: closely the field's *realised* correlation tracks `stable_range_
 #: correlation`'s closed form) -- so it stays a bare module literal, not a
-#: tuning key, per the X-T26 inclusion test. **256, not the plan's
-#: suggested 16-32** -- each field is one fixed, never-resampled
+#: tuning key. **256, not 16-32** -- each field is one fixed, never-resampled
 #: realisation (keyed only by `field_name`/`optic_class`, not by any
 #: per-call randomness), so its *spatial* variance over the actual flight
 #: envelope (bearing 0-360, range ~0.5-10 km) is whatever that one
@@ -463,7 +428,7 @@ _FIELD_REALISATION_SALT: str = ""
 #: property test): 16-32 draws left individual optic classes' realised
 #: variance anywhere from 0.5 to 1.5 of the target depending on hash luck;
 #: 256 keeps every shipped optic class's realised absolute-RMS property
-#: within the plan's own declared +/-10% tolerance. Still cheap -- a few
+#: within the declared +/-10% tolerance. Still cheap -- a few
 #: hundred cosines per cluster per poll is not a measurable cost against
 #: dozens of clusters at 1 Hz.
 _FIELD_FOURIER_K: Final[int] = 256
@@ -580,8 +545,7 @@ def _tiered_field(
     length_scales: tuple[float, ...],
 ) -> float:
     """`Z_o(g)` for optic `optic_class` -- the tiered (nested) field
-    construction `optic_range_correlation`'s own docstring derives from
-    (`BL-B108` amendment, "The model (Stage A)"):
+    construction `optic_range_correlation`'s own docstring derives from:
 
         Z_o(g) = (1/k_o) * sum_{tiers j, k_j <= k_o} sqrt(k_j^2 -
                  k_(j-1)^2) * G_j(g),   k_0 = 0
@@ -599,8 +563,7 @@ def _tiered_field(
     the one-paragraph derivation, not repeated here).
 
     `optic_class` outside the ladder (the `"scope"` class) falls back to
-    `_field_value` directly -- its own fully independent field, unchanged
-    from before this amendment."""
+    `_field_value` directly -- its own fully independent field."""
     k_o = _RANGE_SIGMA_SCALE_LADDER.get(optic_class)
     if k_o is None or k_o <= 0.0:
         return _field_value(
@@ -646,8 +609,7 @@ def stable_down_sigma_m(sigma_down_m: float) -> float:
     look's down-range sigma, as opposed to the `a` (look-to-look) portion
     that genuinely redraws. This is what `perception.source.
     PositionUncertainty.sigma_down_stable_m` carries, and what `belief.
-    position_belief`'s revised floor binds to at the same geometry (plan
-    Stage 2)."""
+    position_belief`'s floor binds to at the same geometry."""
     return math.sqrt(RANGE_RELATIVE_SHARE**2 + stable_share() ** 2) * sigma_down_m
 
 
@@ -660,8 +622,7 @@ def view_range_correlation(d_bearing_deg: float, range_ratio: float) -> float:
     DECORRELATION_RANGE_RATIO`'s own docstrings.
 
     Exposed separately from `stable_range_correlation` because `belief.
-    position_belief`'s revised floor (`BL-B108` amendment, "Belief side")
-    needs the *geometric* kernel on its own, with the optic-ladder factor
+    position_belief`'s floor needs the *geometric* kernel on its own, with the optic-ladder factor
     applied afterwards by the floor itself (`min(1, k_anchor / k_look)`)
     rather than folded into one opaque number -- the floor and the fusion
     cross-term read the same geometry differently."""
@@ -689,15 +650,10 @@ def stable_range_correlation(
     kernels (`view_range_correlation` above; `kappa_near` is its `Z_near`
     mirror, range-ratio only: `exp(-(ln(range_ratio) / ln(RANGE_NEAR_
     DECORRELATION_RANGE_RATIO)) ** 2)`) and `k = optic_range_correlation(
-    optic_a, optic_b)` -- `1.0` for the same optic (reproducing the
-    pre-amendment same-optic formula exactly), `min(k)/max(k)` for two
-    different ladder optics, `0.0` outside the ladder (`BL-B108`
-    amendment, "The model (Stage A)": **this replaces the review
-    follow-up's flat `CROSS_OPTIC_RANGE_SHARE` scale**, which applied only
-    to `rho_view` and zeroed `rho_near` outright -- the tiered-field
-    derivation scales *both* kernels by the same honest ratio, since both
-    fields are built from the identical nested-tier construction
-    (`_tiered_field`)."""
+    optic_a, optic_b)` -- `1.0` for the same optic, `min(k)/max(k)` for
+    two different ladder optics, `0.0` outside the ladder. *Both* kernels
+    are scaled by the same honest ratio, since both fields are built from
+    the identical nested-tier construction (`_tiered_field`)."""
     kappa_view = view_range_correlation(d_bearing_deg, range_ratio)
     ratio = max(1.0, range_ratio)
     ln_ratio = math.log(ratio)
@@ -752,11 +708,10 @@ def _stable_fraction(
     poll through the same optic shares the identical look-to-look term
     (module docstring's "shared by every cluster in that poll").
 
-    **`BL-B108` amendment**: `z_view`/`z_near` are now `_tiered_field`
-    realisations, not bare `_field_value` ones -- the nested-ladder
-    construction that makes two different ladder optics' realisations
-    correlate at `optic_range_correlation`'s own ratio, rather than being
-    fully independent by construction."""
+    `z_view`/`z_near` are `_tiered_field` realisations, not bare
+    `_field_value` ones -- the nested-ladder construction that makes two
+    different ladder optics' realisations correlate at
+    `optic_range_correlation`'s own ratio."""
     ln_range = math.log(max(true_range_m, 1.0))
     z_view = _tiered_field(
         field_name=f"{field_domain}:view",
@@ -786,13 +741,11 @@ def _stable_fraction(
 def look_sigma_m(true_range_m: float, optic: Optic) -> tuple[float, float]:
     """`(sigma_cross_m, sigma_down_m)` for a look through `optic` at
     `true_range_m` -- see module docstring's "The model" and "Per-optic
-    range scale" sections. Renamed from `naked_eye_sigma_m` (`BL-B64` Stage
-    1b) -- it was never structurally naked-eye-only, only unconditionally
-    so until that entry.
+    range scale" sections.
 
     `UNAIDED_OPTIC` (any `optic.name` not in either per-optic dict below)
-    reproduces the pre-`BL-B64` formula exactly -- both scales resolve to
-    `1.0` via `dict.get`'s default."""
+    is the unscaled formula -- both scales resolve to `1.0` via
+    `dict.get`'s default."""
     bearing_scale = _SIGHT_BEARING_SIGMA_SCALE_BY_OPTIC.get(optic.name, 1.0)
     range_scale = _RANGE_SIGMA_SCALE_BY_OPTIC.get(optic.name, 1.0)
     sigma_cross_m = math.radians(BEARING_SIGMA_DEG * bearing_scale) * true_range_m
@@ -810,10 +763,9 @@ def systematic_bias_m(object_id: int, sigma_cross_m: float) -> float:
     confidently-held value rather than truth. `object_id` never leaves
     `perception/`.
 
-    **`BL-B108`: the down-range half of this bias is retired** -- see
-    module docstring. The correlated field model (`_stable_fraction`)
-    replaces it for that axis; this function now returns a single float,
-    not a pair."""
+    There is no down-range half of this bias -- see module docstring. The
+    correlated field model (`_stable_fraction`) covers that axis; this
+    function returns a single float, not a pair."""
     z_cross, _unused = _deterministic_unit_gaussian_pair(f"bias:{object_id}")
     return z_cross * SYSTEMATIC_BIAS_FRACTION * sigma_cross_m
 
@@ -833,9 +785,8 @@ def perturbed_relative_direction(
 
     **At `RELATIVE_DIRECTION_SIGMA_DEG == 0.0` this is an identity
     function** -- the draw is skipped entirely rather than taken and
-    scaled to zero, so §18's "exact while the look holds" (`plans/
-    attack-run/plan.md` Decision 16 item 5) is a parameter, not a
-    structural property (Decision 11 REVISED): changing the constant is
+    scaled to zero, so "exact while the look holds" is a parameter, not a
+    structural property: changing the constant is
     what turns this into a real perturbation, no code path changes."""
     if RELATIVE_DIRECTION_SIGMA_DEG == 0.0:
         return forward_m, right_m, up_m
@@ -871,7 +822,7 @@ def perturbed_bearing_range(
 ) -> tuple[float, float]:
     """One look's perturbed `(bearing_deg, range_m)` estimate: the true
     geometry plus the bearing axis's per-look noise and never-redrawn
-    per-object bias (unchanged by `BL-B108`), plus the range axis's
+    per-object bias, plus the range axis's
     correlated three-part draw (`_stable_fraction`, module docstring) --
     see module docstring.
 
@@ -913,7 +864,7 @@ def perturbed_bearing_range(
 #: Floor for cue A's own down-range draw before it is inverted into
 #: `1/D_A` below -- never 0.0 the way `perturbed_bearing_range`'s general
 #: floor is, because this value is about to be the denominator of a
-#: division (`plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 3).
+#: division.
 _CUE_A_MIN_RANGE_M: Final[float] = 1.0
 
 
@@ -925,16 +876,12 @@ def surface_range_estimate(
     optic: Optic,
     poll_key: float,
 ) -> tuple[float, float]:
-    """A surface unit's own ground-range estimate, fused from two cues --
-    `plans/bl-b104-ground-contacts-on-ground/plan.md` Stage 3, restructured
-    by `BL-B108` Stage 1. See that plan's "The model in one picture" for
-    cue A/cue B's derivation and fusion; this docstring covers only what
-    `BL-B108` changed: both cues now draw from the correlated three-part
-    structure (`_stable_fraction`), each its own seed domain, rather than
-    one independent-per-look draw plus a never-redrawn per-object bias.
+    """A surface unit's own ground-range estimate, fused from two cues,
+    each drawn from the correlated three-part structure
+    (`_stable_fraction`) in its own seed domain.
 
     `true_distance_m` is the true **horizontal** ground distance to the
-    unit (`D` in the plan's picture) -- the caller already has this as
+    unit (`D`) -- the caller already has this as
     the flat-projection "true range" naked-eye clustering already computes
     (`centroid.alt_m` pinned to the observer's own altitude). `height_
     above_unit_m` is the true, **signed** height of the observer above the
@@ -955,7 +902,7 @@ def surface_range_estimate(
     bearing scale (`_SIGHT_BEARING_SIGMA_SCALE_BY_OPTIC`) -- the same scale
     `look_sigma_m`'s cross-range term already uses, so the 9K113 narrows
     this cue the same way it narrows bearing, with no new per-optic
-    constant. **This is the no-omniscience fence, made testable (E7)**: the
+    constant. **This is the no-omniscience fence, made testable**: the
     perceived depression is drawn independently of `RelativeDirection`/
     `RELATIVE_DIRECTION_SIGMA_DEG` -- nothing here ever reads that channel,
     by construction (it is not even imported into this module).
@@ -964,12 +911,12 @@ def surface_range_estimate(
     the perceived ray does not descend to the unit: `height_above_unit_m`
     is (effectively) zero, or the perceived depression's sign disagrees
     with it (a near-level look, a low hover, noise flipping a shallow look
-    level or past it). This is explore-notes Q2's answer: when the
-    perceived direction points level or above the horizon, range falls
-    back to the size/terrain judgement cue (cue A) alone, exactly as today.
+    level or past it). User's rule: when the perceived direction points
+    level or above the horizon, range falls back to the size/terrain
+    judgement cue (cue A) alone.
 
-    The two cues are **fused in inverse distance** (measured, not taste --
-    see the plan's Monte Carlo comparison), with inverse-variance weights
+    The two cues are **fused in inverse distance** (measured by Monte
+    Carlo comparison, not taste), with inverse-variance weights
     taken at the *true* geometry (`PositionUncertainty`'s own "sigmas
     declared at the true range" convention): a cue's weight is
     `(true_distance_m**2 / its own sigma)**2`. The combined `sigma_down_m`
@@ -977,22 +924,17 @@ def surface_range_estimate(
     cues' own sigmas -- the shared `true_distance_m**4` scale cancels out
     of that ratio, so it does not need restating there.
 
-    **`BL-B108`: no final per-object offset is added any more** -- cue A's
-    own down-range draw already carries the correlated structure; a second,
-    object-keyed bias layered on top of that (as pre-`BL-B108` code did)
-    would reintroduce exactly the independent-per-object term the plan's
-    model replaces.
+    **No final per-object offset is added** -- cue A's own down-range draw
+    already carries the correlated structure; a second, object-keyed bias
+    layered on top would reintroduce exactly the independent-per-object
+    term the model avoids.
 
-    **`true_bearing_deg` (`BL-B108` amendment, "Surface fix")**: the
-    observer's own true bearing to the unit, now threaded into both cues'
-    `_stable_fraction` calls -- a pre-amendment defect (found while
-    verifying the amendment, not by inspection) always evaluated both
-    fields at `true_bearing_deg=0.0`, so a ground unit's stable error
-    never decorrelated with ownship's own line-of-sight rotation, and an
-    orbit's triangulation (`RANGE_DECORRELATION_BEARING_DEG`) did not
-    exist in the noise for surface units at all, even though `belief`
-    assumed it did. Air contacts (`perturbed_bearing_range`) were never
-    affected -- they always passed the real bearing."""
+    **`true_bearing_deg`**: the observer's own true bearing to the unit,
+    threaded into both cues' `_stable_fraction` calls. Without it a ground
+    unit's stable error would never decorrelate with ownship's own
+    line-of-sight rotation, and an orbit's triangulation
+    (`RANGE_DECORRELATION_BEARING_DEG`) would not exist in the noise for
+    surface units at all, even though `belief` assumes it does."""
     _sigma_cross_m, sigma_a_m = look_sigma_m(true_distance_m, optic)
 
     down_fraction_a = _stable_fraction(

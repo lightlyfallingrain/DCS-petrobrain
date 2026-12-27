@@ -1,5 +1,4 @@
-"""`service.chart_route_sender` (`plans/mi-b10-draw-route/plan.md`) -- DCS
-World video game add-on. `rows_to_marks` mapping, and `draw_route` against a
+"""`service.chart_route_sender` -- DCS World video game add-on. `rows_to_marks` mapping, and `draw_route` against a
 recording loopback server on port 0 standing in for the raster chart viewer's
 HQ-sheet API."""
 
@@ -100,7 +99,7 @@ def test_chart_mission_key_is_first_twelve_hex() -> None:
     assert chart_mission_key("0123456789ab" + "f" * 52) == "0123456789ab"
 
 
-# -- allied operations (`plans/mi-b13-draw-allied/plan.md`) ---------------
+# -- allied operations ----------------------------------------------------
 
 
 def _flight(relevant: bool, *points: tuple[float, float]) -> dict[str, object]:
@@ -146,8 +145,8 @@ def test_allied_flights_are_one_line_per_listed_flight_in_route_order() -> None:
 
 
 def test_allied_flight_gets_a_boxed_callsign_tag_led_to_its_start() -> None:
-    """User, 2026-12-15: "a tag and tag line pointing to the route. Kinda
-    like navaids" -- the first build's bare callsign sat on the lines."""
+    """A tag and a tag line pointing to the route, like navaids -- a bare
+    callsign would sit on the lines."""
     marks = allied_flight_marks([_flight(True, (0.0, 0.0), (3000.0, 4000.0))], "red")
     route, leader, box, text = marks
     assert route["width_m"] == LINE_WIDTH_M
@@ -174,7 +173,7 @@ def test_allied_flight_gets_a_boxed_callsign_tag_led_to_its_start() -> None:
 
 
 def test_tag_puts_the_aircraft_type_below_the_callsign_inside_the_box() -> None:
-    """User, 2026-12-16: "add aircraft type below callsign"."""
+    """The aircraft type goes below the callsign."""
     flight = _flight(True, (0.0, 0.0), (3000.0, 4000.0))
     flight["aircraft_type"] = "Ka-50_3"
     _, _, box, top, bottom = allied_flight_marks([flight], "red")
@@ -302,7 +301,7 @@ def test_ground_label_uses_stored_unit_types() -> None:
 
 
 def test_ground_tag_shows_callsign_over_class_when_it_has_one() -> None:
-    """User, 2026-12-16: "most don't, mission important ones may have"."""
+    """Most ground units have no callsign; mission-important ones may."""
     marks = allied_ground_marks(
         [
             {
@@ -334,7 +333,7 @@ def _ground(
     }
 
 
-#: The user's example (2026-12-16), MGRS 37T EJ easting/northing in metres:
+#: A real example, MGRS 37T EJ easting/northing in metres:
 #: seven groups beside WP0 drawn as a tangle of circles and tags.
 _WP0_GROUPS = [
     ("SA-11 Buk SR 9S18M1", 11034.0, 78795.0),
@@ -350,7 +349,7 @@ _WP0_GROUPS = [
 def test_close_ground_groups_are_one_circle_covering_all_listing_unique_classes() -> (
     None
 ):
-    """User, 2026-12-16: "just draw one circle that covers all of them"."""
+    """One circle covers all of them."""
     grounds = [_ground(t, n, e) for t, n, e in _WP0_GROUPS]
     marks = allied_ground_marks(grounds, "blue")
     circles = [m for m in marks if m["kind"] == "circle"]
@@ -512,7 +511,7 @@ def test_publish_sheet_uses_the_given_name(fake_viewer: _FakeViewer) -> None:
     assert fake_viewer.requests[0][2] == {"name": "allied ground", "terrain": "Syria"}
 
 
-# -- BL-B12 Stage 2: the questions box's "areas" sheet ---------------------
+# -- the questions box's "areas" sheet -------------------------------------
 
 
 def test_areas_marks_colours_by_side_and_labels_each_entry_once() -> None:

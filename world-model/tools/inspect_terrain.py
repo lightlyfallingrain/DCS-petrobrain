@@ -2,8 +2,6 @@
 """Diagnostic: aligned hillshade + geomorphons ridge/valley lines over a
 real SRTM window.
 
-Replaces the old PIL-based basin-colour visualiser (watershed-era,
-retired -- see `plans/landform-geomorphons/plan.md`'s "Affected modules").
 Same alignment method as the `terrain-detection-resolution` spike's own
 render tooling (`tools/render_spike_resolution.py`, not committed to this
 branch): a lattice sampled in DCS x/z via `terrain.resample`, hillshaded

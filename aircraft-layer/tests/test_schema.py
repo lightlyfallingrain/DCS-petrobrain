@@ -121,3 +121,28 @@ def test_from_dict_accepts_int_values() -> None:
 
     assert sample.dcs_model_time_s == 100.0
     assert isinstance(sample.dcs_model_time_s, float)
+
+
+def test_aircraft_type_parses_and_serializes() -> None:
+    line = VALID_LINE.replace('"alt_radar":448.5', '"alt_radar":448.5,"type":"Mi-24P"')
+
+    sample = TelemetrySample.from_json_line(line, received_wall_clock_s=1000.0)
+
+    assert sample.aircraft_type == "Mi-24P"
+    assert sample.to_dict()["aircraft_type"] == "Mi-24P"
+
+
+@pytest.mark.parametrize("fragment", ["", ',"type":null', ',"type":""'])
+def test_aircraft_type_absent_null_or_empty_is_none(fragment: str) -> None:
+    line = VALID_LINE.replace('"alt_radar":448.5', '"alt_radar":448.5' + fragment)
+
+    sample = TelemetrySample.from_json_line(line, received_wall_clock_s=1000.0)
+
+    assert sample.aircraft_type is None
+
+
+def test_aircraft_type_rejects_non_string() -> None:
+    line = VALID_LINE.replace('"alt_radar":448.5', '"alt_radar":448.5,"type":7')
+
+    with pytest.raises(TelemetryParseError, match="type"):
+        TelemetrySample.from_json_line(line, received_wall_clock_s=1000.0)

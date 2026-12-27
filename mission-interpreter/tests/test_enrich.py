@@ -3,11 +3,11 @@
 Exercised against a fake `WorldModelClient`-shaped recording double (not a
 real HTTP server -- no need for wire-format fidelity at this layer, that's
 `test_world_model_client.py`'s job), fed the committed synthetic `.miz`
-fixture run through MI-1 (`miz.reader.read_miz`) + MI-1.5
-(`filter.crew_available.filter_crew_available`) to get a real
+fixture run through `miz.reader.read_miz` +
+`filter.crew_available.filter_crew_available` to get a real
 `CrewAvailableMission`.
 
-The axis-mapping test below is this milestone's single most important
+The axis-mapping test below is this module's single most important
 check: `miz.tree.RoutePoint.y` is DCS's `z` axis, not a literal `z` field
 (see `enrich.py`'s module docstring). The synthetic fixture's visible
 group's route waypoint has `x=10, y=20` -- visibly distinct values, so a
@@ -85,7 +85,7 @@ def test_visible_group_route_point_gets_world_ref(tmp_path: Path) -> None:
     )
     assert visible.route is not None
     # Fixture route: TakeOffGround (10, 20) -> Turning Point (15, 25) ->
-    # Land (30, 40) -- see MI-3's synthetic_mission.py update.
+    # Land (30, 40) -- see `fixtures/synthetic_mission.py`.
     assert len(visible.route) == 3
     assert visible.route[0].world_ref.position == {
         "x": 10.0,
@@ -129,7 +129,7 @@ def test_visible_group_representative_position_uses_first_unit(
 
 
 def test_group_names_are_never_searched_as_places(tmp_path: Path) -> None:
-    """2026-12-07 (user decision): group names are callsigns/labels, and
+    """User decision: group names are callsigns/labels, and
     one ~0.8 s name search per group cost a real mission ~5 minutes.
     Groups get a position lookup only; trigger zones keep the search."""
     mission = _crew_available(tmp_path)
@@ -203,15 +203,14 @@ def test_call_count_is_bounded_and_deterministic(tmp_path: Path) -> None:
     """One `describe_position` call per route waypoint + one per group
     representative position + one per trigger zone; one
     `find_place_by_name` call per non-empty named trigger zone (groups
-    get none, 2026-12-07)."""
+    get none)."""
     mission = _crew_available(tmp_path)
     client = FakeWorldModelClient()
 
     enrich_mission(mission, client)
 
-    # Stage 2 (`plans/mi-briefing-reading/plan.md`): the synthetic
-    # fixture's own-side (blue) hidden/hiddenOnPlanner/hiddenOnMFD groups
-    # are now crew-available too (not late_activation) -- see
+    # The synthetic fixture's own-side (blue)
+    # hidden/hiddenOnPlanner/hiddenOnMFD groups are crew-available too (not late_activation) -- see
     # `filter.crew_available`. Visible group: 1 representative position +
     # 3 route waypoints = 4 calls; the 3 other own-side groups (Hidden/
     # Planner Hidden/MFD Hidden, none with a route) add 1 representative

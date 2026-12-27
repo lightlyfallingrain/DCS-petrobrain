@@ -1,5 +1,4 @@
-"""`mission_memory.query` -- the in-flight read surface, Stage 5
-(`plans/bl8-mission-memory/plan.md` Decision 5). Entries are built
+"""`mission_memory.query` -- the in-flight read surface. Entries are built
 directly via `MissionMemory.append` throughout -- this module is
 contact-agnostic by design (its own module docstring: "no `belief`
 import"), so a dropped/unknown contact's chain is exercised the same way
@@ -89,10 +88,10 @@ def test_recall_memory_filters_by_kind() -> None:
 
 
 def test_recall_memory_default_excludes_struck_entries() -> None:
-    """Decision 5: a struck entry is history, not standing fact -- the
-    default `include_struck=False` reaches a contact's *current* memory
-    only, which is also what reaches a dropped contact's chain cleanly:
-    the current entry, not every superseded one."""
+    """A struck entry is history, not standing fact -- the default
+    `include_struck=False` reaches a contact's *current* memory only,
+    which is also what reaches a dropped contact's chain cleanly: the
+    current entry, not every superseded one."""
     memory = MissionMemory()
     original = _append_fired_on(memory, t_sim=1.0, belief_ref="CONTACT_1")
     _append_fired_on(memory, t_sim=2.0, belief_ref="CONTACT_1", strikes=original)

@@ -32,6 +32,6 @@ def parse_env(text: str) -> dict[str, str]:
 
 
 def default_services(env: dict[str, str]) -> list[str]:
-    """Names in `DEFAULT_SERVICES` (the 2026-11-17 spec's singular `DEFAULT_SERVICE` also read)."""
+    """Names in `DEFAULT_SERVICES` (singular `DEFAULT_SERVICE` also read)."""
     raw = env.get("DEFAULT_SERVICES", env.get("DEFAULT_SERVICE", ""))
     return [name.strip() for name in raw.split(",") if name.strip()]

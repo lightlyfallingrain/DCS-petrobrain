@@ -1,4 +1,4 @@
-"""`send_test_sheet.py --fit-check`'s label placement (RC-B5). Video game add-on: these are
+"""`send_test_sheet.py --fit-check`'s label placement. Video game add-on: these are
 test marks on a DCS World chart viewer, nothing touches real hardware."""
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
-"""Tests for `belief.motion.fold_motion` -- `plans/movement-detection/
-plan.md` Stage 3. Unit tests of the pure fold rule, mirroring
-`test_cardinality.py`'s per-outcome coverage of `fold_cardinality`."""
+"""Tests for `belief.motion.fold_motion`. Unit tests of the pure fold rule,
+mirroring `test_cardinality.py`'s per-outcome coverage of
+`fold_cardinality`."""
 
 from __future__ import annotations
 
@@ -29,12 +29,12 @@ def test_founding_true_adopts_moving_outright() -> None:
 
 
 def test_founding_false_starts_a_watch_rather_than_adopting_stopped_outright() -> None:
-    """`[[BL-B112]]`: at Mi-24 ranges a single glance cannot tell a unit
-    driving straight at the helicopter from one parked, so a founding
-    `False` reading no longer adopts "stopped" immediately -- it starts
-    the same `MOTION_STOP_CONFIRM_S` watch the demotion branch uses.
-    `motion` stays honestly `None` ("never observed for movement") until
-    the watch completes."""
+    """At Mi-24 ranges a single glance cannot tell a unit driving straight
+    at the helicopter from one parked, so a founding `False` reading does
+    not adopt "stopped" immediately -- it starts the same
+    `MOTION_STOP_CONFIRM_S` watch the demotion branch uses. `motion` stays
+    honestly `None` ("never observed for movement") until the watch
+    completes."""
     outcome = fold_motion(None, False, 10.0, None)
     assert outcome.motion is None
     assert outcome.pending_stop_since_sim == 10.0

@@ -6,7 +6,7 @@ database trigger -- one place to read this logic, one place to debug it.
 Bbox bounds come from `geometry.bbox_of`, the same module `store/reader.py`
 uses for its own geometry math, so build-time and query-time bboxes can
 never silently disagree. It also computes `feature.name_ascii` from
-`feature.name` via `text_fold.fold_name` (WM-M11 Stage 3) -- derived,
+`feature.name` via `text_fold.fold_name` -- derived,
 100% deterministic from `name`, so it lives here rather than as a new
 `StoredFeature` field every producer would need to set.
 """
@@ -85,10 +85,8 @@ def insert_features(conn: sqlite3.Connection, features: list[StoredFeature]) -> 
     geom types, and this is the one place every producer's geometry passes
     through before reaching the database, so it is the right place to
     enforce it for all of them rather than trusting each producer not to
-    emit a malformed line/ring (a terrain-watershed review, 2026-10-01,
-    found `terrain.features` could do exactly that under a rounding tie;
-    that producer now guards itself too, but this check is the generic
-    backstop, not a substitute for fixing it at the source)."""
+    emit a malformed line/ring -- a generic backstop, not a substitute for
+    each producer guarding itself)."""
     for feature in features:
         if not feature.geometry:
             raise ValueError(

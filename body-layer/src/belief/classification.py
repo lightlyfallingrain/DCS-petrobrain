@@ -1,18 +1,13 @@
-"""The classification specificity lattice -- `plans/classification-refinement/
-plan.md` Stage 1 (this module's creation, a pure move) and Stage 2 (the
-lattice + fusion mechanism added on top).
+"""The classification specificity lattice.
 
-**Stage 1 content: `_op_class_of`/`class_compatibility`, re-homed from
-`belief.association_over_time` verbatim.** They move here because Stage 2
-would otherwise create a second class-resolution function in this module --
-the lattice's `parent_class_of` needs exactly the same ED-vocabulary
-resolution `_op_class_of` already does. `association_over_time.py` imports
-both names from here so every existing caller and test import path
-(`from belief.association_over_time import class_compatibility`) keeps
-working unchanged. See that module's own docstring for the full rationale
-behind the three-valued compatibility result -- unchanged by this move.
+**`_op_class_of`/`class_compatibility` live here** because the lattice's
+`parent_class_of` needs exactly the same ED-vocabulary resolution -- one
+class-resolution function, not two. `association_over_time.py` re-exports
+both names (`from belief.association_over_time import
+class_compatibility` works). See that module's own docstring for the
+rationale behind the three-valued compatibility result.
 
-**Stage 2 content: the lattice and its fusion rule.** Four totally-ordered
+**The lattice and its fusion rule.** Four totally-ordered
 *levels* (`SpecificityLevel`, 0-3) over a shallow *tree* of values -- a
 level-3 (type) value's parent is its level-2 (class) value, resolved by
 `parent_class_of` (a thin wrapper over `_op_class_of` above: the same
@@ -21,7 +16,8 @@ lattice's parent-consistency check, by design -- one vocabulary bridge, not
 two). `fold_classification` is the fusion rule `belief.contacts.Contact.
 record` calls instead of overwriting: higher level + parent-consistent (or
 unresolvable) -> refine; same level + same value -> reinforce; lower level
--> hold (the held claim survives untouched -- this is the oscillation fix);
+-> hold (the held claim survives untouched, so a coarser re-observation
+cannot make the claim oscillate);
 same-or-higher level + resolvable + incompatible -> contradict, collapsing
 to the deepest common ancestor the two claims still agree on (their shared
 class if one exists, else the presence root). An "unresolvable" parent
@@ -50,9 +46,8 @@ confidence`) is that placeholder starting/folded value, fixed at fold time
 -- `belief.decay.classification_confidence_at` (`IDENTITY_HALF_LIFE_S`) is
 what decays it over elapsed time for every user-facing reader (`tools.py`'s
 `facts.classification`); this module itself never re-derives or mutates the
-stored value once folded. Real calibration of the constants below remains
-future work -- see `decay.py`'s own docstring for the decay half-life
-itself.
+stored value once folded. The constants below are uncalibrated -- see
+`decay.py`'s own docstring for the decay half-life itself.
 """
 
 from __future__ import annotations
@@ -103,8 +98,7 @@ class SpecificityLevel(IntEnum):
 
 
 #: Level 1's one value -- "something is there," nothing more. ED has no
-#: singular "something" ambient-callout fragment (investigator finding,
-#: `plan.md`'s Session 6 addendum, Q2); `OP_GROUPSOMETHING` is its only
+#: singular "something" ambient-callout fragment; `OP_GROUPSOMETHING` is its only
 #: catch-all, so it doubles as the presence-level value. `_op_class_of`
 #: already maps this string to `None` ("no class claim"), which is exactly
 #: what level 1 means -- no special-casing needed anywhere else in this
@@ -167,29 +161,20 @@ def new_classification_belief(
     )
 
 
-#: The air-defence `OP_*` class families -- the **one** copy, `BL-B51`.
-#:
-#: **It lived in three places with one drift guard between them until
-#: 2026-10-11** (`belief.groups.AIR_DEFENSE_OP_CLASSES`,
-#: `belief.crew_console._AIR_DEFENCE_OP_CLASSES`,
-#: `eyesight_view._AIR_DEFENCE_CLASSES`), each enumerated by hand against
-#: `perception.object_model`'s profile tables, and only `crew_console`'s
-#: had a test that could notice those tables growing. That drift already
-#: cost real coverage once: `OP_LRSAM` went unrecognised for months, which
-#: is what `BL-B47` fixed.
+#: The air-defence `OP_*` class families -- the **one** copy. Hand-copied
+#: sets drift silently as the object model grows (an unrecognised SAM class
+#: loses coverage).
 #:
 #: **It lives here because every consumer resolves through this module's
 #: own `parent_class_of`/`_op_class_of`**, not through
-#: `object_model.profile_for` -- `BL-B47`'s boundary decision, which is
-#: load-bearing rather than tidiness: `_op_class_of` early-returns any
+#: `object_model.profile_for` -- load-bearing rather than tidiness:
+#: `_op_class_of` early-returns any
 #: non-default `OP_*` string, so a *class*-level belief (which is what a
 #: contact holds before it is identified to type, i.e. most of the time at
 #: range) carries the `OP_*` value itself and matches no keyword. Four of
 #: the five classes below fail a `profile_for`-based test at class level.
-#: `crew_console`'s own comment argued against homing this in
-#: `object_model` -- "which classes a *crew command* treats as air defence
-#: is a command-vocabulary question" -- and that argument holds; this is
-#: the lattice module, not the object model.
+#: It is not homed in `object_model`: which classes a *crew command* treats
+#: as air defence is a command-vocabulary question.
 #:
 #: Membership: the air-defence `op_class` buckets `object_model` actually
 #: declares -- `OP_SRSAM`/`OP_MRSAM`/`OP_LRSAM` (SAM systems),
@@ -198,39 +183,27 @@ def new_classification_belief(
 #: from both of `object_model`'s keyword tables**
 #: (`tests/test_classification.py::test_air_defence_classes_cover_every_
 #: air_defence_class_in_the_object_model`). A `== frozenset({literals})`
-#: pin, which two of the three old copies effectively were, is a change
-#: *detector*: it fires when someone edits the set and stays silent when
-#: the object model grows underneath it, which is the only direction that
-#: loses coverage.
+#: pin would be a change *detector*: it fires when someone edits the set
+#: and stays silent when the object model grows underneath it, which is
+#: the only direction that loses coverage.
 #:
-#: Spelled `DEFENSE` rather than the `DEFENCE` the two retired copies and
-#: this project's usual British spelling used, because keeping the name
-#: means `belief.speech` changes only its import line. Counted by `grep`
-#: over that file: **4 code references** (1 import + 3 uses, in
-#: `_summary_air_defence_clause`, `_summary_air_defence_freshness_clause`
-#: and `_is_air_defence`) and **4 docstring mentions**, two of them inside
-#: `_is_air_defence`, which `BL-13` fixed the day before. Line numbers are
-#: deliberately not cited: `ruff`'s import sort moved the import during
-#: this very change. The spelling is the one thing about this set not worth
-#: a sweep of that path.
+#: Spelled `DEFENSE`, unlike this project's usual British spelling, to keep
+#: the name its consumers import; not worth a rename sweep.
 AIR_DEFENSE_OP_CLASSES: Final[frozenset[str]] = frozenset(
     {"OP_SRSAM", "OP_MRSAM", "OP_LRSAM", "OP_SPAAG", "OP_ZU23"}
 )
 
 
-#: `plans/group-collapse/plan.md` Decision 7 -- the level-1 ("class") table
-#: `belief.group_view.collapse`/`collapse_members` groups by, and (Stage 4)
-#: `belief.groups.group_matches` test 4 reads instead of its own inline
-#: `AIR_DEFENSE_OP_CLASSES` carve-out. One entry: every air-defence `op_class`
+#: The level-1 ("class") table `belief.group_view.collapse`/
+#: `collapse_members` groups by, and `belief.groups.group_matches` test 4
+#: reads. One entry: every air-defence `op_class`
 #: maps to `"air defense"`. Every other `op_class` is left to map to itself
 #: (a sparse table with an identity default, not a `== len(10)` enumeration)
 #: -- the user's own sketch names `"armor"`/`"truck"`/`"infantry"` as
-#: classes too, but no such super-class grouping exists in code today beyond
-#: this one air-defence partition (`plans/group-collapse/scratchpad/
-#: probe_matcher_independence.py` §3), so inventing the rest here would be
-#: vocabulary the attention-tier milestone has not yet decided. Growing this
-#: table later changes both `collapse`'s class level and (after Stage 4)
-#: test 4's partition at once -- see that plan's Risks.
+#: classes too, but no such super-class grouping exists in code beyond
+#: this one air-defence partition, so inventing the rest here would be
+#: undecided vocabulary. Growing this table changes both `collapse`'s class
+#: level and test 4's partition at once.
 CLASS_GROUP_OF: Final[dict[str, str]] = {
     c: "air defense" for c in AIR_DEFENSE_OP_CLASSES
 }

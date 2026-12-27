@@ -1,6 +1,5 @@
-"""Tests for `belief.briefing` -- `plans/bl15-mission-start/
-plan-stage2.md` Stages 5-6. One test (or a parametrized group) per row of
-the plan's "Co-moving Fields" table, named after the row where practical.
+"""Tests for `belief.briefing`. One test (or a parametrized group) per
+co-moving field transition, named after the row where practical.
 
 `tests/fixtures/mission_understanding_sample.json` (already used by
 `test_mission_phase.py`) is reused here as a `"done"` status result's own
@@ -105,10 +104,10 @@ def test_row2_reset_with_known_key_sets_key_and_lookup_phase() -> None:
 
 
 def test_row2_reset_adopted_still_starts_route_but_carries_the_flag() -> None:
-    """`adopted=True` (the required-fix distinction, plan's Invariants
-    E10) changes nothing about this transition itself -- the route is
-    still loaded either way -- it only marks the resulting state so a
-    later cold classification (row 4) can suppress the full-run request."""
+    """`adopted=True` changes nothing about this transition itself -- the
+    route is still loaded either way -- it only marks the resulting state
+    so a later cold classification (row 4) can suppress the full-run
+    request."""
     state, _, events = _advance(
         reset=True, adopted=True, event_key=_KEY, event_theatre="Syria"
     )
@@ -168,8 +167,8 @@ def test_row4_cold_route_result_enters_running_and_requests_full() -> None:
 
 
 def test_row4_hot_route_result_runs_full_like_a_cold_one() -> None:
-    """BL-B12 U12 (user, 2026-12-16): "hot ground start - do run MI
-    properly" -- a hot start is a ground start."""
+    """User's rule: "hot ground start - do run MI properly" -- a hot start
+    is a ground start."""
     previous = BriefingState(phase="lookup", key=_KEY, theatre="Syria")
     route_result = RouteResultInput(
         key=_KEY, route=((0, 0.0, 0.0),), start_kind="hot", error=None
@@ -191,12 +190,10 @@ def test_row4_air_route_result_enters_route_only() -> None:
 
 
 def test_row4_adopted_cold_route_result_never_requests_a_full_run() -> None:
-    """Required fix (Reviewer, `review-stage2-stages5-6.md` #1): a
-    cold-classified *adopted* mission (`body.py` started mid-mission, no
-    reset) must never call `request_full` -- the plan's Invariants (E10)
-    requires an adopted mid-mission event never starts a model run, and
-    before this fix `_apply_route_result`'s cold branch set `request_
-    full_key` unconditionally, regardless of `adopted`."""
+    """A cold-classified *adopted* mission (`body.py` started mid-mission,
+    no reset) must never call `request_full` -- an adopted mid-mission
+    event never starts a model run, so `_apply_route_result`'s cold branch
+    must not set `request_full_key` regardless of `adopted`."""
     previous = BriefingState(phase="lookup", key=_KEY, theatre="Syria", adopted=True)
     route_result = RouteResultInput(
         key=_KEY, route=((0, 0.0, 0.0), (1, 100.0, 0.0)), start_kind="cold", error=None
@@ -235,15 +232,14 @@ def test_row5_route_result_for_stale_key_is_dropped() -> None:
     assert events == BriefingEvents()
 
 
-# --- route result, error (option A, 2026-12-05) -------------------------
+# --- route result, error ------------------------------------------------
 
 
 def test_route_result_error_on_ground_says_unable() -> None:
-    """Option A (user, 2026-12-05, "BL-15 - option A"): a route-fetch/
-    `.miz`-fetch/parse failure before the start kind is known says
-    "unable" when the aircraft is on the ground -- he cannot tell hot
-    from cold either at that point, so a hot ramp start whose fetch
-    fails also hears it (accepted per the decision)."""
+    """User's choice: a route-fetch/`.miz`-fetch/parse failure before the
+    start kind is known says "unable" when the aircraft is on the ground
+    -- he cannot tell hot from cold either at that point, so a hot ramp
+    start whose fetch fails also hears it (accepted)."""
     previous = BriefingState(phase="lookup", key=_KEY, theatre="Syria")
     route_result = RouteResultInput(
         key=_KEY, route=None, start_kind=None, error="MI unreachable"
@@ -258,9 +254,8 @@ def test_route_result_error_on_ground_says_unable() -> None:
 
 
 def test_route_result_error_in_air_stays_silent() -> None:
-    """Same failure, in the air: logged only, nothing said (option A,
-    2026-12-05) -- the reason is still reachable via the log line this
-    branch writes, never lost."""
+    """Same failure, in the air: logged only, nothing said -- the reason
+    is still reachable via the log line this branch writes, never lost."""
     previous = BriefingState(phase="lookup", key=_KEY, theatre="Syria")
     route_result = RouteResultInput(
         key=_KEY, route=None, start_kind=None, error="MI unreachable"
@@ -300,12 +295,12 @@ def test_row6_full_reading_theatre_mismatch_stays_silent_if_not_cold() -> None:
     assert events.say_unable is False
 
 
-# --- row 7: MI status is recorded, no questions edge (BL-B12) -----------
+# --- row 7: MI status is recorded, no questions edge ---------------------
 
 
 def test_row7_status_is_recorded_and_says_nothing() -> None:
-    """BL-B12 retired MI's questions console: no status means "ask the
-    pilot" any more; the state is recorded for the record only."""
+    """MI has no questions console: no status means "ask the pilot"; the
+    state is recorded for the record only."""
     previous = BriefingState(
         phase="running", key=_KEY, theatre="Syria", ground_start=True
     )
@@ -392,9 +387,9 @@ def test_row9_mi_reports_cancelled_does_not_say_unable_twice() -> None:
 
 
 def test_row9_give_up_timer_fires_unable_from_lookup_on_ground() -> None:
-    """Option A (user, 2026-12-05, "BL-15 - option A"): the start kind is
-    not known yet from `"lookup"`, so this follows the on-ground/in-air
-    split rather than firing regardless."""
+    """The start kind is not known yet from `"lookup"`, so this follows the
+    on-ground/in-air split rather than firing regardless (user's
+    choice)."""
     previous = BriefingState(
         phase="lookup", key=_KEY, theatre="Syria", resolving_since_wall=0.0
     )
@@ -426,9 +421,9 @@ def test_row9_give_up_timer_fires_unable_from_running() -> None:
 
 
 def test_row9_mi_answers_keep_a_long_run_alive() -> None:
-    """2026-12-07, live: a real reading runs for minutes. MI answering
-    every poll ("queued"/"running"/"awaiting_answers") restarts the
-    clock, so the give-up only ever measures MI being silent."""
+    """Observed live: a real reading runs for minutes. MI answering every
+    poll ("queued"/"running"/"awaiting_answers") restarts the clock, so
+    the give-up only ever measures MI being silent."""
     state = BriefingState(
         phase="running",
         key=_KEY,
@@ -521,7 +516,7 @@ def test_row10_liftoff_without_a_ground_start_reading_sends_nothing() -> None:
     assert _advance(air, lifted_off=True)[2].airborne_key is None
 
 
-# --- BL-B12: the pilot's areas ------------------------------------------
+# --- the pilot's areas --------------------------------------------------
 
 
 def test_areas_polled_on_the_ground_once_ready_at_the_interval() -> None:

@@ -1,13 +1,8 @@
-"""Terrain-semantics subsystem: ridge/valley extraction from a DCS elevation
-grid (M6).
+"""Terrain-semantics subsystem: ridge/valley extraction from SRTM tiles.
 
-Source data is the DCS live-probe elevation grid already built for
-`latakia-20km` (`grid.kind == "elevation"`, `store.reader.load_full_grid`) --
-not a fresh SRTM raster. `curvature.py` classifies each interior grid cell
-as ridge/valley/neither via a discrete Laplacian; `features.py` groups
-same-classification cells into connected components and extracts each
-component's principal-axis line, producing `store.models.StoredFeature`
-rows the existing `feature` table already knows how to hold (no schema
-change). See `plans/m6-terrain-semantics/plan.md` for the full algorithm
-rationale and the "stdlib only, no numpy" decision.
+`resample.py` puts SRTM tiles on a DCS-metre lattice, `geomorphons.py`
+classifies each cell against its own neighbourhood, `skeleton.py` turns the
+ridge/valley masks into traced lines, and `features.py` wraps them as
+`store.models.StoredFeature` rows the existing `feature` table already knows
+how to hold. `build.ingest_terrain` drives the per-tile pipeline.
 """

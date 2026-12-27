@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Store -> WGS84 GeoJSON, for QGIS inspection.
 
-This is the tool that replaces "make the storage file a GeoPackage" (see
-`plans/m5-first-persistent-model/plan.md`'s "Key decision: spatial storage"
--- GeoJSON in plain WGS84 sidesteps the `+axis=neu` custom-SRS ambiguity a
-GPKG would carry). Every vertex is converted DCS x/z -> WGS84 via
+The store is not a GeoPackage; this exporter serves that need instead --
+GeoJSON in plain WGS84 sidesteps the `+axis=neu` custom-SRS ambiguity a
+GPKG would carry. Every vertex is converted DCS x/z -> WGS84 via
 `dcs_coords.dcs_to_wgs84` (`confidence="confirmed"`). GeoJSON feature
 `properties` carry the full provenance/confidence/uncertainty payload, not
 just geometry -- the point of this exporter is to let a human eyeball

@@ -1,6 +1,6 @@
 """The press-to-talk loop: edges in, clips out.
 
-`plans/inbound-speech/plan.md` Stage 4. Everything this module does is
+`plans/inbound-speech/plan.md`. Everything this module does is
 edge detection and sequencing, which is exactly why it is its own class
 rather than a `while True` in the entrypoint: the sequencing is where the
 bugs are (a clip started twice, a release that never stops the recorder,
@@ -37,13 +37,17 @@ class Recorder(Protocol):
 class ClipSink(Protocol):
     """Where an accepted clip goes. `TranscribeClient.transcribe` fits.
 
-    Widened (`plans/voice-latency-instrumentation/plan.md` Stage 1) to also
-    carry the correlation id minted for this clip and the PTT-release
+    Also carries (`plans/voice-latency-instrumentation/plan.md`) the
+    correlation id minted for this clip and the PTT-release
     wall-clock stamp, so the whole round trip can be joined back to one
     utterance across every process it crosses."""
 
     def __call__(
-        self, wav: bytes, correlation_id: str, t_ptt_release_wall: float
+        self,
+        wav: bytes,
+        correlation_id: str,
+        t_ptt_release_wall: float,
+        channel: str = "ics",
     ) -> None: ...
 
 
@@ -56,7 +60,7 @@ class CaptureEvent:
     log file) is not forced through a console.
 
     `correlation_id`/`t_ptt_release_wall`/`post_duration_s`/`clip_duration_s`
-    (`plans/voice-latency-instrumentation/plan.md` Stage 1) are set for
+    (`plans/voice-latency-instrumentation/plan.md`) are set for
     every event this loop produces on a PTT release (`sent`/`dropped`/
     `error` alike -- the id is minted before the gate even runs, so a
     dropped or failed clip is just as traceable as a sent one);
@@ -100,7 +104,7 @@ class CaptureLoop:
         sink: ClipSink,
         tail_s: float = DEFAULT_TAIL_S,
         sleep: Callable[[float], None] = time.sleep,
-        discard_if: Callable[[], bool] | None = None,
+        channel_of: Callable[[], str] | None = None,
         max_hold_s: float = DEFAULT_MAX_CLIP_S + 3.0,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -110,20 +114,15 @@ class CaptureLoop:
         self._sink = sink
         self._tail_s = tail_s
         self._sleep = sleep
-        # Asked once, at release: "was this clip addressed to the crew
-        # after all?" Only `DcsPTT` supplies it, and only for one case --
-        # the player took the trigger to its full-press stop mid-utterance.
-        # **What that stop does depends on the setup, and the invariant
-        # holds for both**: with VOIP it transmits to someone else, and
-        # without it it opens the DCS radio menu. Either way it is not
-        # speech aimed at the crew, which is all this hook needs to be
-        # true. It is a separate hook
-        # rather than part of `PTTSource` because the joystick and keyboard
-        # sources have nothing to say about it, and widening the protocol
-        # for one implementation would make both of them carry a method
-        # that always answers False.
-        self._discard_if = discard_if
-        # The guard for a release that never arrives (user, 2026-09-23).
+        # Asked once, at release: which talk channel was this press on?
+        # Only `DcsPTT` supplies it (`take_channel`): its trigger has an
+        # intercom stop (Petrovich) and a radio stop (the wingmen). It is a
+        # separate hook rather than part of `PTTSource` because the joystick
+        # and keyboard sources have one channel, the intercom, and widening
+        # the protocol for one implementation would make both carry a method
+        # that always answers "ics".
+        self._channel_of = channel_of
+        # The guard for a release that never arrives (user).
         # sox stops itself at `max_clip_s` via its own `trim`, so the audio
         # device is never held open forever -- but this loop would still
         # believe it was recording, and would then post whatever sox left
@@ -174,8 +173,7 @@ class CaptureLoop:
 
         if not down and self._recording:
             # Minted here, before the tail sleep and before the gate even
-            # runs (`plans/voice-latency-instrumentation/plan.md` Stage 1)
-            # -- so a clip the gate drops or that fails to send is just as
+            # runs -- so a clip the gate drops or that fails to send is just as
             # traceable in `--latency-log` as one that reaches the adapter.
             correlation_id = uuid.uuid4().hex[:12]
             t_ptt_release_wall = time.time()
@@ -195,15 +193,7 @@ class CaptureLoop:
                         t_ptt_release_wall=t_ptt_release_wall,
                     )
                 ]
-            if self._discard_if is not None and self._discard_if():
-                return [
-                    CaptureEvent(
-                        "dropped",
-                        "full press -- not addressed to the crew",
-                        correlation_id=correlation_id,
-                        t_ptt_release_wall=t_ptt_release_wall,
-                    )
-                ]
+            channel = self._channel_of() if self._channel_of is not None else "ics"
             verdict = self._gate.assess(clip)
             if not verdict.accepted:
                 return [
@@ -216,7 +206,7 @@ class CaptureLoop:
                 ]
             post_start = self._monotonic()
             try:
-                self._sink(clip.wav, correlation_id, t_ptt_release_wall)
+                self._sink(clip.wav, correlation_id, t_ptt_release_wall, channel)
             except Exception as exc:  # noqa: BLE001 -- see class docstring
                 return [
                     CaptureEvent(
@@ -232,7 +222,8 @@ class CaptureLoop:
                 CaptureEvent(
                     "sent",
                     f"{clip.duration_s:.2f}s, peak {clip.peak:.2f}"
-                    + (f", +{clip.gain_db:.0f} dB" if clip.gain_db > 0.0 else ""),
+                    + (f", +{clip.gain_db:.0f} dB" if clip.gain_db > 0.0 else "")
+                    + (", radio" if channel == "radio" else ""),
                     correlation_id=correlation_id,
                     t_ptt_release_wall=t_ptt_release_wall,
                     post_duration_s=self._monotonic() - post_start,

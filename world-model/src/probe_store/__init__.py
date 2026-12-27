@@ -4,8 +4,7 @@ chunk accumulated probe data -- fine elevation, `surface_type`, ridge/
 valley -- that a live DCS mission produced and that the base store's
 delete-and-recreate rebuild contract must never touch.
 
-See `plans/m8-incremental-store/plan.md` and
-`world-model/docs/M8_PROBE_STORE.md` for the full two-store rationale. In
+See `world-model/docs/M8_PROBE_STORE.md` for the full two-store rationale. In
 one sentence: the base store (`store/`) is always rebuilt from `data/raw/`
 and is disposable; the probe store is not rebuildable from anything on disk
 and is the more precious of the two files.

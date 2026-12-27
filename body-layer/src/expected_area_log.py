@@ -1,13 +1,9 @@
-"""`--expected-area-log PATH`, `plans/expected-area-look/plan.md` Pass 3 --
-one JSONL row per `belief.expected_area` check *opened* and one per
+"""`--expected-area-log PATH` -- one JSONL row per `belief.expected_area` check *opened* and one per
 *verdict* `resolve_checks` actually reaches, read by `body._resolve_
 expected_area_checks`'s own call site.
 
-**Why this exists, rather than the `logging` module calls Pass 2 already
-added staying the only record.** Pass 2 built `logger.debug`/`logger.info`
-lines for check-open/verdict (`implementation.md`, "Not built as
-specified"), explicitly flagging that neither fits `perception.
-detection_trace.DetectionTrace` (ground-truth-only by construction, no
+**Why this exists, rather than `logging` calls alone.** Neither fits
+`perception.detection_trace.DetectionTrace` (ground-truth-only by construction, no
 `belief/` import at all, per that module's own docstring) nor `belief_
 truth_log.BeliefTruthRow` (every row requires a *matched ground-truth
 object* -- `object_id`, true bearing/range -- which an expected-area check
@@ -18,12 +14,11 @@ boundary (`body-layer/CLAUDE.md`'s Invariants) keeps ground-truth-joined
 and belief-only data in separate files by construction, and a voice-
 transcript log has nothing to do with a binocular check at all. Standard
 `logging` output is real but goes to stderr/stdout, not a file
-`sortie-log-triage` can resolve and reduce -- so the plan's own "the
-trigger rate in flight is unmeasured" risk (its top-listed one) stayed
-genuinely unobservable from a flown sortie's artifacts.
+`sortie-log-triage` can resolve and reduce -- so the check trigger rate in
+flight would be unobservable from a flown sortie's artifacts.
 
-**The closest existing pattern, not a new one**: this is the *seventh*
-per-run JSONL log (`run_log_paths`'s three, plus `--group-trace`/
+**The closest existing pattern, not a new one**: one of the per-run JSONL
+logs (`run_log_paths`'s three, plus `--group-trace`/
 `--mission-memory`/`--slew-trace`, each its own sibling `_resolve_*_log_
 path` function and `_reroll_run_logs` branch) -- same unbuffered,
 self-disabling-on-write-failure shape as `GroupTraceLogWriter`, which this
@@ -72,8 +67,8 @@ class ExpectedAreaLogWriter:
         (a paused mission keeps its sim clock still).
 
         **A write failure is reported once, then this writer gives up for
-        the rest of the run** (`BL-11` Stage 5's policy, applied here to
-        the seventh writer) -- the caller (`body._resolve_expected_area_
+        the rest of the run** (the policy every per-run log writer
+        follows) -- the caller (`body._resolve_expected_area_
         checks`) must not let a failed write propagate into the poll loop,
         the same posture every other per-run log writer already takes."""
         if self._disabled:

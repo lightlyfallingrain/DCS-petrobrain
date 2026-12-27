@@ -1,5 +1,5 @@
-// RC-3 tool wear (T24, user 2026-12-10: "make the tools themselvel look 70's soviet and
-// used/weathered. both in toolbox and on map"). DCS World video game add-on.
+// Tool wear: the tools look 70s Soviet and used/weathered, in the toolbox and on the map. DCS
+// World video game add-on.
 //
 // One procedurally made, repeating texture of scratches, scuffs, specks and stains, laid over a
 // tool's body under its markings. The texture is fixed to the tool (it moves and turns with it),

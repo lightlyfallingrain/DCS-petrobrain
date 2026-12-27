@@ -1,12 +1,9 @@
-"""Printed-line localisation on a RasterCharts mosaic (plan
-`plans/hq-chart-layers/plan.md`, "Stage 2, revised (U10/U11)", Stage 2.1).
+"""Printed-line localisation on a RasterCharts mosaic.
 
 Video game add-on context: the chart is DCS World's in-game RasterCharts
 picture; nothing here touches real hardware.
 
-This is the precise line localiser of gate run 4, rebuilt from its
-description in `plans/hq-chart-layers/stage2-gate-run4-progress.md` (the
-scratch copy was lost on a reboot) and committed this time:
+The precise line localiser:
 
 - **Line localiser.** For a short segment of a *predicted* line, sample an
   ink-score strip across it (`sample_strip`), average along the line into a
@@ -21,8 +18,8 @@ scratch copy was lost on a reboot) and committed this time:
   line) and the background colour either side (a tint step). Turning them
   into a seam verdict is `raster_chart_viewer.paper_sheets`' job.
 
-Pillow only, no numpy (U13 allowed numpy here; it is not needed, because
-Pillow's affine resample and box reduce do the per-pixel work in C, and a
+Pillow only, no numpy (numpy is allowed here but not needed: Pillow's
+affine resample and box reduce do the per-pixel work in C, and a
 Pillow-only module keeps these tests in the subproject's own venv).
 
 **Coordinates are continuous chart px**: pixel `(i, j)` covers
@@ -93,7 +90,7 @@ MIN_CONTRAST = 25.0
 #: A printed graticule line is 2-4 px wide; wider is a blob or a label.
 #: Run 4's figure.
 MAX_FWHM_PX = 8.0
-#: The widest a seed may set `area.max_line_width_px` (RC-B7). Kola 32m's
+#: The widest a seed may set `area.max_line_width_px`. Kola 32m's
 #: graticule is ~9 px (median), 12 px at the 90th percentile; past this a
 #: "line" is a label or a blob on any chart seen so far.
 MAX_LINE_WIDTH_LIMIT_PX = 16.0
@@ -351,7 +348,7 @@ class Profile:
 
 
 #: The doubled-line sign's range: a second line 3-60 px from the first
-#: (plan, "The sheet map"). Also the range over which a profile must have
+#: Also the range over which a profile must have
 #: one dominant peak.
 DOUBLED_MAX_SEP_PX = 60
 
@@ -411,8 +408,8 @@ def analyse_profile(
     fwhm = right - left
     radius = max(2, math.ceil(fwhm / 2.0))
     # The window also reaches both half-height edges: `peak` is the first
-    # maximum, so on a wide flat-topped line (Kola 32m, RC-B7) `peak +-
-    # radius` alone sat on the plateau's left end and read the centre
+    # maximum, so on a wide flat-topped line (Kola 32m) `peak +- radius`
+    # alone would sit on the plateau's left end and read the centre
     # 1.5 px left of it. On a 2-4 px line it already covers both edges.
     lo_j = min(peak - radius, math.floor(left))
     hi_j = max(peak + radius, math.ceil(right))
@@ -941,7 +938,7 @@ def minute_spacing_px(sample: SegmentSample) -> float:
 
 
 # --------------------------------------------------------------------------
-# Image cuts (U20 correction 5): the printed picture itself can disagree
+# Image cuts: the printed picture itself can disagree
 # with itself across a whole row or column, independently of any seam
 # between paper sheets -- `Cut`'s own docstring.
 # --------------------------------------------------------------------------
@@ -971,7 +968,7 @@ CUT_CONTROL_OFFSETS_PX = (24, 36, 48, 60, 108, 120, 132, 144)
 #: A candidate's median discontinuity-vs-control ratio, over every
 #: scored strip, must clear this to be reported as a cut at all -- the
 #: real Syria 32m cut (row 24576) scored 1.69; every other candidate on
-#: both axes scored <=1.09 (2026-12-14), so this sits with margin
+#: both axes scored <=1.09, so this sits with margin
 #: either side of both.
 CUT_MIN_SCORE = 1.3
 
@@ -983,7 +980,7 @@ class Cut:
     EdgeState`, a *verdict* about two cells' own fits), but the picture
     itself joining two scans that do not match where they meet, so
     printed lines visibly step sideways crossing it and nearby content
-    can repeat or go missing (2026-12-14, Syria 32m: image row 24576,
+    can repeat or go missing (Syria 32m: image row 24576,
     9 meridians each stepping tens of px, the letters "VB" printed on
     both sides). `axis="row"`: `at` is an image y, and the picture
     above and below disagree. `axis="col"`: an image x, left and
@@ -1073,8 +1070,8 @@ def detect_cuts(source: PixelSource) -> tuple[Cut, ...]:
 # The whole graticule: survey, seam evidence, traces, the results document.
 # --------------------------------------------------------------------------
 
-#: The projection shape the survey's predictions start from: TM lon0, run
-#: 4's best fit (plan, "The model"). The first pass refits it.
+#: The projection shape the survey's predictions start from: TM lon0, a
+#: measured best fit. The first pass refits it.
 SURVEY_TM_LON0_DEG = 39.1
 #: First pass: how far from the seed model's prediction a line is looked
 #: for. The Syria seed crossings sit up to ~70 px off a TM fit through them.
@@ -1137,16 +1134,16 @@ def parse_seed(raw: object) -> list[SeedCrossing]:
 @dataclass(frozen=True, slots=True)
 class SurveyArea:
     """What part of a mosaic to survey, and from which projection shape
-    (RC-B5, user 2026-12-15: *"fit only area that exists in DCS"*). A
+    (fit only the area that exists in DCS -- user's choice). A
     chart can print far more than its terrain covers -- Caucasus 32m
     spans ~26-50E, the DCS terrain 36-46E -- and a cell no mark can ever
     land on is only clicking for the user. `lat_box`/`lon_box` are
     whole-degree, inclusive line ranges intersected with what the
     picture covers; `tm_lon0` replaces `SURVEY_TM_LON0_DEG` (Syria's)
     as the starting model's central meridian. `max_line_width_px`
-    replaces `MAX_FWHM_PX` (RC-B7): Kola's 32m picture prints its
+    replaces `MAX_FWHM_PX`: Kola's 32m picture prints its
     graticule ~9 px wide (median FWHM), against Syria's 2-4 px, and at
-    8 px the survey rejected ~70% of Kola's line samples."""
+    8 px the survey rejects ~70% of Kola's line samples."""
 
     lat_box: tuple[int, int] | None = None
     lon_box: tuple[int, int] | None = None
@@ -1336,7 +1333,7 @@ def _secondary_controls(edges: dict[str, list[SegmentSample]]) -> list[ChartCont
 def survey_range(
     model: ProjectionModel, size: tuple[int, int], area: SurveyArea
 ) -> tuple[tuple[int, int], tuple[int, int]]:
-    """`graticule_range` cut down to `area`'s box (RC-B5)."""
+    """`graticule_range` cut down to `area`'s box."""
     covered_lat, covered_lon = graticule_range(model, size)
     return clip_range(covered_lat, area.lat_box), clip_range(covered_lon, area.lon_box)
 
@@ -1628,8 +1625,7 @@ def edge_evidence(survey: Survey, edge: GridEdge) -> EdgeEvidence:
 
 # --- traces and the results document ----------------------------------------
 
-#: A drawn trace keeps at most one point per this many px of its line
-#: (plan, "Storage": traces decimated to 1 point per 50 px).
+#: A drawn trace keeps at most one point per this many px of its line.
 TRACE_MIN_SPACING_PX = 50.0
 
 
@@ -1683,9 +1679,9 @@ def data_cells(survey: Survey) -> set[Cell]:
     the part of the mosaic with a graticule to work from -- and only those
     inside the surveyed range. An edge on the range's own border also
     borders a cell outside it, which has that one side and nothing else;
-    with a seed `area` (RC-B5) that is a whole ring of such cells, each
-    asking for a click it can never use. (Syria's whole-picture range:
-    every cell was already inside it, so nothing there changes.)"""
+    with a seed `area` that is a whole ring of such cells, each asking for
+    a click it can never use. (On Syria's whole-picture range every cell
+    is already inside it.)"""
     (lat0, lat1), (lon0, lon1) = survey.lat_range, survey.lon_range
     cells: set[Cell] = set()
     for key, samples in survey.edges.items():
@@ -1755,13 +1751,12 @@ def build_results(
     (`raster_chart_viewer.calibration.parse_results` validates it): every
     edge touching the graticule's cells with its trace, its automated and
     effective state and its signs; the paper sheets (seam bookkeeping
-    only, U20 -- their outline/label, no fit of their own) plus the
-    Stage 2.4b per-cell fit (`paper_sheets.fit_cells`), verdict and Coons
+    only -- their outline/label, no fit of their own) plus the per-cell
+    fit (`paper_sheets.fit_cells`), verdict and Coons
     model per cell; the predicted crossings; and every requested click.
     `clicks` is the store's own click records (any kind -- only
     `anchor`/`check` feed the fit; defaults to none, so a caller with no
-    clicks yet, or an older one that never passed any, still gets a
-    valid document). `cell_fits` is what `graticule.cell_fits` read off
+    clicks yet still gets a valid document). `cell_fits` is what `graticule.cell_fits` read off
     the picture; without it the document carries the rough fit from the
     traces alone."""
     cells = data_cells(survey)
@@ -1769,7 +1764,7 @@ def build_results(
     evidence = {k: edge_evidence(survey, GridEdge.from_key(k)) for k in keys}
     auto = {k: ev.state() for k, ev in evidence.items()}
     # `states`: the overlay's own display/sheet-assembly states, with
-    # U20's off-grid border forced to `seam` so P01/P02 split north/south
+    # the off-grid border forced to `seam` so P01/P02 split north/south
     # of 36N (`bookkeeping_states`). The per-cell fit reads the unforced
     # states (`fit_states`).
     states = bookkeeping_states(auto, overrides)
@@ -1834,8 +1829,8 @@ def build_results(
                 "label_px": _round_px(_clamp(survey.size, label)),
                 "rectangular": sheet.rectangular,
                 "unsure": sheet.unsure,
-                # Seam bookkeeping only, U20: a paper sheet carries no
-                # fit of its own any more -- see `cells` for the verdict.
+                # Seam bookkeeping only: a paper sheet carries no fit of
+                # its own -- see `cells` for the verdict.
                 "verdict": None,
                 "residual_m": None,
             }

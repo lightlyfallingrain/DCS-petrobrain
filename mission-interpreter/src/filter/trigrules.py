@@ -1,5 +1,5 @@
-"""Raw `trigrules' `predicate`-string tree, parsed directly per Decision
-1a (not through pydcs's `TriggerRule`/condition/action wrapper classes).
+"""Raw `trigrules' `predicate`-string tree, parsed directly (not through
+pydcs's `TriggerRule`/condition/action wrapper classes).
 
 The real schema (`mission-interpreter/research/2026-09-12-miz-validation-
 against-real-sample.md`): each rule carries a rule-kind `predicate`

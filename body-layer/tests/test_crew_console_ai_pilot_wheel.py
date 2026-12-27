@@ -1,18 +1,14 @@
-"""`CrewConsole`'s BL-16 mode 2 Stage P2a/P2b dispatch (`plans/
-flight-control/plan.md`, "Stage P2 ready to build").
+"""`CrewConsole`'s mode-2 dispatch.
 
-`[[BL-17]]` Stage 2 moved "turn left/right NN" off this static dispatch
-table onto a rule (`config/rules/flight.lua`'s `turn_heading_relative`)
--- see `TestIncrementAiHeading` below and `test_rules_flight_actions.py`.
-**Stage 4 moved every other command this file used to test** (`level_
-flight`/`turn_heading`/`set_speed`/`speed_step`/`set_altitude`/
-`altitude_step`/`hold_altitude`/`level_off`, and HVRT translate/hold/
-step) onto rules too -- their own differential pins now live in
-`test_rules_flight_actions.py`, which dispatches through the real gate
-and the real shipped `flight.lua`, not a static token. What remains
-here is `TestIncrementAiHeading` (Stage 2's own extracted action,
-unaffected by Stage 4) and `TestDrainAiPilotWheelSpeech` (the
-"mode_blocked" readback, never a command token at all)."""
+"Turn left/right NN" and every other flight command (`level_flight`/
+`turn_heading`/`set_speed`/`speed_step`/`set_altitude`/`altitude_step`/
+`hold_altitude`/`level_off`, and HVRT translate/hold/step) are rules
+(`config/rules/flight.lua`, `[[BL-17]]`); their differential pins live in
+`test_rules_flight_actions.py`, which dispatches through the real gate and
+the real shipped `flight.lua`, not a static token. What remains here is
+`TestIncrementAiHeading` (the extracted action `turn_heading_relative`
+calls) and `TestDrainAiPilotWheelSpeech` (the "mode_blocked" readback,
+never a command token at all)."""
 
 from __future__ import annotations
 
@@ -32,18 +28,13 @@ def _console(**state_fields: object) -> CrewConsole:
 
 
 class TestIncrementAiHeading:
-    """`[[BL-17]]` Stage 2 moved "turn left/right NN" off a static
-    `handle_command` token onto a rule (`config/rules/flight.lua`'s
+    """Rule "turn left/right NN" (`config/rules/flight.lua`'s
     `turn_heading_relative`, dispatched through `enabled_rule_ids`/
-    `_handle_rule`) calling `CrewConsole.increment_ai_heading` directly --
-    `test_rules_flight_actions.py` differentially pins the *old*
-    `_handle_turn_heading_relative` readback/transition against the new
-    rule end to end; these three are the unit-level equivalent of the
-    `TestTurnHeadingRelative` class this replaced, now exercising the
-    extracted method rather than a dispatch token that no longer exists.
-    `[[BL-17]]` Stage 3b (D16) retired this method's own `NOT_READY`
-    branch -- the third test below now pins that calling it directly
-    without a held heading is a precondition violation, not a degrade."""
+    `_handle_rule`) calls `CrewConsole.increment_ai_heading` directly --
+    `test_rules_flight_actions.py` pins the rule end to end; these three
+    are the unit-level tests of the extracted method. The third test below
+    pins that calling it directly without a held heading is a precondition
+    violation, not a degrade."""
 
     def test_turns_right_from_the_held_heading(self) -> None:
         console = _console(held_heading=10.0)
@@ -62,16 +53,14 @@ class TestIncrementAiHeading:
         )
 
     def test_asserts_the_precondition_the_gate_now_owns(self) -> None:
-        """`[[BL-17]]` Stage 3b (D16) supersedes the old `{"ok": False,
-        "reason": "NOT_READY"}` case this test used to pin: the
-        `current is None` check is gone from `increment_ai_heading`
-        itself -- it is dead code once the `"flight_control_heading"`
-        category gate owns that precondition for the whole category (the
-        gate only ever reaches `PASS`, and thus calls this method at all,
-        once `held_heading is not None`). Calling this method directly
+        """The `"flight_control_heading"` category gate owns the "no held
+        heading" precondition for the whole category (the gate only ever
+        reaches `PASS`, and thus calls this method at all, once
+        `held_heading is not None`), so `increment_ai_heading` has no
+        `current is None` degrade of its own. Calling this method directly
         with no held heading, bypassing the gate the way this unit test
-        always has, is now a precondition violation the method asserts
-        rather than degrades -- the real "unable, not flying" case is
+        does, is a precondition violation the method asserts rather than
+        degrades -- the real "unable, not flying" case is
         `test_rules_flight_actions.py`'s own gate-level tests."""
         console = _console()
         with pytest.raises(AssertionError):

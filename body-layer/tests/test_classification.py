@@ -1,12 +1,11 @@
 """Tests for `belief.classification` -- the specificity lattice and its
-fusion rule (`plans/classification-refinement/plan.md` Stage 2).
+fusion rule.
 
-`class_compatibility`/`_op_class_of` themselves are already covered by
-`test_association_over_time.py` (this module's Stage 1 move did not change
-their behaviour) -- not re-tested here. This file covers what Stage 2 adds:
-`SpecificityLevel`'s ordering, `parent_class_of`, `new_classification_belief`,
-and `fold_classification`'s refine/reinforce/hold/contradict table plus the
-contradiction lockout."""
+`class_compatibility`/`_op_class_of` themselves are covered by
+`test_association_over_time.py` -- not re-tested here. This file covers
+`SpecificityLevel`'s ordering, `parent_class_of`,
+`new_classification_belief`, and `fold_classification`'s
+refine/reinforce/hold/contradict table plus the contradiction lockout."""
 
 from __future__ import annotations
 
@@ -299,35 +298,30 @@ def test_promotion_succeeds_again_once_the_lockout_expires() -> None:
     assert outcome.classification.value == "OP_ARMORED"
 
 
-# --- AIR_DEFENSE_OP_CLASSES, the one copy (BL-B51) --------------------------
+# --- AIR_DEFENSE_OP_CLASSES, the one copy ------------------------------------
 
 
 def test_air_defence_classes_cover_every_air_defence_class_in_the_object_model() -> (
     None
 ):
-    """**The single drift guard for the single set** -- moved here from
-    `tests/test_crew_console.py` when `BL-B51` consolidated three
-    hand-enumerated copies (`belief.groups.AIR_DEFENSE_OP_CLASSES`,
-    `belief.crew_console._AIR_DEFENCE_OP_CLASSES`,
-    `eyesight_view._AIR_DEFENCE_CLASSES`) into
-    `belief.classification.AIR_DEFENSE_OP_CLASSES`.
+    """**The single drift guard for the single set**,
+    `belief.classification.AIR_DEFENSE_OP_CLASSES` (no other module keeps
+    its own hand-enumerated copy).
 
-    It guards the drift that caused the `OP_LRSAM` omission, rather than
+    It guards the drift that caused an `OP_LRSAM` omission, rather than
     only that one instance of it. The set is enumerated by hand against
     `perception.object_model`'s profile tables and nothing connects the
-    two: when they gained a long-range SAM entry, no copy had a way to
-    notice. `object_model` carries no structural air-defence marker to
-    derive the set from (an `ObjectTypeProfile` is a size and an
-    `op_class`, nothing more), so this test matches on the `OP_*` naming
-    instead -- any class whose name says SAM or names a gun system must be
-    covered.
+    two: when they gain a long-range SAM entry, nothing else would notice.
+    `object_model` carries no structural air-defence marker to derive the
+    set from (an `ObjectTypeProfile` is a size and an `op_class`, nothing
+    more), so this test matches on the `OP_*` naming instead -- any class
+    whose name says SAM or names a gun system must be covered.
 
-    **`<=`, not `==`, and that distinction is the whole of `BL-B51`.** Two
-    of the three retired copies were effectively pinned against a literal
-    frozenset, which is a change *detector*: it fires when someone edits
-    the set and stays silent when `object_model` grows underneath it,
-    which is the only direction that loses coverage. The companion test
-    below asserts that property directly.
+    **`<=`, not `==`, and that distinction is the whole point.** A pin
+    against a literal frozenset is a change *detector*: it fires when
+    someone edits the set and stays silent when `object_model` grows
+    underneath it, which is the only direction that loses coverage. The
+    companion test below asserts that property directly.
 
     **Both tables are read, because the second runs only when the first
     misses**: `_KEYWORD_PROFILES` (70 entries) and
@@ -363,12 +357,11 @@ def test_the_drift_guard_fires_on_a_new_air_defence_class_and_a_pin_would_not() 
     from the test above, deliberately: sharing it would let a change to
     the predicate make both tests agree about nothing. The claim is that
     an air-defence class `AIR_DEFENSE_OP_CLASSES` does not hold fails the
-    `<=` form **and passes the `==` form the retired copies used**, which
-    is why `<=` is the guard and `==` is only a change detector.
+    `<=` form **and passes an `==` pin**, which is why `<=` is the guard
+    and `==` is only a change detector.
 
-    `OP_XLRSAM` is the value `BL-B51` measured with: injecting it as a
-    profile turned `crew_console`'s `<=` test red and left
-    `test_groups.py`'s literal pin green."""
+    `OP_XLRSAM` is the injected value: as a profile it turns a `<=` test
+    red and leaves a literal pin green."""
     profiled_with_a_newcomer = set(AIR_DEFENSE_OP_CLASSES) | {"OP_XLRSAM"}
     air_defence_by_name = {
         op_class

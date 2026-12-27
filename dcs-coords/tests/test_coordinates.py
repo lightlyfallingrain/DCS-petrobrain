@@ -25,22 +25,12 @@ def test_unknown_theatre_raises_value_error() -> None:
 
 
 def test_afghanistan_beacon_fit_self_consistency() -> None:
-    """Kept from the provisional phase; the live check is
-    `test_afghanistan_matches_live_coord_lotoll` below. **Not** a live-DCS or real-world accuracy check -- this is
-    self-consistency with the provisional beacon-fit only, per the M1
-    circularity caveat (`beacons.lua`'s own `positionGeo` is computed by
-    DCS's internal projection at terrain-build time, not an independent
-    real-world source -- see `world-model/tests/control_points.py`'s module
-    docstring and `world-model/research/2026-09-03-m1-coordinate-
-    transform-verification.md` Finding 2). Unlike the real-world ARP control
-    points checked in `world-model/tests/test_coordinates.py`, Afghanistan has
-    no second source at all yet -- see `world-model/research/2026-10-04-
-    multi-theatre-afghanistan-caucasus-recon.md` Q1 -- so this test only
-    confirms `dcs_to_wgs84` reproduces the beacon-fit's own input to the
-    ~0.03m RMS floor that fit already measured, not that the fit is
-    geodetically correct. `THEATRE_PROJECTIONS["Afghanistan"]` stays
-    `confidence="provisional"` until Stage 4's live `coord.LOtoLL` probe
-    (plan's Stage 4) confirms it independently.
+    """Self-consistency with the beacon fit, not geodetic accuracy:
+    `beacons.lua`'s `positionGeo` is DCS's own projection output (see
+    `world-model/tests/control_points.py`'s module docstring and
+    `world-model/research/2026-09-03-m1-coordinate-transform-verification.md`
+    Finding 2). Afghanistan has no independent real-world source; the live
+    check is `test_afghanistan_matches_live_coord_lotoll` below.
 
     Point: `beacons.lua` `airfield17_0` ('Kabul', BEACON_TYPE_VOR_DME),
     `position = {81018.583527, 1780.280833, 277427.106402}`,
@@ -51,7 +41,7 @@ def test_afghanistan_beacon_fit_self_consistency() -> None:
 
 
 # One beacons.lua position/positionGeo pair per provisional theatre, read
-# from the installed terrain files on 2026-10-05. Same self-consistency-only
+# from the installed terrain files. Same self-consistency-only
 # caveat as the Afghanistan test above: beacons.lua's positionGeo is DCS's
 # own projection output, so this checks the registered parameters reproduce
 # it, not geodetic accuracy. Each stays `confidence="provisional"` until a
@@ -82,7 +72,7 @@ def test_provisional_theatre_beacon_self_consistency(
     assert _haversine_distance_m(got_lat, got_lon, lat, lon) <= 0.2
 
 
-# DCS coord.LOtoLL output on the Afghanistan terrain, 2026-10-05
+# DCS coord.LOtoLL output on the Afghanistan terrain
 # (tools/dcs-mission-probe/coord_probe.lua; raw file
 # data/raw/dcs/2026-10-05/coord_probe_output.json, gitignored). Spread over
 # the map: origin, NW (Herat), SW (Zaranj), N (Maymana), E (Jalalabad),
@@ -118,9 +108,7 @@ def _haversine_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) ->
     """Local copy of `world-model/tests/control_points.py`'s helper -- that
     module is a world-model test fixture (its `CONTROL_POINTS` real-world ARP
     data is consumed across many world-model tests), so it stays there rather
-    than becoming a cross-subproject test-to-test dependency. The
-    world-model-side `test_control_point_within_expected_residual` (moved from
-    this file) is the one place that fixture is still exercised."""
+    than becoming a cross-subproject test-to-test dependency."""
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
     d_phi = math.radians(lat2 - lat1)
     d_lambda = math.radians(lon2 - lon1)

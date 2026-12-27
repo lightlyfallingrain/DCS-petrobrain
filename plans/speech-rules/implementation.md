@@ -1,3 +1,31 @@
+### Watch and targeting
+
+Ten existing commands now use `body-layer/config/rules/targeting.lua`. Python retains target selection, group disambiguation, identification, and engagement state. The rules speak immediate lines in order. Deferred positional replies retain the original dispatch context. The fixed command actions require the corresponding speech rule context so calls pass through the existing console guards.
+
+The audio adapter requires the declared command wording for direct matching. Recovery can ask for confirmation of a garbled command. Parsed qualifiers use the existing flat payload, including boresight, group number and target referents. A bare “step”, an invalid group number and the ambiguous “engage target Petrovich” prompt clarification.
+
+### Directional scans and reports
+
+Batch 3 adds 22 speech rules. The eight compass scans, nine forward clock scans, numeric scan and boresight scan use the existing scan tasks. Only the boresight scan requests the HUD search box. Target and engage boresight remain with the targeting batch.
+
+The three report rules cover general reports, qualified reports and numeric bearings. “Report north” uses the same filter path as “describe armor north”. Typed commands and brain replies can still send the older compass and clock report IDs. A busy channel defers the belief query until speech is possible, with the original correlation ID.
+
+Stage 1a remains rejected. Numeric bearings use compass sectors and clock positions are relative to the nose. Speech uses the existing bearing parser with its five-degree check. Flight headings keep their separate grammar. The report filter parser sends the existing flat fields across the audio interface.
+
+### Crew, dialogue and equipment
+
+Eight commands now use `body-layer/config/rules/crew.lua`. Radio check and greeting speak in Lua. Greeting takes a time word and optional address. Stop interrupts playback, while silence persists until another command. The equipment actions retain the existing seat and readiness checks and leave success readbacks to effector sequences.
+
+OBSERV uses a word set for the two spellings. Separate literal patterns caused the collision probe to disable both OBSERV on and speed step on the synthetic phrase “speed on”. The word set preserves both spoken forms and the existing speed handler rejects the invalid speed/down combination. The pre-existing fuzzy match from “speed off” to OBSERV off remains.
+
+The temporary legacy guard covers the migrated phrases until legacy retirement. BL-B174 recovery must not offer equipment commands from fragments such as “armed” or “off”. Repeat, wake, cancellation and target-choice routing remain outside this batch.
+
+### Relative scans
+
+U4/U6/U8 first resumed slice. Lua owns six phrases, four IDs and readbacks. Python registers sector tasks through the same action for speech and triggers. U3 and Stage 1a stay rejected. Existing effector sequences including BL-B160 stay unchanged. Remaining command families and legacy removal follow the plan.
+
+Disabled phrases need a temporary negative guard until legacy retirement because fuzzy matching otherwise turns “scan left” into east and “scan full” into cancel watch. Coverage includes alias matching, BL-B174 candidate generation, trigger reuse, cancellation and ground refusal. Full revision verification belongs to DoD.
+
 ### Implementation Summary
 
 Stage 0 only (`plans/speech-rules/plan.md`, "Stage 0 — lupa spike"): verified every sandboxing

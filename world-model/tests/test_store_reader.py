@@ -1,8 +1,7 @@
 """Tests for `store.reader` -- most importantly, that the R*Tree-pruned
 `nearest_feature` agrees with a brute-force scan over the same synthetic
-feature set. The brute-force reference lives here, not in `src/`, per
-`plans/m5-first-persistent-model/plan.md`'s test spec: "this is how an
-index is kept honest."
+feature set. The brute-force reference lives here, not in `src/`: this is
+how an index is kept honest.
 """
 
 import random
