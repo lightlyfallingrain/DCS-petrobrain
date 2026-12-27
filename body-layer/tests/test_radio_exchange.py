@@ -35,15 +35,24 @@ def test_busy_two_replies_last_after_three_reads_back_and_four_confirms() -> Non
     ready = {3, 4}
     assert scheduler.poll(0, ready.__contains__) is None
     assert scheduler.poll(2.99, ready.__contains__) is None
-    third = scheduler.poll(3, ready.__contains__)
+    ready.add(2)
+    third = scheduler.poll(3.1, ready.__contains__)
     assert third == Reply(1, 3, True)
     scheduler.complete(third, 4, transmitted=True)
-    ready.add(2)
     fourth = scheduler.poll(6, ready.__contains__)
     assert fourth == Reply(1, 4, False)
     scheduler.complete(fourth, 7, transmitted=True)
     assert scheduler.poll(8.99, ready.__contains__) is None
     assert scheduler.poll(9, ready.__contains__) == Reply(1, 2, False)
+
+
+def test_ready_member_replies_on_first_poll_even_after_nominal_deadline() -> None:
+    scheduler = _scheduler()
+    scheduler.start(0, [2, 3], frozenset({2, 3}))
+    first = scheduler.poll(3.1, _ready)
+    assert first == Reply(1, 2, True)
+    scheduler.complete(first, 4, transmitted=True)
+    assert scheduler.poll(9.1, _ready) == Reply(1, 3, False)
 
 
 def test_wingman_who_missed_the_call_never_replies_late() -> None:

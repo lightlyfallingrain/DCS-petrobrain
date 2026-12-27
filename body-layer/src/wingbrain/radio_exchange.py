@@ -23,6 +23,7 @@ class _Exchange:
     next_at: float
     late: deque[int] = field(default_factory=deque)
     transmitted: bool = False
+    turn_blocked: bool = False
 
 
 @dataclass
@@ -123,15 +124,20 @@ class ReplyScheduler:
         while current.turns:
             number = current.turns[0]
             accepted = number in current.accepted
-            if accepted and ready(number):
+            deadline = current.next_at + self._reply_timeout
+            expired = current.turn_blocked and now >= deadline
+            if accepted and not expired and ready(number):
                 current.turns.popleft()
+                current.turn_blocked = False
                 return self._offer(current, number, now)
-            if now < current.next_at + self._reply_timeout:
+            if now < deadline:
+                current.turn_blocked = True
                 return None
             if accepted:
                 current.late.append(number)
             current.turns.popleft()
             current.next_at = now
+            current.turn_blocked = False
         while current.late:
             number = current.late.popleft()
             if ready(number):
