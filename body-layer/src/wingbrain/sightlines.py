@@ -6,8 +6,9 @@ import math
 import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 
+import tuning
 from aircraft_client import AircraftLayerError
 from perception.association import WorldObjectCandidate
 from perception.naked_eye_source import _resolve_los_by_unit_name
@@ -15,9 +16,23 @@ from perception.source import OwnshipState
 from perception.wingman_source import Sightline
 from wingbrain.status import nonnegative_number
 
-PLAYER_SHARE_RADIUS_M = 500.0
-CACHE_LIFETIME_S = 3.0
-MAX_RAYS = 12
+#: Three-dimensional distance within which wingmen reuse fresh player LOS.
+PLAYER_SHARE_RADIUS_M: Final[float] = tuning.real(
+    "wingbrain.sightlines.PLAYER_SHARE_RADIUS_M",
+    500.0,
+    lo=0.0,
+    hi=1500.0,
+    status="judgement",
+)
+#: Simulation lifetime of a wingman sightline, measured from its world sample.
+CACHE_LIFETIME_S: Final[float] = tuning.real(
+    "wingbrain.sightlines.CACHE_LIFETIME_S",
+    3.0,
+    lo=2.0,
+    hi=10.0,
+    status="judgement",
+)
+MAX_RAYS: Final[int] = 12
 
 _Ray = tuple[float, float, float, float, float, float]
 _Identity = tuple[int, str | None, str, bool | None]
