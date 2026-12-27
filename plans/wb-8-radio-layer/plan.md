@@ -28,7 +28,7 @@ player) and a data payload (for the wingbrains).
 - **U7 speech→data.** **Answered:** body-layer rules (the matched rule and its slots are the data).
 - **U8 filing.** **Answered:** `radio/` with its own `ROADMAP/`. Proposed: prefix `RA-`; WB-8's
   entry becomes `RA-1` (WB-8 retired, never reused); WB-9/WB-12 "Needs" point at `RA-1`.
-- **U9 design.** Open: approve diagram, layer split, fixed net configuration (U5) and U8 proposal.
+- **U9 design.** **Answered:** approved the diagram, layer split, fixed net configuration (U5), and U8 filing.
 
 ## Facts
 
