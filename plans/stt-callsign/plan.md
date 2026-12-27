@@ -25,6 +25,8 @@ Test split and compact transcripts, leading zeroes, case, and a command with its
 
 ## Decisions Requiring User Input
 
-- **U1 Answered.** “Dragonfly one <command>” addresses the tuned Petrobrain flight. “Dragonfly one two <command>” addresses member two, using the existing member-index rules.
+**U1** — Dragonfly radio addressing.
+
+**Answered.** “Dragonfly one <command>” addresses the tuned Petrobrain flight. “Dragonfly one two <command>” addresses member two, using the existing member-index rules.
 
 Next action is implementation and independent review of Dragonfly radio addressing.
