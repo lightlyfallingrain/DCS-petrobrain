@@ -18,3 +18,14 @@
 - **E3**: The concept stages place belief transfer after visual detection. Keep existing belief decay and target selection rules in scope only as regression checks.
 
 No new live validation requirement is agreed. No user decision is needed before design. Reassess the proposed cache-gap behavior against E1 before implementation.
+
+## Plan check
+
+- Role: Goal Aligner. Revision: 0bcdee4bee7aaa4a1df3de1f681d397aff9e3148.
+- Verdict: ALIGNED for implementation.
+- **E1**: Reusing a fresh player verdict first preserves the intended near-formation shortcut. An independent check for a statistically eligible candidate on a cache miss keeps the wingman able to spot contacts outside the player scan wedge. This is a reversible gap policy. Keep a fresh blocked player verdict authoritative within the sharing radius and verify that it needs no independent request.
+- **E2**: The candidate gate, temporary deferral and one-time continuation preserve a successful draw while waiting for LOS. Expiry lets a newly unmasked unit become eligible again. Verify under ordinary Hook polling that clear replies can be consumed before expiry and that stalled or repeatedly failing replies release capacity for later draws.
+- **E3**: The additional request carries geometry within the LOS integration. Its result controls observation admission, with existing estimates, belief aging, and radio reports still governed by their own contracts.
+- No unresolved user decision. Use the provisional three-second cache lifetime as a tunable default and verify the accepted outcomes offline.
+
+Next action: implement the staged design and test the E1–E3 outcomes through the normal manager route.
