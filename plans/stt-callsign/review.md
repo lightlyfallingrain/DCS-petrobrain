@@ -1,13 +1,9 @@
 # STT callsign review
 
-Reviewer assessed `b0543c304fd13a0f0d424eefee973ffebbc0a49b`, code at `91507166309218958536a87d523b980f9bb767de`. Verdict **NEEDS REVISION**.
+Reviewer assessed `e43b7c941c210eeddef2a142feba15b3c3291a83`, code at `f58782049ff86518fcb201b44f16369403d9d757`. Verdict **APPROVED**.
 
-## Required finding
+- The named slot now recognizes space-separated numeral spellings `10`, `11` and `12` after normalization. Independent matcher reproduction confirmed the same `springfield12` from joined, digit-by-digit and spaced transcriptions, accepted `Dragonfly 12` and `Colt 42`, and rejected unbriefed or overlong pairs.
+- 376 adapter rule, API and matcher tests passed on the corrected code. An additional ten independent matcher cases passed. The previous 59 body audio-client and briefing tests passed against identical body code. Rule registration and successful replacement apply only the current briefing vocabulary, and the same slot parser is used for exact matching and template alignment.
+- U1 radio routing and live simulator checks are outside the approved template scope.
 
-- `audio-adapter/src/rule_patterns.py` drops briefed named callsigns where STT renders the two digits as a space-separated numeral `10`, `11` or `12`. `normalize_for_match` maps those tokens to `ten`, `eleven` or `twelve`. `_consume_callsign` handles those names only as first-token flight indices, never within a named callsign. Independently reproduced `Springfield 12 echo three` and `Dragonfly 12 echo three` missing while `Springfield12 echo three`, `Springfield 1 2 echo three`, and `Colt 42 echo three` resolve. Preserve the same identity across joined, digit-by-digit, and spaced numeral forms. Add end-to-end coverage for the affected normalization branch.
-
-## Verification
-
-- 376 adapter and 59 body tests passed in the targeted rule, command matcher, audio client and briefing suites. The parser accepts complete normalized values, rejects unknown NATO flights and malformed lengths in the tested shapes, and preserves separate member digits. Rule registration replaces the old named vocabulary on a successful snapshot update. The body hook clears vocabulary on mission reset and re-pushes accepted briefing changes. Radio routing remains outside the approved U1 scope. Live simulator checks were outside this review.
-
-Next action is implementation correction and independent recheck.
+Next action is performance and security review.
