@@ -13,6 +13,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from enum import Enum, auto
 from functools import cache
+from itertools import chain, islice
 from typing import Final
 
 import tuning
@@ -119,6 +120,7 @@ class WingmanPerception:
         self._last_observation: dict[int, str] = {}
         self._count = 0
         self._deferred: dict[int, _VisualDraw] = {}
+        self._last_ray_candidate: int | None = None
 
     def object_ids_for(self, observation_ids: Collection[str]) -> frozenset[int]:
         wanted = set(observation_ids)
@@ -174,7 +176,21 @@ class WingmanPerception:
             return observations
         self._last_scan = ownship.t_sim
         exposure = min(elapsed, MAX_SCAN_ELAPSED_S)
-        for candidate in candidates:
+        # Resume after the last admitted ray so saturated scans progress
+        # through all candidates as answers expire or come back unknown.
+        start = 0
+        if self._last_ray_candidate is not None:
+            start = next(
+                (
+                    index + 1
+                    for index, candidate in enumerate(candidates)
+                    if candidate.object_id == self._last_ray_candidate
+                ),
+                0,
+            )
+        for candidate in chain(
+            islice(candidates, start, None), islice(candidates, start)
+        ):
             if (
                 candidate.object_id in released
                 or candidate.object_id in self._deferred
@@ -212,6 +228,7 @@ class WingmanPerception:
                 )
                 if verdict is Sightline.WAITING:
                     self._deferred[candidate.object_id] = draw
+                    self._last_ray_candidate = candidate.object_id
                 else:
                     observations.append(self._estimate(draw))
         return observations

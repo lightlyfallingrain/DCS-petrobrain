@@ -40,6 +40,7 @@ change-gated ones (PTT, SPU-8, payload, watched args).
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import NamedTuple
 
 from schema import (
@@ -222,14 +223,20 @@ class UnitVelocityCache:
 
 
 class LineOfSightCache:
-    """Holds the latest `LineOfSightSnapshot`, fed by
-    `line_of_sight_receiver`."""
+    """Keeps the latest player snapshot and latest one-shot wingman reply."""
 
     def __init__(self) -> None:
         self._latest: LineOfSightSnapshot | None = None
 
     def push(self, snapshot: LineOfSightSnapshot) -> None:
         """Record a newly-received snapshot as the current latest state."""
+        previous = self._latest
+        if (
+            snapshot.wingman_sightlines is None
+            and previous is not None
+            and previous.wingman_sightlines is not None
+        ):
+            snapshot = replace(snapshot, wingman_sightlines=previous.wingman_sightlines)
         self._latest = snapshot
 
     def latest(self) -> LineOfSightSnapshot | None:

@@ -24,10 +24,12 @@ class _SightlineFlight(FakeFeeds):
         self.sightlines: dict[str, Any] | None = None
         self.requests: list[tuple[int, Sequence[_Ray]]] = []
         self.lead_altitude = 800.0
+        self.received_wall_clock_s = 0.0
 
     def get_world_objects_latest(self) -> dict[str, Any]:
         snapshot = super().get_world_objects_latest()
         assert snapshot is not None
+        snapshot["received_wall_clock_s"] = self.received_wall_clock_s
         x, z = wgs84_to_dcs(THEATRE, 42.0, 41.0)
         for obj in snapshot["objects"]:
             if obj["unit_name"] == "Contact":
@@ -52,7 +54,7 @@ class _SightlineFlight(FakeFeeds):
     ) -> None:
         self.sightlines = {
             "dcs_model_time_s": self.t_sim if t_sim is None else t_sim,
-            "received_wall_clock_s": 0.0,
+            "received_wall_clock_s": self.received_wall_clock_s,
             "verdicts": {
                 "Contact": {"terrain_clear": player_clear, "building_clear": True}
             },
@@ -61,6 +63,8 @@ class _SightlineFlight(FakeFeeds):
             self.sightlines["wingman_sightlines"] = {
                 "request_id": result[0],
                 "clear": result[1],
+                "dcs_model_time_s": self.t_sim if t_sim is None else t_sim,
+                "received_wall_clock_s": self.received_wall_clock_s,
             }
 
 
@@ -184,28 +188,29 @@ def test_fresh_player_block_overrides_pending_independent_clear() -> None:
     assert len(feeds.requests) == 1
 
 
-def test_each_observer_gets_its_own_budget_and_verdicts() -> None:
-    class ManyTargets(_SightlineFlight):
-        def get_world_objects_latest(self) -> dict[str, Any]:
-            snapshot = super().get_world_objects_latest()
-            template = next(
-                obj for obj in snapshot["objects"] if obj["unit_name"] == "Contact"
+class _ManyTargets(_SightlineFlight):
+    def get_world_objects_latest(self) -> dict[str, Any]:
+        snapshot = super().get_world_objects_latest()
+        template = next(
+            obj for obj in snapshot["objects"] if obj["unit_name"] == "Contact"
+        )
+        x, z = wgs84_to_dcs(THEATRE, template["lat_deg"], template["lon_deg"])
+        for index in range(1, 21):
+            lat, lon = dcs_to_wgs84(THEATRE, x + index * 10, z)
+            snapshot["objects"].append(
+                {
+                    **template,
+                    "object_id": 100 + index,
+                    "unit_name": f"Target {index}",
+                    "lat_deg": lat,
+                    "lon_deg": lon,
+                }
             )
-            x, z = wgs84_to_dcs(THEATRE, template["lat_deg"], template["lon_deg"])
-            for index in range(1, 21):
-                lat, lon = dcs_to_wgs84(THEATRE, x + index * 10, z)
-                snapshot["objects"].append(
-                    {
-                        **template,
-                        "object_id": 100 + index,
-                        "unit_name": f"Target {index}",
-                        "lat_deg": lat,
-                        "lon_deg": lon,
-                    }
-                )
-            return snapshot
+        return snapshot
 
-    feeds = ManyTargets()
+
+def test_each_observer_gets_its_own_budget_and_verdicts() -> None:
+    feeds = _ManyTargets()
     feeds.roster = _roster(1, ("Two", "Mi-24P", False), ("Three", "Mi-24P", False))
     feeds.units["Three"] = (11, 40.0)
     manager = _start(feeds)
@@ -242,3 +247,39 @@ def test_ambiguous_snapshot_uses_independent_sightline(ambiguity: str) -> None:
     assert not manager.wingbrains[0].belief.observations
     [(_, rays)] = feeds.requests
     assert len(rays) == 1
+
+
+def test_saturated_unknown_batches_rotate_through_all_candidates() -> None:
+    feeds = _ManyTargets()
+    manager = _start(feeds)
+    _tick(manager, feeds, 1)
+    first, first_rays = feeds.requests[0]
+    feeds.answer(result=(first, [None] * 12), t_sim=102.0)
+    _tick(manager, feeds, 2)
+    second, second_rays = feeds.requests[1]
+    feeds.answer(result=(second, [None] * 12), t_sim=103.0)
+    _tick(manager, feeds, 3)
+    assert all(len(rays) == 12 for _, rays in feeds.requests)
+    assert len(set(first_rays) | set(second_rays)) == 21
+    assert not manager.wingbrains[0].belief.observations
+
+
+@pytest.mark.parametrize("reply_in_current_mission", [True, False])
+def test_retained_reply_uses_its_own_timestamps(reply_in_current_mission: bool) -> None:
+    feeds = _SightlineFlight()
+    assert feeds.roster is not None
+    feeds.roster["received_wall_clock_s"] = 5.0
+    feeds.received_wall_clock_s = 10.0
+    manager = _start(feeds)
+    _tick(manager, feeds, 1)
+    [(request_id, _)] = feeds.requests
+    feeds.answer(result=(request_id, [True]), t_sim=102.0)
+    assert feeds.sightlines is not None
+    feeds.sightlines["dcs_model_time_s"] = 104.0
+    if not reply_in_current_mission:
+        feeds.sightlines["wingman_sightlines"]["received_wall_clock_s"] = 4.0
+    _tick(manager, feeds, 3)
+    observations = manager.wingbrains[0].belief.observations
+    assert [item.t_sim for item in observations.values()] == (
+        [101.0] if reply_in_current_mission else []
+    )

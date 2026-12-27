@@ -149,11 +149,12 @@ class WingmanSightlines:
             )
         except AircraftLayerError:
             snapshot = None
-        if snapshot is not None and roster_started_at is not None:
-            receipt = nonnegative_number(snapshot.get("received_wall_clock_s"))
+        player_snapshot = snapshot
+        if player_snapshot is not None and roster_started_at is not None:
+            receipt = nonnegative_number(player_snapshot.get("received_wall_clock_s"))
             if receipt is None or receipt < roster_started_at:
-                snapshot = None
-        joined, _, _, _ = _resolve_los_by_unit_name(objects, t_sim, snapshot)
+                player_snapshot = None
+        joined, _, _, _ = _resolve_los_by_unit_name(objects, t_sim, player_snapshot)
         self._player_verdicts = {
             object_id: verdict.live_los_clear for object_id, verdict in joined.items()
         }
@@ -171,26 +172,31 @@ class WingmanSightlines:
                 for request in batch.requests
             )
             response = (snapshot or {}).get("wingman_sightlines")
-            reply_time = nonnegative_number((snapshot or {}).get("dcs_model_time_s"))
+            reply = response if isinstance(response, dict) else {}
+            reply_time = nonnegative_number(reply.get("dcs_model_time_s"))
+            reply_receipt = nonnegative_number(reply.get("received_wall_clock_s"))
+            answers = reply.get("clear")
             if (
-                isinstance(response, dict)
-                and type(response.get("request_id")) is int
-                and response["request_id"] == batch.request_id
+                type(reply.get("request_id")) is int
+                and reply["request_id"] == batch.request_id
+                and reply_time is not None
+                and reply_receipt is not None
+                and (roster_started_at is None or reply_receipt >= roster_started_at)
+                and isinstance(answers, list)
+                and len(answers) == len(current_requests)
+                and all(answer is None or type(answer) is bool for answer in answers)
             ):
                 self._batch = None
-                answers = response.get("clear")
-                if isinstance(answers, list) and len(answers) == len(current_requests):
-                    for request, clear in zip(current_requests, answers, strict=True):
-                        if (
-                            request is not None
-                            and type(clear) is bool
-                            and reply_time is not None
-                            and _fresh(reply_time, request.t_sim)
-                        ):
-                            self._cache[request.key] = (
-                                request.t_sim,
-                                Sightline.CLEAR if clear else Sightline.BLOCKED,
-                            )
+                for request, clear in zip(current_requests, answers, strict=True):
+                    if (
+                        request is not None
+                        and type(clear) is bool
+                        and _fresh(reply_time, request.t_sim)
+                    ):
+                        self._cache[request.key] = (
+                            request.t_sim,
+                            Sightline.CLEAR if clear else Sightline.BLOCKED,
+                        )
             elif any(current_requests):
                 self._batch = _Batch(batch.request_id, current_requests)
             else:

@@ -16,6 +16,7 @@ import pytest
 from api.server import TelemetryAPIServer
 from collector.cache import LineOfSightCache, TelemetryCache
 from collector.command_sender import CommandSendError, LookDirectionSender
+from collector.line_of_sight_receiver import LineOfSightReceiver
 from schema.line_of_sight import LineOfSightSnapshot
 
 
@@ -517,3 +518,37 @@ def test_wingman_sightline_post_validation(
         == status
     )
     assert sender.wingman_sent == ([(request_id, rays)] if status == 200 else [])
+
+
+def test_one_shot_wingman_reply_survives_newer_player_snapshots(
+    running_server: tuple[TelemetryAPIServer, LineOfSightCache],
+) -> None:
+    server, cache = running_server
+    receiver = LineOfSightReceiver(cache)
+    original = None
+    for t_sim, extras in (
+        (10, {"wingman_sightlines": "42|10?"}),
+        (11, {}),
+        (12, {"wingman_sightlines": "99|malformed"}),
+    ):
+        envelope = {
+            "payload": f"1|1|1|0|45|{t_sim}|Truck-1:1:{int(t_sim == 12)}",
+            "bridge_call_ms": 1.0,
+            **extras,
+        }
+        receiver._handle_datagram(json.dumps(envelope).encode())
+        if t_sim == 10:
+            original = cache.latest()
+    assert original is not None
+    with urllib.request.urlopen(
+        f"http://127.0.0.1:{server.port}/line_of_sight/latest"
+    ) as response:
+        payload = json.load(response)
+    assert payload["dcs_model_time_s"] == 12
+    assert payload["verdicts"]["Truck-1"]["terrain_clear"] is True
+    assert payload["wingman_sightlines"] == {
+        "request_id": 42,
+        "clear": [True, False, None],
+        "dcs_model_time_s": 10,
+        "received_wall_clock_s": original.received_wall_clock_s,
+    }

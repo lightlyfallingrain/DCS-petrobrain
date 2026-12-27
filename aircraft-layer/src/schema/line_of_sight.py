@@ -129,12 +129,18 @@ class WingmanSightlines:
 
     request_id: int
     clear: tuple[bool | None, ...]
+    dcs_model_time_s: float
+    received_wall_clock_s: float
 
     @classmethod
-    def from_wire(cls, raw: str) -> WingmanSightlines | None:
+    def from_wire(
+        cls, raw: str, *, dcs_model_time_s: float, received_wall_clock_s: float
+    ) -> WingmanSightlines | None:
         request, separator, answers = raw.partition("|")
         if not (
             separator
+            and 0 <= dcs_model_time_s < math.inf
+            and 0 <= received_wall_clock_s < math.inf
             and 1 <= len(request) <= 15
             and request.isascii()
             and request.isdecimal()
@@ -148,10 +154,17 @@ class WingmanSightlines:
         return cls(
             request_id,
             tuple(None if token == "?" else token == "1" for token in answers),
+            dcs_model_time_s,
+            received_wall_clock_s,
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {"request_id": self.request_id, "clear": list(self.clear)}
+        return {
+            "request_id": self.request_id,
+            "clear": list(self.clear),
+            "dcs_model_time_s": self.dcs_model_time_s,
+            "received_wall_clock_s": self.received_wall_clock_s,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -453,7 +466,9 @@ class LineOfSightSnapshot:
             probes=probes,
             terrain=terrain,
             wingman_sightlines=WingmanSightlines.from_wire(
-                wingman_sightlines_raw or ""
+                wingman_sightlines_raw or "",
+                dcs_model_time_s=dcs_model_time_s,
+                received_wall_clock_s=received_wall_clock_s,
             ),
         )
 
