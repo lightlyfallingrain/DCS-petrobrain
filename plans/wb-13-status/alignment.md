@@ -14,4 +14,14 @@ The player can ask a simulated wingman for the aircraft information needed to de
 
 The command and three report fields come from the user. Radio delivery, addressing, and missing-data wording follow WB-13 and existing Wingbrain conventions. Exact units, detail, and phrasing are open implementation choices subject to DCS evidence. No user decision is needed for initial design.
 
-**Next action** Architect should design the read-only status path and establish what fuel and damage values can be reported accurately.
+## Plan check
+
+- **Role** Goal Aligner
+- **Revision** `3c3b77aa`
+- **Verdict** ALIGNED
+
+- **E1** The design uses existing speech and radio handling. Individual and flight calls retain existing addressing and playback order, with a full aircraft-specific report for each responding member.
+- **E2** The latest fresh, mission-matched observation is captured at command receipt. That meets the current-status expectation at the existing telemetry cadence and keeps queued reports tied to their requests.
+- **E3** Guarded fields preserve known empty and zero values and let partial reports survive. The plan cites DCS fuel behavior including external tanks above internal capacity. Overall damage wording stays within the evidence from current and initial life. If a fuel observation cannot substantiate the total, the reply should describe the available scope or say the total is unavailable.
+
+No unresolved user decision. **Next action** Implement the telemetry and radio slices, then verify the plan's observed behaviors and report any remaining live DCS gaps.
