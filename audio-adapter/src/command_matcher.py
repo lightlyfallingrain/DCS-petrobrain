@@ -1191,6 +1191,19 @@ def _radio_address_word(word: str) -> bool:
     )
 
 
+def _literal_radio_number(text: str) -> bool:
+    """Keep punctuation from turning a signed or fractional address into a callsign."""
+    for word in text.split():
+        normalized = normalize_for_match(word)
+        if normalized in FILLER_WORDS and normalized not in _RULE_FILLER_PRESERVE:
+            continue
+        prefix = word[:-1] if word[-1] in ",.:!?" else word
+        if any(char.isnumeric() for char in prefix):
+            return prefix.isdecimal()
+        return bool(normalized)  # A spoken number, or stray punctuation before one.
+    return False
+
+
 def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchResult:
     """Read the flight address, then match the radio rules as heard or
     as their likely template (`_match_rules`). None of the intercom's
@@ -1216,6 +1229,8 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
             return miss
         addressee = int(first)
     elif _radio_address_word(first):
+        return miss
+    if isinstance(addressee, int) and not _literal_radio_number(text):
         return miss
     if addressee is not None and tail and _radio_address_word(tail[0]):
         return miss
