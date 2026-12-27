@@ -86,6 +86,12 @@ edge, colour and contrast filters.
 - Match the optic: FOV and pixels per degree must represent the eye, binoculars or sight, or the result measures the
   render settings instead.
 - Without aiming, a fixed camera still serves calibration: point the aircraft at the target.
+- **Filter test, 2026-12-27** (`probes/sight-image-filters/`): on three screenshots, *confirm* looks workable and
+  *search* does not. With filters and pass marks taken unchanged from the wide 9K113 picture, all 5 units in the narrow
+  picture passed, against about 4% of random empty spots. Searching near trees gives too many false alarms.
+- **Blocked by two things, not by the filters:** no separate picture while the pilot flies (probes 2 to 4), and the
+  expected position must be right to about 8 px in a 2000 px wide picture, while the sight direction can be up to 1.5°
+  off (see B). Paused until a picture source exists.
 
 ### B. Own 9K113 sight picture without parking the controls
 
