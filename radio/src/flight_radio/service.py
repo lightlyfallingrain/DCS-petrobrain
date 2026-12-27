@@ -1,0 +1,148 @@
+"""Route speech and opaque data between simulated radio participants."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections import deque
+from collections.abc import Callable
+from threading import Lock
+from time import monotonic
+from typing import IO, TypedDict
+from uuid import uuid4
+
+logger = logging.getLogger(__name__)
+MATCH_HZ = 1_000
+MEMBER_LEASE_S = 15
+
+
+Transmission = TypedDict(
+    "Transmission",
+    {
+        "seq": int,
+        "from": str,
+        "speech": str,
+        "data": dict[str, object],
+        "frequency_hz": int | None,
+    },
+)
+
+
+class Radio:
+    def __init__(
+        self,
+        player_frequency: Callable[[], int | None],
+        speak: Callable[[str, int], None],
+        transmission_log: IO[str] | None = None,
+    ) -> None:
+        self._player_frequency = player_frequency
+        self._speak = speak
+        self._transmission_log = transmission_log
+        self._lock = Lock()
+        self._members: dict[str, tuple[float, dict[str, int]]] = {}
+        self._seq = 0
+        self._epoch = uuid4().hex
+        self._ring: deque[tuple[Transmission, dict[str, list[str]]]] = deque(maxlen=128)
+
+    def register(self, host: str, members: dict[str, int]) -> None:
+        with self._lock:
+            self._expire()
+            if members:
+                if host not in self._members and len(self._members) >= 64:
+                    raise ValueError("too many radio hosts")
+                self._members[host] = (monotonic() + MEMBER_LEASE_S, members)
+            else:
+                self._members.pop(host, None)
+
+    def _expire(self) -> None:
+        now = monotonic()
+        for host, (expires, _) in tuple(self._members.items()):
+            if expires <= now:
+                del self._members[host]
+
+    def transmit(
+        self, sender: str, speech: str, data: dict[str, object], host: str | None
+    ) -> dict[str, object]:
+        player_hz = self._player_frequency() if sender == "player" else None
+        with self._lock:
+            self._expire()
+            frequency_hz = player_hz
+            if sender != "player":
+                if host is not None and host in self._members:
+                    frequency_hz = self._members[host][1].get(sender)
+                elif host is None:
+                    candidates = [
+                        (owner, members[sender])
+                        for owner, (_, members) in self._members.items()
+                        if sender in members
+                    ]
+                    if len(candidates) == 1:
+                        host, frequency_hz = candidates[0]
+
+            audiences: dict[str, list[str]] = {}
+            if frequency_hz is not None:
+                for owner, (_, members) in self._members.items():
+                    matches = [
+                        member
+                        for member, hz in members.items()
+                        if (host, sender) != (owner, member)
+                        and abs(hz - frequency_hz) <= MATCH_HZ
+                    ]
+                    if matches:
+                        audiences[owner] = matches
+
+            self._seq += 1
+            row: Transmission = {
+                "seq": self._seq,
+                "from": sender,
+                "speech": speech,
+                "data": data,
+                "frequency_hz": frequency_hz,
+            }
+            recipients = [
+                member for matches in audiences.values() for member in matches
+            ]
+            if audiences:
+                self._ring.append((row, audiences))
+            audit = json.dumps({**row, "recipients": audiences}, ensure_ascii=True)
+            if self._transmission_log is None:
+                logger.info("%s", audit)
+            else:
+                try:
+                    self._transmission_log.write(audit + "\n")
+                    self._transmission_log.flush()
+                except OSError:
+                    logger.exception("radio transmission log write failed")
+
+        if sender != "player" and frequency_hz is not None:
+            self._speak(speech, frequency_hz)
+        return {
+            "seq": row["seq"],
+            "frequency_hz": frequency_hz,
+            "recipients": recipients,
+        }
+
+    def receive(self, host: str, after: int, epoch: str | None) -> dict[str, object]:
+        with self._lock:
+            if epoch is not None and epoch != self._epoch:
+                after = 0
+            return {
+                "epoch": self._epoch,
+                "seq": self._seq,
+                "transmissions": [
+                    {**row, "recipients": audiences[host]}
+                    for row, audiences in self._ring
+                    if row["seq"] > after and host in audiences
+                ],
+            }
+
+    def state(self) -> dict[str, object]:
+        with self._lock:
+            self._expire()
+            return {
+                "epoch": self._epoch,
+                "seq": self._seq,
+                "members": {
+                    host: members for host, (_, members) in self._members.items()
+                },
+            }

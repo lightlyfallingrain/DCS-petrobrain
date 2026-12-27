@@ -91,6 +91,7 @@ import logging
 import queue
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -139,6 +140,8 @@ class _SpeechItem:
     correlation_id: str | None
     attack_run_fields: dict[str, object] | None
 
+    delivery: Callable[[], None] | None = None
+
 
 @dataclass(frozen=True, slots=True)
 class _SpeechResult:
@@ -176,7 +179,7 @@ class SpeechWorker:
 
     def __init__(
         self,
-        client: SpeechClient,
+        client: SpeechClient | None,
         reporter: ConnectionReporter | None = None,
         ptt_gate: PttHoldGate | None = None,
     ) -> None:
@@ -240,6 +243,8 @@ class SpeechWorker:
         bypass_gate: bool,
         correlation_id: str | None,
         attack_run_fields: dict[str, object] | None,
+        *,
+        delivery: Callable[[], None] | None = None,
     ) -> None:
         """Queues `line` for the worker thread to push, returning
         immediately. `bypass_gate=True` (an injected urgent call) first
@@ -254,6 +259,7 @@ class SpeechWorker:
             bypass_gate=bypass_gate,
             correlation_id=correlation_id,
             attack_run_fields=attack_run_fields,
+            delivery=delivery,
         )
         self._put(item)
 
@@ -292,7 +298,8 @@ class SpeechWorker:
                 self._gate_wait_superseded = True
         self._ptt_wait_abort.set()
         try:
-            self._client.stop()
+            if self._client is not None:
+                self._client.stop()
         except Exception:
             logger.warning("failed to interrupt in-flight speech", exc_info=True)
 
@@ -403,9 +410,14 @@ class SpeechWorker:
         push_sent_wall = time.time()
         t0 = time.monotonic()
         try:
-            self._client.push_speech(
-                item.line, urgent=item.bypass_gate, correlation_id=item.correlation_id
-            )
+            if item.delivery is not None:
+                item.delivery()
+            elif self._client is not None:
+                self._client.push_speech(
+                    item.line,
+                    urgent=item.bypass_gate,
+                    correlation_id=item.correlation_id,
+                )
         except AudioAdapterError as exc:
             self._note_dropped(item)
             if self._reporter is not None:

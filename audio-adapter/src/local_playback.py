@@ -213,11 +213,18 @@ class LocalPlaybackSink:
         self._tracker = _InFlightTracker()
 
     def deliver(
-        self, audio: bytes, urgent: bool, correlation_id: str | None = None
+        self,
+        audio: bytes,
+        urgent: bool,
+        correlation_id: str | None = None,
+        *,
+        frequency_hz: int | None = None,
     ) -> None:
         """`correlation_id` names this line's playback-ended event
         (`on_event`): finished, interrupted by `interrupt()`, or dropped
         when `afplay` fails."""
+        if frequency_hz is not None:
+            raise AudioDeliveryError("radio playback requires the aircraft-layer sink")
         try:
             interrupted = self._play(audio)
         except AudioDeliveryError:
@@ -431,10 +438,17 @@ class _WinsoundLocalSink:
         self._events: set[threading.Event] = set()
 
     def deliver(
-        self, audio: bytes, urgent: bool, correlation_id: str | None = None
+        self,
+        audio: bytes,
+        urgent: bool,
+        correlation_id: str | None = None,
+        *,
+        frequency_hz: int | None = None,
     ) -> None:
         """`correlation_id` names this line's playback-ended event, as in
         `LocalPlaybackSink.deliver`."""
+        if frequency_hz is not None:
+            raise AudioDeliveryError("radio playback requires the aircraft-layer sink")
         fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="audio-adapter-play-")
         os.close(fd)
         try:

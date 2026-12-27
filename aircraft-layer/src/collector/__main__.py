@@ -110,6 +110,7 @@ from collector.mission_start_receiver import (
 )
 from collector.mission_start_receiver import MissionStartReceiver
 from collector.playback_events import PlaybackEventSender
+from collector.radio_cache import RadioCache
 from collector.server import DEFAULT_HOST, DEFAULT_PORT, CollectorServer
 from collector.unit_velocity_receiver import DEFAULT_HOST as UNIT_VELOCITY_DEFAULT_HOST
 from collector.unit_velocity_receiver import DEFAULT_PORT as UNIT_VELOCITY_DEFAULT_PORT
@@ -312,12 +313,14 @@ def main() -> None:
     # (fail-safe-closed when no SPU-8 sample has arrived yet), unlike
     # `AudioPlaybackSender`'s own constructor default (`_always_open`).
     spu8_cache = Spu8Cache()
+    radio_cache = RadioCache()
     playback_events: PlaybackEventSender | None = None
     if args.playback_events_url is not None:
         playback_events = PlaybackEventSender(args.playback_events_url)
         playback_events.open()
     audio_sender = AudioPlaybackSender(
         gate_state=spu8_cache.gate_state,
+        radio_gate_state=radio_cache.gate_state,
         on_event=playback_events.emit if playback_events is not None else None,
     )
     audio_sender.open()
@@ -357,6 +360,7 @@ def main() -> None:
         petrovich_indication_cache,
         petrovich_wheel_cache,
         ptt_cache=ptt_cache,
+        radio_cache=radio_cache,
         spu8_cache=spu8_cache,
         sight_servo_cache=sight_servo_cache,
         watched_args_cache=watched_args_cache,
@@ -383,6 +387,7 @@ def main() -> None:
         petrovich_wheel_cache=petrovich_wheel_cache,
         command_sender=command_sender,
         audio_sender=audio_sender,
+        radio_cache=radio_cache,
         unit_velocity_cache=unit_velocity_cache,
         ptt_cache=ptt_cache,
         spu8_cache=spu8_cache,

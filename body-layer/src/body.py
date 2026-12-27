@@ -403,6 +403,7 @@ from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
 from wingbrain.manager import WingbrainManager
 from wingbrain.radio import WingmanRadio, WingmanSpeech
+from wingbrain.radio_client import RadioClient
 from wingbrain.target import contact_object_ids
 
 logger = logging.getLogger(__name__)
@@ -7086,6 +7087,8 @@ def _run_crew_text_poll_loop(
     rule_runtime: RuleRuntime | None = None,
     mission_reading_client: MissionInterpreterClient | None = None,
     wingbrain_manager: WingbrainManager | None = None,
+    radio_client: RadioClient | None = None,
+    wingman_radio: WingmanRadio | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -7390,6 +7393,19 @@ def _run_crew_text_poll_loop(
                     )
                 except Exception:
                     logger.warning("wingbrain poll failed (continuing)", exc_info=True)
+                if radio_client is not None and wingman_radio is not None:
+                    numbers = tuple(
+                        sorted(
+                            int(str(row["number"])) for row in wingbrain_manager.view
+                        )
+                    )
+                    for call in radio_client.poll(
+                        runner.last_mission_start_sequence, numbers
+                    ):
+                        if wingman_radio.command(
+                            call.speech, call.token, False, call.slots, call.recipients
+                        ):
+                            crew_console.action_file_error_pending = True
                 # WB-4: the wingman triggers of that poll run their rules
                 # here, after every wingbrain has ticked.
                 for (
@@ -9655,7 +9671,15 @@ def main() -> None:
         default=AUDIO_EVENTS_DEFAULT_PORT,
         help=f"audio-event listener port (default: {AUDIO_EVENTS_DEFAULT_PORT})",
     )
+    parser.add_argument("--radio-url", help="simulated radio service URL")
+    parser.add_argument(
+        "--wingman-frequency-hz", type=int, help="fixed wingman radio frequency in Hz"
+    )
     args = parser.parse_args()
+    if args.radio_url and (
+        args.wingman_frequency_hz is None or args.wingman_frequency_hz <= 0
+    ):
+        parser.error("--radio-url requires a positive --wingman-frequency-hz")
 
     # Validate the override file against the full config/defaults.toml
     # registry (independent of import order) and render the result --
@@ -10110,18 +10134,41 @@ def main() -> None:
         return outcome.lines, outcome.error
 
     crew_console.trigger_rule_runner = _run_trigger_rules
-    # WB-4: the wingmen on the radio -- radio commands, wingman triggers and
-    # their readbacks in the wingman voice.
-    wingman_speech = WingmanSpeech(audio_adapter_client, ptt_gate=ptt_gate)
-    wingman_speech.open()
+    radio_client = (
+        RadioClient(args.radio_url, args.wingman_frequency_hz)
+        if args.radio_url
+        else None
+    )
+    wingman_speech = (
+        WingmanSpeech(radio_client, ptt_gate=ptt_gate) if radio_client else None
+    )
+    if wingman_speech is None:
+        logger.info("wingman radio disabled (no --radio-url)")
+    else:
+        wingman_speech.open()
     wingman_radio = WingmanRadio(
         lambda: rule_runtime.rule_set,
         rule_runtime.sandbox,
         rules_ctx.wingman_scope,
-        wingman_speech.say,
+        wingman_speech.say if wingman_speech is not None else None,
         flown_type,
     )
-    crew_console.radio_rule_runner = wingman_radio.command
+
+    def _transmit_radio_command(
+        transcript: str,
+        token: str | None,
+        ambiguous: bool,
+        slots: dict[str, int | str] | None,
+    ) -> bool:
+        token = wingman_radio.token_for(transcript, token, ambiguous)
+        if token is not None and radio_client is not None:
+            radio_client.transmit(
+                "player", transcript, {"command": token, "slots": slots}
+            )
+        return False
+
+    if radio_client is not None:
+        crew_console.radio_rule_runner = _transmit_radio_command
     crew_console.wingman_trigger_runner = wingman_radio.trigger
     _push_rules(rule_runtime, audio_adapter_client, crew_console)
     stop_event = threading.Event()
@@ -10159,6 +10206,8 @@ def main() -> None:
             rule_runtime,
             mission_reading_client,
             wingbrain_manager,
+            radio_client,
+            wingman_radio,
         ),
         daemon=True,
     )
@@ -10201,7 +10250,10 @@ def main() -> None:
             audio_events.wake.set()  # `_wait_for_next_tick` waits on it
         poll_thread.join()
         speech_worker.close()
-        wingman_speech.close()
+        if wingman_speech is not None:
+            wingman_speech.close()
+        if radio_client is not None:
+            radio_client.close()
 
 
 if __name__ == "__main__":

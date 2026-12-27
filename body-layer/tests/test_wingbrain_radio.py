@@ -25,7 +25,8 @@ from rules.gates import rule_channel
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
 from wingbrain.manager import WINGBRAIN_TICK_S, WingbrainManager
-from wingbrain.radio import WINGMAN_VOICE, WingmanRadio, WingmanSpeech, readback
+from wingbrain.radio import WingmanRadio, WingmanSpeech, readback
+from wingbrain.radio_client import RadioClient
 from wingbrain.triggers import (
     WINGMAN_ARRIVED,
     WINGMAN_DAMAGED,
@@ -104,7 +105,7 @@ class Radio:
             lambda: self.rule_set,
             self.sandbox,
             self.ctx.wingman_scope,
-            self.said.append,
+            lambda _number, text, _kind: self.said.append(text),
         )
 
     def queued(self) -> list[dict[str, object]]:
@@ -154,6 +155,13 @@ class TestRadioCommands:
         assert error is False
         assert shipped.said == ["Two, Speed 2 0 0.", "Three."]
         assert shipped.queued() == [{"kind": "fly", "number": None}]
+
+    def test_broadcast_is_limited_to_radio_recipients(self, shipped: Radio) -> None:
+        shipped.radio.command(
+            "speed 200", "wingman_speed", False, {"speed_kmh": 200}, frozenset({3})
+        )
+        assert shipped.said == ["Three, Speed 2 0 0."]
+        assert shipped.queued() == [{"kind": "fly", "number": 3}]
 
     def test_heading(self, shipped: Radio) -> None:
         shipped.radio.command(
@@ -452,11 +460,13 @@ class TestSeams:
 
 
 class _Recorder(BaseHTTPRequestHandler):
+    recorded = threading.Event()
     bodies: ClassVar[list[tuple[str, dict[str, Any]]]] = []
 
     def _record(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         self.bodies.append((self.path, json.loads(self.rfile.read(length) or b"{}")))
+        self.recorded.set()
         payload = b'{"version": "v", "accepted": [], "rejected": []}'
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -474,6 +484,7 @@ class _Recorder(BaseHTTPRequestHandler):
 @pytest.fixture
 def adapter() -> Iterator[str]:
     _Recorder.bodies = []
+    _Recorder.recorded.clear()
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Recorder)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -485,23 +496,19 @@ def adapter() -> Iterator[str]:
 
 
 class TestAudioAdapterSeam:
-    def test_wingman_speech_uses_the_wingman_voice(self, adapter: str) -> None:
-        speech = WingmanSpeech(AudioAdapterClient(base_url=adapter))
+    def test_wingman_speech_uses_the_radio_service(self, adapter: str) -> None:
+        speech = WingmanSpeech(RadioClient(adapter, 125_000_000))
         speech.open()
         try:
-            speech.say("Two, Heading three two zero.")
+            speech.say(2, "Two, Heading three two zero.", "readback")
+            assert _Recorder.recorded.wait(2)
         finally:
             speech.close()
-        assert _Recorder.bodies == [
-            (
-                "/speak",
-                {
-                    "text": "Two, Heading three two zero.",
-                    "urgent": False,
-                    "voice": WINGMAN_VOICE,
-                },
-            )
-        ]
+        ((path, body),) = _Recorder.bodies
+        assert path == "/transmit"
+        assert body["from"] == "wingman-2"
+        assert body["speech"] == "Two, Heading three two zero."
+        assert body["data"] == {"kind": "readback"}
 
     def test_wingman_rules_are_pushed_on_the_radio(self, adapter: str) -> None:
         AudioAdapterClient(base_url=adapter).put_rules(

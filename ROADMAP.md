@@ -21,7 +21,8 @@ Merged, DoD-complete scope is closed. Routine flight/use feedback is collected i
 | Audio Adapter | TTS and intercom | AA-6 (2026-10-20) | AA-4.7 | [`audio-adapter/ROADMAP/`](audio-adapter/ROADMAP/audio-adapter-roadmap.md) |
 | Mission Interpreter | Shared LAN mission brief | MI-10 (2026-12-15) | MI-B8, MI-B11 | [`mission-interpreter/ROADMAP/`](mission-interpreter/ROADMAP/mission-interpreter-roadmap.md) |
 | Raster Chart Viewer | Standalone LAN chart | RC-5 (2026-12-15) | RC-B13; see backlog | [`raster-chart-viewer/ROADMAP/`](raster-chart-viewer/ROADMAP/raster-chart-viewer-roadmap.md) |
-| Wingbrain | Lifecycle, flight control, radio commands, shared belief, attack control | WB-2..WB-5 (2026-12-24), WB-6..WB-7 (2026-12-25) | WB-8 at user direction | [`wingbrain/ROADMAP/`](wingbrain/ROADMAP/wingbrain-roadmap.md) |
+| Wingbrain | Lifecycle, flight control, radio commands, shared belief, attack control | WB-2..WB-5 (2026-12-24), WB-6..WB-7 (2026-12-25) | WB-9 and WB-12 depend on RA-1 | [`wingbrain/ROADMAP/`](wingbrain/ROADMAP/wingbrain-roadmap.md) |
+| Radio | Simulated intra-flight radio | — | RA-1 | [`radio/ROADMAP/`](radio/ROADMAP/radio-roadmap.md) |
 | Launcher | Helper | X-B40 | — | [`todo/backlog/X-B40.md`](todo/backlog/X-B40.md) |
 | dcs-coords | Shared math | Coordinate refactor (2026-12-11) | — | `dcs-coords/` |
 

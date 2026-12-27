@@ -188,6 +188,7 @@ local debug_api = load_module("debug_api")
 local flight_control = load_module("flight_control")
 local effectors = load_module("effectors")
 local ptt_ics = load_module("ptt_ics")
+local radio = load_module("radio")
 local commands = load_module("commands")
 
 -- Calls `mod[method](...)` only if `mod` loaded -- the one place this
@@ -219,6 +220,7 @@ function LuaExportStart()
     -- and the first connect of a new mission equally).
     if fresh then
         call_if(effectors, "force_resend")
+        call_if(radio, "force_resend")
     end
     call_if(commands, "on_start")
 end
@@ -385,6 +387,7 @@ function LuaExportAfterNextFrame()
     if fresh then
         -- Same reasoning as the LuaExportStart call site above.
         call_if(effectors, "force_resend")
+        call_if(radio, "force_resend")
     end
 
     -- `telemetry.send_ownship` returns `true` only once the ownship line
@@ -395,6 +398,11 @@ function LuaExportAfterNextFrame()
     if telemetry ~= nil then
         ok_to_continue = telemetry.send_ownship(t)
     end
+    local radio_seat = nil
+    if ok_to_continue and ai_pilot_wheel ~= nil then
+        radio_seat = safe_call(ai_pilot_wheel.player_seat)
+    end
+    call_if(radio, "push_state", radio_seat)
     if not ok_to_continue then
         return
     end

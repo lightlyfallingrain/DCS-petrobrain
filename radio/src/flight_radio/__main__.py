@@ -1,0 +1,196 @@
+"""HTTP entry point for the simulated radio."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from contextlib import ExitStack
+from http.client import HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import Request, urlopen
+
+from flight_radio.service import Radio
+
+logger = logging.getLogger(__name__)
+_MAX_BODY = 32_768
+
+
+def _request(url: str, payload: dict[str, object] | None = None) -> object:
+    request = Request(url)
+    if payload is not None:
+        request = Request(
+            url,
+            json.dumps(payload).encode(),
+            {"Content-Type": "application/json"},
+            method="POST",
+        )
+    with urlopen(request, timeout=1 if payload is None else 10) as response:
+        return json.loads(response.read(_MAX_BODY))
+
+
+def _frequency(value: object) -> int:
+    if type(value) is not int or value <= 0:
+        raise ValueError("frequency_hz must be a positive integer")
+    return value
+
+
+def _name(value: object) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 128:
+        raise ValueError(
+            "host and member names must be nonempty and at most 128 characters"
+        )
+    return value
+
+
+def make_handler(radio: Radio) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        def setup(self) -> None:
+            self.request.settimeout(3)
+            super().setup()
+
+        def log_message(self, format: str, *args: object) -> None:
+            logger.debug(format, *args)
+
+        def _respond(self, status: int, result: dict[str, object]) -> None:
+            body = json.dumps(result).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _read_json(self) -> dict[str, object]:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= _MAX_BODY:
+                raise ValueError("invalid body length")
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise TypeError("expected a JSON object")
+            return body
+
+        def do_GET(self) -> None:
+            parsed = urlsplit(self.path)
+            if parsed.path == "/state":
+                self._respond(200, radio.state())
+            elif parsed.path == "/receive":
+                try:
+                    args = parse_qs(parsed.query, max_num_fields=8)
+                    host = _name(args.get("host", [""])[0])
+                    after = int(args.get("after", ["0"])[0])
+                    if after < 0:
+                        raise ValueError("after must be nonnegative")
+                except (ValueError, TypeError, RecursionError) as exc:
+                    self._respond(400, {"error": str(exc)})
+                    return
+                self._respond(
+                    200, radio.receive(host, after, args.get("epoch", [None])[0])
+                )
+            else:
+                self._respond(404, {"error": "unknown endpoint"})
+
+        def do_PUT(self) -> None:
+            if self.path != "/members":
+                self._respond(404, {"error": "unknown endpoint"})
+                return
+            try:
+                payload = self._read_json()
+                host = _name(payload.get("host"))
+                rows = payload.get("members")
+                if not isinstance(rows, list) or len(rows) > 16:
+                    raise ValueError("members must be a list of at most 16 radios")
+                members = {}
+                for row in rows:
+                    if not isinstance(row, dict):
+                        raise TypeError("member must be an object")
+                    member = _name(row.get("id"))
+                    if member == "player" or member in members:
+                        raise ValueError("invalid or duplicate member ID")
+                    members[member] = _frequency(row.get("frequency_hz"))
+                radio.register(host, members)
+            except (ValueError, TypeError, RecursionError) as exc:
+                self._respond(400, {"error": str(exc)})
+                return
+            self._respond(200, {"ok": True})
+
+        def do_POST(self) -> None:
+            if self.path != "/transmit":
+                self._respond(404, {"error": "unknown endpoint"})
+                return
+            try:
+                payload = self._read_json()
+                sender = _name(payload.get("from"))
+                host = _name(payload["host"]) if "host" in payload else None
+                speech, data = payload.get("speech"), payload.get("data")
+                if (
+                    not isinstance(speech, str)
+                    or not speech.strip()
+                    or not isinstance(data, dict)
+                ):
+                    raise ValueError("expected nonempty speech and a data object")
+            except (ValueError, TypeError, RecursionError) as exc:
+                self._respond(400, {"error": str(exc)})
+                return
+            self._respond(200, radio.transmit(sender, speech, data, host))
+
+    return Handler
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1", help="listener address")
+    parser.add_argument("--port", type=int, default=7808, help="listener port")
+    parser.add_argument(
+        "--aircraft-layer-url", required=True, help="aircraft-layer API"
+    )
+    parser.add_argument("--audio-adapter-url", required=True, help="audio-adapter API")
+    parser.add_argument(
+        "--transmission-log", help="append transmissions to this JSONL file"
+    )
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
+
+    def player_frequency() -> int | None:
+        try:
+            state = _request(args.aircraft_layer_url.rstrip("/") + "/radio/state")
+            path = state.get("transmit") if isinstance(state, dict) else None
+            return (
+                _frequency(path.get("frequency_hz")) if isinstance(path, dict) else None
+            )
+        except (OSError, HTTPException, ValueError):
+            logger.warning("could not read player radio state", exc_info=True)
+            return None
+
+    def speak(text: str, frequency_hz: int) -> None:
+        try:
+            _request(
+                args.audio_adapter_url.rstrip("/") + "/speak",
+                {
+                    "text": text,
+                    "voice": "wingman",
+                    "frequency_hz": frequency_hz,
+                },
+            )
+        except (OSError, HTTPException, ValueError):
+            logger.warning("could not deliver radio speech", exc_info=True)
+
+    with ExitStack() as stack:
+        log = (
+            stack.enter_context(open(args.transmission_log, "a", encoding="utf-8"))
+            if args.transmission_log
+            else None
+        )
+        radio = Radio(player_frequency, speak, log)
+        server = stack.enter_context(
+            ThreadingHTTPServer((args.host, args.port), make_handler(radio))
+        )
+        logger.info("radio listening on %s:%d", args.host, args.port)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

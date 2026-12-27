@@ -144,9 +144,18 @@ class WingmanScope:
     selected: dict[int, str] = field(default_factory=dict)
     addressed: list[int] = field(default_factory=list)
 
-    def begin(self, number: int | None = None, *, lost: bool = False) -> None:
+    recipients: frozenset[int] | None = None
+
+    def begin(
+        self,
+        number: int | None = None,
+        *,
+        lost: bool = False,
+        recipients: frozenset[int] | None = None,
+    ) -> None:
         self.number = number
         self.lost = lost
+        self.recipients = recipients
         self.addressed = []
         self.selected = {}
 
@@ -1721,6 +1730,10 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                 int(str(row["number"])): row.get("target")
                 for row in ctx.wingman_view()
                 if data.get("number") in (None, row["number"])
+                and (
+                    scope.recipients is None
+                    or int(str(row["number"])) in scope.recipients
+                )
             }
 
             def refuse(reason: str, line: str = "") -> dict[str, object]:
@@ -1757,7 +1770,19 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                         return refuse("TARGET_LOST")
                 if "weapon" in data:
                     data["weapon"] = SPOKEN_WEAPONS[str(data["weapon"])]
-        result = dict(ctx.wingman_command(data))
+        if scope.recipients is None:
+            result = dict(ctx.wingman_command(data))
+        else:
+            result = {"ok": False, "reason": "NO_WINGMAN"}
+            reached = []
+            for number in sorted(scope.recipients):
+                if data.get("number") not in (None, number):
+                    continue
+                reply = ctx.wingman_command({**data, "number": number})
+                if reply.get("ok"):
+                    reached.append(number)
+            if reached:
+                result = {"ok": True, "numbers": reached}
         numbers = result.pop("numbers", ())
         if result.get("ok") and isinstance(numbers, (list, tuple)):
             if kind in ("set_target", "engage"):

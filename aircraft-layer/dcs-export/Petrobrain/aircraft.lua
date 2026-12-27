@@ -33,7 +33,7 @@ local TYPE_NAME_PATTERN = "^[%w%-_]+$"
 
 -- Modules with a `configure(profile)`, read as bare globals at call time
 -- (all are loaded by then; one that failed to load is skipped).
-local CONFIGURED_MODULES = { "flight_profile", "flight_control", "ai_pilot_wheel", "ptt_ics" }
+local CONFIGURED_MODULES = { "flight_profile", "flight_control", "ai_pilot_wheel", "ptt_ics", "radio" }
 
 local resolved = false
 local type_name = nil

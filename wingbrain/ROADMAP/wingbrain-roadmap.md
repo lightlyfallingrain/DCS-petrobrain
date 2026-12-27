@@ -2,7 +2,6 @@
 
 ## Open / in progress
 
-- [[WB-8]] — Radio layer: simulated frequencies, transmissions with speech and data
 - [[WB-9]] — Radio procedure: addressing by number, readbacks, flight check-in, channel changes
 - [[WB-10]] — Own detection: statistical, cheap, each wingbrain holds its own belief
 - [[WB-12]] — Belief transfer over the radio, including Petrovich transmitting target data

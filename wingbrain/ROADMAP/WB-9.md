@@ -4,7 +4,7 @@
   back and acts; a call to the flight is answered in number order with only the first giving the
   full readback; a member who stays silent is skipped. Wingmen change channel only on the player's
   command.** #status/open Filed 2026-11-19 from `docs/concept/wingbrain.md`, "Radio interface".
-  Needs `[[WB-8]]`.
+  Needs `[[RA-1]]`.
 
   > *"Wingmen have their number in flight: 1, 2, 3, 4. They respond to radio transmissions by their
   > number. "flight,..." means all wingbrains. Player: "2, fly heading 320" -> message is intended

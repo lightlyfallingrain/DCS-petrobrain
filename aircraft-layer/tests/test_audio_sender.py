@@ -744,3 +744,25 @@ def test_a_failing_event_sink_never_stops_playback() -> None:
         assert _wait_until(lambda: player.played == ["ONE", "TWO"])
     finally:
         sender.close()
+
+
+def test_tagged_audio_uses_radio_gate_and_gain(tmp_path: Path) -> None:
+    path = tmp_path / "source.wav"
+    _write_16bit_wav(path, [2000])
+    wav = path.read_bytes()
+    player = _CapturingPlayer()
+    sender = AudioPlaybackSender(
+        player=player,
+        gate_state=lambda: Spu8GateState(False, 0),
+        radio_gate_state=lambda hz: Spu8GateState(hz == 125_000_000, 0.25),
+    )
+    sender.open()
+    try:
+        sender.play_audio(wav, False, frequency_hz=124_000_000)
+        sender.play_audio(wav, False)
+        sender.play_audio(wav, False, frequency_hz=125_000_000)
+    finally:
+        sender.close()
+    assert len(player.contents) == 1
+    path.write_bytes(player.contents[0])
+    assert _read_16bit_samples(str(path)) == [500]
