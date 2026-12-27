@@ -1,9 +1,9 @@
 # STT callsign review
 
-Reviewer assessed `e43b7c941c210eeddef2a142feba15b3c3291a83`, code at `f58782049ff86518fcb201b44f16369403d9d757`. Verdict **APPROVED**.
+Reviewer assessed `8bd96b107eb20afa2d8e26060ff92bec9fb259e3`, code at `c5d3363a2576f9b4339e58f8f93a94919f655b64`. Verdict **APPROVED**.
 
-- The named slot now recognizes space-separated numeral spellings `10`, `11` and `12` after normalization. Independent matcher reproduction confirmed the same `springfield12` from joined, digit-by-digit and spaced transcriptions, accepted `Dragonfly 12` and `Colt 42`, and rejected unbriefed or overlong pairs.
-- 376 adapter rule, API and matcher tests passed on the corrected code. An additional ten independent matcher cases passed. The previous 59 body audio-client and briefing tests passed against identical body code. Rule registration and successful replacement apply only the current briefing vocabulary, and the same slot parser is used for exact matching and template alignment.
-- U1 radio routing and live simulator checks are outside the approved template scope.
+- Dragonfly uses the existing radio recipient contract. Flight one maps to `flight`, and a positive member suffix maps to its roster index. The radio client continues to filter by frequency and addressed member. Malformed reserved prefixes return a miss before unaddressed matching. The fixed name appears in the radio prompt.
+- 101 radio channel and rule API tests passed. Thirteen independent matcher cases covered flight and member routes, compact punctuation, signed or fractional syntax, zero or excess digits, duplicate address tokens, an unmapped briefing callsign, and existing flight/index forms.
+- Prior template verification covers canonical Soviet and NATO forms and a briefing update replacing named vocabulary. The named parser and briefing integration retain that behavior. Live simulator checks were outside this review.
 
-Next action is performance and security review.
+Next action is final DoD verification.
