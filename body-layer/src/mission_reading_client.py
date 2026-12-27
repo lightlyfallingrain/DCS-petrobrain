@@ -51,7 +51,12 @@ from typing import Any
 
 from aircraft_client import AircraftLayerClient, AircraftLayerError
 from belief.area_picture import parse_area_picture
-from belief.briefing import AreasResultInput, RouteResultInput, StatusResultInput
+from belief.briefing import (
+    AreasResultInput,
+    RadioPresetsHz,
+    RouteResultInput,
+    StatusResultInput,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +138,34 @@ def _parse_plain_route(raw: object) -> tuple[tuple[int, float, float], ...]:
             raise ValueError(f"non-finite route point coordinate: x={x!r} y={y!r}")
         points.append((index, float(x), float(y)))
     return tuple(points)
+
+
+def _parse_radio_presets_hz(raw: object) -> RadioPresetsHz:
+    """Keep the usable subset of the optional Mi-24P preset response."""
+    if not isinstance(raw, dict):
+        return ()
+    presets: list[tuple[str, int, int]] = []
+    for radio, channels in raw.items():
+        if radio not in ("R-863", "R-828") or not isinstance(channels, dict):
+            continue
+        for channel, hz in channels.items():
+            # JSON encodes channel numbers as canonical decimal string keys.
+            if (
+                not isinstance(channel, str)
+                or len(channel) > 16
+                or not channel.isascii()
+                or not channel.isdecimal()
+            ):
+                continue
+            number = int(channel)
+            if (
+                str(number) == channel
+                and number < 2**53
+                and type(hz) is int
+                and 0 < hz < 2**53
+            ):
+                presets.append((radio, number, hz))
+    return tuple(presets)
 
 
 @dataclass
@@ -281,15 +314,13 @@ class MissionInterpreterClient:
         `.miz` goes over the LAN (`PUT`) only when MI answers that it does
         not have it."""
         try:
-            started = self._post_start(key)
+            result = self._post_start(key)
         except MissionInterpreterError as exc:
             self._deposit(
                 RouteResultInput(key=key, route=None, start_kind=None, error=str(exc))
             )
             return
-        route_raw = started.get("route") if started else None
-        start_kind_raw = started.get("start_kind") if started else None
-        if started is None:
+        if result is None:
             try:
                 data = self.aircraft_client.get_mission_file(key)
             except AircraftLayerError as exc:
@@ -300,7 +331,7 @@ class MissionInterpreterClient:
                 )
                 return
             try:
-                put_result = self._put_mission(key, data)
+                result = self._put_mission(key, data)
             except MissionInterpreterError as exc:
                 self._deposit(
                     RouteResultInput(
@@ -308,15 +339,14 @@ class MissionInterpreterClient:
                     )
                 )
                 return
-            route_raw = put_result.get("route")
-            start_kind_raw = put_result.get("start_kind")
         try:
-            route = _parse_plain_route(route_raw)
+            route = _parse_plain_route(result.get("route"))
         except ValueError as exc:
             self._deposit(
                 RouteResultInput(key=key, route=None, start_kind=None, error=str(exc))
             )
             return
+        start_kind_raw = result.get("start_kind")
         if start_kind_raw not in ("cold", "hot", "air"):
             self._deposit(
                 RouteResultInput(
@@ -329,7 +359,13 @@ class MissionInterpreterClient:
             return
         self._deposit(
             RouteResultInput(
-                key=key, route=route, start_kind=start_kind_raw, error=None
+                key=key,
+                route=route,
+                start_kind=start_kind_raw,
+                error=None,
+                radio_presets_hz=_parse_radio_presets_hz(
+                    result.get("radio_presets_hz")
+                ),
             )
         )
 

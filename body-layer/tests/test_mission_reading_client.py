@@ -219,6 +219,23 @@ def test_ensure_route_uses_stored_route_when_mi_already_has_one() -> None:
         mi.start_response = {
             "start_kind": "hot",
             "route": [{"index": 0, "x": 1.0, "y": 2.0, "place_name": None}],
+            "radio_presets_hz": {
+                "R-863": {
+                    "0": 119_700_000,
+                    "9": 119_700_000,
+                    "01": 121_500_000,
+                    "+2": 121_500_000,
+                    "-2": 121_500_000,
+                    "3": True,
+                    "4": 0,
+                    "5": -42,
+                    "6": 121_500_000.0,
+                    "7": "121500000",
+                    "8": 2**53,
+                },
+                "R-828": "invalid table",
+                "unknown": {"0": 125_000_000},
+            },
         }
         client = MissionInterpreterClient(
             base_url=mi.base_url,
@@ -230,6 +247,10 @@ def test_ensure_route_uses_stored_route_when_mi_already_has_one() -> None:
         assert result.start_kind == "hot"
         assert result.route == ((0, 1.0, 2.0),)
         assert result.error is None
+        assert result.radio_presets_hz == (
+            ("R-863", 0, 119_700_000),
+            ("R-863", 9, 119_700_000),
+        )
         # No .miz fetch/PUT was needed -- the stored route already existed.
         assert mi.put_bodies == []
         assert mi.start_calls == [_KEY]
@@ -260,12 +281,14 @@ def test_ensure_route_sends_the_start_even_when_a_reading_is_stored() -> None:
         client.ensure_route(_KEY)
         result = _wait_for(lambda: _drain_route(client))
         assert result.error is None
+        assert result.radio_presets_hz == ()
         assert mi.start_calls == [_KEY]
         assert mi.put_bodies == []
 
 
 def test_ensure_route_fetches_miz_and_puts_when_no_route_stored() -> None:
     with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        mi.put_response["radio_presets_hz"] = {"R-828": {"0": 31_500_000}}
         client = MissionInterpreterClient(
             base_url=mi.base_url,
             aircraft_client=AircraftLayerClient(base_url=collector.base_url),
@@ -275,6 +298,7 @@ def test_ensure_route_fetches_miz_and_puts_when_no_route_stored() -> None:
         assert result.key == _KEY
         assert result.start_kind == "cold"
         assert result.route == ((0, 0.0, 0.0),)
+        assert result.radio_presets_hz == (("R-828", 0, 31_500_000),)
         # The start call came first, answered 404, then the PUT.
         assert mi.start_calls == [_KEY]
         assert mi.put_bodies == [_MIZ_BYTES]
