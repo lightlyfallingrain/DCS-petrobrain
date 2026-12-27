@@ -143,7 +143,6 @@ class WingmanScope:
     lost: bool = False
     #: Flight numbers the dispatch's `wingman.*` calls reached, in order --
     #: who answers a radio command.
-    selected: dict[int, str] = field(default_factory=dict)
     addressed: list[int] = field(default_factory=list)
 
     recipients: frozenset[int] | None = None
@@ -159,7 +158,6 @@ class WingmanScope:
         self.lost = lost
         self.recipients = recipients
         self.addressed = []
-        self.selected = {}
 
     def end(self) -> list[int]:
         addressed = self.addressed
@@ -238,6 +236,7 @@ class ActionContext:
     #: context) answers `"NOT_READY"`.
     wingman_command: Callable[[dict[str, object]], dict[str, object]] | None = None
     #: `[[WB-4]]`: the wingman a dispatch runs for and the wingmen it reached.
+    #: Rule view includes earlier queued selections in the current crew poll.
     wingman_view: Callable[[], tuple[dict[str, object], ...]] = tuple
     wingman_belief: Callable[[int], ContactStore | None] = lambda _: None
     wingman_has_target: Callable[[int, str, float | None], bool] = (
@@ -1750,9 +1749,8 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                 return refuse("NO_WINGMAN")
             if len(targets) != 1:
                 return {"ok": True, "queued": False, "reason": "RECIPIENT_REQUIRED"}
-            number, current = next(iter(targets.items()))
+            number, selected = next(iter(targets.items()))
             data["number"] = number
-            selected = scope.selected.get(number, current)
             now = ctx.now_sim() if ctx.now_sim else None
             if kind == "set_target":
                 slots = {
@@ -1806,7 +1804,6 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                 result["queued"] = True
             if text is not None:
                 result["text"] = text
-                scope.selected.update({n: str(data["contact"]) for n in numbers})
             scope.addressed.extend(n for n in numbers if n not in scope.addressed)
         if "altitude_m" in data:
             result["barometric"] = data["ref"] == "msl"

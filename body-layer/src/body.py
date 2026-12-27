@@ -10177,7 +10177,7 @@ def main() -> None:
         mission_phase=lambda: _mission_phase_name(crew_runner),
         waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
         wingman_command=wingbrain_manager.submit,
-        wingman_view=lambda: wingbrain_manager.view,
+        wingman_view=wingbrain_manager.rule_view,
         wingman_belief=wingbrain_manager.belief,
         wingman_has_target=wingbrain_manager.has_target,
     )

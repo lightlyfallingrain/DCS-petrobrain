@@ -251,3 +251,45 @@ def test_filtered_engagement_does_not_fall_back_to_prior_contact(
     assert brain.target_contact == armor_id
     assert not feeds.sent
     assert r.manager.take_triggers() == [(WINGMAN_TARGET_LOST, 2)]
+
+
+@pytest.mark.parametrize("prior_selection", [False, True])
+def test_separate_calls_use_selection_queued_before_next_poll(
+    flight: tuple[FakeFeeds, Radio, str], prior_selection: bool
+) -> None:
+    feeds, r, _ = flight
+    feeds.units["Truck"] = (52, 50.0)
+    now = 0.0
+    if prior_selection:
+        r.radio.command(
+            "target armor", "wingman_set_target", False, {"descriptor": "armor"}
+        )
+        now = _poll(r.manager, now)
+
+    r.radio.command(
+        "target truck", "wingman_set_target", False, {"descriptor": "truck"}
+    )
+    r.radio.command("engage", "wingman_engage", False, None)
+    assert r.said[-1] == "Two, Engaging."
+    _poll(r.manager, now)
+    assert [entry["target"] for entry in feeds.sent] == ["Truck"]
+
+
+def test_pending_selection_and_engage_do_not_cross_mission_restart(
+    flight: tuple[FakeFeeds, Radio, str],
+) -> None:
+    feeds, r, armor_id = flight
+    [old] = r.manager.wingbrains
+    r.radio.command(
+        "target armor", "wingman_set_target", False, {"descriptor": "armor"}
+    )
+    r.radio.command("engage", "wingman_engage", False, None)
+    assert r.manager.rule_view()[0]["target"] == armor_id
+
+    feeds.roster = _roster(2, ("Two", "Mi-24P", False))
+    r.manager.poll(2, 1.0)
+    [new] = r.manager.wingbrains
+    assert old is not new
+    assert old.target_contact is None
+    assert r.manager.rule_view()[0]["target"] is None
+    assert not feeds.sent

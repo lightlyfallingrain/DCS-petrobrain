@@ -20,4 +20,5 @@ T-72B and BTR-80 had identical summaries. No misses or first-sample detections. 
 | 72 / 3 | 0.742 / 29.511 | 2.5% |
 
 - Checks: The mechanism passed 313 focused tests and a full body-layer run (5,098 passed, four xfailed). The calibrated source passed 140 wingbrain tests. Ruff, mypy, generated defaults and Lua validation with adapter wording passed. Canonical fast selection on the mechanism exposed a baseline fixture that discarded tuning declarations loaded during test collection. The separate test-only fix restores the original state. The ordered reproducer now passes all 29 tests.
-- Next: independent review and DoD checks at the calibrated revision.
+- Review fix at input `53783474e99b0c64cf3fea8620ef4d17e77dbdee`: Rule targeting projects earlier queued selections for the same wingbrain from the FIFO. The published status still shows applied selections. Engagement rechecks the exact contact and wingbrain instance when the queue drains. Both separate-call reproductions failed before the fix and now pass, alongside combined-command and mission-restart guards. Focused replay: 268 passed. Ruff, mypy, regenerated-defaults check and Lua validation passed.
+- Next: repeat independent review and DoD checks at the FIFO-corrected revision.

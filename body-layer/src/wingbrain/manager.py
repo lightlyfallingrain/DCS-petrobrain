@@ -31,11 +31,11 @@ from __future__ import annotations
 
 import logging
 import math
-import queue
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from threading import Lock
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 import tuning
@@ -125,9 +125,8 @@ class WingbrainManager:
         self._link_down_since: float | None = None
         self._sequence: int | None = None
         self._unit_velocity: dict[str, Any] | None = None
-        self._commands: queue.SimpleQueue[
-            tuple[WingmanCommand, tuple[Wingbrain, ...]]
-        ] = queue.SimpleQueue()
+        self._commands: deque[tuple[WingmanCommand, tuple[Wingbrain, ...]]] = deque()
+        self._command_lock = Lock()
         self._published = _PublishedFlight()
         self._candidate_key: tuple[str, float] | None = None
         self._candidates: tuple[WorldObjectCandidate, ...] = ()
@@ -144,6 +143,21 @@ class WingbrainManager:
         """The running wingbrains as of the last poll: flight number, unit,
         type, goal and how many contacts its belief holds."""
         return self._published.rows
+
+    def rule_view(self) -> tuple[dict[str, object], ...]:
+        """On the poll thread, include earlier target commands awaiting application."""
+        published = self._published
+        with self._command_lock:
+            pending = {
+                brain: command.contact
+                for command, recipients in self._commands
+                if command.kind == "set_target"
+                for brain in recipients
+            }
+        return tuple(
+            {**row, "target": pending[brain]} if brain in pending else row
+            for row, brain in zip(published.rows, published.members, strict=True)
+        )
 
     def belief(self, number: int) -> ContactStore | None:
         """The addressed wingman's store. Rule dispatch uses the poll thread."""
@@ -208,7 +222,8 @@ class WingbrainManager:
         )
         if not recipients:
             return {"ok": False, "reason": "NO_SUCH_WINGMAN"}
-        self._commands.put((command, recipients))
+        with self._command_lock:
+            self._commands.append((command, recipients))
         return {"ok": True, "numbers": sorted(brain.number for brain in recipients)}
 
     def take_triggers(self) -> list[tuple[str, int]]:
@@ -289,10 +304,10 @@ class WingbrainManager:
 
     def _drain_commands(self, now_sim: float | None) -> None:
         while True:
-            try:
-                command, recipients = self._commands.get_nowait()
-            except queue.Empty:
-                return
+            with self._command_lock:
+                if not self._commands:
+                    return
+                command, recipients = self._commands.popleft()
             for brain in recipients:
                 if self._wingbrains.get(brain.unit_name) is brain and brain.command(
                     command, now_sim

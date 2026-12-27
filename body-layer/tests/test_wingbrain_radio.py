@@ -96,7 +96,7 @@ class Radio:
         self.ctx = ActionContext(
             console=CrewConsole(store=ContactStore()),
             wingman_command=manager.submit,
-            wingman_view=lambda: manager.view,
+            wingman_view=manager.rule_view,
             wingman_belief=manager.belief,
             wingman_has_target=manager.has_target,
         )
@@ -115,8 +115,8 @@ class Radio:
     def queued(self) -> list[dict[str, object]]:
         """The commands the manager hands its wingbrains next poll."""
         out = []
-        while not self.manager._commands.empty():
-            command, _ = self.manager._commands.get_nowait()
+        while self.manager._commands:
+            command, _ = self.manager._commands.popleft()
             out.append({"kind": command.kind, "number": command.number})
         return out
 
@@ -205,7 +205,7 @@ class TestRadioCommands:
         radio.radio.command(
             "altitude 300", "wingman_altitude", False, {"altitude_m": 300}
         )
-        command, _ = manager._commands.get_nowait()
+        command, _ = manager._commands.popleft()
         assert (command.altitude_m, command.ref) == (300, "agl")
 
     def test_out_of_range_speed_reaches_nobody(self, shipped: Radio) -> None:
