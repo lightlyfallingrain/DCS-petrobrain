@@ -1,7 +1,7 @@
 # WB-8 independent review
 
 Role: Reviewer
-Assessed revision: `2ed067e2b3d0aeaf7aa31b5200cb72cb0c4974be`
+Assessed revision: `2c38010225c847f824ee946959e3de1391d7903e`
 Verdict: **APPROVED**
 
 The Export and collector now agree on `2026-12-27`, which distinguishes the updated Lua bundle
@@ -21,3 +21,11 @@ launcher options.
   failures on the unchanged baseline. The diff passed `git diff --check`.
 - Independently passed 74 aircraft parity, telemetry, radio and playback tests on this revision.
   Lua 5.1 syntax and the fix diff check passed.
+- The crew thread now exchanges bounded queues and roster snapshots with the radio worker.
+  Registration, transmit, receive and release run outside it. Command rules still run on the crew
+  thread and intersect recipients with the active roster. Mission changes clear pending work and
+  reject stale results; close stops new work and releases registered members.
+- Independently passed 45 worker and wingman radio tests, including delayed HTTP registration,
+  transmit and receive, mission changes during requests, service restart and registration release.
+  Ruff format and lint and body-layer mypy passed. In-flight HTTP requests can still finish
+  asynchronously after a mission change; their old-mission results do not reach the crew.
