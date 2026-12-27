@@ -18,7 +18,8 @@ BUDGETS = {"CLAUDE.md": 500, "AGENTS.md": 350}
 # Match a simple opening command with one literal heredoc. Restrict the
 # prefix so a delimiter inside shell quotes or an expansion cannot match.
 LITERAL_HEREDOC = re.compile(
-    r"\A(?:[ \t]*(?:set[ \t]+-[euo]+[ \t]*)?\n)*"
+    r"\A(?P<prefix>(?:[ \t]*(?:(?:git|set)[ \t]+[\w./-]+"
+    r"(?:[ \t]+[\w./-]+)*[ \t]*)?\n)*)"
     r"(?P<command>[ \t]*[\w./-]+(?:[ \t]+[\w./-]+)*)"
     r"[ \t]+<<(?P<tabs>-?)[ \t]*(?P<quote>['\"])(?P<end>[A-Za-z0-9_]+)"
     r"(?P=quote)[ \t]*\n",
@@ -38,7 +39,10 @@ def without_literal_heredoc(command):
     )
     if terminator is None:
         raise ValueError("Unterminated quoted heredoc")
-    return match["command"] + ";\n" + body[terminator.end():]
+    prefix = "".join(
+        line + ";\n" for line in match["prefix"].split("\n") if line.strip()
+    )
+    return prefix + match["command"] + ";\n" + body[terminator.end():]
 
 
 def plan_budget(path):
