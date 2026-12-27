@@ -1,6 +1,7 @@
 # Wingbrain — Roadmap
 
 ## Open / in progress
+- [[WB-14]] — Automatic wingman state reports (in progress)
 - [[WB-10]] — Own detection: statistical, cheap, each wingbrain holds its own belief
 - [[WB-12]] — Belief transfer over the radio, including Petrovich transmitting target data
 - [[WB-11]] — Line of sight for wingbrain detection, shared or cached
