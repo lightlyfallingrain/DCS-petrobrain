@@ -19,5 +19,5 @@ T-72B and BTR-80 had identical summaries. No misses or first-sample detections. 
 | 72 / 1 | 0.375 / 9.847 | 3.8% |
 | 72 / 3 | 0.742 / 29.511 | 2.5% |
 
-- Checks: Mechanism passed 313 focused tests and calibration passed 140 wingbrain tests. Ruff, mypy, generated defaults and Lua validation with adapter wording passed. Canonical fast selection on the mechanism had 4,824 passed, four xfailed and one failure. Running the tuning tests before the body's standalone print-tuning test reproduces the failure at unchanged main. The failing test passes in isolation.
+- Checks: The mechanism passed 313 focused tests and a full body-layer run (5,098 passed, four xfailed). The calibrated source passed 140 wingbrain tests. Ruff, mypy, generated defaults and Lua validation with adapter wording passed. Canonical fast selection on the mechanism exposed a baseline fixture that discarded tuning declarations loaded during test collection. The separate test-only fix restores the original state. The ordered reproducer now passes all 29 tests.
 - Next: independent review and DoD checks at the calibrated revision.

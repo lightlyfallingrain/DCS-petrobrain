@@ -1,18 +1,14 @@
 """Tests for `tuning` -- the behaviour-constant loader. Every failure
 behaviour gets its own test here.
 
-Each test calls `tuning.reset_for_testing()` first so the module-level
-cache from a previous test (or from this test file's own earlier import of
-`belief`/`perception` modules, which already resolved their own constants
-against whatever `PETROBRAIN_TUNING` happened to be at collection time)
-does not leak in -- the real production code never does this, since a
-real process reads the file exactly once."""
+Each test starts with fresh loader state. The fixture restores the state
+populated by imports during collection so other modules see their original
+tuning declarations after these tests."""
 
 from __future__ import annotations
 
 import subprocess
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -21,11 +17,9 @@ import tuning
 
 
 @pytest.fixture(autouse=True)
-def _reset_tuning_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def _reset_tuning_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PETROBRAIN_TUNING", raising=False)
-    tuning.reset_for_testing()
-    yield
-    tuning.reset_for_testing()
+    monkeypatch.setattr(tuning, "_state", None)
 
 
 def test_env_var_unset_resolves_every_accessor_to_its_default() -> None:
