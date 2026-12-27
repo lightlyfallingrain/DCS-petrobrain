@@ -7414,7 +7414,9 @@ def _run_crew_text_poll_loop(
                     mission = runner.last_mission_start_sequence
                     if wingman_replies is not None:
                         wingman_replies.refresh(mission, members)
-                    for call in radio_worker.poll(mission, tuple(sorted(members))):
+                    for call in radio_worker.poll(
+                        mission, tuple(sorted(members)), identities=members
+                    ):
                         if wingman_radio.receive(call):
                             crew_console.action_file_error_pending = True
                 # WB-4: the wingman triggers of that poll run their rules
@@ -10162,7 +10164,11 @@ def main() -> None:
         logger.info("wingman radio disabled (no --radio-url)")
     else:
         wingman_speech.open()
-    wingman_replies = WingmanReplies(wingman_speech) if wingman_speech else None
+    wingman_replies = (
+        WingmanReplies(wingman_speech, tuned=radio_worker.tuned)
+        if wingman_speech is not None and radio_worker is not None
+        else None
+    )
     if wingman_replies is not None:
         crew_console.wingman_playback_ended = wingman_replies.playback_ended
     wingman_radio = WingmanRadio(
@@ -10172,6 +10178,10 @@ def main() -> None:
         wingman_speech.say if wingman_speech is not None else None,
         flown_type,
         wingman_replies,
+        lambda radio, channel: crew_runner.briefing_state.radio_preset_hz(
+            radio, channel
+        ),
+        radio_worker.retune if radio_worker is not None else None,
     )
 
     def _transmit_radio_command(

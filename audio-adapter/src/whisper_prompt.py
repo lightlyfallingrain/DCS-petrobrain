@@ -278,7 +278,12 @@ def radio_prompt(rules: Sequence[CompiledRule], modes: frozenset[str]) -> str:
     that cannot match there. `modes` is accepted for the
     `CachedRulePromptProvider` shape; radio rules have no crew mode."""
     words = (word.lower() for rule in rules for word in rule_words(rule, letters=False))
-    return " ".join(dict.fromkeys((*words, "flight", *RADIO_CALLSIGNS)))
+    radio_names = (
+        ("R-863", "R-828")
+        if any(rule.id == "wingman_radio_channel" for rule in rules)
+        else ()
+    )
+    return " ".join(dict.fromkeys((*words, "flight", *RADIO_CALLSIGNS, *radio_names)))
 
 
 def radio_prompt_overflow(

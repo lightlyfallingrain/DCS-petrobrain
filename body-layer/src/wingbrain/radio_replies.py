@@ -49,6 +49,7 @@ class _Delivery:
     mission: int | None
     member: object
     on_sent: Callable[[int], None] | None
+    expected_frequency_hz: int | None
     sending: bool = False
     # A tuple distinguishes a failed transmission from a send still pending.
     result: tuple[bool | None, float] | None = None
@@ -65,9 +66,11 @@ class WingmanReplies:
         *,
         clock: Callable[[], float] = monotonic,
         scheduler: ReplyScheduler | None = None,
+        tuned: Callable[[int, int], bool] | None = None,
     ) -> None:
         self._speech = speech
         self._clock = clock
+        self._tuned = tuned
         self._scheduler = scheduler or ReplyScheduler(
             gap_s=REPLY_GAP_S,
             reply_timeout_s=REPLY_TIMEOUT_S,
@@ -79,6 +82,7 @@ class WingmanReplies:
         self._members: dict[int, object] = {}
         self._expected_members: dict[int, object] = {}
         self._transmission: tuple[str, int] | None = None
+        self._frequency_hz: int | None = None
         self._format: Callable[[Reply], str] | None = None
         self._on_sent: Callable[[int], None] | None = None
         self._delivery: _Delivery | None = None
@@ -116,6 +120,7 @@ class WingmanReplies:
             ):
                 return
             self._transmission = received
+            self._frequency_hz = call.frequency_hz
             self._discard_unclaimed()
             self._expected_members = self._members.copy()
             self._format = format_reply
@@ -151,6 +156,7 @@ class WingmanReplies:
                     self._mission,
                     self._expected_members[reply.number],
                     self._on_sent,
+                    self._frequency_hz,
                 )
                 self._delivery = send
                 text = self._format(reply)
@@ -170,10 +176,16 @@ class WingmanReplies:
     def _queue(self, delivery: _Delivery, text: str) -> None:
         def claim() -> bool:
             with self._lock:
+                frequency_hz = delivery.expected_frequency_hz
                 if (
                     self._delivery is not delivery
                     or not self._same_member(delivery)
                     or not self._scheduler.is_current(delivery.reply, self._clock())
+                    or (
+                        frequency_hz is not None
+                        and self._tuned is not None
+                        and not self._tuned(delivery.reply.number, frequency_hz)
+                    )
                 ):
                     return False
                 delivery.sending = True
@@ -185,7 +197,12 @@ class WingmanReplies:
                 delivery.result = (result, self._clock())
 
         self._speech.queue_reply(
-            delivery.reply.number, text, delivery.correlation_id, claim, done
+            delivery.reply.number,
+            text,
+            delivery.correlation_id,
+            claim,
+            done,
+            expected_frequency_hz=delivery.expected_frequency_hz,
         )
 
     def _same_member(self, delivery: _Delivery) -> bool:

@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from threading import Condition, Thread
 
-from wingbrain.radio_client import RadioAddressee, RadioClient, RadioCommand
+from wingbrain.radio_client import (
+    RADIO_MATCH_HZ,
+    RadioAddressee,
+    RadioClient,
+    RadioCommand,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +21,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class _Roster:
     mission: int | None
-    numbers: tuple[int, ...]
+    members: tuple[tuple[int, object, int], ...]
 
 
 @dataclass(frozen=True)
@@ -44,7 +50,13 @@ class RadioWorker:
     def open(self) -> None:
         self._thread.start()
 
-    def poll(self, mission: int | None, numbers: tuple[int, ...]) -> list[RadioCommand]:
+    def poll(
+        self,
+        mission: int | None,
+        numbers: tuple[int, ...],
+        *,
+        identities: Mapping[int, object] | None = None,
+    ) -> list[RadioCommand]:
         """Publish the current roster and take completed commands without waiting."""
         with self._condition:
             if self._closed:
@@ -52,17 +64,69 @@ class RadioWorker:
             if mission != self._roster.mission:
                 self._outbound.clear()
                 self._received.clear()
-            self._roster = _Roster(mission, numbers)
+                previous = {}
+            else:
+                previous = {
+                    number: (identity, hz)
+                    for number, identity, hz in self._roster.members
+                }
+            initial = self._client.initial_frequency_hz
+            members = []
+            retained = {}
+            for number in numbers:
+                identity = identities[number] if identities is not None else None
+                old = previous.get(number)
+                if old is not None and old[0] is identity:
+                    members.append((number, identity, old[1]))
+                    retained[number] = old[1]
+                else:
+                    members.append((number, identity, initial))
+            self._roster = _Roster(mission, tuple(members))
             self._poll_due = True
             results = list(self._received)
             self._received.clear()
             self._condition.notify()
-        active = frozenset(numbers)
         return [
             replace(command, recipients=recipients)
             for command in results
-            if (recipients := command.recipients & active)
+            if (
+                recipients := frozenset(
+                    number
+                    for number in command.recipients
+                    if number in retained
+                    and (
+                        command.frequency_hz is None
+                        or abs(retained[number] - command.frequency_hz)
+                        <= RADIO_MATCH_HZ
+                    )
+                )
+            )
         ]
+
+    def tuned(self, number: int, expected_hz: int) -> bool:
+        with self._condition:
+            return self._tuned(number, expected_hz)
+
+    def _tuned(self, number: int, expected_hz: int) -> bool:
+        return not self._closed and any(
+            n == number and abs(hz - expected_hz) <= RADIO_MATCH_HZ
+            for n, _, hz in self._roster.members
+        )
+
+    def retune(self, number: int, expected_hz: int, destination_hz: int) -> None:
+        """Publish a member's acknowledged tune on the radio worker."""
+        with self._condition:
+            if not self._tuned(number, expected_hz):
+                return
+            self._roster = replace(
+                self._roster,
+                members=tuple(
+                    (n, identity, destination_hz if n == number else hz)
+                    for n, identity, hz in self._roster.members
+                ),
+            )
+            self._poll_due = True
+            self._condition.notify()
 
     def transmit(
         self,
@@ -97,10 +161,23 @@ class RadioWorker:
             return not self._closed and self._roster.mission == roster.mission
 
     def _poll(self, roster: _Roster) -> None:
-        commands = self._client.poll(roster.mission, roster.numbers)
+        commands = self._client.poll(
+            roster.mission,
+            tuple((number, hz) for number, _, hz in roster.members),
+        )
         with self._condition:
             if not self._closed and roster.mission == self._roster.mission:
-                self._received.extend(commands)
+                polled = {number: identity for number, identity, _ in roster.members}
+                active = {
+                    number
+                    for number, identity, _ in self._roster.members
+                    if number in polled and polled[number] is identity
+                }
+                self._received.extend(
+                    replace(command, recipients=recipients)
+                    for command in commands
+                    if (recipients := command.recipients & active)
+                )
 
     def _run(self) -> None:
         last_polled_roster: _Roster | None = None

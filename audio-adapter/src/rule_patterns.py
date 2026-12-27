@@ -416,6 +416,29 @@ def _consume_quantity(
     return value, next_idx
 
 
+def _consume_radio_name(
+    words: list[str], idx: int, stop: frozenset[str] = frozenset()
+) -> tuple[object, int] | None:
+    """Read an exact Mi-24P radio name in written or spoken digit form."""
+    if idx >= len(words) or words[idx] in stop:
+        return None
+    heard = words[idx]
+    next_idx = idx + 1
+    if heard == "r":
+        digits = ""
+        while next_idx < len(words) and words[next_idx] not in stop:
+            word = words[next_idx]
+            part = _WORD_DIGITS.get(word, word if word.isdecimal() else "")
+            if not part or len(digits) + len(part) > 3:
+                break
+            digits += part
+            next_idx += 1
+        heard += digits
+    if heard in ("r863", "r828"):
+        return "R-" + heard[1:], next_idx
+    return None
+
+
 def _consume_speed_target(
     words: list[str], idx: int, stop: frozenset[str] = frozenset()
 ) -> tuple[object, int] | None:
@@ -808,6 +831,7 @@ SLOT_TYPES: dict[str, SlotType] = {
     "heading": SlotType("heading", _consume_heading, lambda: "two zero zero"),
     "oclock": SlotType("oclock", _consume_oclock, lambda: "three o'clock"),
     "quantity": SlotType("quantity", _consume_quantity, lambda: "two zero zero"),
+    "radio_name": SlotType("radio_name", _consume_radio_name, lambda: "r 863"),
     "speed_target": SlotType(
         "speed_target", _consume_speed_target, lambda: "two zero zero"
     ),

@@ -34,7 +34,7 @@ class _Speech:
     def reset(self) -> None:
         self.busy.clear()
 
-    def queue_reply(self, *args) -> None:
+    def queue_reply(self, *args, expected_frequency_hz=None) -> None:
         self.queued.append(_Queued(*args))
 
 

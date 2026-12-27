@@ -27,6 +27,7 @@ from wingbrain.radio_replies import PLAYBACK_TIMEOUT_S, WingmanReplies
 from wingbrain.triggers import WINGMAN_LOST
 
 logger = logging.getLogger(__name__)
+_SET_CHANNEL = "wingman_radio_channel"
 
 #: Spoken flight numbers. A flight has at most 16 members.
 _CALLSIGNS: tuple[str, ...] = (
@@ -150,6 +151,8 @@ class WingmanSpeech:
         correlation_id: str,
         claim: Callable[[], bool],
         done: Callable[[bool | None], None],
+        *,
+        expected_frequency_hz: int | None = None,
     ) -> None:
         def deliver() -> None:
             result = None
@@ -160,6 +163,7 @@ class WingmanSpeech:
                         text,
                         {"kind": "readback"},
                         correlation_id=correlation_id,
+                        expected_frequency_hz=expected_frequency_hz,
                     )
             finally:
                 done(result)
@@ -180,6 +184,8 @@ class WingmanRadio:
         say: Callable[[int, str, str], None] | None,
         aircraft_type: Callable[[], str | None] = lambda: None,
         replies: WingmanReplies | None = None,
+        preset_frequency: Callable[[str, int], int | None] | None = None,
+        retune: Callable[[int, int, int], None] | None = None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -187,6 +193,8 @@ class WingmanRadio:
         self._speak = say
         self._aircraft_type = aircraft_type
         self._replies = replies
+        self._preset_frequency = preset_frequency
+        self._retune = retune
 
     def receive(self, call: RadioCommand) -> bool:
         return self.command(
@@ -228,6 +236,9 @@ class WingmanRadio:
         if token == RADIO_CHECK_IN:
             self._respond(sorted(recipients or ()), [], received, check_in=True)
             return False
+        if token == _SET_CHANNEL:
+            self._change_channel(received, slots)
+            return False
         self._scope.begin(recipients=recipients)
         try:
             outcome = run_rule(
@@ -243,6 +254,36 @@ class WingmanRadio:
         self._respond(numbers, outcome.lines, received)
         return False
 
+    def _change_channel(
+        self, call: RadioCommand | None, slots: dict[str, int | str] | None
+    ) -> None:
+        if call is None:
+            return
+        radio = slots.get("radio") if slots is not None else None
+        channel = slots.get("channel") if slots is not None else None
+        origin = call.frequency_hz
+        retune = self._retune
+        if (
+            radio not in ("R-863", "R-828")
+            or type(channel) is not int
+            or origin is None
+            or self._preset_frequency is None
+            or retune is None
+        ):
+            self._respond([], [], call)
+            return
+        assert isinstance(radio, str)
+        destination = self._preset_frequency(radio, channel)
+        if destination is None:
+            self._respond([], [], call)
+            return
+        self._respond(
+            sorted(call.recipients),
+            [f"Channel {channel}, R {' '.join(radio[2:])}."],
+            call,
+            on_sent=lambda number: retune(number, origin, destination),
+        )
+
     def _respond(
         self,
         numbers: list[int],
@@ -250,6 +291,7 @@ class WingmanRadio:
         received: RadioCommand | None,
         *,
         check_in: bool = False,
+        on_sent: Callable[[int], None] | None = None,
     ) -> None:
         if self._replies is not None and received is not None:
             self._replies.start(
@@ -257,6 +299,7 @@ class WingmanRadio:
                 frozenset(numbers),
                 lambda reply: readback([reply.number], lines if reply.full else [])[0],
                 check_in=check_in,
+                on_sent=on_sent,
             )
             return
         numbers.sort()

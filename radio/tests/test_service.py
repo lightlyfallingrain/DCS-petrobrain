@@ -42,6 +42,28 @@ def test_routes_same_frequency_and_tags_member_speech() -> None:
     assert len(audit.getvalue().splitlines()) == 2
 
 
+def test_stale_origin_does_not_transmit_on_retuned_frequency() -> None:
+    spoken = []
+
+    def speak(text: str, frequency_hz: int, correlation_id: str | None) -> bool:
+        spoken.append(frequency_hz)
+        return True
+
+    radio = Radio(lambda: None, speak)
+    radio.register("a", {"wingman-2": 126_000_000})
+    stale = radio.transmit(
+        "wingman-2", "Two.", {}, "a", "old", expected_frequency_hz=125_000_000
+    )
+    assert stale["frequency_hz"] is None
+    assert stale["playback_queued"] is False
+    assert not spoken
+    current = radio.transmit(
+        "wingman-2", "Two.", {}, "a", "new", expected_frequency_hz=126_001_000
+    )
+    assert current["frequency_hz"] == 126_000_000
+    assert spoken == [126_000_000]
+
+
 def test_unknown_player_radio_is_logged_without_routing() -> None:
     audit = io.StringIO()
     radio = Radio(lambda: None, lambda _text, _hz, _correlation: False, audit)

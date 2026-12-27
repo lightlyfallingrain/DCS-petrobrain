@@ -770,6 +770,14 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_radio_channel",
+  "patterns": [
+   "set radio channel <channel:quantity> <radio:radio_name>"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_set_target",
   "patterns": [
    "set target <filters:target_filters>",

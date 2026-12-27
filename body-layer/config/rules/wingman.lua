@@ -55,6 +55,12 @@ when.speech("wingman_altitude",
     end
   end)
 
+-- Acknowledgement and retuning use the live radio exchange, outside the sandbox.
+when.speech("wingman_radio_channel",
+    "set radio channel <channel:quantity> <radio:radio_name>",
+    "wingman",
+    function() end)
+
 when.trigger("wingman-arrived", "wingman", function()
   say("At the point.")
 end)

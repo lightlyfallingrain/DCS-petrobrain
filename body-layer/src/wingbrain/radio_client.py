@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 _REGISTER_INTERVAL_S = 5
 RADIO_CHECK_IN = "radio_check_in"
+RADIO_MATCH_HZ = 1_000  # The radio service's same-frequency tolerance.
 RadioAddressee = int | Literal["flight"] | None
 
 
@@ -39,6 +40,7 @@ class RadioCommand:
     recipients: frozenset[int]
     addressee: RadioAddressee = None
     transmission: tuple[str, int] | None = None
+    frequency_hz: int | None = None
 
 
 class RadioClient:
@@ -46,12 +48,16 @@ class RadioClient:
         self._url = base_url.rstrip("/")
         self._frequency_hz = frequency_hz
         self._host = uuid4().hex
-        self._registered: tuple[int, ...] | None = None
+        self._registered: tuple[tuple[int, int], ...] | None = None
         self._register_at = 0.0
         self._epoch: str | None = None
         self._after = 0
         self._mission: int | None = None
         self._skip_pending = False
+
+    @property
+    def initial_frequency_hz(self) -> int:
+        return self._frequency_hz
 
     def _request(
         self,
@@ -82,6 +88,7 @@ class RadioClient:
         data: dict[str, object],
         *,
         correlation_id: str | None = None,
+        expected_frequency_hz: int | None = None,
     ) -> bool | None:
         """Return whether playback was queued, or None without a transmission."""
         payload: dict[str, object] = {
@@ -92,6 +99,8 @@ class RadioClient:
         }
         if correlation_id is not None:
             payload["correlation_id"] = correlation_id
+        if expected_frequency_hz is not None:
+            payload["expected_frequency_hz"] = expected_frequency_hz
         result = self._request(
             "POST", "/transmit", payload, timeout=2 if sender == "player" else 12
         )
@@ -102,29 +111,33 @@ class RadioClient:
             return None
         return result.get("playback_queued") is True
 
-    def poll(self, mission: int | None, numbers: tuple[int, ...]) -> list[RadioCommand]:
+    def poll(
+        self,
+        mission: int | None,
+        members: tuple[tuple[int, int], ...],
+    ) -> list[RadioCommand]:
         mission_changed = mission != self._mission
         self._mission = mission
         self._skip_pending |= mission_changed
         now = monotonic()
-        if numbers != self._registered or now >= self._register_at or mission_changed:
+        if members != self._registered or now >= self._register_at or mission_changed:
             response = self._request(
                 "PUT",
                 "/members",
                 {
                     "host": self._host,
                     "members": [
-                        {"id": member_id(number), "frequency_hz": self._frequency_hz}
-                        for number in numbers
+                        {"id": member_id(number), "frequency_hz": hz}
+                        for number, hz in members
                     ],
                 },
             )
             if response is None:
                 self._registered = None
                 return []
-            self._registered = numbers
+            self._registered = members
             self._register_at = now + _REGISTER_INTERVAL_S
-        if not numbers:
+        if not members:
             return []
         query = {"host": self._host, "after": str(self._after)}
         if self._epoch is not None:
@@ -153,8 +166,9 @@ class RadioClient:
         for row in rows:
             if not isinstance(row, dict) or row.get("from") != "player":
                 continue
-            speech, data, recipients, row_seq = (
-                row.get(key) for key in ("speech", "data", "recipients", "seq")
+            speech, data, recipients, row_seq, frequency_hz = (
+                row.get(key)
+                for key in ("speech", "data", "recipients", "seq", "frequency_hz")
             )
             if (
                 not isinstance(speech, str)
@@ -163,6 +177,8 @@ class RadioClient:
                 or type(row_seq) is not int
             ):
                 continue
+            if type(frequency_hz) is not int or frequency_hz <= 0:
+                frequency_hz = None
             token, slots = data.get("command"), data.get("slots")
             addressee = data.get("addressee")
             if not isinstance(token, str) or not valid_radio_addressee(addressee):
@@ -179,14 +195,20 @@ class RadioClient:
                 continue
             addressed = frozenset(
                 number
-                for number in numbers
+                for number, _ in members
                 if member_id(number) in recipients
                 and (type(addressee) is not int or number == addressee)
             )
             if addressed:
                 commands.append(
                     RadioCommand(
-                        speech, token, slots, addressed, addressee, (epoch, row_seq)
+                        speech,
+                        token,
+                        slots,
+                        addressed,
+                        addressee,
+                        (epoch, row_seq),
+                        frequency_hz,
                     )
                 )
         return commands

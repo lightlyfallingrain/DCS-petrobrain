@@ -128,6 +128,11 @@ def make_handler(radio: Radio) -> type[BaseHTTPRequestHandler]:
                     if "correlation_id" in payload
                     else None
                 )
+                expected_frequency_hz = (
+                    _frequency(payload["expected_frequency_hz"])
+                    if "expected_frequency_hz" in payload
+                    else None
+                )
                 if (
                     not isinstance(speech, str)
                     or not speech.strip()
@@ -138,7 +143,10 @@ def make_handler(radio: Radio) -> type[BaseHTTPRequestHandler]:
                 self._respond(400, {"error": str(exc)})
                 return
             self._respond(
-                200, radio.transmit(sender, speech, data, host, correlation_id)
+                200,
+                radio.transmit(
+                    sender, speech, data, host, correlation_id, expected_frequency_hz
+                ),
             )
 
     return Handler

@@ -74,6 +74,7 @@ transcript and never as a coincidental fuzzy hit on an unrelated phrase.
 from __future__ import annotations
 
 import difflib
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
@@ -1237,6 +1238,10 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
     command = tail if addressee is not None else words
     match = _match_rules(rules, command) if rules and command else None
     if match is not None:
+        if match.token == "wingman_radio_channel" and re.search(
+            r"\bchannel\s*[+−-]+\s*\w", text, re.IGNORECASE
+        ):
+            return miss
         return replace(match, radio_addressee=addressee)
     return miss
 

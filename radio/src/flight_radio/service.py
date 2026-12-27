@@ -67,6 +67,7 @@ class Radio:
         data: dict[str, object],
         host: str | None,
         correlation_id: str | None = None,
+        expected_frequency_hz: int | None = None,
     ) -> dict[str, object]:
         player_hz = self._player_frequency() if sender == "player" else None
         with self._lock:
@@ -83,6 +84,12 @@ class Radio:
                     ]
                     if len(candidates) == 1:
                         host, frequency_hz = candidates[0]
+                if (
+                    expected_frequency_hz is not None
+                    and frequency_hz is not None
+                    and abs(frequency_hz - expected_frequency_hz) > MATCH_HZ
+                ):
+                    frequency_hz = None
 
             audiences: dict[str, list[str]] = {}
             if frequency_hz is not None:
