@@ -1,0 +1,8 @@
+# RA-2 — Definition of done
+
+DoD checked `977abf5aadfc59ebbf529555cacdbb858c793021` against integration baseline `e4820c16`. Verdict **FAILED**. Hold integration for mission startup ordering.
+
+- Mission-interpreter's parallel fast verification failed in `test_start_bumps_run_id_like_a_put`. POST start returned successfully while the run sequence still read 1 instead of 2. Holding the announcement until the original test inspected the sequence reproduced the same failure on the baseline and feature. Both reply before announcing mission start. Route the ordering fix through implementation and independent review, then repeat DoD on the corrected revision.
+- Independently ran all four full suites. Audio-adapter passed 1,099, with two skips. Body-layer passed 5,073, with four expected failures. Mission-interpreter passed 612, with five skips. Radio passed five. Format, lint and type checks passed across all four. Audio-adapter, body-layer and radio fast verification passed. Mission-interpreter JavaScript passed 22.
+- E1 and E3 coverage includes address and frequency filtering and number-only check-in. E2 and U1 cover the full readback before numbered confirmations, including late 2 after 3 and 4. E4 and U2 are covered by the HTTP loopback old-frequency acknowledgment, retune, and player-requested check-in. Accepted-items ledger and required reviews checked.
+- Generated defaults, all 12 Lua rules, byte comparison of the regenerated adapter fixture, and the command map passed. The roadmap tags and consistency gate passed on retry after transient reports for present body-layer entries. RA-2 remains in progress pending integration. No live simulator check was run.
