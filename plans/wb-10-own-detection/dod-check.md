@@ -1,0 +1,8 @@
+# WB-10 Definition of Done
+
+- Role: DoD. Reviewed revision: `4f34a08539384f60661119fb37ff006f201c47b7`.
+- Verdict: PASSED. Body-layer is the sole affected runtime subproject. The reviewer’s FIFO finding is resolved and performance/security approved the revised code.
+- **U1**: Both production manager construction paths use independent belief. Lua target tests cover mixed recipient readbacks, “No contact” for a failed local lookup, and preserving the prior selection without engaging it. The two FIFO cases and mission replacement are covered. An independent focused run passed 66 belief, target and radio tests.
+- **U2**: The independent 32-trial comparison repeated the per-case zero-miss results. Median wingman and reference range/time were 1,950/2,000 m and 40.5/40 s forward, and 1,500/1,550 m and 45/44.5 s at 30°. Wingman CPU was 2.57–7.88% of reference across the four workloads. Oblique spread remains narrower. The three historical detection geometries provide contextual range evidence only. No live check was agreed.
+- Checks: Verified the canonical body-layer logs and successful exits. Full suite passed 5,102 with four expected failures. Format, lint, types and fast verification passed with 4,829 tests, ten deselected and four expected failures. The canonical runs started at `2a42417953924d52b970be60ce0b22bad3fbc64a`, with only review reports added by the reviewed revision. Independently verified generated defaults, Lua validation including adapter wording for 12 rule files, the 82-token command map and the clean diff check.
+- Next: orchestrator integrates and closes WB-10. WB-11 remains responsible for line of sight. WB-12 remains responsible for transferring contact information.
