@@ -14,7 +14,8 @@
   | C | DCS only (B without OSM) | none | none | forest occlusion, OSM names, water names | as B |
   | D | Finish decoding `.surface5` heights (maybe trees) for an offline DCS-native build | no external downloads, still a build | only if the format holds across theatres | none if trees decode | 1–2 weeks, uncertain; layout checked on Syria only |
 
-  Inference, not a decision: B is the only option that removes both burdens without dropping data. It
-  depends on open questions 1–3 in the research note, each a small live probe.
+  Decision (2026-12-27): B. Core use should require neither external downloads nor a full-theatre
+  build. Keep OSM opt-in for forest coverage and extra names.
 
-  Next action: the user picks an option. B or C → probes for those open questions first. D reopens X-B32.
+  Next action: establish feasibility before changing runtime data sources. See the
+  [probe scope](../../plans/wm-b21/explore.md).
