@@ -1,16 +1,12 @@
 # WB-8 independent review
 
 Role: Reviewer
-Assessed revision: `241ad7e33f577835eb46c40966a5857e42f5ac30`
-Verdict: **NEEDS REVISION**
+Assessed revision: `2ed067e2b3d0aeaf7aa31b5200cb72cb0c4974be`
+Verdict: **APPROVED**
 
-## Required
-
-- Bump the deployed Export version in `aircraft-layer/dcs-export/Export.lua` and the matching
-  collector expectation in `aircraft-layer/src/collector/server.py`. The loader adds a module and
-  wire message but both stamps remain `2026-12-24`. A pre-WB-8 copy can report a version match
-  while producing no radio state. Verify stamp parity and document the need to deploy the
-  updated Lua bundle in the feature setup instructions.
+The Export and collector now agree on `2026-12-27`, which distinguishes the updated Lua bundle
+from the baseline. The radio setup links to the Windows deployment procedure and documents both
+launcher options.
 
 ## Evidence
 
@@ -23,8 +19,5 @@ Verdict: **NEEDS REVISION**
 - Independently passed radio format, lint, types and 4 tests, 60 focused aircraft tests and 40
   wingbrain radio tests. Reproduced the collector bind failure and both flight-law digest
   failures on the unchanged baseline. The diff passed `git diff --check`.
-
-## Setup clarity
-
-- The radio README could give the launcher env keys `OPT_BODY_LAYER_RADIO_URL` and
-  `OPT_BODY_LAYER_WINGMAN_FREQUENCY_HZ` and state that both options must be enabled together.
+- Independently passed 74 aircraft parity, telemetry, radio and playback tests on this revision.
+  Lua 5.1 syntax and the fix diff check passed.
