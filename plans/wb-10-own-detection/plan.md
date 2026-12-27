@@ -23,5 +23,7 @@ See alignment for E1–E3. Independent detections produce targetable contacts wi
 
 ## Decisions Requiring User Input
 
+**Answered**
+
 - **U1 Answered**: A wingman reports “no contact” when its independent belief cannot resolve a named target.
 - **U2 Answered**: Use controlled offline comparisons plus the available sortie data.
