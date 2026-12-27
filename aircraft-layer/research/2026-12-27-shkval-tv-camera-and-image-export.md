@@ -1,0 +1,113 @@
+# Shkval TV image, and getting an extra camera's picture into Python
+
+DCS World video game add-on: simulated aircraft only; nothing here controls real hardware.
+
+**Date:** 2026-12-27
+**DCS version:** 2.9.32.30490 (`autoupdate.cfg`)
+**Method:** static read of the installed Lua, shaders and DLL symbol names. Nothing was run in the game.
+**Paths:** relative to the DCS install; `KA` = `Mods/aircraft/Ka-50_3/Cockpit/Scripts`, `MI8` =
+`Mods/aircraft/Mi-8MTV2/Cockpit/Scripts`, `MI24` = `Mods/aircraft/Mi-24P/Cockpit/Scripts`.
+
+## Questions
+
+1. Is the Ka-50 Shkval picture a camera rendered into the TV instrument, or something else?
+2. Could we add such a camera, render it off-screen and read the image from Python?
+
+## 1. How the Shkval picture is made
+
+It is a second 3D camera rendered to a texture. The camera belongs to a simulated gimballed sensor, not a fixed
+nose view. The chain is assembled from the evidence below, not observed running.
+
+```
+avSHKVAL_V sensor (C++: gimbal, zoom, slew, lock)
+   -> scene drawn again from its camera -> off-screen texture (mfd0)
+   -> SHKVAL page: textured quad + 2D symbology
+   -> baked to one texture -> cockpit TV, HUD-only view, exported viewport
+```
+
+| Step | Evidence | Class |
+|---|---|---|
+| Sensor device | `KA/device_init.lua:134` creates `Ka50::avSHKVAL_V`; `KA/Devices_specs/SHKVAL_V.lua` holds base angle 23°/7 (about 3.3°), zooms 1 and 23/7, slew and scan rates | read |
+| Sensor supplies a camera | `CockpitKa50.dll` references `avTVSensor` (`fill_camera(Graphics::Camera&)`, `get_camera_position`, `zoom_in`, `roll_stabilize`) | symbols |
+| Separate scene render | `SceneRenderer.dll`: `MFDModule`, `MFD_TV` (beside `MFD_FLIR`, `MFD_NVD`); `Config/graphics.lua:445` `MFD_render_params` | symbols, read |
+| Texture link | `KA/device_init.lua:710` passes render id 1; `Scripts/Export.lua:1501` calls `mfd0` the "full SHKVAL screen" | read |
+| Picture and symbology | `KA/SHKVAL/SHKVAL_base_page.lua` draws material `render_target_1`; `SHKVAL_page.lua` adds the overlay | read |
+| Final output | `KA/SHKVAL/SHKVAL_init.lua` purpose `BAKE`; `KA/SHKVAL/BAKE/` redraws it for HUD-only view or a `Shkval`/`LEFT_MFCD` viewport | read |
+
+- A Lua "viewport" only places the finished picture on the monitor; it does not define the camera.
+- Target lock appears to query simulation objects, not pixels (`search_handler(ISceneObject)`,
+  `isHiddenByBuilding`). Inferred from symbols.
+- **Mi-24P differs:** the 9K113 page (`MI24/9K113_CAM/`) uses the `AUXILLARY_SIGHT` purposes and no
+  `render_target_N`. Probably a full-screen view, so do not assume a readable sight texture. Inferred.
+
+## 2a. Adding a camera
+
+`MI8/GunCamera/init.lua` defines a camera in plain Lua: `render_target = 0` (`mfd0`) and
+`camera = {pos, elevation, fov}`. It is registered as the indicator `ccGunCamera` (`MI8/device_init.lua:475`), whose
+class is in the shared `bin/CockpitBase.dll`, not the Mi-8's own DLL. The Mi-24P can therefore probably load it with
+one added `device_init.lua` entry. Untested.
+
+- No way to steer the camera in flight was found in the Lua config. Following a gaze may need native code.
+- Recording mode: the Mi-8 has a `gunCamera` option (off, tracks only, on; `Mi-8MTV2/Options/optionsDb.lua:18`), and
+  `CockpitBase.dll` lists `gun_cam_start`, `gun_cam_end` and `shots_per_second`. It may render only while the guns
+  fire.
+- The Mi-24P moving map already uses render id 1 (`MI24/device_init.lua`, `ccMapDisplay_Mi24`), so a new camera
+  needs another target.
+- It means editing the module's cockpit scripts: against this project's read-only rule for the DCS install, may fail
+  multiplayer integrity checks, and may be overwritten by updates.
+- It costs an extra scene render.
+
+## 2b. Reading the image from Python
+
+| Route | Finding |
+|---|---|
+| Screen capture of an on-screen viewport | Most likely to work. Needs no DCS export call; the picture must be visible on a monitor. |
+| `LoSetSharedTexture("mfd0")` and shared memory | Documented in `Scripts/Export.lua:1488-1505` (BMP layout). `API/Sim_ControlAPI.md:567-571` lists it as not available in hooks. Whether `Export.lua` can still call it is unknown. |
+| `Sim.makeScreenShot(name)` | Documented; takes a name, not a camera. Stills only. |
+| Hooking the graphics driver | Fragile and an integrity-check risk. Not recommended. |
+
+A binary search cannot settle the shared-texture question: `DCS.exe` is packed, and known-good names such as
+`LoGetSelfData` are not found either.
+
+## Long-term use cases (owner, 2026-12-27)
+
+Goals, not accepted scope. **Both need a camera that can be aimed in flight**, which the Lua config above does not
+show. That is the first thing to settle.
+
+### A. Eye and optic simulation from what DCS actually renders
+
+Owner's idea: render a small, narrow-FOV image, capture it at a low rate and only when needed, then find targets with
+edge, colour and contrast filters.
+
+- Gain: real foliage, haze, light, smoke and camouflage, which the visibility model only approximates.
+- Suggested first form: *confirm*, not *search*. The existing model picks a candidate and its expected position; the
+  image only answers whether something there stands out from its background. Much simpler than open detection.
+- The image can only remove or weaken a detection. The expected position must not leak to the crew as knowledge.
+- Match the optic: FOV and pixels per degree must represent the eye, binoculars or sight, or the result measures the
+  render settings instead.
+- Without aiming, a fixed camera still serves calibration: point the aircraft at the target.
+
+### B. Own 9K113 sight picture without parking the controls
+
+Owner's idea: copy the look of the CPG view so that Petrovich can keep flying in mode 1.
+
+- `2026-11-12-mi24p-cpg-view-gate-investigation.md` found ED's own view cannot be opened unparked. A separate camera
+  does not open that view, so it avoids the gate. This is that note's "Option C": the slew commands work from the
+  normal operator view and only the eyepiece picture is missing.
+- Known: ED's sight camera offset is in plain Lua, `camera_x/y/z = 5.1, -1.38, 0.44` (`MI24/Devices_specs/9K113.lua`),
+  and the reticle and filter overlays are listed in `MI24/9K113_CAM/9K113_CAM_base_page.lua`.
+- Pointing accuracy is the second obstacle. Cockpit args 555/566 are accurate only while the sight is being slewed and
+  drifted up to 1.5° in a hold (`2026-11-14-9k113-mark-staleness-hand-hold.md`); 874/876 echo the demand, not the
+  head. Our picture could therefore point elsewhere than the real sight.
+- Consequence: usable for looking and searching before it is trustworthy for aiming or missile guidance.
+- Needs a smooth frame rate, unlike A. Showing it inside DCS needs no Python round trip.
+
+## Open
+
+- Shkval camera mount position: not found in the module's cockpit Lua. `CockpitKa50.dll` is packed and was not
+  unpacked.
+- How the baked texture reaches the TV glass (`SHKVAL-CENTER/DOWN/RIGHT` connectors place it; the rest is compiled).
+- **Probe 1:** call the shared-texture functions from `Export.lua` in the Ka-50 and check whether Python receives an
+  image. Changes no installed game files.
+- **Probe 2:** load `ccGunCamera` in the Mi-24P; check that it renders continuously and whether anything can aim it in
+  flight. Needs the owner's approval for an exception to the read-only rule. Decides both use cases.
