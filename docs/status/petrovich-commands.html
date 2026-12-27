@@ -280,10 +280,12 @@ flowchart LR
   W --> V["guns · rockets · missiles"]
   E --> C["attack selected contact"]
   X(["abort · disengage · stop attack"]) --> J["rejoin and keep target"]
-  WS(["status ⟵ new"]) --> SR["remaining weapons, total fuel, overall damage"]
+  WS(["status"]) --> SR["remaining weapons, total fuel, overall damage"]
+  BK(["copy · roger ⟵ new"]) -.-> BF(["bingo fuel"])
   FC(["flight"]) --> CI["check in by number"]
   RT(["set radio channel"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
   </pre></div>
+  <p class="note">Wingmen call when a carried weapon type runs out or total fuel drops below 200 kilograms. Say “copy” or “roger”, optionally followed by “bingo fuel”, to acknowledge the latest bingo call on your frequency. Say “Two, roger” to acknowledge wingman two. A wingman repeats its bingo warning after 20 seconds without acknowledgement.</p>
   <p class="note">For a preset change, try “Flight, set radio channel three R eight six three.” Listen for acknowledgments on the old frequency. Tune your radio to the destination and say “Flight” for a check-in.</p>
   <p class="note">Try “set target armor two o'clock”, then “engage with rockets”. Or say “engage armor” in one call. After “Target destroyed” the wingman rejoins and clears the selection.</p>
 </section>
@@ -305,6 +307,7 @@ flowchart LR
   "rule:set_mark_from": 8,
   "rule:set_mark_bearing": 8,
   "rule:wingman_status": 11,
+  "rule:wingman_bingo_ack": 11,
   "rule:wingman_speed": 11,
   "rule:wingman_heading": 11,
   "rule:wingman_altitude": 11,
@@ -376,7 +379,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "a72806b05facbdd38c5a9d5aff89771784732130440d291eccfa7468da63b475"
+ "rules_sha256": "28b7ad6ca5cb4ee5d2b687797a9f3650341ef521ff44700ccbaabce8a50c0e15"
 }
 </script>
 </div>
