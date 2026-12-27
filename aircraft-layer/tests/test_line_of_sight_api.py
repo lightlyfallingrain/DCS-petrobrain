@@ -40,6 +40,7 @@ class _RecordingLookDirectionSender(LookDirectionSender):
         self.raise_on_probes_send = False
         self.terrain_sent: list[tuple[int, list[tuple[int, int]]]] = []
         self.raise_on_terrain_send = False
+        self.wingman_sent: list[tuple[int, list[list[float]]]] = []
 
     def send_look_direction(self, hour: int, fov_half_deg: int) -> None:  # type: ignore[override]
         if self.raise_on_send:
@@ -59,6 +60,9 @@ class _RecordingLookDirectionSender(LookDirectionSender):
         if self.raise_on_terrain_send:
             raise CommandSendError("simulated failure")
         self.terrain_sent.append((seq, points))
+
+    def send_wingman_sightlines(self, request_id: int, rays: list[list[float]]) -> None:
+        self.wingman_sent.append((request_id, rays))
 
 
 @pytest.fixture
@@ -478,3 +482,38 @@ def test_terrain_points_send_failure_returns_500(
     assert status == 500
     assert isinstance(body, dict)
     assert "error" in body
+
+
+@pytest.mark.parametrize(
+    ("request_id", "rays", "status"),
+    [
+        (2**48 - 1, [[123.25, -2, 900, 12, 22, -19]], 200),
+        (2**48, [[0] * 6], 400),
+        (True, [[0] * 6], 400),
+        (1, [[0] * 6] * 13, 400),
+        (1, [[0] * 5], 400),
+        (1, [[0] * 5 + [float("nan")]], 400),
+        (1, [[0] * 5 + [float("inf")]], 400),
+        (1, [[0] * 5 + [True]], 400),
+        (1, [[0] * 5 + [2_000_001]], 400),
+        (1, [], 400),
+    ],
+)
+def test_wingman_sightline_post_validation(
+    running_server_with_sender: tuple[
+        TelemetryAPIServer, _RecordingLookDirectionSender
+    ],
+    request_id: int,
+    rays: list[list[float]],
+    status: int,
+) -> None:
+    server, sender = running_server_with_sender
+    assert (
+        _post(
+            server,
+            "/command/wingman_sightlines",
+            {"request_id": request_id, "rays": rays},
+        )[0]
+        == status
+    )
+    assert sender.wingman_sent == ([(request_id, rays)] if status == 200 else [])

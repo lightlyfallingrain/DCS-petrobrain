@@ -118,6 +118,42 @@ MAX_PROBE_POINTS = 6
 MAX_TERRAIN_POINTS = 32
 
 
+MAX_WINGMAN_RAYS = 12
+WINGMAN_RAY_MAX_ID = 2**48 - 1
+WINGMAN_RAY_COORD_MAX = 2_000_000
+
+
+@dataclass(frozen=True, slots=True)
+class WingmanSightlines:
+    """One bounded batch of sightline answers in request order."""
+
+    request_id: int
+    clear: tuple[bool | None, ...]
+
+    @classmethod
+    def from_wire(cls, raw: str) -> WingmanSightlines | None:
+        request, separator, answers = raw.partition("|")
+        if not (
+            separator
+            and 1 <= len(request) <= 15
+            and request.isascii()
+            and request.isdecimal()
+            and 1 <= len(answers) <= MAX_WINGMAN_RAYS
+            and all(token in "10?" for token in answers)
+        ):
+            return None
+        request_id = int(request)
+        if not 0 < request_id <= WINGMAN_RAY_MAX_ID:
+            return None
+        return cls(
+            request_id,
+            tuple(None if token == "?" else token == "1" for token in answers),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"request_id": self.request_id, "clear": list(self.clear)}
+
+
 @dataclass(frozen=True, slots=True)
 class ProbeAnswer:
     """One queried point's own terrain-clear verdict -- `index` is its
@@ -321,6 +357,7 @@ class LineOfSightSnapshot:
     #: (no terrain command sent yet, or an older Hook). Same optional-field
     #: contract as `probes` above.
     terrain: TerrainAnswers | None = None
+    wingman_sightlines: WingmanSightlines | None = None
 
     @staticmethod
     def from_wire(
@@ -330,6 +367,7 @@ class LineOfSightSnapshot:
         received_wall_clock_s: float,
         probes_raw: str | None = None,
         terrain_raw: str | None = None,
+        wingman_sightlines_raw: str | None = None,
     ) -> LineOfSightSnapshot:
         """Parse one compact wire string (module docstring) into a typed
         snapshot. `entries` may be empty (nothing in the queried wedge this
@@ -414,6 +452,9 @@ class LineOfSightSnapshot:
             verdicts=verdicts,
             probes=probes,
             terrain=terrain,
+            wingman_sightlines=WingmanSightlines.from_wire(
+                wingman_sightlines_raw or ""
+            ),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -431,6 +472,11 @@ class LineOfSightSnapshot:
             },
             "probes": self.probes.to_dict() if self.probes is not None else None,
             "terrain": self.terrain.to_dict() if self.terrain is not None else None,
+            **(
+                {"wingman_sightlines": self.wingman_sightlines.to_dict()}
+                if self.wingman_sightlines is not None
+                else {}
+            ),
         }
 
 

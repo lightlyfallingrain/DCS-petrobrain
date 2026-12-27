@@ -136,6 +136,7 @@ class LineOfSightReceiver:
         if not isinstance(terrain_raw, str):
             terrain_raw = None
 
+        sightlines = envelope.get("wingman_sightlines")
         try:
             snapshot = LineOfSightSnapshot.from_wire(
                 payload,
@@ -143,6 +144,9 @@ class LineOfSightReceiver:
                 received_wall_clock_s=time.time(),
                 probes_raw=probes_raw,
                 terrain_raw=terrain_raw,
+                wingman_sightlines_raw=sightlines
+                if isinstance(sightlines, str)
+                else None,
             )
         except LineOfSightParseError:
             logger.debug("dropping malformed line of sight payload: %r", payload)

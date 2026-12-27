@@ -22,7 +22,11 @@ and `PB_LOOK_FOV_DEG`, required fix 2, rather than two separate calls)."""
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 _LUA_PATH = (
     Path(__file__).resolve().parent.parent
@@ -309,3 +313,106 @@ def test_los_code_prefix_still_sorts_nearest_first_within_each_group() -> None:
     assert sort_call is not None
     body = sort_call.group(1)
     assert "return a.rangeM < b.rangeM" in body
+
+
+@pytest.mark.skipif(shutil.which("lua5.1") is None, reason="Lua 5.1 unavailable")
+def test_hook_executes_validated_wingman_batch_once(tmp_path: Path) -> None:
+    harness = """
+local callbacks, currentRequest, envelope
+local time = 0
+local count = 0
+local dcs = {
+    setUserCallbacks = function(value) callbacks = value end,
+    getRealTime = function() return time end
+}
+package.preload.DCS = function() return dcs end
+package.preload.socket = function()
+    return { udp = function() return {
+        setsockname = function() return true end,
+        settimeout = function() end,
+        receivefrom = function()
+            if currentRequest == nil then return nil end
+            return "request"
+        end,
+        sendto = function(_, value) envelope = value; return true end
+    } end }
+end
+local load = loadfile
+loadfile = function(path)
+    return function() return {
+        decode = function()
+            local value = currentRequest
+            currentRequest = nil
+            return value
+        end,
+        encode = function(_, value) return value end
+    } end
+end
+log = { write = function() end }
+net = { dostring_in = function(_, code) return assert(loadstring(code))(), true end }
+Object = { Category = { SCENERY = 1 } }
+world = {
+    getPlayer = function() return {
+        getID = function() return 1 end,
+        getName = function() return "player" end,
+        getPosition = function()
+            return { p = { x = 0, y = 0, z = 0 }, x = { x = 1, z = 0 } }
+        end
+    } end,
+    VolumeType = { SEGMENT = 1 },
+    searchObjects = function(_, segment, callback)
+        assert(segment.params.from.y == 42)
+        assert(segment.params.from.z == 30)
+        if segment.params.to.x == 2 then
+            callback({})
+            error("simulated failure after an obstruction")
+        end
+        if segment.params.to.x == 3 then error("simulated scenery failure") end
+    end
+}
+land = { isVisible = function(_, target)
+    count = count + 1
+    if target.x == 4 then return "unknown" end
+    return true
+end }
+coalition = {
+    side = { NEUTRAL = 0, RED = 1, BLUE = 2 },
+    getGroups = function() return {} end,
+    getStaticObjects = function() return {} end
+}
+timer = { getTime = function() return time end }
+assert(load(arg[1]))()
+callbacks.onSimulationStart()
+local rays = {
+    {0, 30, 40, 1, 21, 31}, {0, 30, 40, 2, 21, 31},
+    {0, 30, 40, 3, 21, 31}, {0, 30, 40, 4, 21, 31}
+}
+local batch = {op="wingman_sightlines", request_id=281474976710655, rays=rays}
+currentRequest = batch
+callbacks.onSimulationFrame()
+assert(envelope.wingman_sightlines == "281474976710655|10??")
+assert(count == 4)
+time = 1
+currentRequest = batch
+callbacks.onSimulationFrame()
+assert(envelope.wingman_sightlines == nil and count == 4)
+time = 2
+currentRequest = {op="wingman_sightlines", request_id=2, rays={{0, 30, 40, 2, 21, "31"}}}
+callbacks.onSimulationFrame()
+assert(envelope.wingman_sightlines == nil and count == 4)
+time = 3
+local oversized = {}
+for i=1,13 do oversized[i] = rays[1] end
+currentRequest = {op="wingman_sightlines", request_id=3, rays=oversized}
+callbacks.onSimulationFrame()
+assert(envelope.wingman_sightlines == nil and count == 4)
+"""
+    script = tmp_path / "wingman_los_harness.lua"
+    script.write_text(harness, encoding="utf-8")
+    result = subprocess.run(
+        ["lua5.1", str(script), str(_LUA_PATH)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr

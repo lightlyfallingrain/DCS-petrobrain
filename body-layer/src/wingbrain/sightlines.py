@@ -1,0 +1,264 @@
+"""Simulation LOS reuse and bounded wingman-specific requests for visual draws."""
+
+from __future__ import annotations
+
+import math
+import secrets
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from aircraft_client import AircraftLayerError
+from perception.association import WorldObjectCandidate
+from perception.naked_eye_source import _resolve_los_by_unit_name
+from perception.source import OwnshipState
+from perception.wingman_source import Sightline
+from wingbrain.status import nonnegative_number
+
+PLAYER_SHARE_RADIUS_M = 500.0
+CACHE_LIFETIME_S = 3.0
+MAX_RAYS = 12
+
+_Ray = tuple[float, float, float, float, float, float]
+_Identity = tuple[int, str | None, str, bool | None]
+
+
+class SightlineFeeds(Protocol):
+    def get_line_of_sight_latest(self) -> dict[str, Any] | None: ...
+
+    def post_wingman_sightlines(
+        self, request_id: int, rays: Sequence[_Ray]
+    ) -> None: ...
+
+
+@dataclass(frozen=True)
+class _Key:
+    observer: object
+    own_identity: _Identity
+    target_identity: _Identity
+
+
+@dataclass(frozen=True)
+class _Request:
+    key: _Key
+    t_sim: float
+    ray: _Ray
+
+
+@dataclass(frozen=True)
+class _Batch:
+    request_id: int
+    requests: tuple[_Request | None, ...]
+
+
+def _fresh(current: float, tested: float) -> bool:
+    return 0 <= current - tested < CACHE_LIFETIME_S
+
+
+class WingmanSightlines:
+    """Owns one in-flight batch and fresh independent answers for one flight."""
+
+    def __init__(self, feeds: SightlineFeeds) -> None:
+        self._feeds = feeds
+        self._batch: _Batch | None = None
+        self._cache: dict[_Key, tuple[float, Sightline]] = {}
+        self._queued: list[_Request] = []
+        self._remaining: dict[object, int] = {}
+        self._identities: dict[int, _Identity] = {}
+        self._player_verdicts: dict[int, bool] = {}
+        self._player: WorldObjectCandidate | None = None
+        self._round = 0
+
+    def reset(self) -> None:
+        self._batch = None
+        self._cache.clear()
+        self._queued.clear()
+        self._remaining.clear()
+        self._identities.clear()
+        self._player_verdicts.clear()
+        self._player = None
+        self._round = 0
+
+    def begin(
+        self,
+        world: dict[str, Any],
+        candidates: tuple[WorldObjectCandidate, ...],
+        t_sim: float,
+        roster_started_at: float | None,
+        active: Sequence[object],
+        due: Sequence[object],
+    ) -> None:
+        raw = world.get("objects")
+        objects = (
+            [item for item in raw if isinstance(item, dict)]
+            if isinstance(raw, list)
+            else []
+        )
+        names = {
+            item["object_id"]: item["unit_name"]
+            for item in objects
+            if type(item.get("object_id")) is int
+            and isinstance(item.get("unit_name"), str)
+        }
+        self._identities = {
+            candidate.object_id: (
+                candidate.object_id,
+                names.get(candidate.object_id),
+                candidate.object_type,
+                candidate.is_ownship,
+            )
+            for candidate in candidates
+        }
+        identities = set(self._identities.values())
+        active_set = set(active)
+        self._player = (
+            next(
+                (candidate for candidate in candidates if candidate.is_ownship is True),
+                None,
+            )
+            if sum(item.get("is_ownship") is True for item in objects) == 1
+            else None
+        )
+        self._cache = {
+            key: value
+            for key, value in self._cache.items()
+            if key.observer in active_set
+            and key.own_identity in identities
+            and key.target_identity in identities
+            and _fresh(t_sim, value[0])
+        }
+
+        try:
+            snapshot = (
+                self._feeds.get_line_of_sight_latest() if due or self._batch else None
+            )
+        except AircraftLayerError:
+            snapshot = None
+        if snapshot is not None and roster_started_at is not None:
+            receipt = nonnegative_number(snapshot.get("received_wall_clock_s"))
+            if receipt is None or receipt < roster_started_at:
+                snapshot = None
+        joined, _, _, _ = _resolve_los_by_unit_name(objects, t_sim, snapshot)
+        self._player_verdicts = {
+            object_id: verdict.live_los_clear for object_id, verdict in joined.items()
+        }
+
+        batch = self._batch
+        if batch is not None:
+            current_requests = tuple(
+                request
+                if request is not None
+                and request.key.observer in active_set
+                and request.key.own_identity in identities
+                and request.key.target_identity in identities
+                and _fresh(t_sim, request.t_sim)
+                else None
+                for request in batch.requests
+            )
+            response = (snapshot or {}).get("wingman_sightlines")
+            reply_time = nonnegative_number((snapshot or {}).get("dcs_model_time_s"))
+            if (
+                isinstance(response, dict)
+                and type(response.get("request_id")) is int
+                and response["request_id"] == batch.request_id
+            ):
+                self._batch = None
+                answers = response.get("clear")
+                if isinstance(answers, list) and len(answers) == len(current_requests):
+                    for request, clear in zip(current_requests, answers, strict=True):
+                        if (
+                            request is not None
+                            and type(clear) is bool
+                            and reply_time is not None
+                            and _fresh(reply_time, request.t_sim)
+                        ):
+                            self._cache[request.key] = (
+                                request.t_sim,
+                                Sightline.CLEAR if clear else Sightline.BLOCKED,
+                            )
+            elif any(current_requests):
+                self._batch = _Batch(batch.request_id, current_requests)
+            else:
+                self._batch = None
+
+        self._remaining.clear()
+        self._queued.clear()
+        if due and self._batch is None:
+            per_observer, extra = divmod(MAX_RAYS, len(due))
+            for index in range(len(due)):
+                observer = due[(index + self._round) % len(due)]
+                self._remaining[observer] = per_observer + (index < extra)
+            self._round = (self._round + 1) % len(due)
+
+    def check(
+        self,
+        observer: object,
+        ownship: OwnshipState,
+        own_object_id: int,
+        candidate: WorldObjectCandidate,
+        deferred_at: float | None,
+    ) -> Sightline:
+        own_identity = self._identities.get(own_object_id)
+        target_identity = self._identities.get(candidate.object_id)
+        if own_identity is None or target_identity is None:
+            return Sightline.UNKNOWN
+        key = _Key(observer, own_identity, target_identity)
+        cached = self._cache.get(key)
+        batch = self._batch
+        waiting = batch is not None and any(
+            request is not None
+            and request.key == key
+            and _fresh(ownship.t_sim, request.t_sim)
+            and (deferred_at is None or deferred_at == request.t_sim)
+            for request in batch.requests
+        )
+        if (
+            deferred_at is not None
+            and not waiting
+            and (cached is None or cached[0] != deferred_at)
+        ):
+            return Sightline.UNKNOWN
+        player = self._player
+        if (
+            player is not None
+            and math.dist(
+                (ownship.x, ownship.z, ownship.alt_m),
+                (player.x, player.z, player.alt_m),
+            )
+            <= PLAYER_SHARE_RADIUS_M
+        ):
+            shared = self._player_verdicts.get(candidate.object_id)
+            if shared is not None:
+                return Sightline.CLEAR if shared else Sightline.BLOCKED
+        if cached is not None:
+            return cached[1]
+        if waiting:
+            return Sightline.WAITING if deferred_at is not None else Sightline.UNKNOWN
+        if deferred_at is None and self._remaining.get(observer, 0) > 0:
+            ray: _Ray = (
+                ownship.x,
+                ownship.z,
+                ownship.alt_m,
+                candidate.x,
+                candidate.z,
+                candidate.alt_m,
+            )
+            if all(-2_000_000 <= value <= 2_000_000 for value in ray):
+                self._remaining[observer] -= 1
+                self._queued.append(_Request(key, ownship.t_sim, ray))
+                return Sightline.WAITING
+        return Sightline.UNKNOWN
+
+    def send(self) -> None:
+        if not self._queued:
+            return
+        requests = tuple(self._queued)
+        self._queued.clear()
+        request_id = 1 + secrets.randbelow(2**48 - 1)
+        try:
+            self._feeds.post_wingman_sightlines(
+                request_id, [request.ray for request in requests]
+            )
+        except AircraftLayerError:
+            return
+        self._batch = _Batch(request_id, requests)

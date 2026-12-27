@@ -656,6 +656,16 @@ class AircraftLayerClient:
             {"seq": seq, "points": [list(point) for point in points]},
         )
 
+    def post_wingman_sightlines(
+        self,
+        request_id: int,
+        rays: Sequence[tuple[float, float, float, float, float, float]],
+    ) -> None:
+        """Request a batch of simulated wingman LOS verdicts."""
+        self._post_json(
+            "/command/wingman_sightlines", {"request_id": request_id, "rays": rays}
+        )
+
     def post_wingman_goal(self, message: dict[str, object]) -> None:
         """`POST /command/wingman` -> one WB-3 wingbrain goal
         (`aircraft-layer/src/schema/wingman_command.py`) to the mission-start

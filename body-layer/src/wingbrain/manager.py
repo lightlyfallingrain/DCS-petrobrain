@@ -35,6 +35,7 @@ import time
 from collections import Counter, deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
@@ -42,6 +43,7 @@ import tuning
 from aircraft_client import AircraftLayerError
 from perception.association import WorldObjectCandidate
 from wingbrain.commands import WingmanCommand, WingmanCommandError, parse_command
+from wingbrain.sightlines import SightlineFeeds, WingmanSightlines
 from wingbrain.status import nonnegative_number, status_report
 from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
 from wingbrain.wingbrain import Wingbrain
@@ -116,9 +118,14 @@ class WingbrainManager:
         self,
         feeds: FlightFeeds,
         theatre: Callable[[], str | None] = lambda: None,
+        *,
+        sightline_feeds: SightlineFeeds | None = None,
     ) -> None:
         self._feeds = feeds
         self._theatre = theatre
+        self._sightlines = (
+            WingmanSightlines(sightline_feeds) if sightline_feeds is not None else None
+        )
         self._wingbrains: dict[str, Wingbrain] = {}
         self._finished: set[str] = set()
         self._finished_sequence: int | None = None
@@ -285,10 +292,14 @@ class WingbrainManager:
         self._drain_commands(now_sim)
         if self._wingbrains:
             self._tick(now, now_sim)
+        elif self._sightlines is not None:
+            self._sightlines.reset()
         self._publish()
 
     def stop_all(self, reason: str) -> None:
         self._unit_velocity = None
+        if self._sightlines is not None:
+            self._sightlines.reset()
         for name in list(self._wingbrains):
             self._stop(name, reason)
         self._publish()
@@ -339,9 +350,28 @@ class WingbrainManager:
                 self._candidates = _decode_candidates(world_objects, theatre)
                 self._candidate_key = key
             candidates = self._candidates
-        for name, brain in list(self._wingbrains.items()):
-            if now < brain.next_tick_at:
-                continue
+        due = tuple(
+            brain for brain in self._wingbrains.values() if now >= brain.next_tick_at
+        )
+        sightlines = self._sightlines
+        if sightlines is not None:
+            if (
+                world_objects is not None
+                and candidates is not None
+                and world_time is not None
+            ):
+                sightlines.begin(
+                    world_objects,
+                    candidates,
+                    world_time,
+                    self._roster_started_at,
+                    self.wingbrains,
+                    due,
+                )
+            else:
+                sightlines.reset()
+        for brain in due:
+            name = brain.unit_name
             brain.next_tick_at += WINGBRAIN_TICK_S
             if brain.next_tick_at <= now:
                 brain.next_tick_at = now + WINGBRAIN_TICK_S
@@ -352,6 +382,9 @@ class WingbrainManager:
                 theatre,
                 candidates=candidates,
                 belief_time=now_sim if now_sim is not None else world_time,
+                sightline=partial(sightlines.check, brain)
+                if sightlines is not None
+                else None,
             )
             self._triggers.extend(
                 (trigger, brain.number) for trigger in brain.take_triggers()
@@ -362,6 +395,8 @@ class WingbrainManager:
                 self._triggers.append((WINGMAN_LOST, brain.number))
                 continue
             self._send(brain)
+        if sightlines is not None:
+            sightlines.send()
 
     def _send(self, brain: Wingbrain) -> None:
         if self._sequence is None:

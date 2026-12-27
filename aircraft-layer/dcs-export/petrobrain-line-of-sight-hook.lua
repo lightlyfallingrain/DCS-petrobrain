@@ -211,10 +211,10 @@ the look-direction op (`pollInbound` below drains every op off one socket,
 applying only the latest of each per frame).
 
 The LOS chunk evaluates up to `PB_PROBE_N` points per poll, **after** the
-ordinary candidate loop, and **fails closed, unlike `terrainClear`
+ordinary candidate loop, and **fails closed, unlike `terrainVerdict`
 above**: a failed `land.getHeight` or `land.isVisible` pcall on a probe
 point emits an empty token ("unknown"), never a guessed `1`/`0` --
-`terrainClear`'s own `true`-on-error is correct for a unit gate (missing
+`terrainVerdict`'s own `true`-on-error is correct for a unit gate (missing
 a real detection is the worse failure there) and wrong here (an
 unanswered probe must never read as "place seen empty"). The probe
 target point is `land.getHeight` at the queried (x, z) plus
@@ -369,6 +369,12 @@ local PROBE_SEQ_MAX = 2147483647
 --: A sibling op on the same mechanism as `probe_points` above. Matches
 --: `schema.line_of_sight.MAX_TERRAIN_POINTS` exactly (collector-side
 --: validation caps `points` at this length too).
+local MAX_WINGMAN_RAYS = 12
+local WINGMAN_RAY_MAX_ID = 281474976710655 -- 2^48 - 1, exactly representable
+local WINGMAN_RAY_COORD_MAX = 2000000
+local pendingWingmanRays = nil
+local lastWingmanRayId = nil
+
 local MAX_TERRAIN_POINTS = 32
 
 --: Same target-height convention as `PROBE_TARGET_HEIGHT_M`, but unused
@@ -676,7 +682,7 @@ table.sort(candidates, function(a, b)
     return a.rangeM < b.rangeM
 end)
 
-local function buildingClear(fromPoint, toPoint)
+local function buildingVerdict(fromPoint, toPoint, strict)
     local hit = false
     local ok = pcall(function()
         world.searchObjects(Object.Category.SCENERY,
@@ -687,13 +693,14 @@ local function buildingClear(fromPoint, toPoint)
                 return false
             end)
     end)
-    if not ok then return true end
-    return not hit
+    if ok then return not hit end
+    if strict and hit then return false end
+    return nil
 end
 
-local function terrainClear(fromPoint, toPoint)
+local function terrainVerdict(fromPoint, toPoint, strict)
     local ok, visible = pcall(land.isVisible, fromPoint, toPoint)
-    if not ok then return true end
+    if not ok or (strict and type(visible) ~= "boolean") then return nil end
     return visible == true
 end
 
@@ -717,8 +724,8 @@ for i = 1, #candidates do
     if sightlinesComputed >= MAX_SIGHTLINES then break end
     local c = candidates[i]
     local targetPoint = { x = c.x, y = c.y + 2.0, z = c.z }
-    local bClear = buildingClear(observerPoint, targetPoint)
-    local tClear = terrainClear(observerPoint, targetPoint)
+    local bClear = buildingVerdict(observerPoint, targetPoint) ~= false
+    local tClear = terrainVerdict(observerPoint, targetPoint) ~= false
     local agl = unitAGL(c)
     sightlinesComputed = sightlinesComputed + 1
     parts[#parts + 1] = c.name .. ":" .. (bClear and "1" or "0") .. ":" .. (tClear and "1" or "0")
@@ -751,7 +758,7 @@ for i = 1, probeN do
         local okH, groundH = pcall(land.getHeight, { x = px, y = pz })
         if okH and groundH ~= nil then
             local probeTarget = { x = px, y = groundH + 2.0, z = pz }
-            -- Fail closed, unlike `terrainClear` above: an empty token
+            -- Fail closed, unlike `terrainVerdict` above: an empty token
             -- ("unknown") on any failure, never a guessed "1"/"0" --
             -- E11/E5, see file header's "Point probes" section.
             local okV, visible = pcall(land.isVisible, observerPoint, probeTarget)
@@ -835,11 +842,32 @@ pcall(function()
     end
 end)
 
+-- Each bounded batch is passed as locals for this one bridge invocation.
+local wingmanPayload = ""
+if wingmanRays ~= nil then
+    local answers = {}
+    for i = 1, #wingmanRays do
+        local ray = wingmanRays[i]
+        local fromPoint = { x = ray[1], z = ray[2], y = ray[3] + 2.0 }
+        local toPoint = { x = ray[4], z = ray[5], y = ray[6] + 2.0 }
+        local building = buildingVerdict(fromPoint, toPoint, true)
+        local terrain = terrainVerdict(fromPoint, toPoint, true)
+        if building == false or terrain == false then
+            answers[i] = "0"
+        elseif building == true and terrain == true then
+            answers[i] = "1"
+        else
+            answers[i] = "?"
+        end
+    end
+    wingmanPayload = string.format("%.0f", wingmanRayId) .. "|" .. table.concat(answers)
+end
+
 return tostring(objectsInBubble) .. "|" .. tostring(objectsInWedge) .. "|"
     .. tostring(sightlinesComputed) .. "|" .. tostring(hour) .. "|"
     .. tostring(fovHalfDeg) .. "|" .. tostring(timer.getTime()) .. "|"
     .. table.concat(parts, ";")
-    .. "\1" .. probesPayload .. "\2" .. terrainPayload
+    .. "\1" .. probesPayload .. "\2" .. terrainPayload .. "\3" .. wingmanPayload
 ]]
 
 local petrobrainLineOfSight = {}
@@ -1005,6 +1033,36 @@ end
 --: successfully-decoded datagram **of each op** this frame (at most one
 --: setter call per op per frame). Polls for all three ops, not only
 --: `look_direction`.
+local function queueWingmanRays(decoded)
+    local id = decoded.request_id
+    local rays = decoded.rays
+    if type(id) ~= "number" or not (id >= 1 and id <= WINGMAN_RAY_MAX_ID)
+        or id ~= math.floor(id) or id == lastWingmanRayId
+        or type(rays) ~= "table" or #rays < 1 or #rays > MAX_WINGMAN_RAYS then
+        return
+    end
+    local literals = {}
+    for i = 1, #rays do
+        local ray = rays[i]
+        if type(ray) ~= "table" or #ray ~= 6 then return end
+        local coords = {}
+        for j = 1, 6 do
+            local value = ray[j]
+            if type(value) ~= "number"
+                or not (value >= -WINGMAN_RAY_COORD_MAX and value <= WINGMAN_RAY_COORD_MAX) then
+                return
+            end
+            coords[j] = string.format("%.3f", value)
+        end
+        literals[i] = "{" .. table.concat(coords, ",") .. "}"
+    end
+    pendingWingmanRays = {
+        id = id,
+        prefix = string.format("local wingmanRayId=%.0f\n", id)
+            .. "local wingmanRays={" .. table.concat(literals, ",") .. "}\n"
+    }
+end
+
 local function pollInbound()
     if listenSocket == nil then
         return
@@ -1025,6 +1083,8 @@ local function pollInbound()
                 latestProbes = decoded
             elseif decoded.op == "terrain_points" then
                 latestTerrain = decoded
+            elseif decoded.op == "wingman_sightlines" then
+                queueWingmanRays(decoded)
             end
         end
     end
@@ -1045,7 +1105,7 @@ end
 --: Omitted from the envelope entirely when empty, so an old collector's
 --: parser (which never looks for either key) and a new one (which
 --: treats a missing key as "no answers") both read the same thing.
-local function sendPayload(payload, bridgeCallMs, probes, terrain)
+local function sendPayload(payload, bridgeCallMs, probes, terrain, wingman)
     if sendSocket == nil then
         sendSocket = socket.udp()
     end
@@ -1056,6 +1116,9 @@ local function sendPayload(payload, bridgeCallMs, probes, terrain)
     if terrain ~= nil and terrain ~= "" then
         envelope.terrain = terrain
     end
+    if wingman ~= nil and wingman ~= "" then
+        envelope.wingman_sightlines = wingman
+    end
     local encoded = JSON:encode(envelope)
     local ok, err = sendSocket:sendto(encoded, LOS_SEND_HOST, LOS_SEND_PORT)
     if not ok then
@@ -1065,7 +1128,15 @@ end
 
 local function pollAndSend()
     local startClock = os.clock()
-    local ok, result = dostring("scripting", LOS_CODE)
+    local code = LOS_CODE
+    if pendingWingmanRays ~= nil then
+        lastWingmanRayId = pendingWingmanRays.id
+        code = pendingWingmanRays.prefix .. code
+        pendingWingmanRays = nil
+    else
+        code = "local wingmanRays, wingmanRayId\n" .. code
+    end
+    local ok, result = dostring("scripting", code)
     local bridgeCallMs = (os.clock() - startClock) * 1000.0
     if not ok or type(result) ~= "string" then
         logi("LOS poll failed: ok=" .. tostring(ok) .. " result=" .. tostring(result))
@@ -1091,6 +1162,8 @@ local function pollAndSend()
         probesPayload = tail
         terrainPayload = ""
     end
+    local terrainOnly, wingmanPayload = terrainPayload:match("^(.*)\3(.*)$")
+    terrainPayload = terrainOnly or terrainPayload
     -- Pull the observability triad out of the result's own leading fields
     -- rather than leaving it inside a truncated `result_head=`. A
     -- `string.match` pattern, not a format splice -- nothing is spliced
@@ -1124,13 +1197,15 @@ local function pollAndSend()
                 .. " farthest candidates)"
         )
     end
-    sendPayload(result, bridgeCallMs, probesPayload, terrainPayload)
+    sendPayload(result, bridgeCallMs, probesPayload, terrainPayload, wingmanPayload)
 end
 
 function petrobrainLineOfSight.onSimulationStart()
     logi("onSimulationStart")
     simulationRunning = true
     nextPollAt = 0
+    pendingWingmanRays = nil
+    lastWingmanRayId = nil
     -- Mission-scripting-state globals are cleared on a mission
     -- restart (the same reason `petrobrain-mission-telemetry-hook.lua`'s
     -- sibling feeds reset their own per-mission state here) -- forcing an
