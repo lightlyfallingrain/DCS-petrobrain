@@ -1,7 +1,7 @@
 # WB-8 implementation
 
 Role: Implementer
-Assessed input revision: `0ab6b0681e6432efc3552aa1fed236ad3d5fda9b`
+Assessed input revision: `2ed15c5b8396cdde8c223263988df24010dc582a`
 Verdict: **Implemented. Ready for review with baseline check failures.**
 
 - **U1, U8, U9:** Standalone stdlib radio service, launcher entry, and RA-1 roadmap migration.
@@ -15,9 +15,16 @@ Verdict: **Implemented. Ready for review with baseline check failures.**
   runs rules only for recipients. Wingman readbacks and triggers transmit on their registered net.
   Membership refreshes every five seconds and expires after fifteen seconds without renewal.
   The service returns a session identifier with its receive cursor so the body can recover on restart.
+  A radio worker owns registration, receiving, and player transmission HTTP calls. The crew thread
+  publishes the latest roster and applies results valid for its mission and wingmen. Bounded queues
+  preserve player call order. Mission changes clear pending work and discard old results.
 
 ## Verification
 
+- Body-layer format, lint and types passed. The broad targeted set passed (3,537 passed, 6 deselected,
+  4 xfailed), and the final focused set passed (45). Loopback tests blocked registration, receive and
+  player transmit independently while the crew-facing methods returned. They also cover ordered
+  delivery, mission changes, service restart, and deregistration on shutdown.
 - Addressed the review's deployment finding. Export and collector now agree on `2026-12-27`.
   The radio setup documents the complete Lua bundle and launcher options. Export stamp parity,
   Lua telemetry, radio state and playback tests passed (74). Lua 5.1 syntax and the diff check passed.

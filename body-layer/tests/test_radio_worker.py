@@ -1,0 +1,209 @@
+"""Radio network stalls stay outside the crew loop."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
+from time import monotonic, sleep
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from wingbrain.radio_client import RadioClient, RadioCommand
+from wingbrain.radio_worker import RadioWorker
+
+
+@dataclass
+class _Service:
+    register_started: Event = field(default_factory=Event)
+    release_register: Event = field(default_factory=Event)
+    send_started: Event = field(default_factory=Event)
+    release_send: Event = field(default_factory=Event)
+    stall_receive: Event = field(default_factory=Event)
+    receive_started: Event = field(default_factory=Event)
+    release_receive: Event = field(default_factory=Event)
+    removed: Event = field(default_factory=Event)
+    registered: int = 0
+    epoch: str = "test-run"
+    rows: list[dict[str, object]] = field(default_factory=list)
+
+
+@pytest.fixture
+def service() -> Iterator[tuple[RadioWorker, _Service]]:
+    state = _Service()
+
+    class Handler(BaseHTTPRequestHandler):
+        def _body(self) -> dict[str, object]:
+            return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+
+        def _reply(self, data: dict[str, object]) -> None:
+            payload = json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_PUT(self) -> None:
+            body = self._body()
+            if body["members"]:
+                state.registered += 1
+                state.register_started.set()
+                state.release_register.wait(2)
+            else:
+                state.removed.set()
+            self._reply({"ok": True})
+
+        def do_POST(self) -> None:
+            body = self._body()
+            state.send_started.set()
+            state.release_send.wait(2)
+            state.rows.append(
+                {
+                    "seq": len(state.rows) + 1,
+                    "from": body["from"],
+                    "speech": body["speech"],
+                    "data": body["data"],
+                    "recipients": ["wingman-2"],
+                }
+            )
+            self._reply({"ok": True})
+
+        def do_GET(self) -> None:
+            if state.stall_receive.is_set():
+                state.receive_started.set()
+                state.release_receive.wait(2)
+            query = parse_qs(urlsplit(self.path).query)
+            after = int(query["after"][0])
+            self._reply(
+                {
+                    "epoch": state.epoch,
+                    "seq": len(state.rows),
+                    "transmissions": state.rows[after:],
+                }
+            )
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server_thread = Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        worker = RadioWorker(
+            RadioClient(f"http://127.0.0.1:{server.server_port}", 125_000_000)
+        )
+        worker.open()
+        try:
+            yield worker, state
+        finally:
+            state.release_register.set()
+            state.release_send.set()
+            state.release_receive.set()
+            worker.close()
+            server.shutdown()
+            server_thread.join(2)
+            assert state.removed.is_set()
+
+
+def _receive(worker: RadioWorker, mission: int, count: int) -> list[RadioCommand]:
+    received: list[RadioCommand] = []
+    deadline = monotonic() + 2
+    while len(received) < count and monotonic() < deadline:
+        received.extend(worker.poll(mission, (2,)))
+        sleep(0.01)
+    return received
+
+
+def test_slow_registration_and_player_send_do_not_block_crew(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    assert worker.poll(1, (2,)) == []
+    assert state.register_started.wait(1)
+
+    start = monotonic()
+    worker.transmit("Speed 200", "speed", {"speed_kmh": 200})
+    assert worker.poll(1, (2,)) == []
+    assert monotonic() - start < 0.5
+    state.release_register.set()
+
+    assert state.send_started.wait(1)
+    start = monotonic()
+    worker.transmit("Speed 210", "speed", {"speed_kmh": 210})
+    assert worker.poll(1, (2,)) == []
+    assert monotonic() - start < 0.5
+    state.release_send.set()
+
+    assert [cmd.slots for cmd in _receive(worker, 1, 2)] == [
+        {"speed_kmh": 200},
+        {"speed_kmh": 210},
+    ]
+
+
+def test_mission_change_drops_pending_player_calls(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    worker.poll(1, (2,))
+    assert state.register_started.wait(1)
+
+    worker.transmit("Old", "speed", None)
+    worker.poll(2, (2,))
+    worker.transmit("New", "speed", None)
+    state.release_register.set()
+    state.release_send.set()
+
+    assert [cmd.speech for cmd in _receive(worker, 2, 1)] == ["New"]
+    assert [row["speech"] for row in state.rows] == ["New"]
+
+
+def test_slow_receive_does_not_block_crew(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    state.stall_receive.set()
+    worker.poll(1, (2,))
+    assert state.receive_started.wait(1)
+
+    start = monotonic()
+    assert worker.poll(1, (2,)) == []
+    assert monotonic() - start < 0.5
+
+
+def test_mission_change_discards_in_flight_player_result(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    worker.poll(1, (2,))
+    worker.transmit("Old", "speed", None)
+    assert state.send_started.wait(1)
+
+    worker.poll(2, (2,))
+    worker.transmit("New", "speed", None)
+    state.release_send.set()
+
+    assert [cmd.speech for cmd in _receive(worker, 2, 1)] == ["New"]
+
+
+def test_service_restart_refreshes_membership_and_resets_receive_cursor(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    state.release_send.set()
+    worker.poll(1, (2,))
+    worker.transmit("Before restart", "speed", None)
+    assert [cmd.speech for cmd in _receive(worker, 1, 1)] == ["Before restart"]
+    prior_registrations = state.registered
+
+    state.epoch = "after-restart"
+    state.rows.clear()
+    deadline = monotonic() + 2
+    while state.registered == prior_registrations and monotonic() < deadline:
+        worker.poll(1, (2,))
+        sleep(0.01)
+    assert state.registered > prior_registrations
+
+    worker.transmit("After restart", "speed", None)
+    assert [cmd.speech for cmd in _receive(worker, 1, 1)] == ["After restart"]
