@@ -67,6 +67,7 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
                     "speech": body["speech"],
                     "data": body["data"],
                     "recipients": ["wingman-2", "wingman-3"],
+                    "frequency_hz": 125_000_000,
                 }
             )
             self._reply({"ok": True})
@@ -161,10 +162,49 @@ def test_radio_addresses_intersect_frequency_audience_and_current_roster(
             frozenset({2}),
             2,
             ("test-run", 3),
+            125_000_000,
         ),
         RadioCommand(
-            "Flight", RADIO_CHECK_IN, None, frozenset({2}), "flight", ("test-run", 4)
+            "Flight",
+            RADIO_CHECK_IN,
+            None,
+            frozenset({2}),
+            "flight",
+            ("test-run", 4),
+            125_000_000,
         ),
+    ]
+
+
+def test_invalid_wire_origins_never_reach_crew_dispatch(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    state.release_send.set()
+    worker.poll(1, (2,))
+    worker.transmit("Speed 200", "speed", None)
+    assert _receive(worker, 1, 1)[0].speech == "Speed 200"
+
+    bad_row = {
+        "from": "player",
+        "speech": "Speed 999",
+        "data": {"command": "speed", "slots": None},
+        "recipients": ["wingman-2"],
+    }
+    origins = [
+        {},
+        *(
+            {"frequency_hz": hz}
+            for hz in (None, False, 0, -1, "125000000", 125000000.0)
+        ),
+    ]
+    for fields in origins:
+        state.rows.append({**bad_row, **fields, "seq": len(state.rows) + 1})
+    worker.transmit("Speed 210", "speed", None)
+    received = _receive(worker, 1, 1)
+    assert [(call.speech, call.frequency_hz) for call in received] == [
+        ("Speed 210", 125_000_000),
     ]
 
 

@@ -343,6 +343,11 @@ def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -
             {"channel": 5, "radio": "R-828"},
         ),
         (
+            "set radio channel: 3, R863",
+            "wingman_radio_channel",
+            {"channel": 3, "radio": "R-863"},
+        ),
+        (
             "target armor two o clock",
             "wingman_set_target",
             {"descriptor": "armor", "clock": 2},
@@ -382,7 +387,24 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
 
 
 @pytest.mark.parametrize(
-    "suffix", ["3 R829", "3", "3.5 R863", "-3 R863", "3 R863 thanks now"]
+    "suffix",
+    [
+        "3 R829",
+        "3",
+        "3.5 R863",
+        "-3 R863",
+        "3 R863 thanks now",
+        ": -3 R863",
+        "—3 R863",
+        "– 3 R863",
+        "−3 R863",
+        "－3 R863",
+        ": (+3) R863",
+        ".3 R863",
+        "3/4 R863",
+        "3,4 R863",
+        "3² R863",
+    ],
 )
 def test_radio_channel_rejects_unresolved_or_malformed_slots(suffix: str) -> None:
     assert match_radio_transcript(f"set radio channel {suffix}", RADIO).token is None

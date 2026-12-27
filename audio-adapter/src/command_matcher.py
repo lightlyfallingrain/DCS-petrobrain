@@ -1205,6 +1205,28 @@ def _literal_radio_number(text: str) -> bool:
     return False
 
 
+def _literal_channel_value(text: str) -> bool:
+    """Keep punctuation from joining, signing or changing a preset number."""
+    raw = text.casefold()
+    channel = re.search(r"\bchannel\b", raw)
+    if channel is None:
+        return False
+    after_channel = raw[channel.end() :]
+    radio = re.search(r"\br(?=\W|\d)", after_channel)
+    if radio is None:
+        return False
+    # Clauses can be separated by speech punctuation. Require unsigned
+    # words or decimal numerals within the channel value itself.
+    match = re.fullmatch(
+        r"\s*(?:[,:.!?]+\s+)?([^\W_]+(?:\s+[^\W_]+)*)[\s,:.!?]*",
+        after_channel[: radio.start()],
+    )
+    return match is not None and all(
+        word.isdecimal() or not any(char.isnumeric() for char in word)
+        for word in match[1].split()
+    )
+
+
 def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchResult:
     """Read the flight address, then match the radio rules as heard or
     as their likely template (`_match_rules`). None of the intercom's
@@ -1238,9 +1260,7 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
     command = tail if addressee is not None else words
     match = _match_rules(rules, command) if rules and command else None
     if match is not None:
-        if match.token == "wingman_radio_channel" and re.search(
-            r"\bchannel\s*[+−-]+\s*\w", text, re.IGNORECASE
-        ):
+        if match.token == "wingman_radio_channel" and not _literal_channel_value(text):
             return miss
         return replace(match, radio_addressee=addressee)
     return miss

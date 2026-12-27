@@ -175,10 +175,10 @@ class RadioClient:
                 or not isinstance(data, dict)
                 or not isinstance(recipients, list)
                 or type(row_seq) is not int
+                or type(frequency_hz) is not int
+                or frequency_hz <= 0
             ):
                 continue
-            if type(frequency_hz) is not int or frequency_hz <= 0:
-                frequency_hz = None
             token, slots = data.get("command"), data.get("slots")
             addressee = data.get("addressee")
             if not isinstance(token, str) or not valid_radio_addressee(addressee):

@@ -94,11 +94,8 @@ class RadioWorker:
                     number
                     for number in command.recipients
                     if number in retained
-                    and (
-                        command.frequency_hz is None
-                        or abs(retained[number] - command.frequency_hz)
-                        <= RADIO_MATCH_HZ
-                    )
+                    and command.frequency_hz is not None
+                    and abs(retained[number] - command.frequency_hz) <= RADIO_MATCH_HZ
                 )
             )
         ]
