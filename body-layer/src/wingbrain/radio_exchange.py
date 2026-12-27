@@ -57,6 +57,10 @@ class ReplyScheduler:
         self._current: _Exchange | None = None
         self._pending: _Pending | None = None
 
+    @property
+    def idle(self) -> bool:
+        return self._current is None and self._pending is None
+
     def start(
         self,
         now: float,

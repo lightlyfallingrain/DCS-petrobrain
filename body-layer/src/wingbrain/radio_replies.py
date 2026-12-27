@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from threading import Lock
@@ -40,6 +41,20 @@ EXCHANGE_TIMEOUT_S: Final[float] = tuning.real(
     hi=120.0,
     status="judgement",
 )
+
+
+@dataclass(frozen=True)
+class _Exchange:
+    members: dict[int, object]
+    expected: tuple[int, ...]
+    accepted: frozenset[int]
+    format_reply: Callable[[Reply], str]
+    frequency_hz: int | None
+    queued_until: float
+    check_in: bool = False
+    readbacks: Mapping[int, tuple[str, ...]] | None = None
+    on_sent: Callable[[int], None] | None = None
+    on_played: Callable[[int], None] | None = None
 
 
 @dataclass
@@ -82,12 +97,10 @@ class WingmanReplies:
         self._lock = Lock()
         self._mission: int | None = None
         self._members: dict[int, object] = {}
-        self._expected_members: dict[int, object] = {}
         self._transmission: tuple[str, int] | None = None
-        self._frequency_hz: int | None = None
-        self._format: Callable[[Reply], str] | None = None
-        self._on_sent: Callable[[int], None] | None = None
-        self._on_played: Callable[[int], None] | None = None
+        self._active: _Exchange | None = None
+        self._deferred_player: _Exchange | None = None
+        self._reports: deque[_Exchange] = deque(maxlen=16)
         self._delivery: _Delivery | None = None
 
     def refresh(self, mission: int | None, members: Mapping[int, object]) -> None:
@@ -96,11 +109,10 @@ class WingmanReplies:
                 self._discard_unclaimed()
                 self._scheduler.cancel()
                 self._speech.reset()
-                self._expected_members.clear()
                 self._transmission = None
-                self._format = None
-                self._on_sent = None
-                self._on_played = None
+                self._active = None
+                self._deferred_player = None
+                self._reports.clear()
             self._mission = mission
             self._members = dict(members)
 
@@ -113,7 +125,6 @@ class WingmanReplies:
         check_in: bool = False,
         readbacks: Mapping[int, tuple[str, ...]] | None = None,
         on_sent: Callable[[int], None] | None = None,
-        on_played: Callable[[int], None] | None = None,
     ) -> None:
         with self._lock:
             current = self._transmission
@@ -126,22 +137,74 @@ class WingmanReplies:
             ):
                 return
             self._transmission = received
-            self._frequency_hz = call.frequency_hz
-            self._discard_unclaimed()
-            self._expected_members = self._members.copy()
-            self._format = format_reply
-            self._on_sent = on_sent
-            self._on_played = on_played
             expected = (
-                (call.addressee,) if type(call.addressee) is int else self._members
+                (call.addressee,)
+                if type(call.addressee) is int
+                else tuple(self._members)
             )
-            self._scheduler.start(
-                self._clock(),
+            exchange = _Exchange(
+                self._members.copy(),
                 expected,
                 accepted,
-                check_in=check_in,
-                readbacks=readbacks,
+                format_reply,
+                call.frequency_hz,
+                self._clock() + EXCHANGE_TIMEOUT_S,
+                check_in,
+                readbacks,
+                on_sent,
             )
+            if self._active is not None and self._active.on_played is not None:
+                self._deferred_player = exchange
+            else:
+                self._begin(exchange, self._clock())
+
+    def queue_report(
+        self,
+        accepted: frozenset[int],
+        frequency_hz: int,
+        format_reply: Callable[[Reply], str],
+        on_played: Callable[[int], None],
+    ) -> None:
+        """A received report needs a readback even across unrelated player calls."""
+        with self._lock:
+            self._reports.append(
+                _Exchange(
+                    self._members.copy(),
+                    tuple(accepted),
+                    accepted,
+                    format_reply,
+                    frequency_hz,
+                    self._clock() + EXCHANGE_TIMEOUT_S,
+                    on_played=on_played,
+                )
+            )
+
+    def _begin(self, exchange: _Exchange, now: float) -> None:
+        self._discard_unclaimed()
+        self._active = exchange
+        self._scheduler.start(
+            now,
+            exchange.expected,
+            exchange.accepted,
+            check_in=exchange.check_in,
+            readbacks=exchange.readbacks,
+        )
+
+    def _begin_queued(self, now: float) -> bool:
+        if not self._scheduler.idle:
+            return False
+        self._active = None
+        while self._reports:
+            report = self._reports.popleft()
+            if now < report.queued_until:
+                self._begin(report, now)
+                return True
+        exchange = self._deferred_player
+        self._deferred_player = None
+        if exchange is not None and now < exchange.queued_until:
+            self._begin(exchange, now)
+            return True
+        return False
 
     def playback_ended(
         self, correlation_id: str, received_at: float, finished: bool = True
@@ -163,20 +226,24 @@ class WingmanReplies:
             waiting = self._delivery
             if waiting is not None and waiting.sending:
                 return
+            self._begin_queued(now)
             reply = self._scheduler.poll(now, self._ready)
+            if reply is None and self._begin_queued(now):
+                reply = self._scheduler.poll(now, self._ready)
             send = None
-            if reply is not None and self._format is not None:
+            active = self._active
+            if reply is not None and active is not None:
                 send = _Delivery(
                     reply,
                     uuid4().hex,
                     self._mission,
-                    self._expected_members[reply.number],
-                    self._on_sent,
-                    self._frequency_hz,
-                    self._on_played,
+                    active.members[reply.number],
+                    active.on_sent,
+                    active.frequency_hz,
+                    active.on_played,
                 )
                 self._delivery = send
-                text = self._format(reply)
+                text = active.format_reply(reply)
         if sent is not None and sent.on_sent is not None:
             sent.on_sent(sent.reply.number)
         if played is not None and played.on_played is not None:
@@ -188,7 +255,8 @@ class WingmanReplies:
         member = self._members.get(number)
         return (
             member is not None
-            and member is self._expected_members.get(number)
+            and self._active is not None
+            and member is self._active.members.get(number)
             and self._speech.ready(number)
         )
 
@@ -256,7 +324,7 @@ class WingmanReplies:
             if (
                 delivery.finished
                 and self._same_member(delivery)
-                and self._scheduler.is_current(
+                and self._scheduler.playback_in_time(
                     delivery.reply, delivery.playback_ended_at
                 )
             ):

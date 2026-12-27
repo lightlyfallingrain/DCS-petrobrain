@@ -78,6 +78,7 @@ contacts K AA N T AE K T S
 controls K AX N T R OW L Z
 copy K AA P IY
 current K ER AX N T
+data D EY T AX
 day D EY
 defence D IH F EH N S
 defense D IH F EH N S
@@ -207,6 +208,7 @@ scan S K AE N
 scanning S K AE N IH NG
 see S IY
 select S AX L EH K T
+send S EH N D
 set S EH T
 seven S EH V AX N
 seventeen S EH V AX N T IY N
@@ -241,6 +243,7 @@ this DH IH S
 thousand TH AW Z AX N D
 three TH R IY
 to T UW
+transmit T R AE N Z M IH T
 triple T R IH P AX L
 truck T R AH K
 turn T ER N

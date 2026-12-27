@@ -226,6 +226,7 @@ class ContactRadio:
             if playback is None and now < incoming.expires:
                 continue
             del self._received[key]
+            self._playback.pop(key, None)
             if playback is not None and playback[1] and playback[0] < incoming.expires:
                 self._readback(incoming)
         self._playback = {
@@ -244,16 +245,9 @@ class ContactRadio:
         )
         if not active:
             return
-        self._replies.start(
-            RadioCommand(
-                "",
-                "target_report",
-                None,
-                active,
-                transmission=call.transmission,
-                frequency_hz=call.frequency_hz,
-            ),
+        self._replies.queue_report(
             active,
+            call.frequency_hz,
             lambda reply: readback(
                 [reply.number], ["Target data received."] if reply.full else []
             )[0],

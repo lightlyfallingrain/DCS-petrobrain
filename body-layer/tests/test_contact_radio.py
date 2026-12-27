@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -44,6 +45,9 @@ _HZ = 125_000_000
         ("armor", "readback", False),
         ("armor", "binding", False),
         ("armor", "retune", False),
+        ("armor", "status-before", True),
+        ("armor", "status-queued", True),
+        ("armor", "status-during", True),
     ],
 )
 def test_report_round_trip_and_original_order(
@@ -130,12 +134,31 @@ def test_report_round_trip_and_original_order(
                 sleep(0.01)
             pytest.fail("radio exchange timed out")
 
-        def play_reply(*, finished: bool = True) -> str:
-            replies.poll()
+        def request_status() -> None:
+            worker.transmit("status", "wingman_status", None, 2)
+            [status] = poll_until(bool)
+            assert isinstance(status, RadioCommand)
+            assert status.token == "wingman_status"
+            assert not crew_radio.receive(status)
+
+        def wait_for_reply() -> None:
+            for _ in range(4):
+                replies.poll()
+                if speech.queued:
+                    return
+                clock.now += 1.1
+            pytest.fail("readback was never queued")
+
+        def play_reply(
+            *, finished: bool = True, during: Callable[[], None] | None = None
+        ) -> str:
+            wait_for_reply()
             [line] = speech.queued
             speech.queued.clear()
             assert line.claim()
             line.done(True)
+            if during is not None:
+                during()
             replies.playback_ended(line.correlation_id, clock.now, finished)
             replies.poll()
             return line.text
@@ -219,19 +242,29 @@ def test_report_round_trip_and_original_order(
                     RadioCommand("abort", "wingman_disengage", None, frozenset({2}))
                 )
                 assert manager._commands.popleft()[0].kind == "rejoin"
+                assert play_reply() == "Two."
             elif interruption == "binding":
                 members[2].radio_objects._bindings.clear()
             elif interruption == "retune":
                 worker.retune(2, _HZ, _HZ + 200_000)
+            if interruption == "status-before":
+                request_status()
             contacts.playback_ended(incoming.correlation_id, clock.now, True)
             contacts.poll()
             assert not manager._commands
+            if interruption == "status-before":
+                assert play_reply().startswith("Two, Weapons status unavailable.")
+            elif interruption == "status-queued":
+                wait_for_reply()
+                assert speech.queued[0].text == "Two, Target data received."
+                request_status()
             expected_number = "Three" if interruption == "retune" else "Two"
-            if interruption == "retune":
-                replies.poll()
-                clock.now += 1.1
-            assert play_reply(finished=interruption != "readback") == (
-                f"{expected_number}, Target data received."
+            assert (
+                play_reply(
+                    finished=interruption != "readback",
+                    during=request_status if interruption == "status-during" else None,
+                )
+                == f"{expected_number}, Target data received."
             )
             if resumes:
                 assert [
@@ -245,7 +278,9 @@ def test_report_round_trip_and_original_order(
                 assert not manager._commands
             count = len(manager._commands)
             if interruption != "retune":
-                play_reply()
+                assert play_reply() == "Three."
+            if interruption in {"status-queued", "status-during"}:
+                assert play_reply().startswith("Two, Weapons status unavailable.")
             assert len(manager._commands) == count
         finally:
             worker.close()
