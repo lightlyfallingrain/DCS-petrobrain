@@ -2,6 +2,7 @@
 """Main branch integration and staged instruction budgets."""
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -13,6 +14,31 @@ MEMORY_MAX_FILES = 8
 MEMORY_MAX_WORDS = 500
 MEMORY_NOTE_MAX_WORDS = 80
 BUDGETS = {"CLAUDE.md": 500, "AGENTS.md": 350}
+
+# Match a simple opening command with one literal heredoc. Restrict the
+# prefix so a delimiter inside shell quotes or an expansion cannot match.
+LITERAL_HEREDOC = re.compile(
+    r"\A(?:[ \t]*(?:set[ \t]+-[euo]+[ \t]*)?\n)*"
+    r"(?P<command>[ \t]*[\w./-]+(?:[ \t]+[\w./-]+)*)"
+    r"[ \t]+<<(?P<tabs>-?)[ \t]*(?P<quote>['\"])(?P<end>[A-Za-z0-9_]+)"
+    r"(?P=quote)[ \t]*\n",
+    re.ASCII,
+)
+
+
+def without_literal_heredoc(command):
+    match = LITERAL_HEREDOC.match(command)
+    if match is None:
+        return command
+    body = command[match.end():]
+    terminator = re.search(
+        r"^" + (r"\t*" if match["tabs"] else "") + re.escape(match["end"]) + r"(?:\n|\Z)",
+        body,
+        re.MULTILINE,
+    )
+    if terminator is None:
+        raise ValueError("Unterminated quoted heredoc")
+    return match["command"] + ";\n" + body[terminator.end():]
 
 
 def plan_budget(path):
@@ -108,7 +134,7 @@ def check(payload):
     if "git" not in command:
         return None
     cwd = Path(payload.get("cwd") or os.getcwd())
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+    lexer = shlex.shlex(without_literal_heredoc(command), posix=True, punctuation_chars=";&|")
     lexer.whitespace_split = True
     lexer.commenters = ""
     segments = [[]]
