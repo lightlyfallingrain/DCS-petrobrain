@@ -1,13 +1,13 @@
 # WB-15 performance and security review
 
 - **Role** Performance & Security
-- **Revision** Runtime `09846aa3`, reviewed at `ecadaebf` against `d2e67da7`.
-- **Verdict** NEEDS REVISION. Performance approved. Security approved. Active-run integrity requires a fix.
+- **Revision** Runtime `87644674`, verified at integrated tip `c6ac5515` against `4c854990`.
+- **Verdict** APPROVED. Performance approved. Security approved.
 
-A timed-out mission start can activate after a newer start and erase its bingo setting. Body Layer serializes start requests, but its HTTP timeout only ends the client wait. Mission Interpreter activates in `_respond_mission_start` after route I/O, so a delayed older handler still rotates the current token after a newer start succeeds. I reproduced this with the threaded loopback service by holding the first same-key `POST /start` in the route read, timing out its requester, starting the newer run and saving 300 kg, then releasing the first handler. The settings GET with the newer token returned 409 and the briefing reported a different token with an unset value. Body Layer retained the newer token, leaving it unable to read any subsequent settings. Fence activation itself before or across the server work, preserve the existing run on failed starts, and add an overlapping-start regression.
+Mission activation now orders both start endpoints before storage I/O and checks the ticket under the same lock that replaces the key and token and resets the bingo value and revision. A superseded handler leaves the newer run intact. A failed start cannot advance the accepted ticket. Independently delayed and timed out an older same-key request on each endpoint. In both cases the newer token remained valid and GET returned its saved 300 kg after the older handler completed. Six focused loopback tests also passed, covering both endpoints, a failed newer start, same-key reset, and delayed slider writes. Diff whitespace check passed.
 
-The new settings GET uses an in-memory lookup under the existing lock. Body Layer polls asynchronously with one in-flight request and bounded responses. The browser coalesces writes, reads only local stored briefing data on save, and retries at most one matching revision conflict. The service revalidates the run and revision atomically at setting commit. Write bodies are capped at 256 bytes and values are validated before conversion. The new route follows the existing trusted LAN service exposure and adds no dependency, credential, or execution interface.
+The setting GET uses an in-memory lookup under the existing lock. Body Layer polls asynchronously with one in-flight request and bounded responses. The browser coalesces writes, reads only local stored briefing data on save, and retries at most one matching revision conflict. The service revalidates the run and revision atomically at setting commit. Write bodies are capped at 256 bytes and values are validated before conversion. The route follows the existing trusted LAN service exposure and adds no dependency, credential, or execution interface.
 
-Two loopback setting tests, three JavaScript tests, and 68 focused Body Layer tests passed. Diff whitespace check passed. The new mission-start ordering case used a synthetic delayed route read and exercised the real HTTP service. Live browser, DCS, and network load were not measured.
+Three focused JavaScript tests and 68 focused Body Layer tests passed during the earlier review. Live browser, DCS, and network load were not measured.
 
-**Next action** Fix delayed mission activation ordering, then independently re-review and reassess risk.
+**Next action** Advance to DoD.
