@@ -1,0 +1,7 @@
+# RA-2 — Reply scheduler review
+
+- Reviewer checked `b97f2ea720f8ba073745d1f4234ea17ceccd9997`. Verdict **NEEDS REVISION**.
+- Required, `body-layer/src/wingbrain/radio_exchange.py`, `ReplyScheduler.poll`. A turn already observed as blocked can still take its normal slot after the skip deadline. The readiness check runs before the deadline check. Reproduced with 2 busy and 3 and 4 ready at t=2.99, then all ready at t=3.1 with a 3 s timeout. The scheduler emitted full readback for 2. Advance the expired blocked turn before accepting readiness observed after its deadline. Verify that 3 reads back, 4 confirms, then 2 confirms at the tail in this poll sequence. Preserve an immediate reply from a ready wingman newly reaching their turn.
+- The eight focused tests, Ruff lint and format, and strict mypy passed independently. Existing tests cover normal order, playback-relative gap, transport failure, suppression for a missed transmission, number-only check-in and bounded supersession.
+- The API provides a reply identity and separates transmission from playback completion. During integration, carry correlation, member identity and transport outcome through the caller. Verify the deadline for a committed send accounts for its bounded network delivery time before releasing another reply.
+- Next action is implementation and independent recheck of the skipped-turn regression before harvesting this batch.
