@@ -267,7 +267,7 @@ flowchart LR
 </section>
 <section>
   <h2><span class="n">11</span> Wingmen on the radio</h2>
-  <p class="note">Press the trigger fully. Start with a wingman’s number to address them, or say “Flight” to call all wingmen on your frequency. A command without an address also goes to the tuned flight. The first reply gives the full readback. The others confirm with their numbers, and late confirmations come last. For “Flight, status”, each responding wingman gives its own full aircraft report. Give directions from your aircraft. Each wingman searches their own contacts and replies “no contact” when they cannot find the target. Different outcomes get separate readbacks. During engagement each wingman picks the nearest live member of their selected contact and continues until the contact is clear.</p>
+  <p class="note">Press the trigger fully. Start with a wingman’s number to address them, or say “Flight” to call all wingmen on your frequency. A command without an address also goes to the tuned flight. The first reply gives the full readback. The others confirm with their numbers, and late confirmations come last. For “Flight, status”, each responding wingman gives its own full aircraft report. Give directions from your aircraft. Each wingman searches their own contacts and asks for target data when an order names a contact they cannot find. Different outcomes get separate readbacks. During engagement each wingman picks the nearest live member of their selected contact and continues until the contact is clear.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   S(["speed"]) --> K["km/h"]
@@ -281,11 +281,15 @@ flowchart LR
   E --> C["attack selected contact"]
   X(["abort · disengage · stop attack"]) --> J["rejoin and keep target"]
   WS(["status"]) --> SR["remaining weapons, total fuel, overall damage"]
-  BK(["copy · roger ⟵ new"]) -.-> BF(["bingo fuel"])
+  BK(["copy · roger"]) -.-> BF(["bingo fuel"])
   FC(["flight"]) --> CI["check in by number"]
+  TD(["send target data · transmit target data ⟵ new"]) -.-> TF{{"what or where · card 2"}}
+  TD --> TR["Petrovich reports on selected frequency"]
+  TF --> TR
   RT(["set radio channel"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
   </pre></div>
   <p class="note">Wingmen call when a carried weapon type runs out or total fuel drops below the flight’s bingo threshold, set in Briefing → Loadout and defaulting to 200 kilograms. Say “copy” or “roger”, optionally followed by “bingo fuel”, to acknowledge the latest bingo call on your frequency. Say “Two, roger” to acknowledge wingman two. A wingman repeats its bingo warning after 20 seconds without acknowledgement.</p>
+  <p class="note">Use ICS to say “send target data” for Petrovich’s selected contact, or add a description such as “armor two o’clock.” Tuned wingmen update their contacts and read back. The requesting wingman resumes the matching order after readback if it is still current.</p>
   <p class="note">For a preset change, try “Flight, set radio channel three R eight six three.” Listen for acknowledgments on the old frequency. Tune your radio to the destination and say “Flight” for a check-in.</p>
   <p class="note">Try “set target armor two o'clock”, then “engage with rockets”. Or say “engage armor” in one call. After “Target destroyed” the wingman rejoins and clears the selection.</p>
 </section>
@@ -375,11 +379,12 @@ flowchart LR
   "rule:launch": 7,
   "rule:point": 7,
   "rule:where_is_it": 6,
+  "rule:share_wingman_contact": 11,
   "rule:cancel_task": 8,
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "ba97826511651c626689b1309d2ed3cfffcffd954958964d2584c0418f8df299"
+ "rules_sha256": "1409298b4e8fad4c67973a604e803bd5ae228a1b9f5d9fb77186a48933ed65de"
 }
 </script>
 </div>
