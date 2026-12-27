@@ -1,4 +1,4 @@
-"""WB-7 radio through the shared belief and synthetic DCS feeds."""
+"""Wingman targeting through local belief and synthetic DCS feeds."""
 
 import pytest
 from test_crew_console import _store_with_armor_and_truck
@@ -6,35 +6,27 @@ from test_wingbrain_lifecycle import FakeFeeds, _roster
 from test_wingbrain_radio import DEFAULT_RULES_DIR, Radio, _poll
 
 from belief.target_choice import Choice
-from perception.hybrid_source import HybridPerceptionSource
-from perception.naked_eye_source import NakedEyePerceptionSource
 from wingbrain.manager import WingbrainManager
-from wingbrain.target import contact_object_ids
-from wingbrain.triggers import WINGMAN_TARGET_DESTROYED
+from wingbrain.triggers import WINGMAN_TARGET_DESTROYED, WINGMAN_TARGET_LOST
 
 
 @pytest.fixture
 def flight(monkeypatch: pytest.MonkeyPatch) -> tuple[FakeFeeds, Radio, str]:
     store, _, console, armor, _ = _store_with_armor_and_truck(monkeypatch)
-    eye = NakedEyePerceptionSource.__new__(NakedEyePerceptionSource)
-    hybrid = HybridPerceptionSource.__new__(HybridPerceptionSource)
-    eye._object_id_to_last_observation_id = {51: "OBS_ARMOR", 52: "OBS_TRUCK"}
-    hybrid._object_id_to_last_observation_id = {50: "OBS_ARMOR"}
-
-    def objects(cid: str) -> frozenset[int]:
-        return contact_object_ids(store, [eye, hybrid], cid)
-
-    assert objects(armor.id) == {50, 51}
     feeds = FakeFeeds()
     feeds.roster = _roster(1, ("Two", "Mi-24P", False))
     feeds.units = {"Two": (10, 40.0), "Second": (51, 50.0), "First": (50, 50.0)}
-    manager = WingbrainManager(feeds, belief=store, target_objects=objects)
+    manager = WingbrainManager(feeds)
     manager.poll(1, 0.0)
     manager.take_triggers()
+    [wingman] = manager.wingbrains
+    wingman.belief.ingest(list(store.observations.values()), now_sim=0.0)
+    wingman.perception._last_observation.update(
+        {51: "OBS_ARMOR", 52: "OBS_TRUCK", 50: "OBS_ARMOR"}
+    )
+    assert wingman.target_objects(armor.id) == {50, 51}
     radio = Radio(DEFAULT_RULES_DIR, manager)
     radio.ctx.console = console
-    radio.ctx.wingman_view = lambda: manager.view
-    radio.ctx.wingman_objects = objects
     return feeds, radio, armor.id
 
 
@@ -85,7 +77,7 @@ def test_combined_and_lost(flight: tuple[FakeFeeds, Radio, str]) -> None:
     assert r.said[-1] == "Two, Engaging."
     _poll(r.manager, 0)
     assert feeds.sent[-1]["target"] == "First"
-    r.ctx.console.store.reset_for_new_mission()
+    r.manager.wingbrains[0].belief.reset_for_new_mission()
     assert not r.radio.command("engage", "wingman_engage", False, None)
     assert r.said[-1] == "Two, Unable, target lost."
     assert not r.queued()
@@ -125,8 +117,25 @@ def test_mark_and_referent_use_console(
         type(console), "_resolve_referent_target", lambda *a, **kw: (cid, [])
     )
     assert not r.radio.command("engage it", "wingman_engage", False, {"referent": 1})
-    _poll(r.manager, 0)
+    assert r.said[-1] == "Two, No contact."
+    assert not r.queued()
+    assert r.manager.view[0]["target"] is None
+    r.radio.command(
+        "target armor", "wingman_set_target", False, {"descriptor": "armor"}
+    )
+    now = _poll(r.manager, 0)
     assert r.manager.view[0]["target"] == cid
+    assert not r.radio.command(
+        "engage that truck",
+        "wingman_engage",
+        False,
+        {"referent": 1, "descriptor": "truck"},
+    )
+    assert r.said[-1] == "Two, No contact."
+    assert not r.queued()
+    assert not r.radio.command("engage it", "wingman_engage", False, {"referent": 1})
+    _poll(r.manager, now)
+    assert r.said[-1] == "Two, Engaging."
 
 
 def test_reselection_needs_another_engage(flight: tuple[FakeFeeds, Radio, str]) -> None:
@@ -165,3 +174,80 @@ def test_nearest_live_member_and_disappearance(
 
     _poll(r.manager, now, ticks=int(WINGMAN_GONE_AFTER_S) + 2)
     assert feeds.sent[-1]["target"] == "First"
+
+
+def test_flight_command_keeps_recipient_ids_and_outcomes_local(
+    flight: tuple[FakeFeeds, Radio, str],
+) -> None:
+    feeds, r, armor_id = flight
+    feeds.roster = _roster(1, ("Two", "Mi-24P", False), ("Three", "Mi-24P", False))
+    feeds.units.update({"Three": (11, 40.0), "Truck": (52, 50.0)})
+    now = _poll(r.manager, 0)
+    two, three = r.manager.wingbrains
+    [truck] = three.belief.ingest([two.belief.observations["OBS_TRUCK"]], now_sim=0.0)
+    three.perception._last_observation[52] = "OBS_TRUCK"
+    assert truck.id == armor_id  # Each store assigns contact IDs independently.
+
+    r.radio.command(
+        "target truck",
+        "wingman_set_target",
+        False,
+        {"descriptor": "truck"},
+        frozenset({3}),
+    )
+    now = _poll(r.manager, now)
+    assert three.target_contact == truck.id
+    assert two.target_contact is None
+    r.said.clear()
+
+    r.radio.command(
+        "engage armor at two o'clock",
+        "wingman_engage",
+        False,
+        {"clock": 2, "descriptor": "armor"},
+        frozenset({2, 3}),
+    )
+    assert r.said == ["Two, Engaging.", "Three, No contact."]
+    now = _poll(r.manager, now)
+    assert two.target_contact == three.target_contact == armor_id
+    assert two.engaging and not three.engaging
+    assert [entry["target"] for entry in feeds.sent] == ["First"]
+
+    r.radio.command("engage", "wingman_engage", False, None, frozenset({3}))
+    _poll(r.manager, now)
+    assert three.engaging
+    assert feeds.sent[-1]["target"] == "Truck"
+
+
+def test_binding_loss_rejoins_without_claiming_destruction(
+    flight: tuple[FakeFeeds, Radio, str],
+) -> None:
+    feeds, r, _ = flight
+    r.radio.command("engage armor", "wingman_engage", False, {"descriptor": "armor"})
+    now = _poll(r.manager, 0)
+    assert feeds.sent[-1]["kind"] == "attack"
+    [brain] = r.manager.wingbrains
+    brain.perception._last_observation.clear()
+    feeds.units["First"] = (50, 0.0)
+    _poll(r.manager, now)
+    assert feeds.sent[-1]["kind"] == "rejoin"
+    assert r.manager.take_triggers() == [(WINGMAN_TARGET_LOST, 2)]
+
+
+def test_filtered_engagement_does_not_fall_back_to_prior_contact(
+    flight: tuple[FakeFeeds, Radio, str],
+) -> None:
+    feeds, r, armor_id = flight
+    feeds.units["Truck"] = (52, 50.0)
+    r.radio.command(
+        "target armor", "wingman_set_target", False, {"descriptor": "armor"}
+    )
+    now = _poll(r.manager, 0)
+    r.radio.command("engage truck", "wingman_engage", False, {"descriptor": "truck"})
+    [brain] = r.manager.wingbrains
+    # The pending selection's binding vanished before the queue drained.
+    del brain.perception._last_observation[52]
+    _poll(r.manager, now)
+    assert brain.target_contact == armor_id
+    assert not feeds.sent
+    assert r.manager.take_triggers() == [(WINGMAN_TARGET_LOST, 2)]

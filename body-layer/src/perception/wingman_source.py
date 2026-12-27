@@ -1,0 +1,188 @@
+"""Wingman visual estimates from the shared simulator snapshot.
+
+The statistical model weights a glance by distance inside the unaided
+presence envelope. Sighting history and random draws belong to one observer.
+The source retains the object IDs solely for the wingman's DCS action join.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from collections.abc import Collection
+from functools import cache
+from typing import Final
+
+import tuning
+from perception.association import WorldObjectCandidate
+from perception.estimation import look_sigma_m
+from perception.geometry import angular_delta_deg
+from perception.object_model import (
+    classification_for_tier,
+    distinctiveness_of,
+    profile_for,
+)
+from perception.optics import UNAIDED_OPTIC
+from perception.source import (
+    SOURCE_WINGMAN_VISUAL,
+    Observation,
+    OwnshipState,
+    PositionUncertainty,
+)
+from perception.visibility import NAKED_EYE_RANGE_CAP_M, tier_ranges
+
+#: Minimum simulation time between independent scans.
+SCAN_INTERVAL_S: Final[float] = tuning.real(
+    "perception.wingman_source.SCAN_INTERVAL_S",
+    1.0,
+    lo=0.25,
+    hi=5.0,
+    status="judgement",
+)
+#: Maximum exposure credited to a single scan after a polling gap.
+MAX_SCAN_ELAPSED_S: Final[float] = tuning.real(
+    "perception.wingman_source.MAX_SCAN_ELAPSED_S",
+    3.0,
+    lo=1.0,
+    hi=10.0,
+    status="judgement",
+)
+#: Visual search extent either side of the wingman’s heading.
+VIEW_HALF_ANGLE_DEG: Final[float] = tuning.real(
+    "perception.wingman_source.VIEW_HALF_ANGLE_DEG",
+    110.0,
+    lo=30.0,
+    hi=150.0,
+    status="judgement",
+)
+#: Detection rate at the near end of the unaided presence envelope.
+NEAR_DETECTION_RATE_HZ: Final[float] = tuning.real(
+    "perception.wingman_source.NEAR_DETECTION_RATE_HZ",
+    2.0,
+    lo=0.25,
+    hi=10.0,
+    status="judgement",
+)
+
+_PROVENANCE = "world_objects/wingman_statistical_visual"
+
+
+@cache
+def _type_thresholds(object_type: str) -> tuple[float, float, float, str]:
+    profile = profile_for(object_type)
+    presence, class_range, type_range = tier_ranges(
+        presence_size_m=profile.size_m,
+        recognition_extent_m=profile.size_m,
+        distinctiveness=distinctiveness_of(profile),
+    )
+    return presence, class_range, type_range, profile.op_class
+
+
+class WingmanPerception:
+    """Independent unaided visual observations at a bounded simulation cadence."""
+
+    def __init__(self, rng: random.Random | None = None) -> None:
+        self._rng = rng if rng is not None else random.Random()
+        self._last_scan: float | None = None
+        self._last_observation: dict[int, str] = {}
+        self._count = 0
+
+    def object_ids_for(self, observation_ids: Collection[str]) -> frozenset[int]:
+        wanted = set(observation_ids)
+        return frozenset(
+            object_id
+            for object_id, observation_id in self._last_observation.items()
+            if observation_id in wanted
+        )
+
+    def scan(
+        self,
+        ownship: OwnshipState,
+        own_object_id: int,
+        candidates: tuple[WorldObjectCandidate, ...],
+        wall_time: float,
+    ) -> list[Observation]:
+        if not all(
+            map(
+                math.isfinite,
+                (
+                    ownship.t_sim,
+                    ownship.x,
+                    ownship.z,
+                    ownship.alt_m,
+                    ownship.heading_true_deg,
+                ),
+            )
+        ):
+            return []
+        elapsed = (
+            SCAN_INTERVAL_S
+            if self._last_scan is None
+            else ownship.t_sim - self._last_scan
+        )
+        if elapsed < SCAN_INTERVAL_S:
+            return []
+        self._last_scan = ownship.t_sim
+        exposure = min(elapsed, MAX_SCAN_ELAPSED_S)
+        observations: list[Observation] = []
+        for candidate in candidates:
+            if candidate.object_id == own_object_id or candidate.is_ownship is True:
+                continue
+            dx, dz = candidate.x - ownship.x, candidate.z - ownship.z
+            horizontal_m = math.hypot(dx, dz)
+            if not 0.0 < horizontal_m < NAKED_EYE_RANGE_CAP_M:
+                continue
+            distance_m = math.hypot(horizontal_m, candidate.alt_m - ownship.alt_m)
+            presence, class_range, type_range, op_class = _type_thresholds(
+                candidate.object_type
+            )
+            if not distance_m < presence:
+                continue
+            bearing = math.degrees(math.atan2(dz, dx)) % 360.0
+            if (
+                angular_delta_deg(ownship.heading_true_deg, bearing)
+                > VIEW_HALF_ANGLE_DEG
+            ):
+                continue
+            rate = NEAR_DETECTION_RATE_HZ * (1.0 - distance_m / presence)
+            if self._rng.random() >= -math.expm1(-rate * exposure):
+                continue
+            tier = (
+                "hires"
+                if distance_m <= type_range
+                else ("medres" if distance_m <= class_range else "lowres")
+            )
+            label, level = classification_for_tier(
+                tier, candidate.object_type, op_class
+            )
+            sigma_cross, sigma_down = look_sigma_m(horizontal_m, UNAIDED_OPTIC)
+            angle_sigma = math.degrees(sigma_cross / horizontal_m)
+            estimate = max(0.0, self._rng.gauss(horizontal_m, sigma_down))
+            estimated_bearing = self._rng.gauss(bearing, angle_sigma) % 360.0
+            self._count += 1
+            observation_id = f"WING_VIS_{self._count}"
+            observations.append(
+                Observation(
+                    id=observation_id,
+                    contact_id=None,
+                    t_sim=ownship.t_sim,
+                    t_wall=wall_time,
+                    source=SOURCE_WINGMAN_VISUAL,
+                    classification_raw=label,
+                    bearing_deg=estimated_bearing,
+                    range_m=estimate,
+                    ownship_at_observation=ownship,
+                    derived_world_position=None,
+                    provenance=_PROVENANCE,
+                    classification_level=level,
+                    continues_observation_id=self._last_observation.get(
+                        candidate.object_id
+                    ),
+                    position_uncertainty=PositionUncertainty(
+                        sigma_cross_m=sigma_cross,
+                        sigma_down_m=sigma_down,
+                    ),
+                )
+            )
+            self._last_observation[candidate.object_id] = observation_id
+        return observations

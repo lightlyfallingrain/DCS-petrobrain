@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 
 from belief.ai_pilot_wheel import AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M
 from belief.flight_control import HOVER_DIRECTIONS, HoverDirection
+from belief.speech import WINGMAN_NO_CONTACT_READBACK
 from belief.tools import BETWEEN_CORRIDOR_HALF_WIDTH_M
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
@@ -40,6 +41,7 @@ from perception.geometry import GeoPosition
 from wingbrain.commands import SPOKEN_WEAPONS
 
 if TYPE_CHECKING:
+    from belief.contacts import ContactStore
     from belief.crew_console import CrewConsole
 
 #: Cap on any free-text spoken line a rule produces via this module's own
@@ -237,7 +239,10 @@ class ActionContext:
     wingman_command: Callable[[dict[str, object]], dict[str, object]] | None = None
     #: `[[WB-4]]`: the wingman a dispatch runs for and the wingmen it reached.
     wingman_view: Callable[[], tuple[dict[str, object], ...]] = tuple
-    wingman_objects: Callable[[str], frozenset[int]] = lambda _: frozenset()
+    wingman_belief: Callable[[int], ContactStore | None] = lambda _: None
+    wingman_has_target: Callable[[int, str, float | None], bool] = (
+        lambda _n, _cid, _now: False
+    )
     wingman_scope: WingmanScope = field(default_factory=WingmanScope)
 
 
@@ -1738,12 +1743,17 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
 
             def refuse(reason: str, line: str = "") -> dict[str, object]:
                 scope.addressed.extend(n for n in targets if n not in scope.addressed)
-                # A completed lookup can yield a spoken refusal. An action
-                # error would stop Lua before it can read the reply.
+                # Refusal is a completed action so Lua can speak the readback.
                 return {"ok": True, "queued": False, "reason": reason, "text": line}
 
             if not targets:
                 return refuse("NO_WINGMAN")
+            if len(targets) != 1:
+                return {"ok": True, "queued": False, "reason": "RECIPIENT_REQUIRED"}
+            number, current = next(iter(targets.items()))
+            data["number"] = number
+            selected = scope.selected.get(number, current)
+            now = ctx.now_sim() if ctx.now_sim else None
             if kind == "set_target":
                 slots = {
                     k: v
@@ -1752,22 +1762,29 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                 }
                 if slots.get("unheard") or not any(slots.values()):
                     return refuse("SAY_AGAIN")
-                now = ctx.now_sim() if ctx.now_sim else None
-                contact, lines = ctx.console.resolve_wingman_target(now or 0.0, slots)
+                store = ctx.wingman_belief(number)
+                if store is None:
+                    return refuse("NO_CONTACT", WINGMAN_NO_CONTACT_READBACK)
+                contact, lines = ctx.console.resolve_wingman_target(
+                    now or 0.0,
+                    slots,
+                    store,
+                    selected if isinstance(selected, str) else None,
+                )
                 if contact is None:
                     return refuse("NO_CONTACT", " ".join(lines))
                 if not isinstance(contact, str):
                     return refuse("SAY_AGAIN")
-                data = {k: v for k, v in data.items() if k in ("kind", "number")}
-                data["contact"] = contact
+                if not ctx.wingman_has_target(number, contact, now):
+                    return refuse("NO_CONTACT", WINGMAN_NO_CONTACT_READBACK)
+                data = {"kind": kind, "number": number, "contact": contact}
                 text = " ".join(lines)
             else:
-                for number, current in targets.items():
-                    target = scope.selected.get(number, current)
-                    if not isinstance(target, str):
-                        return refuse("NO_TARGET")
-                    if not ctx.wingman_objects(target):
-                        return refuse("TARGET_LOST")
+                if not isinstance(selected, str):
+                    return refuse("NO_TARGET")
+                if not ctx.wingman_has_target(number, selected, now):
+                    return refuse("TARGET_LOST")
+                data["contact"] = selected
                 if "weapon" in data:
                     data["weapon"] = SPOKEN_WEAPONS[str(data["weapon"])]
         if scope.recipients is None:

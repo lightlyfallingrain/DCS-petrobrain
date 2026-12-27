@@ -107,6 +107,7 @@ class WingmanReplies:
         format_reply: Callable[[Reply], str],
         *,
         check_in: bool = False,
+        readbacks: Mapping[int, tuple[str, ...]] | None = None,
         on_sent: Callable[[int], None] | None = None,
     ) -> None:
         with self._lock:
@@ -128,7 +129,13 @@ class WingmanReplies:
             expected = (
                 (call.addressee,) if type(call.addressee) is int else self._members
             )
-            self._scheduler.start(self._clock(), expected, accepted, check_in=check_in)
+            self._scheduler.start(
+                self._clock(),
+                expected,
+                accepted,
+                check_in=check_in,
+                readbacks=readbacks,
+            )
 
     def playback_ended(self, correlation_id: str, received_at: float) -> None:
         self._speech.playback_ended(correlation_id)

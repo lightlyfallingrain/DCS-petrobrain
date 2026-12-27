@@ -37,6 +37,8 @@ from typing import Any, Final, Protocol, runtime_checkable
 #: source` value -- see module docstring for why this constant lives here
 #: rather than in that module.
 SOURCE_NAKED_EYE_VISUAL_FILTERED: Final[str] = "naked_eye_visual_filtered"
+#: Independent statistical estimate from one simulated wingman.
+SOURCE_WINGMAN_VISUAL: Final[str] = "wingman_visual"
 
 #: Per-source `Observation.id` prefixes. `HybridPerceptionSource` and
 #: `NakedEyePerceptionSource` each mint ids from their own per-instance

@@ -6,15 +6,14 @@ sources remember which DCS objects went into each observation they emitted;
 `contact_object_ids` reads that back for one contact. This is the second
 sanctioned truth/belief join after `belief_truth_log`, and as narrow as
 WB-6's exception: the ids go only to a wingbrain, only to name the unit DCS
-attacks. Only objects Petrovich's perception put into the contact count, so
-a wingman never attacks a unit nobody saw. Nothing here writes belief.
+attacks. Only objects the wingman's perception put into the contact count. Nothing here writes belief.
 
 Poll thread only: the sources update their maps on it."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -23,9 +22,6 @@ from wingbrain.commands import WingmanCommandError, parse_command
 
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
-
-#: contact id -> the DCS object ids behind it; empty when unknown.
-TargetObjects = Callable[[str], frozenset[int]]
 
 
 @runtime_checkable

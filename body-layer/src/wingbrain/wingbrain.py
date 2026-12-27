@@ -30,9 +30,9 @@ to collect (`take_triggers`); the rules run after the manager's poll.
 WB-7 (`plans/wb-7-target-engage/plan.md`): `set_target` makes a belief
 contact the wingbrain's target. `engage` attacks the live unit of that
 contact nearest the wingman (`wingbrain.target`); when that attack ends the
-next live unit follows, and when none is left the wingbrain records
-`wingman-target-destroyed`, forgets the target and rejoins. Any other goal
-ends the engagement and keeps the target."""
+next live unit follows. An exhausted or lost target ends the engagement,
+records the corresponding trigger and rejoins. Other goals end the
+engagement and keep the target."""
 
 from __future__ import annotations
 
@@ -41,13 +41,18 @@ import logging
 import math
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 
 import tuning
+from belief.contacts import ContactStore
+from belief.decay import certainty_of
 from dcs_coords import wgs84_to_dcs
+from perception.association import WorldObjectCandidate
 from perception.emitters import is_burning
 from perception.motion import Vec3
 from perception.naked_eye_source import _resolve_velocity_by_object_id
+from perception.source import OwnshipState
+from perception.wingman_source import WingmanPerception
 from wingbrain.commands import (
     CannotFill,
     Goal,
@@ -55,16 +60,14 @@ from wingbrain.commands import (
     WingmanCommand,
     resolve,
 )
-from wingbrain.target import TargetObjects, live_members, nearest
+from wingbrain.target import contact_object_ids, live_members, nearest
 from wingbrain.triggers import (
     WINGMAN_ARRIVED,
     WINGMAN_DAMAGED,
     WINGMAN_SEPARATED,
     WINGMAN_TARGET_DESTROYED,
+    WINGMAN_TARGET_LOST,
 )
-
-if TYPE_CHECKING:
-    from belief.contacts import ContactStore
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +164,7 @@ class WingmanState:
 
 class Wingbrain:
     """One AI wingman's brain: identity, state, tick clock (WB-2), the goal
-    it flies or attacks (WB-3, WB-6), its belief (WB-5) and its target
+    it flies or attacks (WB-3, WB-6), its belief (WB-10) and its target
     (WB-7)."""
 
     def __init__(
@@ -171,23 +174,18 @@ class Wingbrain:
         *,
         number: int,
         next_tick_at: float,
-        belief: ContactStore | None = None,
-        target_objects: TargetObjects | None = None,
     ) -> None:
         self.unit_name = unit_name
         self.unit_type = unit_type
         self.number = number
         self.next_tick_at = next_tick_at
-        #: What this wingman believes is out there (WB-5): Petrovich's own
-        #: store, shared until wingbrains detect for themselves (WB-10).
-        #: Read only -- a wingbrain never writes it. Updated on the same
-        #: poll thread before the wingbrains tick, so it needs no lock.
-        self.belief = belief
+        self.belief = ContactStore()
+        self.perception = WingmanPerception()
+        self._belief_time: float | None = None
         #: The belief contact the player set as this wingman's target (WB-7).
         self.target_contact: str | None = None
         #: Whether an engage on `target_contact` is running.
         self.engaging = False
-        self._target_objects = target_objects
         self._engage_weapon: Weapon | None = None
         #: Units of the target already attacked in this engagement.
         self._attacked: set[str] = set()
@@ -211,12 +209,27 @@ class Wingbrain:
         triggers, self._triggers = self._triggers, []
         return triggers
 
-    def command(self, command: WingmanCommand) -> bool:
+    def target_objects(
+        self, contact_id: str, now_sim: float | None = None
+    ) -> frozenset[int]:
+        contact = self.belief.contact(contact_id)
+        now = now_sim if now_sim is not None else self._belief_time
+        if contact is None or (
+            now is not None and certainty_of(contact, now) == "lost"
+        ):
+            return frozenset()
+        return contact_object_ids(self.belief, (self.perception,), contact_id)
+
+    def command(self, command: WingmanCommand, now_sim: float | None = None) -> bool:
         """Adopt the goal `command` asks for. False (and the current goal
         kept) when a left-out value has nothing to fill it from, or when
         there is no new goal to send (`set_target`, an engage with nothing
         to attack)."""
         if command.kind == "set_target":
+            if command.contact is None or not self.target_objects(
+                command.contact, now_sim
+            ):
+                return False
             # Selecting another contact alone never authorises attacking it.
             if command.contact != self.target_contact:
                 self.engaging = False
@@ -230,7 +243,10 @@ class Wingbrain:
             )
             return False
         if command.kind == "engage":
-            return self._engage(command.weapon)
+            if command.contact is not None and command.contact != self.target_contact:
+                self._triggers.append(WINGMAN_TARGET_LOST)
+                return False
+            return self._engage(command.weapon, now_sim)
         try:
             goal = resolve(command, self.goal, self.state)
         except CannotFill as exc:
@@ -247,9 +263,13 @@ class Wingbrain:
         self._adopt(goal)
         return True
 
-    def _engage(self, weapon: Weapon | None) -> bool:
-        if self.target_contact is None:
-            logger.info("wingman %d: engage without a target", self.number)
+    def _engage(self, weapon: Weapon | None, now_sim: float | None) -> bool:
+        if self.target_contact is None or not self.target_objects(
+            self.target_contact, now_sim
+        ):
+            logger.info("wingman %d: engage without a current target", self.number)
+            if self.target_contact is not None:
+                self._triggers.append(WINGMAN_TARGET_LOST)
             return False
         self.engaging = True
         self._engage_weapon = weapon
@@ -264,11 +284,10 @@ class Wingbrain:
     ) -> None:
         self._pick_pending = False
         assert self.target_contact is not None
-        object_ids = (
-            self._target_objects(self.target_contact)
-            if self._target_objects is not None
-            else frozenset()
-        )
+        object_ids = self.target_objects(self.target_contact)
+        if not object_ids:
+            self._finish_engagement(WINGMAN_TARGET_LOST)
+            return
         state = self.state
         member = nearest(
             live_members(object_ids, world_objects, unit_velocity, self._attacked),
@@ -295,9 +314,14 @@ class Wingbrain:
             self.unit_name,
             self.target_contact,
         )
+        self._finish_engagement(
+            WINGMAN_TARGET_DESTROYED if self._attacked else WINGMAN_TARGET_LOST
+        )
+
+    def _finish_engagement(self, trigger: str) -> None:
         self.engaging = False
         self.target_contact = None
-        self._triggers.append(WINGMAN_TARGET_DESTROYED)
+        self._triggers.append(trigger)
         self._adopt(Goal(kind="rejoin"))
 
     def outgoing(self, sequence: int) -> dict[str, object] | None:
@@ -336,11 +360,43 @@ class Wingbrain:
         unit_velocity: dict[str, Any] | None,
         now: float,
         theatre: str | None = None,
+        *,
+        candidates: tuple[WorldObjectCandidate, ...] | None = None,
+        belief_time: float | None = None,
     ) -> None:
         """Update the wingman's state from this poll's snapshots, decide
         whether it is gone, and switch a fly-to at its point. `now` is
         `time.monotonic()`."""
-        self._update_state(world_objects, unit_velocity, theatre, now)
+        own_object_id = self._update_state(world_objects, unit_velocity, theatre, now)
+        state = self.state
+        if (
+            candidates is not None
+            and own_object_id is not None
+            and state is not None
+            and state.x_m is not None
+            and state.z_m is not None
+            and state.grid_north_rad is not None
+        ):
+            ownship = OwnshipState(
+                t_sim=state.dcs_model_time_s,
+                x=state.x_m,
+                z=state.z_m,
+                alt_m=state.alt_m,
+                heading_true_deg=math.degrees(
+                    state.heading_true_rad + state.grid_north_rad
+                ),
+                aircraft_type=self.unit_type,
+            )
+            observations = self.perception.scan(
+                ownship, own_object_id, candidates, time.time()
+            )
+            if observations:
+                self.belief.ingest(observations, ownship.t_sim)
+        if belief_time is not None and (
+            self._belief_time is None or belief_time > self._belief_time
+        ):
+            self._belief_time = belief_time
+            self.belief.tick(belief_time)
         self._check_arrival()
         if not self._pick_pending:
             self._check_attack(unit_velocity, now)
@@ -448,22 +504,25 @@ class Wingbrain:
         unit_velocity: dict[str, Any] | None,
         theatre: str | None,
         now: float,
-    ) -> None:
+    ) -> int | None:
         if world_objects is None:
-            return
+            return None
         objects = world_objects.get("objects")
         if not isinstance(objects, list):
-            return
+            return None
+        objects = [obj for obj in objects if isinstance(obj, dict)]
         matches = [obj for obj in objects if obj.get("unit_name") == self.unit_name]
         if len(matches) != 1:
-            return
+            return None
         obj = matches[0]
         try:
             t_sim = float(world_objects["dcs_model_time_s"])
             lat, lon = float(obj["lat_deg"]), float(obj["lon_deg"])
             alt, heading = float(obj["altitude_m"]), float(obj["heading_true_rad"])
-        except (KeyError, TypeError, ValueError):
-            return
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+        if not all(map(math.isfinite, (t_sim, lat, lon, alt, heading))):
+            return None
         velocity_by_id, _skew = _resolve_velocity_by_object_id(
             objects, t_sim, unit_velocity
         )
@@ -499,6 +558,8 @@ class Wingbrain:
         ):
             self._damaged_at = now
             self._triggers.append(WINGMAN_DAMAGED)
+        object_id = obj.get("object_id")
+        return object_id if type(object_id) is int else None
 
     def _absent(self, unit_velocity: dict[str, Any] | None) -> bool:
         """Absent from the velocity feed, or reporting no life. An

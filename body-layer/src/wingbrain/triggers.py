@@ -19,6 +19,8 @@ WINGMAN_SEPARATED: Final = "wingman-separated"
 WINGMAN_LOST: Final = "wingman-lost"
 #: An engage is over: no live unit of the target contact is left (WB-7).
 WINGMAN_TARGET_DESTROYED: Final = "wingman-target-destroyed"
+#: An engagement cannot bind its selected contact to a known simulator unit.
+WINGMAN_TARGET_LOST: Final = "wingman-target-lost"
 
 WINGMAN_TRIGGER_NAMES: Final[frozenset[str]] = frozenset(
     {
@@ -28,5 +30,6 @@ WINGMAN_TRIGGER_NAMES: Final[frozenset[str]] = frozenset(
         WINGMAN_SEPARATED,
         WINGMAN_LOST,
         WINGMAN_TARGET_DESTROYED,
+        WINGMAN_TARGET_LOST,
     }
 )

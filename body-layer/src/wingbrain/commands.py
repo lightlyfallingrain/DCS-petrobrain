@@ -85,7 +85,7 @@ _FIELDS: Final[dict[str, tuple[str, ...]]] = {
     "rejoin": (),
     "attack": ("target", "weapon"),
     "set_target": ("contact",),
-    "engage": ("weapon",),
+    "engage": ("weapon", "contact"),
 }
 _BOUNDS: Final[dict[str, tuple[int, int]]] = {
     "number": (1, MAX_FLIGHT_NUMBER),

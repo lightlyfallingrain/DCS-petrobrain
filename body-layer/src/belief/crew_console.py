@@ -149,8 +149,9 @@ from belief.callouts import (
 from belief.classification import AIR_DEFENSE_OP_CLASSES, parent_class_of
 from belief.contacts import ContactStore
 from belief.crew_state import CrewState
+from belief.decay import certainty_of
 from belief.effector_sequences import EffectorTable
-from belief.enrichment import EnrichmentContext
+from belief.enrichment import EnrichmentContext, WorldEnrichmentCache
 from belief.escalation import (
     BrainClient,
     BrainReply,
@@ -189,6 +190,7 @@ from belief.optic_policy import SIGHT_SEARCH_WIDE_FAR_M as _POINT_FAR_M
 from belief.range_bands import CLOSE_RANGE_M, FAR_RANGE_M
 from belief.referent import Mention, ReferentMemory, resolve_referent
 from belief.speech import (
+    WINGMAN_NO_CONTACT_READBACK,
     OutgoingSpeech,
     UrgentCall,
     _contact_report_text,
@@ -4993,6 +4995,9 @@ class CrewConsole:
         mark: int | None = None,
         mark_sector: Sector | None = None,
         boresight: bool = False,
+        store: ContactStore | None = None,
+        enrichment: EnrichmentContext | None = None,
+        restrict_to_ids: Collection[str] | None = None,
     ) -> tuple[Selected | Choice | None, list[str]]:
         """The units that fit what and where, ranked group first by IFF,
         believed danger and nearness (`belief.target_choice`).
@@ -5011,7 +5016,9 @@ class CrewConsole:
         For set/select target, a nearest-versus-most-dangerous conflict is
         asked (`Choice`; user: *"ask: "which one? group 1, trucks, near.
         group 2, ZSU, mid distance.""*); `engage` never asks."""
-        if self.enrichment is None:
+        store = self.store if store is None else store
+        enrichment = self.enrichment if enrichment is None else enrichment
+        if enrichment is None:
             return None, ["no world-model connection configured"]
         mark_xz: tuple[float, float] | None = None
         if mark is not None:
@@ -5027,6 +5034,9 @@ class CrewConsole:
             descriptor=descriptor,
             relative=relative,
             band=band,
+            store=store,
+            enrichment=enrichment,
+            restrict_to_ids=restrict_to_ids,
         )
         facts_list = list(scope.facts)
         if mark_xz is not None and mark_sector is not None:
@@ -5057,11 +5067,11 @@ class CrewConsole:
             return _fact_range_m(facts)
 
         def _group_key(contact_id: str) -> str:
-            group = self.store.group_for_contact(contact_id)
+            group = store.group_for_contact(contact_id)
             return f"group:{group.id}" if group is not None else f"contact:{contact_id}"
 
         def _danger(contact_id: str) -> float:
-            contact = self.store.contact(contact_id)
+            contact = store.contact(contact_id)
             if contact is None:
                 return 0.0
             envelope = _envelope_for(contact.classification)
@@ -5333,42 +5343,50 @@ class CrewConsole:
         )
 
     def resolve_wingman_target(
-        self, now_sim: float, slots: dict[str, int | str]
+        self,
+        now_sim: float,
+        slots: dict[str, int | str],
+        store: ContactStore,
+        selected: str | None,
     ) -> tuple[str | Choice | None, list[str]]:
-        """Use the player's frame without changing Petrovich's task or dialogue."""
+        """Resolve local belief in the player's frame, without sharing IFF or IDs."""
+        if self.enrichment is None:
+            return None, [WINGMAN_NO_CONTACT_READBACK]
+        # Contact IDs are local to a store. Neither IFF nor the position cache
+        # can be carried across that boundary.
+        enrichment = replace(
+            self.enrichment, cache=WorldEnrichmentCache(), iff_facts={}
+        )
         descriptor, clock, sector, relative, band = self._parse_target_slots(slots)
         distance, mark, mark_sector = self._parse_target_extras(slots)
+        restrict_to_ids = None
         if slots.get("referent"):
-            contact_id, lines = self._resolve_referent_target(
-                now_sim,
-                descriptor=descriptor,
-                clock=clock,
-                sector=sector,
-                relative=relative,
-                band=band,
-            )
-        else:
-            outcome, lines = self._choose_attack_target(
-                now_sim,
-                descriptor,
-                clock,
-                sector,
-                relative,
-                band,
-                range_km=distance,
-                mark=mark,
-                mark_sector=mark_sector,
-            )
-            if outcome is None or isinstance(outcome, Choice):
-                return outcome, lines
-            contact_id = outcome.contact_id
-        if contact_id is None:
-            return None, lines
-        result = describe_contact(
-            self.store, contact_id, now_sim, enrichment=self.enrichment
+            prior = store.contact(selected) if selected is not None else None
+            if prior is None or certainty_of(prior, now_sim) == "lost":
+                return None, [WINGMAN_NO_CONTACT_READBACK]
+            restrict_to_ids = (prior.id,)
+        outcome, lines = self._choose_attack_target(
+            now_sim,
+            descriptor,
+            clock,
+            sector,
+            relative,
+            band,
+            range_km=distance,
+            mark=mark,
+            mark_sector=mark_sector,
+            store=store,
+            enrichment=enrichment,
+            restrict_to_ids=restrict_to_ids,
         )
+        if outcome is None and lines == [render_no_contact().text]:
+            return None, [WINGMAN_NO_CONTACT_READBACK]
+        if outcome is None or isinstance(outcome, Choice):
+            return outcome, lines
+        contact_id = outcome.contact_id
+        result = describe_contact(store, contact_id, now_sim, enrichment=enrichment)
         if result is None:
-            return None, [render_lost_contact().text]
+            return None, [WINGMAN_NO_CONTACT_READBACK]
         return contact_id, [render_target_readback(result["facts"]).text]
 
     def _select_contact(
@@ -8037,6 +8055,8 @@ class CrewConsole:
         relative: RelativeSector | None,
         band: str | None,
         restrict_to_ids: Collection[str] | None = None,
+        store: ContactStore | None = None,
+        enrichment: EnrichmentContext | None = None,
     ) -> ReportScope:
         """Which contacts a report is *about*, plus how to answer when that
         set is empty -- `_handle_report`'s filtering half, pulled out as a
@@ -8065,8 +8085,10 @@ class CrewConsole:
         by construction: a caller passing `restrict_to_ids` is asking
         "which of *these* specific mentioned ids survive the qualifier,"
         not "which currently-live contacts match"."""
-        assert self.enrichment is not None
-        heading = self.enrichment.ownship.heading_true_deg
+        store = self.store if store is None else store
+        enrichment = self.enrichment if enrichment is None else enrichment
+        assert enrichment is not None
+        heading = enrichment.ownship.heading_true_deg
         # The rear-hemisphere label reads the mask for whichever station
         # Petrovich currently occupies, not always the co-pilot's.
         rear_cutoff_deg = mask_for(self.petrovich_station()).rear_cutoff_deg
@@ -8115,7 +8137,7 @@ class CrewConsole:
 
         band_bounds = _REPORT_BAND_BOUNDS_M[band] if band is not None else None
         facts_list: list[dict[str, object]] = []
-        for result in get_contacts(self.store, now_sim, enrichment=self.enrichment):
+        for result in get_contacts(store, now_sim, enrichment=enrichment):
             facts = result["facts"]
             if restrict_to_ids is not None:
                 if facts.get("id") not in restrict_to_ids:

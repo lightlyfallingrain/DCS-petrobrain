@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 
@@ -22,7 +22,8 @@ class _Exchange:
     expires: float
     next_at: float
     late: deque[int] = field(default_factory=deque)
-    transmitted: bool = False
+    readbacks: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    transmitted_readbacks: set[tuple[str, ...]] = field(default_factory=set)
     turn_blocked: bool = False
 
 
@@ -63,12 +64,20 @@ class ReplyScheduler:
         accepted: frozenset[int],
         *,
         check_in: bool = False,
+        readbacks: Mapping[int, tuple[str, ...]] | None = None,
     ) -> None:
         """Replace older unsent replies, allowing a pending line to settle."""
         self._generation += 1
         turns = deque(sorted(set(expected)))
         self._current = (
-            _Exchange(turns, accepted, check_in, now + self._exchange_timeout, now)
+            _Exchange(
+                turns,
+                accepted,
+                check_in,
+                now + self._exchange_timeout,
+                now,
+                readbacks=dict(readbacks or {}),
+            )
             if accepted.intersection(turns)
             else None
         )
@@ -96,7 +105,8 @@ class ReplyScheduler:
         if at is not None:
             self._pending.expires = at + self._playback_timeout
         if self._current is not None and reply.exchange == self._generation:
-            self._current.transmitted = True
+            lines = self._current.readbacks.get(reply.number, ())
+            self._current.transmitted_readbacks.add(lines)
 
     def complete(self, reply: Reply, now: float, *, transmitted: bool = False) -> None:
         """Release one matching line on playback completion or delivery failure."""
@@ -148,8 +158,11 @@ class ReplyScheduler:
         return None
 
     def _offer(self, current: _Exchange, number: int, now: float) -> Reply:
+        lines = current.readbacks.get(number, ())
         reply = Reply(
-            self._generation, number, full=not (current.check_in or current.transmitted)
+            self._generation,
+            number,
+            full=not current.check_in and lines not in current.transmitted_readbacks,
         )
         self._pending = _Pending(reply, now + self._playback_timeout)
         return reply

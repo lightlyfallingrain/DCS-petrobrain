@@ -126,3 +126,20 @@ def test_expired_or_cancelled_exchange_has_no_further_replies() -> None:
     assert not scheduler.is_current(cancelled, 6)
     scheduler.complete(cancelled, 7, transmitted=True)
     assert scheduler.poll(7, _ready) is None
+
+
+def test_each_distinct_readback_is_full_once_per_exchange() -> None:
+    scheduler = _scheduler()
+    scheduler.start(
+        0,
+        [2, 3, 4],
+        frozenset({2, 3, 4}),
+        readbacks={2: ("Engaging.",), 3: ("No contact.",), 4: ("Engaging.",)},
+    )
+    two = scheduler.poll(0, _ready)
+    assert two == Reply(1, 2, True)
+    scheduler.complete(two, 1, transmitted=True)
+    three = scheduler.poll(3, _ready)
+    assert three == Reply(1, 3, True)
+    scheduler.complete(three, 4, transmitted=True)
+    assert scheduler.poll(6, _ready) == Reply(1, 4, False)

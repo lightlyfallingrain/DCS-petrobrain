@@ -1653,6 +1653,9 @@ def render_watch_group_readback(count: int) -> OutgoingSpeech:
     return OutgoingSpeech(text=f"Watching {spoken}.", template="readback")
 
 
+WINGMAN_NO_CONTACT_READBACK = "No contact."
+
+
 def render_no_contact(only_clock_label: str | None = None) -> OutgoingSpeech:
     """`follow`'s match-floor failure: "watch nothing and say so" rather
     than watching the least-bad candidate, which would be worse than

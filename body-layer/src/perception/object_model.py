@@ -679,3 +679,32 @@ def profile_for(object_type: str) -> ObjectTypeProfile:
                 return profile
 
     return _DEFAULT_PROFILE
+
+
+def classification_for_tier(
+    tier: str, object_type: str, op_class: str
+) -> tuple[str, int]:
+    """Map `visibility.check_visibility`'s achieved `tier` to
+    `(classification_raw, classification_level)`:
+
+    - `hires` -> `reporting_names.reporting_name_for(object_type)` at level
+      3 (type) -- ground truth, exactly as the scope channel already emits
+      (`hybrid_source.py`). Falls back to `op_class` at level 2 when the
+      lookup misses (an `object_type` this DCS version's reporting-name
+      table doesn't cover, `reporting_name_for`'s own docstring): Petrovich
+      cannot speak a name he does not have, even from a close, clear look,
+      so the claim degrades to class rather than emitting `None`.
+    - `medres` -> `op_class` at level 2 (class).
+    - `lowres` -> `DEFAULT_OP_CLASS` at level 1 (presence) --
+      "something is there," ED's only catch-all
+      (`belief.classification.PRESENCE_CLASS`, same value, not imported per
+      the `perception`/`belief` boundary above).
+    """
+    if tier == "hires":
+        reporting_name = reporting_name_for(object_type)
+        if reporting_name is not None:
+            return reporting_name, 3
+        return op_class, 2
+    if tier == "medres":
+        return op_class, 2
+    return DEFAULT_OP_CLASS, 1

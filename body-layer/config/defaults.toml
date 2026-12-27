@@ -800,6 +800,27 @@ LOWRES_ANGULAR_RADIUS_RAD = 0.003
 # source: perception/visibility.py:MEDRES_ANGULAR_RADIUS_RAD
 MEDRES_ANGULAR_RADIUS_RAD = 0.014
 
+[perception.wingman_source]
+# Maximum exposure credited to a single scan after a polling gap.
+# status: judgement | range: 1.0 .. 10.0
+# source: perception/wingman_source.py:MAX_SCAN_ELAPSED_S
+MAX_SCAN_ELAPSED_S = 3.0
+
+# Detection rate at the near end of the unaided presence envelope.
+# status: judgement | range: 0.25 .. 10.0
+# source: perception/wingman_source.py:NEAR_DETECTION_RATE_HZ
+NEAR_DETECTION_RATE_HZ = 2.0
+
+# Minimum simulation time between independent scans.
+# status: judgement | range: 0.25 .. 5.0
+# source: perception/wingman_source.py:SCAN_INTERVAL_S
+SCAN_INTERVAL_S = 1.0
+
+# Visual search extent either side of the wingman’s heading.
+# status: judgement | range: 30.0 .. 150.0
+# source: perception/wingman_source.py:VIEW_HALF_ANGLE_DEG
+VIEW_HALF_ANGLE_DEG = 110.0
+
 [wingbrain.auto_status]
 # Time from a transmitted warning to the next unacknowledged warning.
 # status: judgement | range: 5.0 .. 120.0
@@ -826,6 +847,11 @@ STATUS_MAX_AGE_S = 3.0
 # status: judgement | range: 0.2 .. 10.0
 # source: wingbrain/manager.py:WINGBRAIN_TICK_S
 WINGBRAIN_TICK_S = 1.0
+
+# World objects and pilot telemetry have independent poll clocks.
+# status: judgement | range: 1.0 .. 10.0
+# source: wingbrain/manager.py:WORLD_SAMPLE_MAX_SKEW_S
+WORLD_SAMPLE_MAX_SKEW_S = 3.0
 
 [wingbrain.radio_replies]
 # Maximum age of an exchange before unsent replies expire.

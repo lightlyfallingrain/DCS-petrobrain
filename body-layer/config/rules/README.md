@@ -291,7 +291,7 @@ Rules cannot catch the failure themselves.
 
 ### Wingman actions
 
-On radio, `wingman.set_target(descriptor, clock, sector, relative, band, referent, range_km, mark, mark_sector, unheard, wingman)` resolves the player's contact and returns its readback in `text`. Both targeting actions return `queued` and give a `reason` on refusal. Ambiguity requires a repeat. `wingman.engage(weapon, wingman)` attacks successive members with the optional guns, rockets or missiles. Rejoin cancels the attack and keeps the selection. Completion clears it and fires `wingman-target-destroyed`.
+On radio, `wingman.set_target(descriptor, clock, sector, relative, band, referent, range_km, mark, mark_sector, unheard, wingman)` resolves a contact in the addressed wingman's belief using the player's frame and returns its readback in `text`. The built-in radio commands run separately for each addressed wingman. Both targeting actions return `queued` and give a `reason` on refusal. Ambiguity requires a repeat. `wingman.engage(weapon, wingman)` uses that wingman's selected contact. Rejoin cancels the attack and keeps the selection.
 
 `wingman.*` flies the AI wingmen of the player's flight (WB-3, `plans/wb-3-flight-control/plan.md`).
 Each call is queued and returns at once; the wingman acts within about a second. `wingman` is the
@@ -385,6 +385,8 @@ end)
   | `wingman-arrived` | it reaches a `wingman.fly_to` point, after switching to hold or rejoin; a command from the handler replaces that |
   | `wingman-damaged` | its damage level drops; at most once per `DAMAGED_COOLDOWN_S` (tuning, 30 s) |
   | `wingman-separated` | flying formation, it is farther than `SEPARATED_M` (tuning, 3 km) from you; again only after it came back within `REJOINED_M` (2 km) |
+  | `wingman-target-destroyed` | the last live member of an engaged contact is gone and the wingman rejoins |
+  | `wingman-target-lost` | a queued engagement or the next attack cannot resolve its contact |
   | `wingman-lost` | its unit is destroyed or removed, not at mission end. Petrovich speaks the lines, and `wingman.*` without a number goes to every remaining wingman |
 - `effector.sequence([{ step_delay_s = n }])` — a new, empty table. `step_delay_s` (0–10 s) is
   the gap after each write, as the `.md` header; left out, it is the tunable

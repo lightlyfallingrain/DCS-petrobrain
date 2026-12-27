@@ -30,16 +30,19 @@ wingbrains' ticks -- for body-layer to run after the poll (`take_triggers`)."""
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 import tuning
 from aircraft_client import AircraftLayerError
-from wingbrain.commands import WingmanCommand, parse_command
+from perception.association import WorldObjectCandidate
+from wingbrain.commands import WingmanCommand, WingmanCommandError, parse_command
 from wingbrain.status import nonnegative_number, status_report
-from wingbrain.target import TargetObjects
 from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
 from wingbrain.wingbrain import Wingbrain
 
@@ -76,6 +79,22 @@ STATUS_MAX_AGE_S: Final[float] = tuning.real(
 )
 
 
+#: World objects and pilot telemetry have independent poll clocks.
+WORLD_SAMPLE_MAX_SKEW_S: Final[float] = tuning.real(
+    "wingbrain.manager.WORLD_SAMPLE_MAX_SKEW_S",
+    3.0,
+    lo=1.0,
+    hi=10.0,
+    status="judgement",
+)
+
+
+@dataclass(frozen=True)
+class _PublishedFlight:
+    rows: tuple[dict[str, object], ...] = ()
+    members: tuple[Wingbrain, ...] = ()
+
+
 class FlightFeeds(Protocol):
     """The aircraft-layer reads the manager needs; `AircraftLayerClient`
     satisfies it. Each raises `AircraftLayerError` on failure."""
@@ -97,21 +116,22 @@ class WingbrainManager:
         self,
         feeds: FlightFeeds,
         theatre: Callable[[], str | None] = lambda: None,
-        belief: ContactStore | None = None,
-        target_objects: TargetObjects | None = None,
     ) -> None:
         self._feeds = feeds
         self._theatre = theatre
-        self._belief = belief
-        self._target_objects = target_objects
         self._wingbrains: dict[str, Wingbrain] = {}
         self._finished: set[str] = set()
         self._finished_sequence: int | None = None
         self._link_down_since: float | None = None
         self._sequence: int | None = None
         self._unit_velocity: dict[str, Any] | None = None
-        self._commands: queue.SimpleQueue[WingmanCommand] = queue.SimpleQueue()
-        self._view: tuple[dict[str, object], ...] = ()
+        self._commands: queue.SimpleQueue[
+            tuple[WingmanCommand, tuple[Wingbrain, ...]]
+        ] = queue.SimpleQueue()
+        self._published = _PublishedFlight()
+        self._candidate_key: tuple[str, float] | None = None
+        self._candidates: tuple[WorldObjectCandidate, ...] = ()
+        self._roster_started_at: float | None = None
         self._warned_goal: dict[str, int] = {}
         self._triggers: list[tuple[str, int]] = []
 
@@ -123,7 +143,22 @@ class WingbrainManager:
     def view(self) -> tuple[dict[str, object], ...]:
         """The running wingbrains as of the last poll: flight number, unit,
         type, goal and how many contacts its belief holds."""
-        return self._view
+        return self._published.rows
+
+    def belief(self, number: int) -> ContactStore | None:
+        """The addressed wingman's store. Rule dispatch uses the poll thread."""
+        brain = self._for_number(number)
+        return brain.belief if brain is not None else None
+
+    def has_target(self, number: int, contact_id: str, now_sim: float | None) -> bool:
+        brain = self._for_number(number)
+        return brain is not None and bool(brain.target_objects(contact_id, now_sim))
+
+    def _for_number(self, number: int) -> Wingbrain | None:
+        return next(
+            (brain for brain in self._wingbrains.values() if brain.number == number),
+            None,
+        )
 
     def status(self, flight_number: int) -> str:
         """Capture a radio report from the latest mission-matched crew poll."""
@@ -161,16 +196,20 @@ class WingbrainManager:
         "NO_WINGMAN" | "NO_SUCH_WINGMAN"}`; raises `WingmanCommandError` for
         a malformed one."""
         command = parse_command(data)
-        numbers = sorted(int(str(entry["number"])) for entry in self._view)
-        if not numbers:
+        if command.kind == "set_target" and command.number is None:
+            raise WingmanCommandError(
+                "'number' is required for a wingman's local contact"
+            )
+        members = self._published.members
+        if not members:
             return {"ok": False, "reason": "NO_WINGMAN"}
-        if command.number is not None and command.number not in numbers:
+        recipients = tuple(
+            brain for brain in members if command.number in (None, brain.number)
+        )
+        if not recipients:
             return {"ok": False, "reason": "NO_SUCH_WINGMAN"}
-        self._commands.put(command)
-        return {
-            "ok": True,
-            "numbers": numbers if command.number is None else [command.number],
-        }
+        self._commands.put((command, recipients))
+        return {"ok": True, "numbers": sorted(brain.number for brain in recipients)}
 
     def take_triggers(self) -> list[tuple[str, int]]:
         """The wingman triggers recorded since the last call, as `(trigger,
@@ -178,10 +217,12 @@ class WingbrainManager:
         triggers, self._triggers = self._triggers, []
         return triggers
 
-    def poll(self, mission_sequence: int | None, now: float) -> None:
+    def poll(
+        self, mission_sequence: int | None, now: float, now_sim: float | None = None
+    ) -> None:
         """One crew poll. `mission_sequence` is body-layer's current
         mission-start sequence (`None` before any); `now` is
-        `time.monotonic()`."""
+        `time.monotonic()`. `now_sim` is the current player telemetry clock."""
         self._unit_velocity = None
         try:
             roster = self._feeds.get_flight_roster_latest()
@@ -194,17 +235,26 @@ class WingbrainManager:
         self._link_down_since = None
 
         if mission_sequence != self._finished_sequence:
+            self.stop_all("new mission")
+            self._candidate_key = None
+            self._candidates = ()
+            self._roster_started_at = None
             self._finished.clear()
             self._finished_sequence = mission_sequence
         self._sequence = mission_sequence
         wanted, reason = _wanted_members(roster, mission_sequence)
+        if wanted and self._roster_started_at is None and roster is not None:
+            self._roster_started_at = nonnegative_number(
+                roster.get("received_wall_clock_s")
+            )
         wanted = {
             name: member
             for name, member in wanted.items()
             if name not in self._finished
         }
-        for name in [n for n in self._wingbrains if n not in wanted]:
-            self._stop(name, reason)
+        for name, brain in list(self._wingbrains.items()):
+            if wanted.get(name) != (brain.unit_type, brain.number):
+                self._stop(name, reason)
         for index, (name, (unit_type, number)) in enumerate(wanted.items()):
             if name not in self._wingbrains:
                 offset = WINGBRAIN_TICK_S * index / max(len(wanted), 1)
@@ -213,15 +263,13 @@ class WingbrainManager:
                     unit_type,
                     number=number,
                     next_tick_at=now + offset,
-                    belief=self._belief,
-                    target_objects=self._target_objects,
                 )
                 logger.info("wingbrain started: %s (%s, #%d)", name, unit_type, number)
                 self._triggers.append((WINGMAN_START, number))
 
-        self._drain_commands()
+        self._drain_commands(now_sim)
         if self._wingbrains:
-            self._tick(now)
+            self._tick(now, now_sim)
         self._publish()
 
     def stop_all(self, reason: str) -> None:
@@ -239,28 +287,57 @@ class WingbrainManager:
                 self._send(brain)
         self.stop_all("body-layer stopping")
 
-    def _drain_commands(self) -> None:
+    def _drain_commands(self, now_sim: float | None) -> None:
         while True:
             try:
-                command = self._commands.get_nowait()
+                command, recipients = self._commands.get_nowait()
             except queue.Empty:
                 return
-            for brain in self._wingbrains.values():
-                if command.number in (None, brain.number) and brain.command(command):
+            for brain in recipients:
+                if self._wingbrains.get(brain.unit_name) is brain and brain.command(
+                    command, now_sim
+                ):
                     self._send(brain)
 
-    def _tick(self, now: float) -> None:
+    def _tick(self, now: float, now_sim: float | None) -> None:
         world_objects = _degradable(self._feeds.get_world_objects_latest)
         unit_velocity = _degradable(self._feeds.get_unit_velocity_latest)
         self._unit_velocity = unit_velocity
         theatre = self._theatre()
+        world_payload = world_objects or {}
+        world_time = nonnegative_number(world_payload.get("dcs_model_time_s"))
+        received_at = nonnegative_number(world_payload.get("received_wall_clock_s"))
+        candidates = None
+        if (
+            theatre is not None
+            and world_time is not None
+            and (
+                now_sim is None or abs(now_sim - world_time) <= WORLD_SAMPLE_MAX_SKEW_S
+            )
+            and (
+                self._roster_started_at is None
+                or (received_at is not None and received_at >= self._roster_started_at)
+            )
+        ):
+            key = (theatre, world_time)
+            if self._candidate_key != key:
+                self._candidates = _decode_candidates(world_objects, theatre)
+                self._candidate_key = key
+            candidates = self._candidates
         for name, brain in list(self._wingbrains.items()):
             if now < brain.next_tick_at:
                 continue
             brain.next_tick_at += WINGBRAIN_TICK_S
             if brain.next_tick_at <= now:
                 brain.next_tick_at = now + WINGBRAIN_TICK_S
-            brain.tick(world_objects, unit_velocity, now, theatre)
+            brain.tick(
+                world_objects,
+                unit_velocity,
+                now,
+                theatre,
+                candidates=candidates,
+                belief_time=now_sim if now_sim is not None else world_time,
+            )
             self._triggers.extend(
                 (trigger, brain.number) for trigger in brain.take_triggers()
             )
@@ -288,18 +365,20 @@ class WingbrainManager:
                 )
 
     def _publish(self) -> None:
-        self._view = tuple(
-            {
-                "number": brain.number,
-                "unit_name": brain.unit_name,
-                "unit_type": brain.unit_type,
-                "target": brain.target_contact,
-                "goal": brain.goal.describe() if brain.goal is not None else None,
-                "belief_contacts": (
-                    len(brain.belief.contacts) if brain.belief is not None else 0
-                ),
-            }
-            for brain in self._wingbrains.values()
+        members = self.wingbrains
+        self._published = _PublishedFlight(
+            rows=tuple(
+                {
+                    "number": brain.number,
+                    "unit_name": brain.unit_name,
+                    "unit_type": brain.unit_type,
+                    "target": brain.target_contact,
+                    "goal": brain.goal.describe() if brain.goal is not None else None,
+                    "belief_contacts": len(brain.belief.contacts),
+                }
+                for brain in members
+            ),
+            members=members,
         )
 
     def _stop(self, name: str, reason: str) -> None:
@@ -336,7 +415,10 @@ def _wanted_members(
             and not isinstance(number, bool)
         ):
             wanted[name] = (unit_type, number)
-    return wanted, "left the flight roster"
+    number_counts = Counter(number for _unit_type, number in wanted.values())
+    return {
+        name: member for name, member in wanted.items() if number_counts[member[1]] == 1
+    }, "left the flight roster"
 
 
 def _degradable(read: Callable[[], Any]) -> dict[str, Any] | None:
@@ -347,3 +429,31 @@ def _degradable(read: Callable[[], Any]) -> dict[str, Any] | None:
     except AircraftLayerError:
         return None
     return result if isinstance(result, dict) else None
+
+
+def _decode_candidates(
+    world_objects: dict[str, Any] | None, theatre: str
+) -> tuple[WorldObjectCandidate, ...]:
+    raw = (world_objects or {}).get("objects")
+    if not isinstance(raw, list):
+        return ()
+    ids = Counter(
+        obj["object_id"]
+        for obj in raw
+        if isinstance(obj, dict) and type(obj.get("object_id")) is int
+    )
+    candidates = []
+    for obj in raw:
+        if (
+            not isinstance(obj, dict)
+            or type(obj.get("object_id")) is not int
+            or ids[obj["object_id"]] != 1
+        ):
+            continue
+        try:
+            candidate = WorldObjectCandidate.from_dict(obj, theatre=theatre)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if all(map(math.isfinite, (candidate.x, candidate.z, candidate.alt_m))):
+            candidates.append(candidate)
+    return tuple(candidates)

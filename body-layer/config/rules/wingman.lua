@@ -115,3 +115,7 @@ when.speech("wingman_disengage", {"disengage", "stop attack", "abort"}, "wingman
 when.trigger("wingman-target-destroyed", "wingman", function()
   say("Target destroyed.")
 end)
+
+when.trigger("wingman-target-lost", "wingman", function()
+  say("Unable, target lost.")
+end)

@@ -412,7 +412,6 @@ from wingbrain.radio_client import (
 )
 from wingbrain.radio_replies import WingmanReplies
 from wingbrain.radio_worker import RadioWorker
-from wingbrain.target import contact_object_ids
 
 logger = logging.getLogger(__name__)
 
@@ -7312,10 +7311,7 @@ def _run_crew_text_poll_loop(
     if wingbrain_manager is None:
         wingbrain_manager = WingbrainManager(
             aircraft_client,
-            belief=runner.store,
-            target_objects=lambda cid: contact_object_ids(
-                runner.store, runner.sources, cid
-            ),
+            theatre=lambda: runner.theatre,
         )
     try:
         if theatre is not None and world_model_db is not None:
@@ -7446,11 +7442,13 @@ def _run_crew_text_poll_loop(
                     seat=_crew_state_before_poll.seat,
                 )
                 # WB-2: start/stop wingbrains for the current mission, after
-                # `run_once` so they tick on this poll's belief (WB-5). Own
+                # `run_once` so they tick with the current mission and clock. Own
                 # guard: a wingbrain fault must never cost Petrovich's poll.
                 try:
                     wingbrain_manager.poll(
-                        runner.last_mission_start_sequence, time.monotonic()
+                        runner.last_mission_start_sequence,
+                        time.monotonic(),
+                        runner.last_t_sim,
                     )
                 except Exception:
                     logger.warning("wingbrain poll failed (continuing)", exc_info=True)
@@ -10164,14 +10162,9 @@ def main() -> None:
 
     # WB-2/WB-3: polled on the poll thread; rule actions and the debug API
     # only queue commands into it.
-    def target_objects(contact_id: str) -> frozenset[int]:
-        return contact_object_ids(crew_console.store, crew_runner.sources, contact_id)
-
     wingbrain_manager = WingbrainManager(
         aircraft_client,
-        target_objects=target_objects,
         theatre=lambda: crew_runner.theatre,
-        belief=crew_console.store,  # WB-5: Petrovich's belief is theirs
     )
     rules_sandbox = RuleSandbox()
     rules_ctx = ActionContext(
@@ -10185,7 +10178,8 @@ def main() -> None:
         waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
         wingman_command=wingbrain_manager.submit,
         wingman_view=lambda: wingbrain_manager.view,
-        wingman_objects=target_objects,
+        wingman_belief=wingbrain_manager.belief,
+        wingman_has_target=wingbrain_manager.has_target,
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,
@@ -10265,6 +10259,7 @@ def main() -> None:
         ),
         radio_worker.retune if radio_worker is not None else None,
         status=wingbrain_manager.status,
+        flight_numbers=lambda: (brain.number for brain in wingbrain_manager.wingbrains),
         acknowledge_bingo=automatic_status.acknowledge
         if automatic_status is not None
         else None,

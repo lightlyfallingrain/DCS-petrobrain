@@ -11,7 +11,7 @@ lines he speaks, because the lost wingman cannot."""
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 _SET_CHANNEL = "wingman_radio_channel"
 _STATUS = "wingman_status"
 _BINGO_ACK = "wingman_bingo_ack"
+_TARGET_RULES = frozenset({"wingman_set_target", "wingman_engage"})
 
 #: Spoken flight numbers. A flight has at most 16 members.
 _CALLSIGNS: tuple[str, ...] = (
@@ -236,6 +237,7 @@ class WingmanRadio:
         retune: Callable[[int, int, int], None] | None = None,
         status: Callable[[int], str] = lambda _: status_report(None, None),
         acknowledge_bingo: Callable[[RadioCommand], None] | None = None,
+        flight_numbers: Callable[[], Iterable[int]] = tuple,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -247,6 +249,7 @@ class WingmanRadio:
         self._retune = retune
         self._status = status
         self._acknowledge_bingo = acknowledge_bingo
+        self._flight_numbers = flight_numbers
 
     def receive(self, call: RadioCommand) -> bool:
         return self.command(
@@ -308,6 +311,8 @@ class WingmanRadio:
         if token == _SET_CHANNEL:
             self._change_channel(received, slots)
             return False
+        if token in _TARGET_RULES:
+            return self._target_command(token, slots, recipients, received)
         self._scope.begin(recipients=recipients)
         try:
             outcome = run_rule(
@@ -322,6 +327,47 @@ class WingmanRadio:
             logger.info("radio: %s reached no wingman, nobody answers", token)
         self._respond(numbers, outcome.lines, received)
         return False
+
+    def _target_command(
+        self,
+        token: str,
+        slots: dict[str, int | str] | None,
+        recipients: frozenset[int] | None,
+        received: RadioCommand | None,
+    ) -> bool:
+        # Keep a combined selection and its engage scoped to one recipient.
+        readbacks: dict[int, tuple[str, ...]] = {}
+        error = False
+        for number in sorted(
+            self._flight_numbers() if recipients is None else recipients
+        ):
+            self._scope.begin(number, recipients=frozenset({number}))
+            try:
+                outcome = run_rule(
+                    self._rule_set(), token, slots, self._sandbox, self._aircraft_type()
+                )
+            finally:
+                addressed = self._scope.end()
+            if outcome.error:
+                error = True
+            elif number in addressed:
+                readbacks[number] = tuple(outcome.lines)
+        if self._replies is not None and received is not None:
+            self._replies.start(
+                received,
+                frozenset(readbacks),
+                lambda reply: readback(
+                    [reply.number], list(readbacks[reply.number]) if reply.full else []
+                )[0],
+                readbacks=readbacks,
+            )
+        else:
+            spoken: set[tuple[str, ...]] = set()
+            for number, lines in readbacks.items():
+                text = readback([number], [] if lines in spoken else list(lines))[0]
+                self._say(number, text, "readback")
+                spoken.add(lines)
+        return error
 
     def _change_channel(
         self, call: RadioCommand | None, slots: dict[str, int | str] | None

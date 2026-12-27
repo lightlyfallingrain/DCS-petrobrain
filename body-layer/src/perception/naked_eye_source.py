@@ -263,8 +263,8 @@ from perception.motion import (
     MOTION_VELOCITY_MAX_SKEW_S,
     evaluate_motion_gate,
 )
+from perception.object_model import classification_for_tier as _classification_for_tier
 from perception.optics import SIGHT_NARROW_OPTIC, SIGHT_WIDE_OPTIC, UNAIDED_OPTIC, Optic
-from perception.reporting_names import reporting_name_for
 from perception.source import (
     OBSERVATION_ID_PREFIX_NAKED_EYE,
     SOURCE_NAKED_EYE_VISUAL_FILTERED,
@@ -1526,15 +1526,6 @@ class NakedEyePerceptionSource:
         )
 
 
-#: Bare `int` mirrors of `belief.classification.SpecificityLevel`'s `CLASS`
-#: (2) and `TYPE` (3) values -- `perception/` must not import `belief/`
-#: (`source.py`'s module docstring), so this module states the same two
-#: integers directly rather than importing the enum. `PRESENCE` (1) is the
-#: bare fallback in `_classification_for_tier`.
-_CLASSIFICATION_LEVEL_CLASS: Final[int] = 2
-_CLASSIFICATION_LEVEL_TYPE: Final[int] = 3
-
-
 def _resolve_velocity_by_object_id(
     objects: list[dict[str, Any]],
     world_objects_t_sim: Any,
@@ -1705,32 +1696,3 @@ def _resolve_los_by_unit_name(
             building_clear=building_clear, terrain_clear=terrain_clear, agl_m=agl_m
         )
     return resolved, skew_s, hour_used, fov_half_deg_used
-
-
-def _classification_for_tier(
-    tier: str, object_type: str, op_class: str
-) -> tuple[str, int]:
-    """Map `visibility.check_visibility`'s achieved `tier` to
-    `(classification_raw, classification_level)`:
-
-    - `hires` -> `reporting_names.reporting_name_for(object_type)` at level
-      3 (type) -- ground truth, exactly as the scope channel already emits
-      (`hybrid_source.py`). Falls back to `op_class` at level 2 when the
-      lookup misses (an `object_type` this DCS version's reporting-name
-      table doesn't cover, `reporting_name_for`'s own docstring): Petrovich
-      cannot speak a name he does not have, even from a close, clear look,
-      so the claim degrades to class rather than emitting `None`.
-    - `medres` -> `op_class` at level 2 (class).
-    - `lowres` -> `object_model.DEFAULT_OP_CLASS` at level 1 (presence) --
-      "something is there," ED's only catch-all
-      (`belief.classification.PRESENCE_CLASS`, same value, not imported per
-      the `perception`/`belief` boundary above).
-    """
-    if tier == "hires":
-        reporting_name = reporting_name_for(object_type)
-        if reporting_name is not None:
-            return reporting_name, _CLASSIFICATION_LEVEL_TYPE
-        return op_class, _CLASSIFICATION_LEVEL_CLASS
-    if tier == "medres":
-        return op_class, _CLASSIFICATION_LEVEL_CLASS
-    return object_model.DEFAULT_OP_CLASS, 1

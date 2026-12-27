@@ -134,6 +134,7 @@ from perception.geometry import (
 from perception.hybrid_source import SOURCE_PETROVICH_DETECTION_ASSOCIATED
 from perception.source import (
     SOURCE_NAKED_EYE_VISUAL_FILTERED,
+    SOURCE_WINGMAN_VISUAL,
     Observation,
     OwnshipState,
 )
@@ -150,6 +151,7 @@ from perception.visibility import NAKED_EYE_RANGE_CAP_M as _NAKED_EYE_RANGE_CAP_
 #: never spuriously rejecting a fusion this module has no data to judge.
 _MAX_DETECTION_RANGE_M: Final[dict[str, float]] = {
     SOURCE_NAKED_EYE_VISUAL_FILTERED: _NAKED_EYE_RANGE_CAP_M,
+    SOURCE_WINGMAN_VISUAL: _NAKED_EYE_RANGE_CAP_M,
     SOURCE_PETROVICH_DETECTION_ASSOCIATED: _HYBRID_RANGE_CAP_M,
 }
 _FALLBACK_MAX_DETECTION_RANGE_M: Final[float] = max(_MAX_DETECTION_RANGE_M.values())
