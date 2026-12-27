@@ -190,7 +190,11 @@ class AudioAdapterClient:
         return result, rules_version
 
     def put_rules(
-        self, version: str, rules: list[tuple[str, tuple[str, ...], str]]
+        self,
+        version: str,
+        rules: list[tuple[str, tuple[str, ...], str]],
+        *,
+        callsign_flights: tuple[str, ...] = (),
     ) -> PutRulesResult:
         """`PUT /rules` (`{"version": version, "rules": [{"id", "patterns",
         "category"}, ...]}`; `patterns` is always a list -- see `RuleSet.
@@ -215,6 +219,8 @@ class AudioAdapterClient:
                 for rule_id, patterns, category in rules
             ],
         }
+        if callsign_flights:
+            payload["callsign_flights"] = list(callsign_flights)
         data = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
             url,

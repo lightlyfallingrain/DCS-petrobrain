@@ -35,7 +35,9 @@ class _NullSink:
 
 @pytest.fixture
 def running_server() -> Iterator[TTSAdapterServer]:
-    server = TTSAdapterServer(_FakeTTSEngine(), _NullSink(), host="127.0.0.1", port=0)
+    server = TTSAdapterServer(
+        _FakeTTSEngine(), _NullSink(), host="127.0.0.1", port=0, debug_api=True
+    )
     server.open()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -393,3 +395,72 @@ def test_unknown_modes_on_the_poll_are_dropped(
 ) -> None:
     _poll(running_server, "?modes=flying,dancing")
     assert running_server._rule_registry.modes == frozenset({"flying"})
+
+
+def test_briefing_callsign_template_tracks_rule_snapshot(
+    running_server: TTSAdapterServer,
+) -> None:
+    rules = [
+        {
+            "id": "callsign_echo",
+            "patterns": ["<address:callsign> echo <count:quantity>"],
+            "category": "always",
+        }
+    ]
+
+    def say(text: str) -> dict[str, object]:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{running_server.port}/debug/say",
+            data=json.dumps({"text": text}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request) as response:
+            result: dict[str, object] = json.loads(response.read())
+        return result
+
+    status, result = _put_rules(
+        running_server,
+        {
+            "version": "v1",
+            "rules": rules,
+            "callsign_flights": ["Springfield1", "Colt4"],
+        },
+    )
+    assert status == 200
+    assert result["accepted"] == ["callsign_echo"]
+    for callsign, expected in (
+        ("six two", "62"),
+        ("062", "062"),
+        ("two", "2"),
+        ("Springfield 1 2", "springfield12"),
+        ("Springfield12", "springfield12"),
+        ("Colt four one", "colt41"),
+        ("Colt four two", "colt42"),
+        ("Dragonfly one", "dragonfly1"),
+        ("Dragonfly one two", "dragonfly12"),
+    ):
+        result = say(f"{callsign}, echo three")
+        assert result["token"] == "callsign_echo", callsign
+        assert result["slots"] == {"address": expected, "count": 3}
+
+    for callsign in (
+        "Springfield one",
+        "Colt three two",
+        "Uzi four two",
+        "Colt4two",
+        "Colt four two one",
+        "six two one four",
+        "Dragonfly two one",
+        "Dragonfly123",
+    ):
+        assert say(f"{callsign} echo three")["token"] is None, callsign
+
+    status, result = _put_rules(running_server, {"version": "v2", "rules": rules})
+    assert status == 200
+    assert result["accepted"] == ["callsign_echo"]
+    assert say("Colt four one echo three")["token"] is None
+    assert say("Dragonfly one echo three")["slots"] == {
+        "address": "dragonfly1",
+        "count": 3,
+    }

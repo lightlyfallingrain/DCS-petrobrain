@@ -20,6 +20,7 @@ from belief.briefing import (
     RouteResultInput,
     StatusResultInput,
     advance_briefing_state,
+    mission_reading_from_full_reading,
     mission_reading_from_route_result,
 )
 
@@ -632,3 +633,35 @@ def test_row12_reset_with_same_key_while_running_does_not_cancel() -> None:
     # freshly-reset `mi_status=None`.
     assert events.start_route_key == _KEY
     assert state.mi_status is None
+
+
+def test_compact_briefing_supplies_callsign_flights_until_reset() -> None:
+    reading = mission_reading_from_full_reading(
+        _KEY,
+        None,
+        {
+            **_FULL_READING,
+            "briefing_facts": {
+                "value": {
+                    "own_callsign": "Colt41",
+                    "friendly_flights": [
+                        {"callsign": "Springfield 1 2, Uzi 32"},
+                        {"callsign": "062"},
+                        {"callsign": "Colt42"},
+                        {"callsign": "malformed label"},
+                        None,
+                    ],
+                },
+            },
+        },
+    )
+    assert reading is not None
+    assert reading.callsign_flights == ("colt4", "springfield1", "uzi3")
+    _, reset_reading, _ = _advance(
+        BriefingState(key=_KEY),
+        reading,
+        reset=True,
+        event_key=_OTHER_KEY,
+        event_theatre="Syria",
+    )
+    assert reset_reading is None
