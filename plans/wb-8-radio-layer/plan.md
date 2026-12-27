@@ -2,7 +2,8 @@
 
 Roadmap: `wingbrain/ROADMAP/WB-8.md` (moves to `radio/ROADMAP/`, see U8). Context: Petrobrain is a
 single-player DCS World video-game add-on; no real hardware is controlled.
-Base `30feb127`.
+Architect verdict at `818c0ead`: **Ready except Mi-24 copilot routing.** Implement the
+common frequency contract. Investigate the selector discrepancy before finalizing that resolver.
 
 ## Goal
 
@@ -35,9 +36,9 @@ player) and a data payload (for the wingbrains).
 | Fact | Source |
 |---|---|
 | Pilot radio selector arg 455; position 0 = R-863, 2 = R-828, others outside WB-8 | cockpit research and SRS `Mi24P.lua` |
-| R-863 = device 49, R-828 = device 51, frequency via device `get_frequency()` | SRS `Mi24P.lua` (precedent, not yet read live here) |
+| R-863 device 49, R-828 device 51. Start with protected `get_frequency()` reads. | SRS; repo research `2026-09-07-petrovich-perception-export.md` |
 | Power R-863 arg 375, R-828 arg 373; volume R-863 511, R-828 339; SPU-8 radio volume pilot 453, operator 657 | switch reference |
-| Copilot SPU-8 mode arg 659 is listed; its radio/ICS positions and routing need verification | `aircraft-layer/research/mi24p-command-surface.md`; user cockpit notes |
+| Copilot arg 659 is a source selector in SRS and Chuck's guide, conflicting with U2. Arg 660 is the separate ICS/radio switch; its audio effect is unverified. | [SRS](https://github.com/ciribob/DCS-SimpleRadioStandalone/blob/master/Scripts/DCS-SRS/Scripts/DCS-SRS-Modules/Mi24P.lua), [guide](https://assets.chucksguides.com/pdf/DCS%20Mi-24P%20Hind%20Guide.pdf#page=99), `mi24p-command-surface.md` |
 | Cockpit audio plays on Windows; the SPU-8 gate and volume scaling are applied per line right before playback | `aircraft-layer/src/collector/audio_sender.py` |
 
 ## Design
@@ -113,11 +114,6 @@ existing SPU-8 gate.
   {kind: "readback"|"trigger", ...}}` instead of `/speak`.
 - `--radio-url` enables wingman radio and requires a fixed net frequency in Hz. Omit the URL to
   disable wingman radio, logged at startup. Wingman speech always uses the radio service.
-
-## Departures from existing patterns
-
-- A second playback gate keyed by line, beside the SPU-8 gate.
-- Wingman speech leaves body-layer through the radio service, not audio-adapter.
 
 ## Stages
 
