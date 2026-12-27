@@ -401,8 +401,9 @@ from store.reader import load_only_region
 from tuning import render_print_tuning, render_startup_block, validate_against_defaults
 from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
+from wingbrain.auto_status import AutomaticStatus
 from wingbrain.manager import WingbrainManager
-from wingbrain.radio import WingmanRadio, WingmanSpeech
+from wingbrain.radio import WingmanRadio, WingmanSpeech, callsign
 from wingbrain.radio_client import (
     RADIO_CHECK_IN,
     RadioAddressee,
@@ -7113,6 +7114,7 @@ def _run_crew_text_poll_loop(
     radio_worker: RadioWorker | None = None,
     wingman_radio: WingmanRadio | None = None,
     wingman_replies: WingmanReplies | None = None,
+    automatic_status: AutomaticStatus | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -7423,6 +7425,15 @@ def _run_crew_text_poll_loop(
                         for wingman in wingbrain_manager.wingbrains
                     }
                     mission = runner.last_mission_start_sequence
+                    if automatic_status is not None:
+                        automatic_status.observe(
+                            mission,
+                            members,
+                            {
+                                number: wingbrain_manager.status_fields(member)
+                                for number, member in members.items()
+                            },
+                        )
                     if wingman_replies is not None:
                         wingman_replies.refresh(mission, members)
                     for call in radio_worker.poll(
@@ -7451,6 +7462,8 @@ def _run_crew_text_poll_loop(
                         crew_console.action_file_error_pending = True
                 if wingman_replies is not None:
                     wingman_replies.poll()
+                if automatic_status is not None:
+                    automatic_status.poll()
                 if runner.optic_state.point_clear_label is not None:
                     # A bounded `look <o'clock>`/`look <compass>` just
                     # completed `POINT_SWEEP_COUNT` traversals with nothing
@@ -8923,6 +8936,8 @@ def _run_crew_text_poll_loop(
                 ),
             )
     finally:
+        if automatic_status is not None:
+            automatic_status.observe(None, {}, {})
         wingbrain_manager.shutdown()
         _log_live_los_coverage_summary(runner.sources)
         if trace_writer is not None:
@@ -10193,6 +10208,11 @@ def main() -> None:
     )
     if wingman_replies is not None:
         crew_console.wingman_playback_ended = wingman_replies.playback_ended
+    automatic_status = (
+        AutomaticStatus(wingman_speech.queue_status, callsign)
+        if wingman_speech is not None
+        else None
+    )
     wingman_radio = WingmanRadio(
         lambda: rule_runtime.rule_set,
         rule_runtime.sandbox,
@@ -10205,6 +10225,9 @@ def main() -> None:
         ),
         radio_worker.retune if radio_worker is not None else None,
         status=wingbrain_manager.status,
+        acknowledge_bingo=automatic_status.acknowledge
+        if automatic_status is not None
+        else None,
     )
 
     def _transmit_radio_command(
@@ -10263,6 +10286,7 @@ def main() -> None:
             radio_worker,
             wingman_radio,
             wingman_replies,
+            automatic_status,
         ),
         daemon=True,
     )

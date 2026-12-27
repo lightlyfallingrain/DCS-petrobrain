@@ -134,7 +134,8 @@ end
 local function ammunition(unit)
     local ammo = unit:getAmmo()
     if type(ammo) ~= "table" then return nil end
-    local fields = {}
+    local fields, grouped = {}, {}
+    local category = Weapon and Weapon.Category or {}
     for _, entry in pairs(ammo) do
         local count = entry.count
         if type(count) ~= "number" or count < 0 or count > 1000000 or count % 1 ~= 0 then return nil end
@@ -144,15 +145,23 @@ local function ammunition(unit)
             if type(name) ~= "string" or name == "" then name = desc.typeName end
             if type(name) ~= "string" or #name == 0 or #name > 128
                 or name:find("%c") or #fields >= 64 then return nil end
-            fields[#fields + 1] = hex(name) .. ":" .. tostring(count)
+            local amount = ":" .. tostring(count)
+            fields[#fields + 1] = hex(name) .. amount
+            if category.ROCKET ~= nil and desc.category == category.ROCKET then
+                name = "rockets"
+            elseif category.BOMB ~= nil and desc.category == category.BOMB then
+                name = "bombs"
+            end
+            grouped[#grouped + 1] = hex(name) .. amount
         end
     end
-    return table.concat(fields, ",")
+    return table.concat(fields, ","), table.concat(grouped, ",")
 end
 local function wingmanStatus()
     local flight = _G.PetrobrainFlight
     if flight == nil or flight.sequence == nil then return "" end
     local records = { tostring(flight.sequence) }
+    local grouped = { records[1] }
     for number, name in pairs(flight.units) do
         if number <= 16 and #name <= 256 then
             local unit = Unit.getByName(name)
@@ -161,14 +170,17 @@ local function wingmanStatus()
             end)
             if eligible and isAI then
                 local fuelOk, fuel = pcall(fuelMass, unit)
-                local ammoOk, ammo = pcall(ammunition, unit)
-                records[#records + 1] = hex(name) .. "|"
+                local ammoOk, ammo, groups = pcall(ammunition, unit)
+                local nameHex = hex(name)
+                records[#records + 1] = nameHex .. "|"
                     .. tostring(fuelOk and fuel or "-") .. "|"
                     .. (ammoOk and ammo or "-")
+                -- Reuse the status row framing with an unused fuel column.
+                grouped[#grouped + 1] = nameHex .. "|-|" .. (ammoOk and groups or "-")
             end
         end
     end
-    return table.concat(records, "\n")
+    return table.concat(records, "\n") .. ";" .. table.concat(grouped, "\n")
 end
 local parts = {}
 local count = 0
@@ -223,8 +235,18 @@ local function sendPayload(payload, bridgeCallMs, status)
         sendSocket = socket.udp()
     end
     local data = { payload = payload, bridge_call_ms = bridgeCallMs }
-    if status ~= "" and #status <= 8192 then data.wingman_status = status end
+    local split = status:find(";", 1, true)
+    local groups = split and status:sub(split + 1) or ""
+    if split then status = status:sub(1, split - 1) end
+    if status ~= "" and #status <= 8192 then
+        data.wingman_status = status
+        if groups ~= "" and #groups <= 8192 then data.wingman_ammo_groups = groups end
+    end
     local envelope = JSON:encode(data)
+    if #envelope > 65507 and data.wingman_ammo_groups then
+        data.wingman_ammo_groups = nil
+        envelope = JSON:encode(data)
+    end
     if #envelope > 65507 and data.wingman_status then
         data.wingman_status = nil
         envelope = JSON:encode(data)

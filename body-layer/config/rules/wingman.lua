@@ -63,6 +63,11 @@ when.speech("wingman_radio_channel",
 
 -- Aircraft status is queried for each recipient on the crew poll.
 when.speech("wingman_status", "status", "wingman", function() end)
+-- The live radio exchange accepts only literal acknowledgements.
+when.speech("wingman_bingo_ack",
+    {"copy", "roger", "copy bingo fuel", "roger bingo fuel"},
+    "wingman", function() end)
+
 
 when.trigger("wingman-arrived", "wingman", function()
   say("At the point.")

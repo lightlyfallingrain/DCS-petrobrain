@@ -43,6 +43,14 @@ class RadioCommand:
     frequency_hz: int | None = None
 
 
+@dataclass(frozen=True)
+class RadioTransmission:
+    epoch: str | None
+    sequence: int | None
+    frequency_hz: int
+    playback_queued: bool
+
+
 class RadioClient:
     def __init__(self, base_url: str, frequency_hz: int) -> None:
         self._url = base_url.rstrip("/")
@@ -91,6 +99,29 @@ class RadioClient:
         expected_frequency_hz: int | None = None,
     ) -> bool | None:
         """Return whether playback was queued, or None without a transmission."""
+        result = self.send(
+            sender,
+            speech,
+            data,
+            correlation_id=correlation_id,
+            expected_frequency_hz=expected_frequency_hz,
+        )
+        return result.playback_queued if result is not None else None
+
+    def send(
+        self,
+        sender: str,
+        speech: str,
+        data: dict[str, object],
+        *,
+        correlation_id: str | None = None,
+        expected_frequency_hz: int | None = None,
+        require_epoch: bool = False,
+    ) -> RadioTransmission | None:
+        """Return accepted transmission details for a later acknowledgement."""
+        epoch = self._epoch
+        if require_epoch and epoch is None:
+            return None
         payload: dict[str, object] = {
             "host": self._host,
             "from": sender,
@@ -107,9 +138,16 @@ class RadioClient:
         if result is None:
             logger.warning("radio transmission failed for %s", sender)
             return None
-        if type(result.get("frequency_hz")) is not int:
+        frequency = result.get("frequency_hz")
+        if type(frequency) is not int:
             return None
-        return result.get("playback_queued") is True
+        sequence = result.get("seq")
+        return RadioTransmission(
+            epoch if epoch == self._epoch else None,
+            sequence if type(sequence) is int else None,
+            frequency,
+            result.get("playback_queued") is True,
+        )
 
     def poll(
         self,

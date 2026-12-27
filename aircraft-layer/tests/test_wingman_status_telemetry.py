@@ -33,10 +33,13 @@ local function make(name, fuel, ammo, human)
     units[#units + 1] = unit
     byName[name] = unit
 end
+Weapon = {Category = {ROCKET = 2, BOMB = 3}}
 make("Two:|", 1.25, {
     {count = 2, desc = {displayName = "Type: A, B | C"}},
     {count = 3, desc = {displayName = "Type: A, B | C"}},
-    {count = 1, desc = {typeName = "Fallback"}},
+    {count = 1, desc = {typeName = "Fallback", category = 2}},
+    {count = 5, desc = {displayName = "Rocket B", category = 2}},
+    {count = 1, desc = {displayName = "Bomb C", category = 3}},
 })
 make("Three", 0, {})
 make("Four", nil, {{count = 1, desc = {typeName = "Shell"}}})
@@ -82,10 +85,12 @@ def test_lua_telemetry_companion_preserves_status_and_velocity() -> None:
     end = int(size)
     cache = UnitVelocityCache()
     receiver = UnitVelocityReceiver(cache)
+    raw, _, groups = frame[end:].partition(b";")
     envelope = {
         "payload": frame[:end].decode(),
         "bridge_call_ms": 1.0,
-        "wingman_status": frame[end:].decode(),
+        "wingman_status": raw.decode(),
+        "wingman_ammo_groups": groups.decode(),
     }
     receiver._handle_datagram(json.dumps(envelope).encode())
     snapshot = cache.latest()
@@ -94,12 +99,38 @@ def test_lua_telemetry_companion_preserves_status_and_velocity() -> None:
     assert snapshot.to_dict()["wingman_status"] == {
         "sequence": 7,
         "wingmen": {
-            "Two:|": {"fuel_kg": 1250, "ammo": {"Type: A, B | C": 5, "Fallback": 1}},
-            "Three": {"fuel_kg": 0, "ammo": {}},
-            "Four": {"fuel_kg": None, "ammo": {"Shell": 1}},
+            "Two:|": {
+                "fuel_kg": 1250,
+                "ammo": {
+                    "Type: A, B | C": 5,
+                    "Fallback": 1,
+                    "Rocket B": 5,
+                    "Bomb C": 1,
+                },
+                "ammo_groups": {"Type: A, B | C": 5, "rockets": 6, "bombs": 1},
+            },
+            "Three": {"fuel_kg": 0, "ammo": {}, "ammo_groups": {}},
+            "Four": {
+                "fuel_kg": None,
+                "ammo": {"Shell": 1},
+                "ammo_groups": {"Shell": 1},
+            },
             "Five": {"fuel_kg": 500, "ammo": None},
         },
     }
+
+    envelope["wingman_ammo_groups"] = "8\n54776f3a7c|-|"
+    receiver._handle_datagram(json.dumps(envelope).encode())
+    wrong_mission = cache.latest()
+    assert wrong_mission is not None
+    status = wrong_mission.to_dict()["wingman_status"]["wingmen"]["Two:|"]
+    assert status["ammo"] == {
+        "Type: A, B | C": 5,
+        "Fallback": 1,
+        "Rocket B": 5,
+        "Bomb C": 1,
+    }
+    assert "ammo_groups" not in status
 
     envelope["wingman_status"] = "7\n54776f3a7c|1250|ff:5"
     receiver._handle_datagram(json.dumps(envelope).encode())

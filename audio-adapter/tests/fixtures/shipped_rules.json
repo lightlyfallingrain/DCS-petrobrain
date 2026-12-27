@@ -742,6 +742,17 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_bingo_ack",
+  "patterns": [
+   "copy",
+   "roger",
+   "copy bingo fuel",
+   "roger bingo fuel"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_disengage",
   "patterns": [
    "disengage",

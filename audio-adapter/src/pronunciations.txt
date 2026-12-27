@@ -62,6 +62,7 @@ barometric B AE R AX M EH T R IH K
 be B IY
 bearing B EH R IH NG
 between B IH T W IY N
+bingo B IH NG G OW
 bravo B R AA V OW
 break B R EY K
 briefing B R IY F IH NG
@@ -75,6 +76,7 @@ close K L OW S
 closer K L OW S ER
 contacts K AA N T AE K T S
 controls K AX N T R OW L Z
+copy K AA P IY
 current K ER AX N T
 day D EY
 defence D IH F EH N S
@@ -118,6 +120,7 @@ fourteen F AO R T IY N
 foxtrot F AA K S T R AA T
 friendly F R EH N D L IY
 from F R AH M
+fuel F Y UW AX L
 full F UH L
 further F ER DH ER
 golf G AA L F
@@ -194,6 +197,7 @@ repeat R IH P IY T
 report R IY P AO R T
 right R AY T
 rockets R AA K AX T S
+roger R AA JH ER
 romeo R OW M IY OW
 route R UW T
 safe S EY F

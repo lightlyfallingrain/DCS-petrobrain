@@ -800,6 +800,22 @@ LOWRES_ANGULAR_RADIUS_RAD = 0.003
 # source: perception/visibility.py:MEDRES_ANGULAR_RADIUS_RAD
 MEDRES_ANGULAR_RADIUS_RAD = 0.014
 
+[wingbrain.auto_status]
+# Provisional threshold until the flight briefing supplies bingo fuel.
+# status: judgement | range: 1.0 .. 2000.0
+# source: wingbrain/auto_status.py:BINGO_FUEL_KG
+BINGO_FUEL_KG = 200.0
+
+# Time from a transmitted warning to the next unacknowledged warning.
+# status: judgement | range: 5.0 .. 120.0
+# source: wingbrain/auto_status.py:BINGO_REPEAT_S
+BINGO_REPEAT_S = 20.0
+
+# Wait before retrying an automatic line the radio did not accept.
+# status: judgement | range: 0.5 .. 10.0
+# source: wingbrain/auto_status.py:RETRY_S
+RETRY_S = 2.0
+
 [wingbrain.manager]
 # How long the aircraft layer may be unreachable before every wingbrain stops.
 # status: judgement | range: 1.0 .. 60.0

@@ -42,6 +42,10 @@ An empty ammo list means known empty. The companion shares the snapshot's
 timestamps and is decoded independently of velocity. The Hook omits a
 companion larger than 8192 bytes or one that would overflow the UDP datagram.
 
+The optional `wingman_ammo_groups` companion uses the same row framing with
+unused fuel fields and matches the same mission and weapon count. Older peers
+continue to use the unchanged named ammunition counts.
+
 `UnitVelocitySnapshot.from_wire` is the only supported way to turn the envelope
 into the typed record the rest of the pipeline works with -- mirrors
 `world_objects.WorldObjectsSnapshot.from_dict`'s role for that sibling feed.
@@ -68,7 +72,7 @@ schema can raise past without breaking `from_wire`'s single-pass parse."""
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 
@@ -108,9 +112,13 @@ class UnitVelocitySample:
 class WingmanStatus:
     fuel_kg: float | None
     ammo: dict[str, int] | None
+    ammo_groups: dict[str, int] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"fuel_kg": self.fuel_kg, "ammo": self.ammo}
+        data: dict[str, Any] = {"fuel_kg": self.fuel_kg, "ammo": self.ammo}
+        if self.ammo_groups is not None:
+            data["ammo_groups"] = self.ammo_groups
+        return data
 
 
 def _parse_fuel(text: str) -> float | None:
@@ -191,6 +199,7 @@ class UnitVelocitySnapshot:
         bridge_call_ms: float,
         received_wall_clock_s: float,
         wingman_status: object = None,
+        wingman_ammo_groups: object = None,
     ) -> UnitVelocitySnapshot:
         """Parse one `"<unit_count>|<dcs_model_time_s>|<entries>"` compact
         string (module docstring) into a typed snapshot. `entries` may be
@@ -221,13 +230,26 @@ class UnitVelocitySnapshot:
             sample = _parse_entry(entry)
             samples[sample.unit_name] = sample
 
+        status = _parse_wingman_status(wingman_status)
+        groups = _parse_wingman_status(wingman_ammo_groups)
+        if status is not None and groups is not None and status[0] == groups[0]:
+            for name, row in groups[1].items():
+                current = status[1].get(name)
+                if (
+                    current is not None
+                    and current.ammo is not None
+                    and row.ammo is not None
+                    and sum(current.ammo.values()) == sum(row.ammo.values())
+                ):
+                    status[1][name] = replace(current, ammo_groups=row.ammo)
+
         return UnitVelocitySnapshot(
             dcs_model_time_s=dcs_model_time_s,
             received_wall_clock_s=received_wall_clock_s,
             unit_count=unit_count,
             bridge_call_ms=bridge_call_ms,
             samples=samples,
-            wingman_status=_parse_wingman_status(wingman_status),
+            wingman_status=status,
         )
 
     def to_dict(self) -> dict[str, Any]:

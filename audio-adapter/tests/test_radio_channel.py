@@ -347,6 +347,10 @@ def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -
         ("status", "wingman_status", {}),
         ("Two, status", "wingman_status", {}),
         ("Flight, status", "wingman_status", {}),
+        ("copy", "wingman_bingo_ack", {}),
+        ("Two, roger", "wingman_bingo_ack", {}),
+        ("copy bingo fuel", "wingman_bingo_ack", {}),
+        ("Flight, roger bingo fuel", "wingman_bingo_ack", {}),
         (
             "Flight, set radio channel three R eight six three",
             "wingman_radio_channel",
@@ -402,6 +406,7 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
         "wingman_engage",
         "wingman_disengage",
         "wingman_status",
+        "wingman_bingo_ack",
         "wingman_radio_channel",
     }
     assert not {rule.id for rule in SHIPPED} & {rule.id for rule in RADIO}
@@ -434,10 +439,22 @@ def test_radio_channel_rejects_unresolved_or_malformed_slots(suffix: str) -> Non
 def test_channel_prompt_includes_the_two_canonical_radio_names_once() -> None:
     prompt = radio_prompt(RADIO, frozenset()).split()
     assert prompt.count("R-863") == prompt.count("R-828") == 1
-    assert prompt.count("status") == 1
+    assert all(
+        prompt.count(word) == 1 for word in ("status", "copy", "roger", "bingo", "fuel")
+    )
     # This byte-only counter deliberately exercises overflow reporting.
     assert radio_prompt_overflow(RADIO, WhisperTokenCounter(frozenset({b"x"}))) == (
         "altitude",
         "radar",
         "barometric",
+        "copy",
+        "roger",
+        "bingo",
     )
+
+
+@pytest.mark.parametrize(
+    "speech", ["copied", "roger bingo", "copy target", "roger fuel"]
+)
+def test_bingo_acknowledgement_is_literal(speech: str) -> None:
+    assert match_radio_transcript(speech, RADIO).token != "wingman_bingo_ack"

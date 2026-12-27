@@ -22,6 +22,7 @@ from rules.actions import WingmanScope
 from rules.engine import RuleSet, run_rule, run_trigger_handlers
 from rules.gates import RADIO_CATEGORIES
 from rules.sandbox import RuleSandbox
+from wingbrain.auto_status import Claim, Complete
 from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient, RadioCommand, member_id
 from wingbrain.radio_replies import PLAYBACK_TIMEOUT_S, WingmanReplies
 from wingbrain.status import status_report
@@ -30,6 +31,7 @@ from wingbrain.triggers import WINGMAN_LOST
 logger = logging.getLogger(__name__)
 _SET_CHANNEL = "wingman_radio_channel"
 _STATUS = "wingman_status"
+_BINGO_ACK = "wingman_bingo_ack"
 
 #: Spoken flight numbers. A flight has at most 16 members.
 _CALLSIGNS: tuple[str, ...] = (
@@ -80,6 +82,7 @@ class WingmanSpeech:
         self._worker = SpeechWorker(None, ptt_gate=ptt_gate)
         self._lock = Lock()
         self._triggers: dict[str, tuple[int, float]] = {}
+        self._completions: dict[str, Complete] = {}
 
     def open(self) -> None:
         self._worker.open()
@@ -88,25 +91,53 @@ class WingmanSpeech:
         self._worker.interrupt()
         self._worker.close()
 
-    def say(self, number: int, text: str, kind: str) -> None:
+    def say(
+        self,
+        number: int,
+        text: str,
+        kind: str,
+        *,
+        claim: Claim | None = None,
+        done: Complete | None = None,
+    ) -> None:
         correlation_id = uuid4().hex
         with self._lock:
             self._triggers[correlation_id] = (number, monotonic() + PLAYBACK_TIMEOUT_S)
+            if done is not None:
+                self._completions[correlation_id] = done
 
         def deliver() -> None:
             playback_queued = None
+            sent = None
             try:
                 with self._lock:
                     if correlation_id not in self._triggers:
                         return
-                playback_queued = self._client.transmit(
-                    member_id(number),
-                    text,
-                    {"kind": kind},
-                    correlation_id=correlation_id if kind == "trigger" else None,
-                )
+                    self._triggers[correlation_id] = (
+                        number,
+                        monotonic() + PLAYBACK_TIMEOUT_S,
+                    )
+                if claim is not None and not claim():
+                    return
+                if done is None:
+                    playback_queued = self._client.transmit(
+                        member_id(number),
+                        text,
+                        {"kind": kind},
+                        correlation_id=correlation_id if kind == "trigger" else None,
+                    )
+                else:
+                    sent = self._client.send(
+                        member_id(number),
+                        text,
+                        {"kind": kind},
+                        correlation_id=correlation_id,
+                        require_epoch=True,
+                    )
+                    playback_queued = sent is not None and sent.playback_queued
             finally:
                 with self._lock:
+                    callback = self._completions.pop(correlation_id, None)
                     if playback_queued and correlation_id in self._triggers:
                         self._triggers[correlation_id] = (
                             number,
@@ -114,21 +145,32 @@ class WingmanSpeech:
                         )
                     else:
                         self._triggers.pop(correlation_id, None)
+                if callback is not None:
+                    callback(sent)
 
         self._worker.enqueue(text, False, correlation_id, None, delivery=deliver)
+
+    def queue_status(
+        self, number: int, text: str, claim: Claim, done: Complete
+    ) -> None:
+        self.say(number, text, "trigger", claim=claim, done=done)
 
     def refresh(self) -> list[str]:
         self._worker.drain_results()
         dropped = self._worker.drain_dropped()
+        callbacks = []
         with self._lock:
-            for correlation_id in dropped:
-                self._triggers.pop(correlation_id, None)
             now = monotonic()
-            self._triggers = {
-                correlation_id: busy
-                for correlation_id, busy in self._triggers.items()
-                if now < busy[1]
+            expired = {
+                key for key, (_, deadline) in self._triggers.items() if now >= deadline
             }
+            for key in expired.union(dropped):
+                self._triggers.pop(key, None)
+                callback = self._completions.pop(key, None)
+                if callback is not None:
+                    callbacks.append(callback)
+        for callback in callbacks:
+            callback(None)
         return dropped
 
     def playback_ended(self, correlation_id: str) -> None:
@@ -138,7 +180,11 @@ class WingmanSpeech:
     def reset(self) -> None:
         with self._lock:
             self._triggers.clear()
+            callbacks = list(self._completions.values())
+            self._completions.clear()
         self._worker.interrupt()
+        for callback in callbacks:
+            callback(None)
 
     def ready(self, number: int) -> bool:
         with self._lock:
@@ -189,6 +235,7 @@ class WingmanRadio:
         preset_frequency: Callable[[str, int], int | None] | None = None,
         retune: Callable[[int, int, int], None] | None = None,
         status: Callable[[int], str] = lambda _: status_report(None, None),
+        acknowledge_bingo: Callable[[RadioCommand], None] | None = None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -199,6 +246,7 @@ class WingmanRadio:
         self._preset_frequency = preset_frequency
         self._retune = retune
         self._status = status
+        self._acknowledge_bingo = acknowledge_bingo
 
     def receive(self, call: RadioCommand) -> bool:
         return self.command(
@@ -239,6 +287,10 @@ class WingmanRadio:
         logger.info('radio: "%s" -> %s', transcript, token)
         if token == RADIO_CHECK_IN:
             self._respond(sorted(recipients or ()), [], received, check_in=True)
+            return False
+        if token == _BINGO_ACK:
+            if received is not None and self._acknowledge_bingo is not None:
+                self._acknowledge_bingo(received)
             return False
         if token == _STATUS:
             reports = {

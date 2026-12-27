@@ -232,6 +232,7 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "wingman_engage",
         "wingman_disengage",
         "wingman_status",
+        "wingman_bingo_ack",
         "wingman_radio_channel",
     }
 

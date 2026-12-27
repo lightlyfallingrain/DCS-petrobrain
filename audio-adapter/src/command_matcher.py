@@ -1299,6 +1299,13 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
     command = tail if addressee is not None else words
     match = _match_rules(rules, command) if rules and command else None
     if match is not None:
+        if match.token == "wingman_bingo_ack" and tuple(command) not in (
+            ("copy",),
+            ("roger",),
+            ("copy", "bingo", "fuel"),
+            ("roger", "bingo", "fuel"),
+        ):
+            return miss
         if match.token == "wingman_radio_channel" and not _literal_channel_value(text):
             return miss
         return replace(match, radio_addressee=addressee)

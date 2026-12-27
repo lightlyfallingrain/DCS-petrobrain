@@ -127,30 +127,33 @@ class WingbrainManager:
 
     def status(self, flight_number: int) -> str:
         """Capture a radio report from the latest mission-matched crew poll."""
+        for brain in self._wingbrains.values():
+            if brain.number == flight_number:
+                fields = self.status_fields(brain)
+                samples = (self._unit_velocity or {}).get("samples")
+                sample = (
+                    samples.get(brain.unit_name) if isinstance(samples, dict) else None
+                )
+                return status_report(fields, sample if fields is not None else None)
+        return status_report(None, None)
+
+    def status_fields(self, brain: Wingbrain) -> dict[str, Any] | None:
+        """Latest usable own-aircraft telemetry for a current wingbrain."""
         snapshot = self._unit_velocity or {}
         sidecar = snapshot.get("wingman_status")
         received = nonnegative_number(snapshot.get("received_wall_clock_s"))
         if (
-            self._sequence is None
+            self._wingbrains.get(brain.unit_name) is not brain
+            or self._sequence is None
             or not isinstance(sidecar, dict)
             or sidecar.get("sequence") != self._sequence
             or received is None
             or not 0 <= time.time() - received <= STATUS_MAX_AGE_S
         ):
-            return status_report(None, None)
+            return None
         wingmen = sidecar.get("wingmen")
-        samples = snapshot.get("samples")
-        for brain in self._wingbrains.values():
-            if brain.number == flight_number and isinstance(wingmen, dict):
-                status = wingmen.get(brain.unit_name)
-                if isinstance(status, dict):
-                    sample = (
-                        samples.get(brain.unit_name)
-                        if isinstance(samples, dict)
-                        else None
-                    )
-                    return status_report(status, sample)
-        return status_report(None, None)
+        fields = wingmen.get(brain.unit_name) if isinstance(wingmen, dict) else None
+        return fields if isinstance(fields, dict) else None
 
     def submit(self, data: Mapping[str, object]) -> dict[str, object]:
         """Queue one command. `{"ok": True, "numbers": [...]}` with the
