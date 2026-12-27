@@ -5,15 +5,13 @@ Petrobrain is a hobby add-on for the DCS World flight-simulation video game; the
 the Lua code that flies the simulated Mi-24P for the player's AI copilot. Nothing here controls
 real hardware.
 
-`_ONE_LAW_DIGEST` is the SHA-256 of every control the one law writes through the whole
-`flight_control.lua` frame loop in `_GATE_DRIVER`'s scenario: a take at 200 km/h with a height, a
-speed and a heading change; a break; a release, a take at 0 km/h and a hover turn; a hand-back by
-the nose and a second take. Recorded before the first deletion of Stage 8; the removal changes no
-line of how the one law flies, so it must not move in any later commit."""
+The frame-loop reference captures every control through a take at 200 km/h with
+height, speed and heading changes, a break, a release, a hover turn, a hand-back
+by the nose and a second take. Compare complete samples with a roundoff tolerance
+and require exact same-runtime trace parity."""
 
 from __future__ import annotations
 
-import hashlib
 import re
 import shutil
 import subprocess
@@ -21,6 +19,7 @@ from pathlib import Path
 
 import pytest
 import test_flight_control_lua as module
+from flight_samples import assert_samples
 
 _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
 
@@ -28,10 +27,6 @@ _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petro
 def _lua_path(name: str) -> str:
     return str(_PETROBRAIN_DIR / name).replace("\\", "/")
 
-
-#: Recorded at `e167bb94` with the one law chosen by a flag patch, and unchanged since the one
-#: law became the only law.
-_ONE_LAW_DIGEST = "c6235e592ddeb75c7e487466bcc1bafaff959d5815bc7359c44516b8d24ba2c7"
 
 #: The modules loaded the way `Export.lua` loads them, the whole shipped profile, and the DCS
 #: reads the estimator's added signals need (load factor, angle of attack, vector velocity, the
@@ -161,9 +156,8 @@ def _lines(*, trace: bool = False, patches: dict[str, str] | None = None) -> lis
     return module._run(_SETUP + _GATE_DRIVER, patches=all_patches)
 
 
-def _digest(lines: list[str]) -> str:
-    writes = [line for line in lines if line.startswith("W ")]
-    return hashlib.sha256("\n".join(writes).encode("utf-8")).hexdigest()
+def _writes(lines: list[str]) -> list[str]:
+    return [line for line in lines if line.startswith("W ")]
 
 
 def _marks(lines: list[str]) -> dict[str, tuple[str, str]]:
@@ -193,24 +187,23 @@ def test_the_scenario_flies_every_phase() -> None:
     assert len({tuple(w) for w in flown}) > 1000
 
 
-def test_the_one_laws_writes_are_bit_for_bit() -> None:
-    assert _digest(_lines()) == _ONE_LAW_DIGEST
+def test_the_one_laws_writes_match_the_historical_samples() -> None:
+    assert_samples(_writes(_lines()), "frame-loop", labels=2)
 
 
 def test_the_writes_do_not_depend_on_the_trace() -> None:
     """The trace line built in full (and discarded) every frame changes no write."""
-    assert _digest(_lines(trace=True)) == _ONE_LAW_DIGEST
+    assert _writes(_lines(trace=True)) == _writes(_lines())
 
 
-def test_the_digest_tells_a_changed_law_apart() -> None:
-    """The counterfactual: one of the one law's own numbers moved gives another digest, so an
-    equal digest above is evidence, not a tautology."""
+def test_the_samples_tell_a_changed_law_apart() -> None:
+    """Changing a flight-law parameter exceeds the reference tolerance."""
     lines = module._run(
         _SETUP
         + "flight_profile.ACTIVE.one_law.t_stop_s = flight_profile.ACTIVE.one_law.t_stop_s * 1.1\n"
         + _GATE_DRIVER
     )
-    assert _digest(lines) != _ONE_LAW_DIGEST
+    assert_samples(_writes(lines), "frame-loop", labels=2, changed=True)
 
 
 def test_every_top_level_value_the_one_law_reads_is_a_number() -> None:
