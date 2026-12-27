@@ -1,9 +1,10 @@
 # WB-11 implementation
 
-- Role: Implementer. Revision: cd58971982ef4d92aca5ffca87afd47b4b78893d.
+- Role: Implementer. Revision: 845e9c05f785018b7c16e3cfcafd6b40826ef8bf.
 - Verdict: implemented and verified for independent re-review.
 - E1–E2: A successful draw uses a fresh player verdict within the inclusive 500 m default radius. Otherwise, a bounded DCS batch checks wingman geometry and retains clear and blocked results for three simulation seconds by default. A correlated clear result can release the deferred draw once using the original sample. Both defaults use bounded tuning. Unknown geometry or a missing Hook reply leaves that draw unobserved, with expiry allowing a later draw.
 - E3: Estimation and object association continue through the existing visual source. Belief aging and received radio reports remain independent of LOS. The Hook preserves prior failure handling for player verdicts.
 - Review fixes: The collector retains the latest valid independent reply with its original simulation and receipt stamps across ordinary and malformed optional snapshots. Body applies the independent stamps to the pending request and mission epoch. Each observer resumes scanning after its last admitted ray, so repeated unknown answers do not starve later candidates. The total batch cap remains 12 rays.
 - Evidence: Current scoped format, lint, types and targeted suites passed for body-layer (38) and aircraft-layer (800). Generated defaults matched. Manager regressions verify a delayed reply, original receipt epoch and rotation under repeated unknown answers. Receiver, cache and actual loopback UDP/HTTP GET checks verify retained replies and their original stamps across later datagrams. Lua 5.1 syntax and Hook mocks passed for the unchanged Hook.
-- Next: independent re-review and full DoD checks. Live DCS validation is outside the agreed acceptance checks.
+- Poll wait fix: production wingman LOS GET and POST each use a 0.2 s socket timeout. The configured combined wait is 0.4 s. Other aircraft callers retain their existing timeout. Body format, lint, types and 63 aircraft-client and sightline tests passed. A normal manager poll with both loopback requests stalled took 0.423 s elapsed, including client and poll overhead.
+- Next: independent performance recheck and full DoD checks. Live DCS validation is outside the agreed acceptance checks.
