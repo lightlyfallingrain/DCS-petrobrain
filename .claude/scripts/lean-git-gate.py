@@ -27,10 +27,10 @@ LITERAL_HEREDOC = re.compile(
 )
 
 
-def without_literal_heredoc(command):
+def literal_heredoc_command_lines(command):
     match = LITERAL_HEREDOC.match(command)
     if match is None:
-        return command
+        return None
     body = command[match.end():]
     terminator = re.search(
         r"^" + (r"\t*" if match["tabs"] else "") + re.escape(match["end"]) + r"(?:\n|\Z)",
@@ -39,10 +39,9 @@ def without_literal_heredoc(command):
     )
     if terminator is None:
         raise ValueError("Unterminated quoted heredoc")
-    prefix = "".join(
-        line + ";\n" for line in match["prefix"].split("\n") if line.strip()
-    )
-    return prefix + match["command"] + ";\n" + body[terminator.end():]
+    return (
+        match["prefix"] + match["command"] + "\n" + body[terminator.end():]
+    ).split("\n")
 
 
 def plan_budget(path):
@@ -138,15 +137,19 @@ def check(payload):
     if "git" not in command:
         return None
     cwd = Path(payload.get("cwd") or os.getcwd())
-    lexer = shlex.shlex(without_literal_heredoc(command), posix=True, punctuation_chars=";&|")
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    segments = [[]]
-    for token in lexer:
-        if token and all(c in ";&|" for c in token):
-            segments.append([])
-        else:
-            segments[-1].append(token)
+    segments = []
+    for line in literal_heredoc_command_lines(command) or [command]:
+        # The recognized heredoc form uses standalone command lines. Lex each
+        # independently so a preceding Git query cannot hide a later commit.
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        segments.append([])
+        for token in lexer:
+            if token and all(c in ";&|" for c in token):
+                segments.append([])
+            else:
+                segments[-1].append(token)
     for words in segments:
         if not words:
             continue
