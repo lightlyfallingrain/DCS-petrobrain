@@ -28,6 +28,7 @@ import pytest
 from fixtures.synthetic_mission import BRIEFING_IMAGE_FILENAME, write_synthetic_miz
 
 from miz.mission_key import mission_key
+from runtime.route_read import RouteRead
 from service.runs import RunManager
 from service.server import (
     _MAX_NAV_EDIT_WAYPOINTS,
@@ -717,7 +718,7 @@ def test_brief_current_before_a_reading_exists_is_404(
     synthetic_key: str,
 ) -> None:
     """A route-only `PUT` (no `POST .../full` yet) already sets `current_
-    key()` (`announce_mission_start`), but there is no reading yet --
+    key()` (`activate_mission`), but there is no reading yet --
     `404`, not a crash on a missing `understanding.json`."""
     base_url, _, _ = running_server
     _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
@@ -866,6 +867,34 @@ def test_start_bumps_run_id_like_a_put(
         ("PUT", synthetic_key, 2),
         ("POST", synthetic_key, 3),
     ]
+
+
+def test_stored_mission_start_succeeds_when_console_flush_fails(
+    running_server: tuple[str, ReadingStore, RunManager],
+    synthetic_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_url, store, manager = running_server
+    store.save_route(synthetic_key, RouteRead(route=(), start_kind="hot"))
+    flush_attempted = threading.Event()
+
+    class BrokenConsole(io.StringIO):
+        def flush(self) -> None:
+            flush_attempted.set()
+            raise BrokenPipeError("test console pipe is closed")
+
+    console = BrokenConsole()
+    monkeypatch.setattr(manager, "_out", console)
+    status, route = _post(base_url, f"/missions/{synthetic_key}/start")
+
+    assert status == 200
+    assert route == {"route": [], "start_kind": "hot", "radio_presets_hz": {}}
+    assert manager.current_key() == synthetic_key
+    assert manager.current_run_seq() == 1
+    assert flush_attempted.wait(timeout=2)
+    assert console.getvalue() == (
+        f"--- mission start: key {synthetic_key[:12]}..., hot start, no saved reading ---\n"
+    )
 
 
 def test_start_clears_the_airborne_lock(

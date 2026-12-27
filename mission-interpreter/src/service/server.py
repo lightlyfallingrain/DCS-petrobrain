@@ -608,8 +608,12 @@ def _make_handler(
             self, key: str, route: dict[str, Any] | None
         ) -> None:
             # Clients can observe the current key/run as soon as the reply arrives.
-            manager.announce_mission_start(key)
+            manager.activate_mission(key)
             self._respond_json(200, route)
+            try:
+                manager.announce_mission_start(key)
+            except (OSError, ValueError) as exc:
+                logger.warning("Cannot announce mission start for %s: %s", key, exc)
 
         def _load_route_for_start(self, key: str) -> dict[str, Any] | None:
             route = store.load_route(key)
