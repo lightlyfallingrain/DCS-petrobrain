@@ -18,3 +18,11 @@
 - **E4**: A different contact report, a superseded order, or a stale report could surprise the player if it wakes an earlier action. Infer that resumption requires a matching report and an order that is still current. Preserve existing behavior for orders that resolve from local belief at receipt. Ask the owner only if the design needs a consequential change to these expectations.
 - Interpret the wingman's request as prompting the player's ICS decision. Player-authorized sharing can also occur before a wingman asks. General relay between peers and standalone mark formats remain outside the validated scope unless needed for the agreed exchange.
 - Next: Architect specifies the smallest exchange that meets E1–E4, including observable behavior for unmatched and superseded requests. No live check is agreed.
+
+## Plan check
+
+- Role: Goal Aligner. Revision: `4ccbe47cdcaf8b51816edd314dda5bd6a94b8b58`. Verdict: ALIGNED for implementation after owner review of the exchange diagram.
+- **E1**: Per-wingman lookup outcomes support different responses to the same flight call. A valid unresolved target order prompts a request. Missing or ambiguous references still prompt clarification.
+- **E2–E3**: The ICS order controls the transmission, and the cockpit-selected frequency controls who hears it and receives the estimate. The plan covers proactive sharing, independent belief updates, source age and uncertainty, and normal readback procedure. A receiver can use the estimate before WB-11 delivers visual line of sight (U2).
+- **E4**: A matching report and completed readback resume the same current order once, with its original action and weapon authorization (U1). A failed readback or an unavailable simulator binding leaves the report as belief only. In a mixed flight call verify that the wingman who knew the target follows the existing path and that the wingman who asked is the only one whose action resumes.
+- Next: after owner diagram review, implement and verify against E1–E4. Return for alignment if simulator-binding limits require changing what the accepted flow delivers.
