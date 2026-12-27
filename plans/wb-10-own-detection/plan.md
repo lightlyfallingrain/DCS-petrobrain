@@ -1,7 +1,7 @@
 # WB-10 independent wingman perception
 
 - Role: Architect. Reviewed revision: e267733173f0e9cd9db88788c42ff4566afaacfc.
-- Verdict: mechanism ready for alignment review. Historical calibration evidence is limited and needs an acceptance decision before closure.
+- Verdict: mechanism aligned for implementation. Controlled comparisons and limited historical cross-check accepted.
 
 ## Goal and acceptance
 
@@ -18,12 +18,10 @@ See alignment for E1–E3. Independent detections produce targetable contacts wi
 ## Verification
 
 - Offline behavior: independent draws/stores; stale and repeated samples; mission restart; missing geometry; tier-limited estimates and no truth fields; stable contact continuity; same numeric contact ID in different stores; targeted and mixed flight-wide lookup/readback; player-relative queries; combined engage refusing a failed new selection; no destruction on stale local target mapping. Verify generated defaults and full body-layer checks. Goal Aligner should review the local pronoun and individual readback behavior before implementation.
-- Existing ignored logs contain 17 filename-paired trace/truth files, but only 3 nonempty trace files and 36 emitted rows from 6 unique object/sortie pairs in 2 files. Those six first sightings can be summarized and spot-checked with corresponding truth rows. The sample is too small to establish representative tails or robust timing limits. Trace timestamps provide elapsed time since first recorded comparable opportunity, with detections identified by observation ID and misses censored at last comparable opportunity. Join by sortie and object, filter equivalent unaided and unobstructed opportunities where evidenced, report known LOS excludes and unknown LOS count separately. Absence from the logged candidate stream is unmeasured. Keep logs untracked.
-- Run the current Petrovich pipeline and statistical source against identical synthetic straight/oblique passes with frozen seeds and clear visibility, representative tracked/wheeled targets and candidate loads. Record first-sighting range, elapsed time and miss fraction with startup clipping noted. Choose and record practical tolerances against that reference before tuning. Report private log aggregates as a limited real-sortie cross-check. Compare incremental process CPU including ingestion at one and three wingmen against one and three equivalent Petrovich observers with the same snapshots and workload. Provisional target is at most half the baseline CPU per observer. Report absolute cost and the typical one-wingman case.
+- See investigator.md for the aggregate sortie cross-check. Its three distinct first-sighting geometries provide a limited range reference. Single-timestamp samples cannot establish timing or miss rates. Keep private logs untracked.
+- Run the current Petrovich pipeline and statistical source against identical synthetic straight/oblique passes with frozen seeds and clear visibility, representative tracked/wheeled targets and candidate loads. Record first-sighting range, elapsed time and miss fraction with startup clipping noted. Before measuring wingman results, set provisional per-case tolerances of ±25% median range, ±7 s median timing and at most 10 percentage points additional misses. Report private log aggregates as a limited real-sortie cross-check. Compare incremental process CPU including ingestion at one and three wingmen against one and three equivalent Petrovich observers with the same snapshots and workload. Provisional target is at most half the baseline CPU per observer. Report absolute cost and the typical one-wingman case.
 
 ## Decisions Requiring User Input
 
 - **U1 Answered**: A wingman reports “no contact” when its independent belief cannot resolve a named target.
-- **U2 Open**: Can WB-10 close on controlled comparative benchmarks plus the available limited sortie cross-check, or must it wait for a larger historical baseline? Recommendation is to use the controlled benchmark and disclose the limits. A new live check would require explicit agreement.
-
-Next action: Goal Aligner reviews the proposed design and the orchestrator resolves U2. Check for any richer already available trace corpus before treating the sample limits as definitive.
+- **U2 Answered**: Use controlled offline comparisons plus the available sortie data.
