@@ -18,3 +18,12 @@
 - WB-11 owns line-of-sight checks. Separate range and timing calibration from terrain occlusion effects. WB-12 owns radio requests for unknown targets and belief transfer. No new live validation requirement is agreed.
 
 Next action: Architect uses these expectations and identifies any baseline limitations or consequential choices before implementation.
+
+## Plan check
+
+- Role: Goal Aligner. Revision: 22d9c0b2b8af738fb435a9762d3b24dddc2820e8. Verdict: ALIGNED for implementation.
+- **E1**: Independent stores and estimated observations preserve wingman knowledge boundaries.
+- **E2**: Preserve player-relative filters and attribute distinct results to their wingmen. With no valid local antecedent, “engage it” reports “no contact,” even when Petrovich has an antecedent. This deliberately changes the existing referent test in `test_wingbrain_target.py`. A failed lookup preserves the previous selection and queues no engagement from that request. A later unqualified engage can still use the previous selection, subject to normal checks. Verify these together in a mixed flight-wide command.
+- **E3**: Controlled comparisons can proceed before U2 is resolved. Include misses and comparable CPU workloads. The limited sortie cross-check cannot establish representative agreement. U2 governs milestone closure, with no live check agreed.
+
+Next action: implement the aligned design and resolve U2 before closure.
