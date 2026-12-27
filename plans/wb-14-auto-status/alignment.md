@@ -23,3 +23,26 @@ start design. Confirm available ammunition identity and acknowledgement
 routing against the shipped interfaces during design.
 
 **Next action** Architect designs the report state and radio integration.
+
+## Plan check
+
+- **Role** Goal Aligner
+- **Revision** `0f12301b`
+- **Verdict** ALIGNED
+
+- **E1** Complete fresh readings establish depletion after a positive count.
+  Unknown readings preserve the baseline. Separate gun and pod reports depend
+  on distinct DCS descriptors. A shared descriptor yields one report when its
+  combined count is exhausted. This limit is acknowledged in the plan.
+- **E2** The strict 200 kg threshold, first-low warning, and recovery reset
+  cover independent episodes for each wingman.
+- **E3** Queue delay leaves the 20-second interval intact. Missing telemetry
+  defers repeated warnings until the low state is observed again. Confirmed
+  episodes and recovered fuel invalidate unsent repeats.
+- **E4** Exact radio-only phrases and ordering/frequency checks preserve
+  command routing and bind lead’s reply to a single pending report. A
+  flight-addressed acknowledgement selects the latest eligible call, in line
+  with the single-report interpretation for bare acknowledgements.
+
+No unresolved user decision. **Next action** Implement and verify the planned
+radio and telemetry behavior.
