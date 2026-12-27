@@ -39,7 +39,7 @@ _Identity = tuple[int, str | None, str, bool | None]
 
 
 class SightlineFeeds(Protocol):
-    def get_line_of_sight_latest(self) -> dict[str, Any] | None: ...
+    def get_wingman_sightlines_latest(self) -> dict[str, Any] | None: ...
 
     def post_wingman_sightlines(
         self, request_id: int, rays: Sequence[_Ray]
@@ -145,7 +145,9 @@ class WingmanSightlines:
 
         try:
             snapshot = (
-                self._feeds.get_line_of_sight_latest() if due or self._batch else None
+                self._feeds.get_wingman_sightlines_latest()
+                if due or self._batch
+                else None
             )
         except AircraftLayerError:
             snapshot = None

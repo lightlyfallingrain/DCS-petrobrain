@@ -39,7 +39,7 @@ class _SightlineFlight(FakeFeeds):
                 obj.update(is_ownship=True, altitude_m=self.lead_altitude)
         return snapshot
 
-    def get_line_of_sight_latest(self) -> dict[str, Any] | None:
+    def get_wingman_sightlines_latest(self) -> dict[str, Any] | None:
         return self.sightlines
 
     def post_wingman_sightlines(self, request_id: int, rays: Sequence[_Ray]) -> None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
+import urllib.request
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -694,3 +695,35 @@ def test_mission_file_not_found_and_stale_are_aircraft_layer_errors() -> None:
     threads catch the generic type."""
     assert issubclass(MissionFileNotFound, AircraftLayerError)
     assert issubclass(MissionFileStale, AircraftLayerError)
+
+
+def test_wingman_sightline_requests_use_a_short_combined_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[tuple[str, str, float]] = []
+
+    def stalled_open(target: str | urllib.request.Request, *, timeout: float) -> None:
+        if isinstance(target, str):
+            requests.append(("GET", target, timeout))
+        else:
+            requests.append((target.get_method(), target.full_url, timeout))
+        raise TimeoutError("simulated unresponsive collector")
+
+    monkeypatch.setattr(urllib.request, "urlopen", stalled_open)
+    base = "http://127.0.0.1:7766"
+    client = AircraftLayerClient(base, timeout_s=3.0)
+    with pytest.raises(AircraftLayerError):
+        client.get_wingman_sightlines_latest()
+    with pytest.raises(AircraftLayerError):
+        client.post_wingman_sightlines(42, [(0, 0, 0, 10, 10, 10)])
+    with pytest.raises(AircraftLayerError):
+        client.get_line_of_sight_latest()
+    with pytest.raises(AircraftLayerError):
+        client.post_terrain_points(42, [(0, 0)])
+
+    assert requests == [
+        ("GET", f"{base}/line_of_sight/latest", 0.2),
+        ("POST", f"{base}/command/wingman_sightlines", 0.2),
+        ("GET", f"{base}/line_of_sight/latest", 3.0),
+        ("POST", f"{base}/command/terrain_points", 3.0),
+    ]
