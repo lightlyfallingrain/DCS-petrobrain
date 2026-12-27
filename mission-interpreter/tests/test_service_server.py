@@ -839,12 +839,33 @@ def test_start_bumps_run_id_like_a_put(
     running_server: tuple[str, ReadingStore, RunManager],
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     base_url, _, manager = running_server
-    _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
-    seq = manager.current_run_seq()
-    _post(base_url, f"/missions/{synthetic_key}/start")
-    assert manager.current_run_seq() == seq + 1
+    upload_path = f"/missions/{synthetic_key}"
+    start_path = f"{upload_path}/start"
+    send_response = BaseHTTPRequestHandler.send_response
+    announced: list[tuple[str, str | None, int]] = []
+
+    def observe_response(
+        handler: BaseHTTPRequestHandler, code: int, message: str | None = None
+    ) -> None:
+        if code == 200 and handler.path in (upload_path, start_path):
+            announced.append(
+                (handler.command, manager.current_key(), manager.current_run_seq())
+            )
+        send_response(handler, code, message)
+
+    monkeypatch.setattr(BaseHTTPRequestHandler, "send_response", observe_response)
+    assert _post(base_url, start_path)[0] == 404
+    assert _put(base_url, upload_path, synthetic_miz_bytes)[0] == 200
+    assert _put(base_url, upload_path, synthetic_miz_bytes)[0] == 200
+    assert _post(base_url, start_path)[0] == 200
+    assert announced == [
+        ("PUT", synthetic_key, 1),
+        ("PUT", synthetic_key, 2),
+        ("POST", synthetic_key, 3),
+    ]
 
 
 def test_start_clears_the_airborne_lock(

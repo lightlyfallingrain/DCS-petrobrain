@@ -564,8 +564,7 @@ def _make_handler(
             if store.has_route(key):
                 # Idempotent: PUT on a key with a stored route returns it
                 # without overwriting the stored mission.
-                self._respond_json(200, self._load_route_for_start(key))
-                manager.announce_mission_start(key)
+                self._respond_mission_start(key, self._load_route_for_start(key))
                 return
 
             # No key/bytes hash check here -- see the module docstring's
@@ -588,8 +587,7 @@ def _make_handler(
             # read once here (a second, cheap `read_miz` pass) and stored
             # in `images.json` -- never re-parsed by `GET /brief/...`.
             store.save_images(key, read_briefing_images(store.miz_path(key)))
-            self._respond_json(200, store.load_route(key))
-            manager.announce_mission_start(key)
+            self._respond_mission_start(key, store.load_route(key))
 
         def _handle_post_start(self, key: str) -> None:
             """`POST /missions/{key}/start`: the mission-start
@@ -604,8 +602,14 @@ def _make_handler(
             if not store.has_route(key):
                 self._respond_json(404, {"error": f"no mission stored for key {key!r}"})
                 return
-            self._respond_json(200, self._load_route_for_start(key))
+            self._respond_mission_start(key, self._load_route_for_start(key))
+
+        def _respond_mission_start(
+            self, key: str, route: dict[str, Any] | None
+        ) -> None:
+            # Clients can observe the current key/run as soon as the reply arrives.
             manager.announce_mission_start(key)
+            self._respond_json(200, route)
 
         def _load_route_for_start(self, key: str) -> dict[str, Any] | None:
             route = store.load_route(key)
