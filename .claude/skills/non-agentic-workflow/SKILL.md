@@ -5,7 +5,7 @@ description: User-approved direct workflow when independent agents are deliberat
 
 Use only when the user explicitly requests it. Follow the same goal, design, implementation and verification contracts from AGENTS.md.
 
-- Work in a named feature worktree from the experimental baseline.
+- Work in a named feature worktree from main.
 - Keep one current plan with accepted decisions and checks.
 - Review your own diff and risk surfaces, then run full checks. Label all verdicts self-review.
 - Self-review does not substitute for independent DoD. Ask the user before integrating without independent review.

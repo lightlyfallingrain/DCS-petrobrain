@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Experimental integration branch and staged instruction budgets."""
+"""Main branch integration and staged instruction budgets."""
 import json
 import os
 import shlex
@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-BASE = "experiment/codex"
+BASE = "main"
 MEMORY = ".claude/agent-memory/"
 MEMORY_MAX_FILES = 8
 MEMORY_MAX_WORDS = 500
@@ -143,11 +143,15 @@ def check(payload):
         op, rest = args[0], args[1:]
         if op == "push":
             if rest != ["origin", BASE] or git(here, "branch", "--show-current") != BASE:
-                return f"Experimental profile: only git push origin {BASE} from that branch is allowed."
+                return f"Only git push origin {BASE} from that branch is allowed."
         if op in ("commit", "merge", "rebase", "cherry-pick", "reset", "revert"):
             branch = git(here, "branch", "--show-current")
-            if branch in ("main", "master", "experiment/lean-agents") or not branch and op in ("merge", "commit", "reset", "rebase", "cherry-pick", "revert"):
-                return f"Cannot {op} on {branch or 'detached HEAD'} in the experimental profile."
+            if (
+                not branch
+                or branch in ("master", "experiment/lean-agents")
+                or (branch == BASE and op in ("reset", "rebase"))
+            ):
+                return f"Cannot {op} on {branch or 'detached HEAD'} under the integration workflow."
             if op == "commit":
                 reason = check_commit(here, rest)
                 if reason:
@@ -158,10 +162,10 @@ def check(payload):
             if "-b" in rest and rest[-1] != BASE:
                 return f"New manual feature worktrees must start from {BASE}."
         if op in ("switch", "checkout") and any(a in ("-b", "-B", "-c", "-C", "--create", "--force-create") for a in rest):
-            return "Create feature branches using git worktree add -b from the experimental baseline."
+            return f"Create feature branches using git worktree add -b from {BASE}."
         if op in ("update-ref", "branch") and any(a in ("main", "master", "refs/heads/main", "refs/heads/master", "experiment/lean-agents", "refs/heads/experiment/lean-agents") for a in rest):
             if op == "update-ref" or any(a.startswith("-") and any(c in a for c in ("f", "D", "d", "m", "M")) for a in rest):
-                return "Do not modify protected refs from the experimental profile."
+                return "Do not rewrite or delete protected branch refs."
     return None
 
 
@@ -169,6 +173,6 @@ if __name__ == "__main__":
     try:
         reason = check(json.load(sys.stdin))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        reason = f"Cannot verify experimental git operation: {exc}"
+        reason = f"Cannot verify Git operation: {exc}"
     if reason:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
