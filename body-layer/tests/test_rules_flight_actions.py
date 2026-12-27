@@ -203,6 +203,7 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "watch_nearest_air_defence",
         "follow",
         "select_target",
+        "share_wingman_contact",
         "choose_group",
         "set_identification",
         "drop_target",

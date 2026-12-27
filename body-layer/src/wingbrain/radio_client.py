@@ -12,6 +12,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+from perception.radio_report import TargetReport
+
 logger = logging.getLogger(__name__)
 
 _REGISTER_INTERVAL_S = 5
@@ -44,6 +46,18 @@ class RadioCommand:
 
 
 @dataclass(frozen=True)
+class RadioContactCall:
+    report: TargetReport
+    recipients: frozenset[int]
+    transmission: tuple[str, int]
+    frequency_hz: int
+    correlation_id: str | None
+
+
+RadioReception = RadioCommand | RadioContactCall
+
+
+@dataclass(frozen=True)
 class RadioTransmission:
     epoch: str | None
     sequence: int | None
@@ -66,6 +80,10 @@ class RadioClient:
     @property
     def initial_frequency_hz(self) -> int:
         return self._frequency_hz
+
+    @property
+    def epoch(self) -> str | None:
+        return self._epoch
 
     def _request(
         self,
@@ -153,7 +171,7 @@ class RadioClient:
         self,
         mission: int | None,
         members: tuple[tuple[int, int], ...],
-    ) -> list[RadioCommand]:
+    ) -> list[RadioReception]:
         mission_changed = mission != self._mission
         self._mission = mission
         self._skip_pending |= mission_changed
@@ -200,9 +218,12 @@ class RadioClient:
             self._skip_pending = False
             return []
 
-        commands = []
+        commands: list[RadioReception] = []
         for row in rows:
-            if not isinstance(row, dict) or row.get("from") != "player":
+            if not isinstance(row, dict) or row.get("from") not in (
+                "player",
+                "petrovich",
+            ):
                 continue
             speech, data, recipients, row_seq, frequency_hz = (
                 row.get(key)
@@ -216,6 +237,25 @@ class RadioClient:
                 or type(frequency_hz) is not int
                 or frequency_hz <= 0
             ):
+                continue
+            if row["from"] == "petrovich":
+                report = TargetReport.from_wire(data)
+                correlation = row.get("correlation_id")
+                addressed = frozenset(
+                    n for n, _ in members if member_id(n) in recipients
+                )
+                if report is not None and addressed:
+                    commands.append(
+                        RadioContactCall(
+                            report,
+                            addressed,
+                            (epoch, row_seq),
+                            frequency_hz,
+                            correlation
+                            if isinstance(correlation, str) and len(correlation) == 32
+                            else None,
+                        )
+                    )
                 continue
             token, slots = data.get("command"), data.get("slots")
             addressee = data.get("addressee")

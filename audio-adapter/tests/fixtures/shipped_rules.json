@@ -639,6 +639,16 @@
   "channel": "ics"
  },
  {
+  "id": "share_wingman_contact",
+  "patterns": [
+   "send target data",
+   "transmit target data",
+   "send target data <filters:target_filters>"
+  ],
+  "category": "always",
+  "channel": "ics"
+ },
+ {
   "id": "silence",
   "patterns": [
    "silence",

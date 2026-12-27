@@ -146,6 +146,7 @@ class WingmanScope:
     addressed: list[int] = field(default_factory=list)
 
     recipients: frozenset[int] | None = None
+    contact_matcher: Callable[[ContactStore, str, float], bool] | None = None
 
     def begin(
         self,
@@ -158,6 +159,7 @@ class WingmanScope:
         self.lost = lost
         self.recipients = recipients
         self.addressed = []
+        self.contact_matcher = None
 
     def end(self) -> list[int]:
         addressed = self.addressed
@@ -1201,6 +1203,17 @@ _TARGET_FILTER_PARAMS = (
 
 _TARGET_ACTIONS = (
     _command_action(
+        "share_wingman_contact",
+        lambda console, now, slots, correlation: console.share_wingman_contact(
+            now, slots, correlation
+        ),
+        *_TARGET_FILTER_PARAMS[:-1],
+        _optional_integer("range_km"),
+        _optional_integer("mark"),
+        _optional_text("mark_sector"),
+        _optional_text("unheard"),
+    ),
+    _command_action(
         "watch_nearest",
         lambda console, now, slots, correlation: console._handle_watch_nearest(
             now, correlation_id=correlation
@@ -1770,10 +1783,16 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                     selected if isinstance(selected, str) else None,
                 )
                 if contact is None:
+                    scope.contact_matcher = ctx.console.wingman_target_matcher(
+                        slots, selected if isinstance(selected, str) else None
+                    )
                     return refuse("NO_CONTACT", " ".join(lines))
                 if not isinstance(contact, str):
                     return refuse("SAY_AGAIN")
                 if not ctx.wingman_has_target(number, contact, now):
+                    scope.contact_matcher = ctx.console.wingman_target_matcher(
+                        slots, selected if isinstance(selected, str) else None
+                    )
                     return refuse("NO_CONTACT", WINGMAN_NO_CONTACT_READBACK)
                 data = {"kind": kind, "number": number, "contact": contact}
                 text = " ".join(lines)
@@ -1781,6 +1800,9 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                 if not isinstance(selected, str):
                     return refuse("NO_TARGET")
                 if not ctx.wingman_has_target(number, selected, now):
+                    scope.contact_matcher = ctx.console.wingman_target_matcher(
+                        {}, selected
+                    )
                     return refuse("TARGET_LOST")
                 data["contact"] = selected
                 if "weapon" in data:

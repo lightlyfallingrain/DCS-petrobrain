@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Final, Literal
 import tuning
 from belief.association_over_time import contact_growth_rate_mps
 from perception.gaze import FOCUS_DWELL_S, SCAN_CYCLE_PERIOD_S, WORST_REVISIT_S
+from perception.source import SOURCE_PETROVICH_RADIO
 
 if TYPE_CHECKING:
     from belief.contacts import Contact
@@ -325,7 +326,10 @@ def certainty_of(contact: Contact, now_sim: float) -> Certainty:
     `contact.last_emitted_certainty`; that comparison is `events.
     lifecycle_event_kind`'s job, not this function's."""
     elapsed_s = max(0.0, now_sim - contact.last_seen_sim)
-    if elapsed_s <= OBSERVED_WINDOW_S:
+    if elapsed_s <= OBSERVED_WINDOW_S and (
+        contact.last_percept is None
+        or contact.last_percept.source != SOURCE_PETROVICH_RADIO
+    ):
         return "observed"
     if elapsed_s <= LOST_THRESHOLD_S:
         if distance_since_last_seen_m(contact, now_sim) < LAST_I_SAW_GROWTH_THRESHOLD_M:

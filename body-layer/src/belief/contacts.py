@@ -110,7 +110,11 @@ from belief.expected_area import (
 )
 from belief.groups import Group, GroupStore
 from belief.motion import MotionBelief, MotionState, fold_motion
-from belief.percept import Percept, percept_of
+from belief.percept import (
+    Percept,
+    percept_of,
+    radio_observation,
+)
 from belief.position_belief import (
     PositionEstimate,
     clamp_fold_displacement,
@@ -132,8 +136,10 @@ from perception.geometry import (
     range_m,
 )
 from perception.hybrid_source import SOURCE_PETROVICH_DETECTION_ASSOCIATED
+from perception.radio_report import TargetReport
 from perception.source import (
     SOURCE_NAKED_EYE_VISUAL_FILTERED,
+    SOURCE_PETROVICH_RADIO,
     SOURCE_WINGMAN_VISUAL,
     Observation,
     OwnshipState,
@@ -160,6 +166,8 @@ _FALLBACK_MAX_DETECTION_RANGE_M: Final[float] = max(_MAX_DETECTION_RANGE_M.value
 def _max_detection_range_m(source: str) -> float:
     """`_MAX_DETECTION_RANGE_M[source]`, or the conservative fallback for a
     source this table does not name -- see that table's own docstring."""
+    if source == SOURCE_PETROVICH_RADIO:
+        return math.inf
     return _MAX_DETECTION_RANGE_M.get(source, _FALLBACK_MAX_DETECTION_RANGE_M)
 
 
@@ -1362,6 +1370,14 @@ class ContactStore:
         del self._areas[area_id]
         return True
 
+    def ingest_radio_report(
+        self, report: TargetReport, observer: OwnshipState, now_sim: float
+    ) -> Contact | None:
+        observation = radio_observation(report, observer)
+        if observation.id in self._observations:
+            return self.contact(self._observation_id_to_contact_id[observation.id])
+        return self.ingest([observation], now_sim)[0]
+
     def ingest(self, observations: list[Observation], now_sim: float) -> list[Contact]:
         """Run each of `observations` through the percept->contact gate
         against every existing contact and create/update accordingly.
@@ -1469,6 +1485,18 @@ class ContactStore:
                     if candidate.id not in already_claimed
                     and passes_gate(percept, candidate, now_sim)
                 ]
+
+                if (
+                    len(passing) == 1
+                    and percept.source == SOURCE_PETROVICH_RADIO
+                    and percept.t_sim <= passing[0].last_seen_sim
+                ):
+                    # Keep more recent local information and avoid fusing a
+                    # repeated estimate as if it were an independent look.
+                    contact = passing[0]
+                    self._observation_id_to_contact_id[observation.id] = contact.id
+                    touched.append(contact)
+                    continue
 
                 if len(passing) == 1:
                     fold_target: Contact | None = passing[0]

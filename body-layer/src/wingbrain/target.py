@@ -32,6 +32,25 @@ class ObjectIdIndex(Protocol):
     def object_ids_for(self, observation_ids: Collection[str]) -> frozenset[int]: ...
 
 
+class RadioObjectIndex:
+    """Simulator-side bindings for locally authored radio observations."""
+
+    def __init__(self) -> None:
+        self._bindings: dict[str, frozenset[int]] = {}
+
+    def bind(self, observation_id: str, object_ids: frozenset[int]) -> None:
+        if len(self._bindings) >= 128:
+            del self._bindings[next(iter(self._bindings))]
+        self._bindings[observation_id] = object_ids
+
+    def object_ids_for(self, observation_ids: Collection[str]) -> frozenset[int]:
+        return frozenset(
+            object_id
+            for key in observation_ids
+            for object_id in self._bindings.get(key, ())
+        )
+
+
 def contact_object_ids(
     store: ContactStore, sources: Iterable[object], contact_id: str
 ) -> frozenset[int]:

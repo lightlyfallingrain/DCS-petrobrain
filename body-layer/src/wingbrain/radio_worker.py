@@ -8,11 +8,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from threading import Condition, Thread
 
+from perception.radio_report import TargetReport
 from wingbrain.radio_client import (
     RADIO_MATCH_HZ,
     RadioAddressee,
     RadioClient,
-    RadioCommand,
+    RadioReception,
 )
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,13 @@ class _PlayerTransmission:
     addressee: RadioAddressee
 
 
+@dataclass(frozen=True)
+class _ContactTransmission:
+    speech: str
+    report: TargetReport
+    correlation_id: str
+
+
 class RadioWorker:
     """Coalesce roster polls, send commands in order, and return decoded commands
     to the crew thread. Only the worker touches RadioClient's polling state.
@@ -42,8 +50,11 @@ class RadioWorker:
         self._condition = Condition()
         self._roster = _Roster(None, ())
         self._poll_due = False
-        self._outbound: deque[_PlayerTransmission] = deque(maxlen=16)
-        self._received: deque[RadioCommand] = deque(maxlen=128)
+        self._outbound: deque[_PlayerTransmission | _ContactTransmission] = deque(
+            maxlen=16
+        )
+        self._received: deque[RadioReception] = deque(maxlen=128)
+        self._epoch: str | None = None
         self._closed = False
         self._thread = Thread(target=self._run, name="wingman-radio", daemon=True)
 
@@ -56,7 +67,7 @@ class RadioWorker:
         numbers: tuple[int, ...],
         *,
         identities: Mapping[int, object] | None = None,
-    ) -> list[RadioCommand]:
+    ) -> list[RadioReception]:
         """Publish the current roster and take completed commands without waiting."""
         with self._condition:
             if self._closed:
@@ -84,12 +95,14 @@ class RadioWorker:
             self._roster = _Roster(mission, tuple(members))
             self._poll_due = True
             results = list(self._received)
+            epoch = self._epoch
             self._received.clear()
             self._condition.notify()
         return [
             replace(command, recipients=recipients)
             for command in results
-            if (
+            if (command.transmission is None or command.transmission[0] == epoch)
+            and (
                 recipients := frozenset(
                     number
                     for number in command.recipients
@@ -99,6 +112,11 @@ class RadioWorker:
                 )
             )
         ]
+
+    @property
+    def epoch(self) -> str | None:
+        with self._condition:
+            return self._epoch
 
     def tuned(self, number: int, expected_hz: int) -> bool:
         with self._condition:
@@ -132,18 +150,26 @@ class RadioWorker:
         slots: dict[str, int | str] | None,
         addressee: RadioAddressee = None,
     ) -> None:
+        self._enqueue(
+            _PlayerTransmission(
+                speech, token, slots.copy() if slots else slots, addressee
+            )
+        )
+
+    def transmit_contact(
+        self, speech: str, report: TargetReport, correlation_id: str
+    ) -> None:
+        self._enqueue(_ContactTransmission(speech, report, correlation_id))
+
+    def _enqueue(self, call: _PlayerTransmission | _ContactTransmission) -> None:
         with self._condition:
             if self._closed:
                 return
             full = len(self._outbound) == self._outbound.maxlen
-            self._outbound.append(
-                _PlayerTransmission(
-                    speech, token, slots.copy() if slots else slots, addressee
-                )
-            )
+            self._outbound.append(call)
             self._condition.notify()
         if full:
-            logger.warning("radio transmit queue full, dropped oldest player call")
+            logger.warning("radio transmit queue full, dropped oldest outgoing call")
 
     def close(self) -> None:
         with self._condition:
@@ -164,6 +190,7 @@ class RadioWorker:
         )
         with self._condition:
             if not self._closed and roster.mission == self._roster.mission:
+                self._epoch = self._client.epoch
                 polled = {number: identity for number, identity, _ in roster.members}
                 active = {
                     number
@@ -194,7 +221,18 @@ class RadioWorker:
                     # Establish the current mission and members before sending.
                     self._poll(roster)
                     last_polled_roster = roster
-                if call is not None and self._still_current(roster):
+                if isinstance(call, _ContactTransmission) and self._still_current(
+                    roster
+                ):
+                    self._client.transmit(
+                        "petrovich",
+                        call.speech,
+                        call.report.wire(),
+                        correlation_id=call.correlation_id,
+                    )
+                elif isinstance(call, _PlayerTransmission) and self._still_current(
+                    roster
+                ):
                     data: dict[str, object] = {
                         "command": call.token,
                         "slots": call.slots,

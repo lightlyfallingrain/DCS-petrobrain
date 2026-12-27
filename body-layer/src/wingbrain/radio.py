@@ -14,6 +14,7 @@ import logging
 from collections.abc import Callable, Iterable
 from threading import Lock
 from time import monotonic
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from belief.ptt_hold import PttHoldGate
@@ -23,10 +24,20 @@ from rules.engine import RuleSet, run_rule, run_trigger_handlers
 from rules.gates import RADIO_CATEGORIES
 from rules.sandbox import RuleSandbox
 from wingbrain.auto_status import Claim, Complete
-from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient, RadioCommand, member_id
+from wingbrain.radio_client import (
+    RADIO_CHECK_IN,
+    RadioClient,
+    RadioCommand,
+    RadioContactCall,
+    RadioReception,
+    member_id,
+)
 from wingbrain.radio_replies import PLAYBACK_TIMEOUT_S, WingmanReplies
 from wingbrain.status import status_report
 from wingbrain.triggers import WINGMAN_LOST
+
+if TYPE_CHECKING:
+    from wingbrain.contact_radio import ContactRadio
 
 logger = logging.getLogger(__name__)
 _SET_CHANNEL = "wingman_radio_channel"
@@ -238,6 +249,7 @@ class WingmanRadio:
         status: Callable[[int], str] = lambda _: status_report(None, None),
         acknowledge_bingo: Callable[[RadioCommand], None] | None = None,
         flight_numbers: Callable[[], Iterable[int]] = tuple,
+        contacts: ContactRadio | None = None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -250,8 +262,13 @@ class WingmanRadio:
         self._status = status
         self._acknowledge_bingo = acknowledge_bingo
         self._flight_numbers = flight_numbers
+        self._contacts = contacts
 
-    def receive(self, call: RadioCommand) -> bool:
+    def receive(self, call: RadioReception) -> bool:
+        if isinstance(call, RadioContactCall):
+            if self._contacts is not None:
+                self._contacts.receive(call)
+            return False
         return self.command(
             call.speech,
             call.token,
@@ -323,6 +340,8 @@ class WingmanRadio:
         if outcome.error:
             self._respond([], [], received)
             return True
+        if self._contacts is not None:
+            self._contacts.supersede(numbers)
         if not numbers:
             logger.info("radio: %s reached no wingman, nobody answers", token)
         self._respond(numbers, outcome.lines, received)
@@ -337,21 +356,33 @@ class WingmanRadio:
     ) -> bool:
         # Keep a combined selection and its engage scoped to one recipient.
         readbacks: dict[int, tuple[str, ...]] = {}
+        contacts = self._contacts
         error = False
         for number in sorted(
             self._flight_numbers() if recipients is None else recipients
         ):
+            if contacts is not None:
+                contacts.supersede((number,))
             self._scope.begin(number, recipients=frozenset({number}))
             try:
                 outcome = run_rule(
                     self._rule_set(), token, slots, self._sandbox, self._aircraft_type()
                 )
             finally:
+                matcher = self._scope.contact_matcher
                 addressed = self._scope.end()
             if outcome.error:
                 error = True
             elif number in addressed:
-                readbacks[number] = tuple(outcome.lines)
+                if (
+                    contacts is not None
+                    and received is not None
+                    and matcher is not None
+                    and contacts.request(number, received, matcher)
+                ):
+                    readbacks[number] = ("No contact. Send target data.",)
+                else:
+                    readbacks[number] = tuple(outcome.lines)
         if self._replies is not None and received is not None:
             self._replies.start(
                 received,

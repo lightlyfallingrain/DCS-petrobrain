@@ -97,6 +97,14 @@ class ReplyScheduler:
             and reply.exchange == self._generation
         )
 
+    def playback_in_time(self, reply: Reply, at: float) -> bool:
+        """Check the pending playback deadline even if later traffic superseded it."""
+        return (
+            self._pending is not None
+            and self._pending.reply == reply
+            and at < self._pending.expires
+        )
+
     def mark_transmitted(self, reply: Reply, *, at: float | None = None) -> None:
         """Record a sent line even if the player could not hear its playback."""
         if self._pending is None or self._pending.reply != reply:

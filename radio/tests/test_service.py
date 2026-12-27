@@ -133,3 +133,37 @@ def test_http_member_transmit_and_receive() -> None:
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_petrovich_speaks_on_the_cockpit_frequency() -> None:
+    crew: list[tuple[str, int, str | None]] = []
+
+    def speak_petrovich(text: str, frequency: int, correlation: str | None) -> bool:
+        crew.append((text, frequency, correlation))
+        return True
+
+    radio = Radio(
+        lambda: 126_000_000,
+        lambda *_: False,
+        speak_petrovich=speak_petrovich,
+    )
+    radio.register("body", {"wingman-2": 125_000_000, "wingman-3": 126_000_000})
+    data = {"kind": "target_report", "x": 4000, "z": 2000}
+    assert radio.transmit("petrovich", "Target data.", data, "body", "report-a") == {
+        "seq": 1,
+        "frequency_hz": 126_000_000,
+        "recipients": ["wingman-3"],
+        "playback_queued": True,
+    }
+    assert crew == [("Target data.", 126_000_000, "report-a")]
+    assert radio.receive("body", 0, None)["transmissions"] == [
+        {
+            "seq": 1,
+            "from": "petrovich",
+            "speech": "Target data.",
+            "data": data,
+            "frequency_hz": 126_000_000,
+            "recipients": ["wingman-3"],
+            "correlation_id": "report-a",
+        }
+    ]

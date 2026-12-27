@@ -93,7 +93,7 @@ from perception.geometry import (
     project_terrain_aware,
     range_m,
 )
-from perception.source import OwnshipState
+from perception.source import SOURCE_PETROVICH_RADIO, OwnshipState
 from query.describe import TerrainLineInfo, describe_position
 from query.divides import divides_between
 from store.reader import nearest_feature
@@ -607,7 +607,11 @@ def _terrain_aware_world_position(
     its own real height, so
     there is nothing for a terrain solve to improve, and running one would
     be a second, independent elevation query the live path does not need."""
-    if contact.on_surface:
+    if contact.on_surface or (
+        contact.last_percept is not None
+        and contact.last_percept.source == SOURCE_PETROVICH_RADIO
+    ):
+        # A reported map position has no receiver sightline to project.
         return contact.last_position
     percepts = _recent_percepts(store, contact)
     if not percepts:

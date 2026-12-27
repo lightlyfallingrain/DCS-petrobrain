@@ -40,8 +40,10 @@ field, and keep `test_percept.py`'s forbidden set intact.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from math import atan2, degrees, hypot
 
+from belief.cardinality import OP_GROUP
 from perception.emitters import EmitterKind
 from perception.naked_eye_source import (
     PROVENANCE_EMITTER_BURNING,
@@ -50,7 +52,9 @@ from perception.naked_eye_source import (
     PROVENANCE_EMITTER_FIRING_VISIBLE,
     PROVENANCE_EMITTER_LAUNCH_FLASH,
 )
+from perception.radio_report import TargetReport
 from perception.source import (
+    SOURCE_PETROVICH_RADIO,
     Observation,
     OwnshipState,
     PositionUncertainty,
@@ -261,4 +265,29 @@ def percept_of(observation: Observation) -> Percept:
         targets_ownship=observation.provenance in _TARGETS_OWNSHIP_PROVENANCE,
         firing_visible=observation.provenance in _VISIBLE_FIRING_PROVENANCE,
         surface_alt_m=observation.surface_alt_m,
+    )
+
+
+def radio_observation(report: TargetReport, observer: OwnshipState) -> Observation:
+    """Adapt a reported estimate to the association gate, without visual evidence."""
+    dx, dz = report.x - observer.x, report.z - observer.z
+    return Observation(
+        id=f"RADIO_{report.key}",
+        contact_id=None,
+        t_sim=report.observed_sim,
+        t_wall=0.0,
+        source=SOURCE_PETROVICH_RADIO,
+        classification_raw=report.classification,
+        bearing_deg=degrees(atan2(dz, dx)) % 360.0,
+        range_m=hypot(dx, dz),
+        ownship_at_observation=replace(observer, alt_m=report.alt_m),
+        derived_world_position=None,
+        provenance=SOURCE_PETROVICH_RADIO,
+        classification_level=report.level,
+        count_bucket=OP_GROUP.name if report.is_group else None,
+        position_uncertainty=PositionUncertainty(
+            sigma_cross_m=report.uncertainty_m,
+            sigma_down_m=report.uncertainty_m,
+        ),
+        surface_alt_m=report.alt_m if report.on_surface else None,
     )

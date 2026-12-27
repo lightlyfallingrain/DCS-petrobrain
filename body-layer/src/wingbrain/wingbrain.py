@@ -60,7 +60,7 @@ from wingbrain.commands import (
     WingmanCommand,
     resolve,
 )
-from wingbrain.target import contact_object_ids, live_members, nearest
+from wingbrain.target import RadioObjectIndex, contact_object_ids, live_members, nearest
 from wingbrain.triggers import (
     WINGMAN_ARRIVED,
     WINGMAN_DAMAGED,
@@ -181,6 +181,7 @@ class Wingbrain:
         self.next_tick_at = next_tick_at
         self.belief = ContactStore()
         self.perception = WingmanPerception()
+        self.radio_objects = RadioObjectIndex()
         self._belief_time: float | None = None
         #: The belief contact the player set as this wingman's target (WB-7).
         self.target_contact: str | None = None
@@ -218,7 +219,9 @@ class Wingbrain:
             now is not None and certainty_of(contact, now) == "lost"
         ):
             return frozenset()
-        return contact_object_ids(self.belief, (self.perception,), contact_id)
+        return contact_object_ids(
+            self.belief, (self.perception, self.radio_objects), contact_id
+        )
 
     def command(self, command: WingmanCommand, now_sim: float | None = None) -> bool:
         """Adopt the goal `command` asks for. False (and the current goal

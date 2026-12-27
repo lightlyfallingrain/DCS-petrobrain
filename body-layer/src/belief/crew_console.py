@@ -215,6 +215,7 @@ from belief.speech import (
     render_observ_on_wait,
     render_our_position_answer,
     render_point_readback,
+    render_radio_target_data,
     render_readback,
     render_report,
     render_report_summary,
@@ -2353,7 +2354,8 @@ class CrewConsole:
     wingman_trigger_runner: Callable[[str, int], tuple[list[str], bool]] | None = field(
         default=None, repr=False
     )
-    wingman_playback_ended: Callable[[str, float], None] | None = field(
+    wingman_share_contact: Callable[[str, str, float], bool] | None = None
+    wingman_playback_ended: Callable[[str, float, bool], None] | None = field(
         default=None, repr=False
     )
     # Present only during synchronous speech dispatch. Trigger actions use
@@ -3256,7 +3258,9 @@ class CrewConsole:
             for event in self.audio_events.drain():
                 if self.wingman_playback_ended is not None:
                     self.wingman_playback_ended(
-                        event.correlation_id, event.received_mono
+                        event.correlation_id,
+                        event.received_mono,
+                        event.outcome == "finished",
                     )
                 at_sim = now_sim - max(0.0, now_mono - event.received_mono)
                 outcome = cast(
@@ -4998,6 +5002,8 @@ class CrewConsole:
         store: ContactStore | None = None,
         enrichment: EnrichmentContext | None = None,
         restrict_to_ids: Collection[str] | None = None,
+        mark_xz: tuple[float, float] | None = None,
+        require_unique: bool = False,
     ) -> tuple[Selected | Choice | None, list[str]]:
         """The units that fit what and where, ranked group first by IFF,
         believed danger and nearness (`belief.target_choice`).
@@ -5020,8 +5026,7 @@ class CrewConsole:
         enrichment = self.enrichment if enrichment is None else enrichment
         if enrichment is None:
             return None, ["no world-model connection configured"]
-        mark_xz: tuple[float, float] | None = None
-        if mark is not None:
+        if mark is not None and mark_xz is None:
             mark_xz = (
                 self.mark_position(mark) if self.mark_position is not None else None
             )
@@ -5057,6 +5062,9 @@ class CrewConsole:
             facts_list = [f for f in facts_list if self._fact_in_boresight(f)]
         if not facts_list:
             return None, [render_no_contact().text]
+
+        if require_unique and len(facts_list) != 1:
+            return None, []
 
         def _near(facts: Mapping[str, object]) -> float:
             if range_km is not None:
@@ -5348,15 +5356,18 @@ class CrewConsole:
         slots: dict[str, int | str],
         store: ContactStore,
         selected: str | None,
+        *,
+        frame: EnrichmentContext | None = None,
+        mark_xz: tuple[float, float] | None = None,
+        require_unique: bool = False,
     ) -> tuple[str | Choice | None, list[str]]:
         """Resolve local belief in the player's frame, without sharing IFF or IDs."""
-        if self.enrichment is None:
+        frame = self.enrichment if frame is None else frame
+        if frame is None:
             return None, [WINGMAN_NO_CONTACT_READBACK]
         # Contact IDs are local to a store. Neither IFF nor the position cache
         # can be carried across that boundary.
-        enrichment = replace(
-            self.enrichment, cache=WorldEnrichmentCache(), iff_facts={}
-        )
+        enrichment = replace(frame, cache=WorldEnrichmentCache(), iff_facts={})
         descriptor, clock, sector, relative, band = self._parse_target_slots(slots)
         distance, mark, mark_sector = self._parse_target_extras(slots)
         restrict_to_ids = None
@@ -5378,6 +5389,8 @@ class CrewConsole:
             store=store,
             enrichment=enrichment,
             restrict_to_ids=restrict_to_ids,
+            mark_xz=mark_xz,
+            require_unique=require_unique,
         )
         if outcome is None and lines == [render_no_contact().text]:
             return None, [WINGMAN_NO_CONTACT_READBACK]
@@ -5388,6 +5401,86 @@ class CrewConsole:
         if result is None:
             return None, [WINGMAN_NO_CONTACT_READBACK]
         return contact_id, [render_target_readback(result["facts"]).text]
+
+    def wingman_target_matcher(
+        self, slots: dict[str, int | str], selected: str | None
+    ) -> Callable[[ContactStore, str, float], bool] | None:
+        """Freeze the player's order-time reference frame for a later report."""
+        if self.enrichment is None:
+            return None
+        referred = not slots or slots.get("referent")
+        if referred and selected is None:
+            return None
+        distance, mark, _ = self._parse_target_extras(slots)
+        if (
+            not any(self._parse_target_slots(slots))
+            and distance is None
+            and mark is None
+        ):
+            if referred:
+                return lambda _store, contact_id, _now: contact_id == selected
+            return None
+        mark_xz = (
+            self.mark_position(mark)
+            if mark is not None and self.mark_position
+            else None
+        )
+        if mark is not None and mark_xz is None:
+            return None
+        frame = replace(self.enrichment, cache=WorldEnrichmentCache(), iff_facts={})
+
+        def matches(store: ContactStore, contact_id: str, now: float) -> bool:
+            resolved, _ = self.resolve_wingman_target(
+                now,
+                slots,
+                store,
+                selected,
+                frame=frame,
+                mark_xz=mark_xz,
+                require_unique=True,
+            )
+            return resolved == contact_id
+
+        return matches
+
+    def share_wingman_contact(
+        self, now: float, slots: dict[str, int | str], _correlation: str | None
+    ) -> list[str]:
+        if self.wingman_share_contact is None or self.enrichment is None:
+            return ["Unable, radio unavailable."]
+        contact_id = self.mark_target_contact_id()
+        if slots.get("unheard") or (
+            slots.get("mark") and self._parse_target_extras(slots)[1] is None
+        ):
+            return ["Say again target."]
+        if slots:
+            distance, mark, _ = self._parse_target_extras(slots)
+            if (
+                not any(self._parse_target_slots(slots))
+                and distance is None
+                and mark is None
+                and not slots.get("referent")
+            ):
+                return ["Say again target."]
+            resolved, lines = self.resolve_wingman_target(
+                now, slots, self.store, contact_id, require_unique=True
+            )
+            if not isinstance(resolved, str):
+                return lines or ["Say again target."]
+            contact_id = resolved
+        if contact_id is None:
+            return ["Unable, no target selected."]
+        result = describe_contact(
+            self.store, contact_id, now, enrichment=self.enrichment
+        )
+        if result is None:
+            return [WINGMAN_NO_CONTACT_READBACK]
+        speech = render_radio_target_data(result["facts"])
+        return (
+            []
+            if self.wingman_share_contact(contact_id, speech, now)
+            else ["Unable, no recent target data."]
+        )
 
     def _select_contact(
         self,

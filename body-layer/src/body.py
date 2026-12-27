@@ -402,6 +402,7 @@ from tuning import render_print_tuning, render_startup_block, validate_against_d
 from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
 from wingbrain.auto_status import AutomaticStatus
+from wingbrain.contact_radio import ContactRadio
 from wingbrain.manager import WingbrainManager
 from wingbrain.radio import WingmanRadio, WingmanSpeech, callsign
 from wingbrain.radio_client import (
@@ -7149,6 +7150,7 @@ def _run_crew_text_poll_loop(
     wingman_radio: WingmanRadio | None = None,
     wingman_replies: WingmanReplies | None = None,
     automatic_status: AutomaticStatus | None = None,
+    contact_radio: ContactRadio | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -7470,9 +7472,12 @@ def _run_crew_text_poll_loop(
                         )
                     if wingman_replies is not None:
                         wingman_replies.refresh(mission, members)
-                    for call in radio_worker.poll(
+                    calls = radio_worker.poll(
                         mission, tuple(sorted(members)), identities=members
-                    ):
+                    )
+                    if contact_radio is not None:
+                        contact_radio.refresh(mission, members)
+                    for call in calls:
                         if wingman_radio.receive(call):
                             crew_console.action_file_error_pending = True
                 # WB-4: the wingman triggers of that poll run their rules
@@ -7494,6 +7499,8 @@ def _run_crew_text_poll_loop(
                         )
                     if wingman_error:
                         crew_console.action_file_error_pending = True
+                if contact_radio is not None:
+                    contact_radio.poll()
                 if wingman_replies is not None:
                     wingman_replies.poll()
                 if automatic_status is not None:
@@ -10240,8 +10247,32 @@ def main() -> None:
         if wingman_speech is not None and radio_worker is not None
         else None
     )
+    contact_radio = (
+        ContactRadio(
+            radio_worker,
+            wingman_replies,
+            crew_runner.store,
+            lambda: crew_runner.sources,
+            lambda: crew_runner.enrichment.ownship if crew_runner.enrichment else None,
+            lambda: crew_runner.last_t_sim,
+            wingbrain_manager.submit,
+        )
+        if radio_worker is not None and wingman_replies is not None
+        else None
+    )
+
+    def _radio_playback(
+        correlation_id: str, received_at: float, finished: bool
+    ) -> None:
+        if wingman_replies is not None:
+            wingman_replies.playback_ended(correlation_id, received_at, finished)
+        if contact_radio is not None:
+            contact_radio.playback_ended(correlation_id, received_at, finished)
+
+    if contact_radio is not None:
+        crew_console.wingman_share_contact = contact_radio.share
     if wingman_replies is not None:
-        crew_console.wingman_playback_ended = wingman_replies.playback_ended
+        crew_console.wingman_playback_ended = _radio_playback
     automatic_status = (
         AutomaticStatus(wingman_speech.queue_status, callsign)
         if wingman_speech is not None
@@ -10260,6 +10291,7 @@ def main() -> None:
         radio_worker.retune if radio_worker is not None else None,
         status=wingbrain_manager.status,
         flight_numbers=lambda: (brain.number for brain in wingbrain_manager.wingbrains),
+        contacts=contact_radio,
         acknowledge_bingo=automatic_status.acknowledge
         if automatic_status is not None
         else None,
@@ -10322,6 +10354,7 @@ def main() -> None:
             wingman_radio,
             wingman_replies,
             automatic_status,
+            contact_radio,
         ),
         daemon=True,
     )

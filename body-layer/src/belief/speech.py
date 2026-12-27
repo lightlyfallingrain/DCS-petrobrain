@@ -478,6 +478,26 @@ def render_target_readback(facts: dict[str, object]) -> OutgoingSpeech:
     -- range is spoken once, by `engage`'s own readback, never beyond the
     initial report. Reuses `_unit_type_display` exactly as every other
     readback in this module does."""
+    parts = _target_readback_parts(facts)
+    return OutgoingSpeech(text=f"Target, {', '.join(parts)}.", template="readback")
+
+
+def render_radio_target_data(facts: dict[str, object]) -> str:
+    """Give the pilot enough location detail to hear which target was sent."""
+    parts = _target_readback_parts(facts, include_range=True)
+    cardinality = facts.get("cardinality")
+    if (
+        isinstance(cardinality, dict)
+        and isinstance(cardinality.get("lo"), int)
+        and cardinality["lo"] > 1
+    ):
+        parts[0] = f"group, {parts[0]}"
+    return f"Target data. {', '.join(parts)}."
+
+
+def _target_readback_parts(
+    facts: dict[str, object], *, include_range: bool = False
+) -> list[str]:
     classification = facts.get("classification")
     value = classification.get("value") if isinstance(classification, dict) else None
     level = classification.get("level") if isinstance(classification, dict) else None
@@ -487,7 +507,10 @@ def render_target_readback(facts: dict[str, object]) -> OutgoingSpeech:
         clock = relative_now.get("clock_position")
         if isinstance(clock, int):
             parts.append(f"{clock} o'clock")
-    return OutgoingSpeech(text=f"Target, {', '.join(parts)}.", template="readback")
+        range_m = relative_now.get("range_m")
+        if include_range and isinstance(range_m, float):
+            parts.append(_format_range_km(range_m))
+    return parts
 
 
 #: The distance word for one offered group, from the report bands; "mid
@@ -539,18 +562,7 @@ def render_engage_readback(facts: dict[str, object]) -> OutgoingSpeech:
     shared helper. The terrain fragment is **acquisition only** and
     `render_alignment` never repeats it past `"Lined up."` -- that
     boundary is this function's whole job, not something the two share."""
-    classification = facts.get("classification")
-    value = classification.get("value") if isinstance(classification, dict) else None
-    level = classification.get("level") if isinstance(classification, dict) else None
-    parts = [_unit_type_display(value, level)]
-    relative_now = facts.get("relative_now")
-    if isinstance(relative_now, dict):
-        clock = relative_now.get("clock_position")
-        if isinstance(clock, int):
-            parts.append(f"{clock} o'clock")
-        range_m = relative_now.get("range_m")
-        if isinstance(range_m, float):
-            parts.append(_format_range_km(range_m))
+    parts = _target_readback_parts(facts, include_range=True)
     text = f"Attack run, {', '.join(parts)}."
     terrain_qualifier = facts.get("terrain_qualifier")
     if isinstance(terrain_qualifier, str):

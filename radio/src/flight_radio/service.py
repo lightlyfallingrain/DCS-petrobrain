@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import Callable
 from threading import Lock
 from time import monotonic
-from typing import IO, TypedDict
+from typing import IO, NotRequired, TypedDict
 from uuid import uuid4
 
 logger = logging.getLogger(__name__)
@@ -24,6 +24,7 @@ Transmission = TypedDict(
         "speech": str,
         "data": dict[str, object],
         "frequency_hz": int | None,
+        "correlation_id": NotRequired[str],
     },
 )
 
@@ -34,9 +35,12 @@ class Radio:
         player_frequency: Callable[[], int | None],
         speak: Callable[[str, int, str | None], bool],
         transmission_log: IO[str] | None = None,
+        *,
+        speak_petrovich: Callable[[str, int, str | None], bool] | None = None,
     ) -> None:
         self._player_frequency = player_frequency
         self._speak = speak
+        self._speak_petrovich = speak_petrovich
         self._transmission_log = transmission_log
         self._lock = Lock()
         self._members: dict[str, tuple[float, dict[str, int]]] = {}
@@ -69,11 +73,12 @@ class Radio:
         correlation_id: str | None = None,
         expected_frequency_hz: int | None = None,
     ) -> dict[str, object]:
-        player_hz = self._player_frequency() if sender == "player" else None
+        cockpit = sender in {"player", "petrovich"}
+        player_hz = self._player_frequency() if cockpit else None
         with self._lock:
             self._expire()
             frequency_hz = player_hz
-            if sender != "player":
+            if not cockpit:
                 if host is not None and host in self._members:
                     frequency_hz = self._members[host][1].get(sender)
                 elif host is None:
@@ -111,6 +116,8 @@ class Radio:
                 "data": data,
                 "frequency_hz": frequency_hz,
             }
+            if sender == "petrovich" and correlation_id is not None:
+                row["correlation_id"] = correlation_id
             recipients = [
                 member for matches in audiences.values() for member in matches
             ]
@@ -126,10 +133,12 @@ class Radio:
                 except OSError:
                     logger.exception("radio transmission log write failed")
 
+        speak = self._speak_petrovich if sender == "petrovich" else self._speak
         playback_queued = (
             sender != "player"
+            and speak is not None
             and frequency_hz is not None
-            and self._speak(speech, frequency_hz, correlation_id)
+            and speak(speech, frequency_hz, correlation_id)
         )
         return {
             "seq": row["seq"],

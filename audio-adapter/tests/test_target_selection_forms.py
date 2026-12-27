@@ -8,7 +8,7 @@ flight-simulation video game; targets are simulated mission units."""
 from __future__ import annotations
 
 import pytest
-from shipped_rules import TARGETING
+from shipped_rules import RADIO, SHIPPED, TARGETING
 
 from command_matcher import match_transcript
 from vocabulary import parse_descriptor, parse_mark_origin, recognised_words
@@ -138,3 +138,27 @@ def test_target_that_with_a_stray_word_does_not_ask() -> None:
     """Review round 1: the referent is a complete where."""
     slots = _select("target that banana")
     assert slots == {"referent": True}
+
+
+@pytest.mark.parametrize(
+    ("text", "slots"),
+    [
+        ("send target data", {}),
+        ("transmit target data", {}),
+        (
+            "send target data armor two o'clock three km",
+            {
+                "descriptor": "armor",
+                "clock": 2,
+                "range_km": 3,
+            },
+        ),
+    ],
+)
+def test_send_target_data_is_an_intercom_command(
+    text: str, slots: dict[str, object]
+) -> None:
+    result = match_transcript(text, rules=SHIPPED)
+    assert result.token == "share_wingman_contact"
+    assert (result.slots or {}) == slots
+    assert match_transcript(text, rules=RADIO).token != result.token

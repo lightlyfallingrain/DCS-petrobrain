@@ -77,3 +77,11 @@ when.speech("where_is_it", {
 }, "always", function(s)
   speak(target.where_is_it(text(s.descriptor), integer(s.clock), flag(s.referent)))
 end)
+
+when.speech("share_wingman_contact", {
+  "send target data", "transmit target data", "send target data <filters:target_filters>"
+}, "always", function(s)
+  speak(target.share_wingman_contact(text(s.descriptor), integer(s.clock), text(s.sector),
+    text(s.relative), text(s.band), s.referent and flag(s.referent) or nil, integer(s.range_km),
+    integer(s.mark), text(s.mark_sector), text(s.unheard)))
+end)

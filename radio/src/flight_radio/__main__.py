@@ -105,7 +105,7 @@ def make_handler(radio: Radio) -> type[BaseHTTPRequestHandler]:
                     if not isinstance(row, dict):
                         raise TypeError("member must be an object")
                     member = _name(row.get("id"))
-                    if member == "player" or member in members:
+                    if member in {"player", "petrovich"} or member in members:
                         raise ValueError("invalid or duplicate member ID")
                     members[member] = _frequency(row.get("frequency_hz"))
                 radio.register(host, members)
@@ -177,13 +177,20 @@ def main() -> None:
             logger.warning("could not read player radio state", exc_info=True)
             return None
 
-    def speak(text: str, frequency_hz: int, correlation_id: str | None) -> bool:
+    def speak(
+        text: str,
+        frequency_hz: int,
+        correlation_id: str | None,
+        *,
+        wingman: bool = True,
+    ) -> bool:
         try:
             payload: dict[str, object] = {
                 "text": text,
-                "voice": "wingman",
                 "frequency_hz": frequency_hz,
             }
+            if wingman:
+                payload["voice"] = "wingman"
             if correlation_id is not None:
                 payload["correlation_id"] = correlation_id
             _request(
@@ -201,7 +208,12 @@ def main() -> None:
             if args.transmission_log
             else None
         )
-        radio = Radio(player_frequency, speak, log)
+        radio = Radio(
+            player_frequency,
+            speak,
+            log,
+            speak_petrovich=lambda text, hz, key: speak(text, hz, key, wingman=False),
+        )
         server = stack.enter_context(
             ThreadingHTTPServer((args.host, args.port), make_handler(radio))
         )
