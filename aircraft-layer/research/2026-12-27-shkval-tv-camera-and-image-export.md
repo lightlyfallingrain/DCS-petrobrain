@@ -89,7 +89,7 @@ edge, colour and contrast filters.
 - **Filter test, 2026-12-27** (`probes/sight-image-filters/`): on three screenshots, *confirm* looks workable and
   *search* does not. With filters and pass marks taken unchanged from the wide 9K113 picture, all 5 units in the narrow
   picture passed, against about 4% of random empty spots. Searching near trees gives too many false alarms.
-- **Blocked by two things, not by the filters:** no separate picture while the pilot flies (probes 2 to 4), and the
+- **Blocked by two things, not by the filters:** no separate picture while the pilot flies (probes 2 to 5), and the
   expected position must be right to about 8 px in a 2000 px wide picture, while the sight direction can be up to 1.5°
   off (see B). Paused until a picture source exists.
 
@@ -137,7 +137,13 @@ Static read, 2.9.32.30490; nothing run. An independent view has two parts:
 - Among the shared loadable classes in `CockpitBase.dll`, `ccGunCamera` is the only camera-type indicator found.
 - **Probe 4, done, negative** (`probes/mi24p-sight-display/`): a plain `ccIndicator` linked to the 9K113 device loads,
   but no render target shows the sight picture while the sight is in use. The shared classes do not draw it.
+- **Probe 5, done** (`probes/mi8-camera-plugin/`, three flights in the Mi-8):
+  - **Positive:** a plain-Lua plugin in Saved Games attaches to an aircraft with `add_plugin_systems`, as the NS 430
+    does. Its Lua device and its panel run in the cockpit without changing any game file. Tried only in the Mi-8.
+  - **Negative:** the Mi-8's compiled cargo camera can be created from the plugin but draws no picture, also with
+    powered instruments and after 12 switch-on commands.
 - **Conclusion:** no practical way to an independent view in the Mi-24P was found. What remains is a compiled module of
-  our own, which is not recommended (no ED developer kit, breaks with updates, integrity checks).
+  our own. A plugin would be a place for it without touching the Mi-24P, but it is still not recommended (no ED
+  developer kit, breaks with updates, integrity checks).
 - The Mi-24P mirrors are an extra view configured in `MI24/mainpanel_init.lua` (`mirrors_data`), but no field for zoom
   or in-flight aiming was found.
