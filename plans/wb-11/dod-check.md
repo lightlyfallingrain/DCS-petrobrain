@@ -1,0 +1,8 @@
+# WB-11 definition of done
+
+- Role and revision: DoD tested `defa0e3876fb7ae3df9125f0cbe2a825664a16f9` against main baseline `ca8c6e9a`. Implementation ends at `845e9c05`; intervening changes are reviewed handoffs.
+- Verdict: PASSED. Independent review, performance and computer security approved the tested implementation. The reply retention, fair request rotation and short socket timeout findings are resolved. No user decision is outstanding.
+- Coverage: Both production body entry points enable LOS after the wingman's statistical draw. Fresh player verdicts apply within the inclusive 500 m default radius. Cache gaps and more distant observers use independent DCS verdicts, including explicit unknowns. Tests exercise deferred observation release, the three-second default cache expiry, mission and observer separation, request bounds and fairness, original reply timestamps, malformed input, and prior behavior. The collector and Hook share the existing LOS channel. Observation estimates, belief aging and delivered radio reports continue through their existing paths.
+- Independent verification: Both subproject verification scripts passed formatting, lint, types and targeted tests. Full body suite passed 5,138 tests with four expected failures. Full aircraft suite passed 2,353 tests with six skips and 12 expected failures. Lua 5.1 parsed the Hook and separately extracted bridge. Generated tuning defaults and Git whitespace checks passed.
+- Verification limit: Offline checks exercised the simulated interfaces. No live DCS check was agreed or performed.
+- Next: merge the reviewed work and close WB-11 in its entry, the Wingbrain index and the root roadmap.
