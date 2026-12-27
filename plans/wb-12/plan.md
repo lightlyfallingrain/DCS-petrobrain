@@ -1,7 +1,7 @@
 # WB-12 radio contact sharing
 
 - Role: Architect. Revision reviewed: `add908be8ce60c27f9a6b1e97c638900267b4b6b`.
-- Verdict: design ready for alignment and owner review of the exchange below. No WB-11 or DCS runtime investigation dependency.
+- Verdict: design aligned and exchange approved by owner. No WB-11 or DCS runtime investigation dependency.
 
 ## Goal
 
@@ -41,4 +41,4 @@ sequenceDiagram
 - **U1** — Follow-through after receiving requested contact data. **Answered** — Resume the original order after the readback. The matching, current-order, and completion checks implement E4.
 - **U2** — Sequencing with WB-11. **Answered** — WB-12 can precede line-of-sight detection. The report enters the receiver's belief through radio provenance independently of visual detection.
 
-Next: owner reviews the exchange diagram and Goal Aligner checks E1–E4 against this design.
+Next: implement E1–E4 and verify the approved exchange.
