@@ -35,7 +35,14 @@ side) into one JSON UDP datagram to
 
     {"payload": "<compact string above>", "bridge_call_ms": <float>}
 
-`UnitVelocitySnapshot.from_wire` is the only supported way to turn that pair
+The optional `wingman_status` string starts with the census mission sequence.
+Each following line is `<hex UTF-8 unit name>|<kg or ->|<ammo or ->`, where
+ammo is a comma-separated list of `<hex UTF-8 weapon name>:<count>`.
+An empty ammo list means known empty. The companion shares the snapshot's
+timestamps and is decoded independently of velocity. The Hook omits a
+companion larger than 8192 bytes or one that would overflow the UDP datagram.
+
+`UnitVelocitySnapshot.from_wire` is the only supported way to turn the envelope
 into the typed record the rest of the pipeline works with -- mirrors
 `world_objects.WorldObjectsSnapshot.from_dict`'s role for that sibling feed.
 
@@ -60,6 +67,7 @@ schema can raise past without breaking `from_wire`'s single-pass parse."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -97,6 +105,72 @@ class UnitVelocitySample:
 
 
 @dataclass(frozen=True, slots=True)
+class WingmanStatus:
+    fuel_kg: float | None
+    ammo: dict[str, int] | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"fuel_kg": self.fuel_kg, "ammo": self.ammo}
+
+
+def _parse_fuel(text: str) -> float | None:
+    try:
+        fuel = float(text)
+    except ValueError:
+        return None
+    return fuel if math.isfinite(fuel) and fuel >= 0 else None
+
+
+def _parse_ammo(text: str) -> dict[str, int] | None:
+    if text == "-":
+        return None
+    ammo: dict[str, int] = {}
+    entries = text.split(",") if text else []
+    if len(entries) > 64:
+        return None
+    try:
+        for entry in entries:
+            weapon_hex, count_text = entry.split(":")
+            if len(weapon_hex) > 256 or len(count_text) > 7:
+                return None
+            weapon = bytes.fromhex(weapon_hex).decode("utf-8")
+            count = int(count_text)
+            if not weapon.isprintable() or not 0 < count <= 1000000:
+                return None
+            ammo[weapon] = ammo.get(weapon, 0) + count
+    except ValueError:
+        return None
+    return ammo
+
+
+def _parse_wingman_status(raw: object) -> tuple[int, dict[str, WingmanStatus]] | None:
+    """Optional sidecar with an independent failure boundary."""
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 8192:
+        return None
+    sequence, *rows = raw.split("\n")
+    if (
+        len(rows) > 16
+        or len(sequence) > 12
+        or not sequence.isascii()
+        or not sequence.isdecimal()
+    ):
+        return None
+    wingmen = {}
+    try:
+        for row in rows:
+            name_hex, fuel_text, ammo_text = row.split("|")
+            name = bytes.fromhex(name_hex).decode("utf-8")
+            if not name or len(name_hex) > 512 or name in wingmen:
+                return None
+            wingmen[name] = WingmanStatus(
+                _parse_fuel(fuel_text), _parse_ammo(ammo_text)
+            )
+    except ValueError:
+        return None
+    return int(sequence), wingmen
+
+
+@dataclass(frozen=True, slots=True)
 class UnitVelocitySnapshot:
     """All unit velocities from one mission-scripting poll, plus that poll's
     dual-clock timestamps -- mirrors `WorldObjectsSnapshot`'s provenance
@@ -108,10 +182,15 @@ class UnitVelocitySnapshot:
     unit_count: int
     bridge_call_ms: float
     samples: dict[str, UnitVelocitySample]
+    wingman_status: tuple[int, dict[str, WingmanStatus]] | None = None
 
     @staticmethod
     def from_wire(
-        payload: str, *, bridge_call_ms: float, received_wall_clock_s: float
+        payload: str,
+        *,
+        bridge_call_ms: float,
+        received_wall_clock_s: float,
+        wingman_status: object = None,
     ) -> UnitVelocitySnapshot:
         """Parse one `"<unit_count>|<dcs_model_time_s>|<entries>"` compact
         string (module docstring) into a typed snapshot. `entries` may be
@@ -148,10 +227,11 @@ class UnitVelocitySnapshot:
             unit_count=unit_count,
             bridge_call_ms=bridge_call_ms,
             samples=samples,
+            wingman_status=_parse_wingman_status(wingman_status),
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "dcs_model_time_s": self.dcs_model_time_s,
             "received_wall_clock_s": self.received_wall_clock_s,
             "unit_count": self.unit_count,
@@ -160,6 +240,14 @@ class UnitVelocitySnapshot:
                 name: sample.to_dict() for name, sample in self.samples.items()
             },
         }
+
+        if self.wingman_status is not None:
+            sequence, wingmen = self.wingman_status
+            data["wingman_status"] = {
+                "sequence": sequence,
+                "wingmen": {name: status.to_dict() for name, status in wingmen.items()},
+            }
+        return data
 
 
 def _parse_life_field(value: str, *, entry: str, field_name: str) -> float | None:

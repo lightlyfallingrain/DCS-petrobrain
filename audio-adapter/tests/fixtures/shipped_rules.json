@@ -795,6 +795,14 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_status",
+  "patterns": [
+   "status"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "you_have_controls",
   "patterns": [
    "you have controls"

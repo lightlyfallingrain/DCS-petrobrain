@@ -61,6 +61,9 @@ when.speech("wingman_radio_channel",
     "wingman",
     function() end)
 
+-- Aircraft status is queried for each recipient on the crew poll.
+when.speech("wingman_status", "status", "wingman", function() end)
+
 when.trigger("wingman-arrived", "wingman", function()
   say("At the point.")
 end)

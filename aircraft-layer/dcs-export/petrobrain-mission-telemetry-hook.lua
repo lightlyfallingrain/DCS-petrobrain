@@ -36,8 +36,9 @@ poll** (matches `aircraft-layer/src/schema/unit_velocity.py`):
 `entries` is `"<unit_name>:<vx>:<vy>:<vz>:<life>:<life0>;..."`,
 semicolon-separated -- `dostring_in` can only return one simple scalar
 across the Hook/mission-scripting boundary, so `VELOCITY_CODE` packs the
-whole poll into one string and this Hook wraps it in JSON rather than
-parsing it itself.
+whole poll into one length-framed string. The Hook splits out the optional
+`wingman_status` companion for the current AI flight and wraps both strings
+in JSON.
 
 **`life`/`life0` (the transport half of the burning emitter) are the two
 trailing fields, added to this same loop rather than a new feed**: the
@@ -118,6 +119,57 @@ local function lifeFields(obj)
     local life0Str = (life0Ok and type(life0) == "number") and tostring(life0) or "nil"
     return lifeStr .. ":" .. life0Str
 end
+local function hex(text)
+    return (text:gsub(".", function(c) return string.format("%02x", c:byte()) end))
+end
+local function fuelMass(unit)
+    local fraction = unit:getFuel()
+    local capacity = unit:getDesc().fuelMassMax
+    if type(fraction) ~= "number" or fraction < 0 or type(capacity) ~= "number" or capacity <= 0 then
+        return nil
+    end
+    local fuel = fraction * capacity
+    if fuel >= 0 and fuel < math.huge then return fuel end
+end
+local function ammunition(unit)
+    local ammo = unit:getAmmo()
+    if type(ammo) ~= "table" then return nil end
+    local fields = {}
+    for _, entry in pairs(ammo) do
+        local count = entry.count
+        if type(count) ~= "number" or count < 0 or count > 1000000 or count % 1 ~= 0 then return nil end
+        if count > 0 then
+            local desc = entry.desc or {}
+            local name = desc.displayName
+            if type(name) ~= "string" or name == "" then name = desc.typeName end
+            if type(name) ~= "string" or #name == 0 or #name > 128
+                or name:find("%c") or #fields >= 64 then return nil end
+            fields[#fields + 1] = hex(name) .. ":" .. tostring(count)
+        end
+    end
+    return table.concat(fields, ",")
+end
+local function wingmanStatus()
+    local flight = _G.PetrobrainFlight
+    if flight == nil or flight.sequence == nil then return "" end
+    local records = { tostring(flight.sequence) }
+    for number, name in pairs(flight.units) do
+        if number <= 16 and #name <= 256 then
+            local unit = Unit.getByName(name)
+            local eligible, isAI = pcall(function()
+                return unit and unit:isExist() and unit:getPlayerName() == nil
+            end)
+            if eligible and isAI then
+                local fuelOk, fuel = pcall(fuelMass, unit)
+                local ammoOk, ammo = pcall(ammunition, unit)
+                records[#records + 1] = hex(name) .. "|"
+                    .. tostring(fuelOk and fuel or "-") .. "|"
+                    .. (ammoOk and ammo or "-")
+            end
+        end
+    end
+    return table.concat(records, "\n")
+end
 local parts = {}
 local count = 0
 for _, coa in pairs({coalition.side.NEUTRAL, coalition.side.RED, coalition.side.BLUE}) do
@@ -141,7 +193,10 @@ for _, coa in pairs({coalition.side.NEUTRAL, coalition.side.RED, coalition.side.
         end
     end
 end
-return tostring(count) .. "|" .. tostring(timer.getTime()) .. "|" .. table.concat(parts, ";")
+-- A length prefix keeps the legacy payload independent of the optional companion.
+local velocity = tostring(count) .. "|" .. tostring(timer.getTime()) .. "|" .. table.concat(parts, ";")
+local ok, status = pcall(wingmanStatus)
+return tostring(#velocity) .. "|" .. velocity .. (ok and status or "")
 ]]
 
 local petrobrainMissionTelemetry = {}
@@ -163,11 +218,17 @@ local function dostring(state, code)
     return success ~= false, result
 end
 
-local function sendPayload(payload, bridgeCallMs)
+local function sendPayload(payload, bridgeCallMs, status)
     if sendSocket == nil then
         sendSocket = socket.udp()
     end
-    local envelope = JSON:encode({ payload = payload, bridge_call_ms = bridgeCallMs })
+    local data = { payload = payload, bridge_call_ms = bridgeCallMs }
+    if status ~= "" and #status <= 8192 then data.wingman_status = status end
+    local envelope = JSON:encode(data)
+    if #envelope > 65507 and data.wingman_status then
+        data.wingman_status = nil
+        envelope = JSON:encode(data)
+    end
     local ok, err = sendSocket:sendto(envelope, UNIT_VELOCITY_HOST, UNIT_VELOCITY_PORT)
     if not ok then
         logi("send failed: " .. tostring(err))
@@ -182,16 +243,23 @@ local function pollAndSend()
         logi("velocity poll failed: ok=" .. tostring(ok) .. " result=" .. tostring(result))
         return
     end
+    local length, first = result:match("^(%d+)|()")
+    local last = length and first + tonumber(length) - 1
+    if not last or last > #result then
+        logi("velocity poll returned invalid frame")
+        return
+    end
+    local payload = result:sub(first, last)
     -- Self-measurement: log unit_count (the payload's own first field, per
     -- the module docstring) and bridge_call_ms to dcs.log on every poll,
     -- not only on failure, so any sortie flown answers the per-call cost
     -- question.
-    local unitCountStr = result:match("^(%d+)|") or "?"
+    local unitCountStr = payload:match("^(%d+)|") or "?"
     logi(
         "velocity poll: unit_count=" .. unitCountStr
             .. " bridge_call_ms=" .. string.format("%.2f", bridgeCallMs)
     )
-    sendPayload(result, bridgeCallMs)
+    sendPayload(payload, bridgeCallMs, result:sub(last + 1))
 end
 
 function petrobrainMissionTelemetry.onSimulationStart()

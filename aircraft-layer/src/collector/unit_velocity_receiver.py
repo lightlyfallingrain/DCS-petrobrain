@@ -122,6 +122,7 @@ class UnitVelocityReceiver:
                 payload,
                 bridge_call_ms=float(bridge_call_ms),
                 received_wall_clock_s=time.time(),
+                wingman_status=envelope.get("wingman_status"),
             )
         except UnitVelocityParseError:
             logger.debug("dropping malformed unit velocity payload: %r", payload)

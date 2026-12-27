@@ -806,6 +806,11 @@ MEDRES_ANGULAR_RADIUS_RAD = 0.014
 # source: wingbrain/manager.py:LINK_LOSS_STOP_S
 LINK_LOSS_STOP_S = 5.0
 
+# Maximum age of a wingman status sample at the one-second telemetry cadence.
+# status: judgement | range: 1.0 .. 10.0
+# source: wingbrain/manager.py:STATUS_MAX_AGE_S
+STATUS_MAX_AGE_S = 3.0
+
 # Each wingbrain's own tick period.
 # status: judgement | range: 0.2 .. 10.0
 # source: wingbrain/manager.py:WINGBRAIN_TICK_S

@@ -221,6 +221,7 @@ south S AW TH
 southeast S AW TH IY S T
 southwest S AW TH W EH S T
 speed S P IY D
+status S T AE T AX S
 step S T EH P
 stop S T AA P
 tango T AE NG G OW

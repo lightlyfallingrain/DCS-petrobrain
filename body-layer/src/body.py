@@ -10204,6 +10204,7 @@ def main() -> None:
             radio, channel
         ),
         radio_worker.retune if radio_worker is not None else None,
+        status=wingbrain_manager.status,
     )
 
     def _transmit_radio_command(

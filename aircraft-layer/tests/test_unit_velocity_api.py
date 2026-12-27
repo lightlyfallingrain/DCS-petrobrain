@@ -61,3 +61,26 @@ def test_pushed_snapshot_is_returned(
         body = json.loads(response.read())
     assert body["unit_count"] == 1
     assert body["samples"]["Truck-1"]["vx"] == 1.0
+
+
+def test_wingman_status_companion_is_returned(
+    running_server: tuple[TelemetryAPIServer, UnitVelocityCache],
+) -> None:
+    server, cache = running_server
+    cache.push(
+        UnitVelocitySnapshot.from_wire(
+            "1|1234.5|Two:1:0:2:75:100",
+            bridge_call_ms=4.2,
+            received_wall_clock_s=1000.0,
+            wingman_status="7\n54776f|1250|",
+        )
+    )
+    with urllib.request.urlopen(
+        f"http://127.0.0.1:{server.port}/unit_velocity/latest"
+    ) as response:
+        body = json.loads(response.read())
+    assert body["wingman_status"] == {
+        "sequence": 7,
+        "wingmen": {"Two": {"fuel_kg": 1250, "ammo": {}}},
+    }
+    assert body["samples"]["Two"]["life"] == 75

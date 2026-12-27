@@ -205,7 +205,9 @@ class TestCensusTable:
             " SCRIPT.PetrobrainFlight.units[2], SCRIPT.PetrobrainFlight.units[3],"
             " SCRIPT.PetrobrainFlight.units[4])\n"
             'print("SENT", SENT[#SENT].payload)\n'
+            'print("SEQUENCE", SCRIPT.PetrobrainFlight.sequence, SENT[#SENT].sequence)\n'
         )
+        assert "SEQUENCE\t1\t1" in lines
         assert "UNITS\tnil\tTwo\tnil\tFour" in lines
         sent = next(line for line in lines if line.startswith("SENT"))
         assert sent == "SENT\tLead"

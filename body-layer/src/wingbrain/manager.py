@@ -31,12 +31,14 @@ from __future__ import annotations
 
 import logging
 import queue
+import time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 import tuning
 from aircraft_client import AircraftLayerError
 from wingbrain.commands import WingmanCommand, parse_command
+from wingbrain.status import nonnegative_number, status_report
 from wingbrain.target import TargetObjects
 from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
 from wingbrain.wingbrain import Wingbrain
@@ -65,6 +67,12 @@ LINK_LOSS_STOP_S: Final[float] = tuning.real(
     lo=1.0,
     hi=60.0,
     status="judgement",
+)
+
+
+#: Maximum age of a wingman status sample at the one-second telemetry cadence.
+STATUS_MAX_AGE_S: Final[float] = tuning.real(
+    "wingbrain.manager.STATUS_MAX_AGE_S", 3.0, lo=1.0, hi=10.0, status="judgement"
 )
 
 
@@ -101,6 +109,7 @@ class WingbrainManager:
         self._finished_sequence: int | None = None
         self._link_down_since: float | None = None
         self._sequence: int | None = None
+        self._unit_velocity: dict[str, Any] | None = None
         self._commands: queue.SimpleQueue[WingmanCommand] = queue.SimpleQueue()
         self._view: tuple[dict[str, object], ...] = ()
         self._warned_goal: dict[str, int] = {}
@@ -115,6 +124,33 @@ class WingbrainManager:
         """The running wingbrains as of the last poll: flight number, unit,
         type, goal and how many contacts its belief holds."""
         return self._view
+
+    def status(self, flight_number: int) -> str:
+        """Capture a radio report from the latest mission-matched crew poll."""
+        snapshot = self._unit_velocity or {}
+        sidecar = snapshot.get("wingman_status")
+        received = nonnegative_number(snapshot.get("received_wall_clock_s"))
+        if (
+            self._sequence is None
+            or not isinstance(sidecar, dict)
+            or sidecar.get("sequence") != self._sequence
+            or received is None
+            or not 0 <= time.time() - received <= STATUS_MAX_AGE_S
+        ):
+            return status_report(None, None)
+        wingmen = sidecar.get("wingmen")
+        samples = snapshot.get("samples")
+        for brain in self._wingbrains.values():
+            if brain.number == flight_number and isinstance(wingmen, dict):
+                status = wingmen.get(brain.unit_name)
+                if isinstance(status, dict):
+                    sample = (
+                        samples.get(brain.unit_name)
+                        if isinstance(samples, dict)
+                        else None
+                    )
+                    return status_report(status, sample)
+        return status_report(None, None)
 
     def submit(self, data: Mapping[str, object]) -> dict[str, object]:
         """Queue one command. `{"ok": True, "numbers": [...]}` with the
@@ -143,6 +179,7 @@ class WingbrainManager:
         """One crew poll. `mission_sequence` is body-layer's current
         mission-start sequence (`None` before any); `now` is
         `time.monotonic()`."""
+        self._unit_velocity = None
         try:
             roster = self._feeds.get_flight_roster_latest()
         except AircraftLayerError:
@@ -185,6 +222,7 @@ class WingbrainManager:
         self._publish()
 
     def stop_all(self, reason: str) -> None:
+        self._unit_velocity = None
         for name in list(self._wingbrains):
             self._stop(name, reason)
         self._publish()
@@ -211,6 +249,7 @@ class WingbrainManager:
     def _tick(self, now: float) -> None:
         world_objects = _degradable(self._feeds.get_world_objects_latest)
         unit_velocity = _degradable(self._feeds.get_unit_velocity_latest)
+        self._unit_velocity = unit_velocity
         theatre = self._theatre()
         for name, brain in list(self._wingbrains.items()):
             if now < brain.next_tick_at:

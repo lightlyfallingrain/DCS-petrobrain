@@ -124,7 +124,7 @@ for number, u in ipairs(grp:getUnits() or {}) do
         lines[#lines + 1] = u:getName() .. "\t" .. tostring(u:getTypeName()) .. "\t" .. human .. "\t" .. tostring(number)
     end
 end
-_G.PetrobrainFlight = { units = units, steer = {} }
+_G.PetrobrainFlight = { units = units, steer = {}, sequence = petrobrainSequence }
 return table.concat(lines, "\n")
 ]]
 
@@ -461,7 +461,7 @@ end
 --: One census attempt. Sends the roster and returns true once the player
 --: unit exists; returns false to retry.
 local function tryCensus()
-    local ok, result = dostring("scripting", CENSUS_CODE)
+    local ok, result = dostring("scripting", "local petrobrainSequence = " .. tostring(sequence) .. "\n" .. CENSUS_CODE)
     if not ok or type(result) ~= "string" or result == "WAIT" or result == "" then
         if not censusWaitLogged then
             censusWaitLogged = true
