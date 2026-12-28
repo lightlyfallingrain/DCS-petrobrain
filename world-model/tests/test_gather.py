@@ -317,7 +317,10 @@ def test_no_trace_writes_nothing(tmp_path: Path) -> None:
     gatherer = _gatherer(tmp_path, _FakeCollector())
     gatherer.step()
     gatherer.close()
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["syria-full-probe.sqlite"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "syria-full-probe.sqlite",
+        "syria-full.sqlite",
+    ]
 
 
 def test_loop_on_a_cold_start_gathers_the_players_cell_first(tmp_path: Path) -> None:

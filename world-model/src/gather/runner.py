@@ -32,8 +32,10 @@ from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
 
 from .client import CollectorClient, CollectorUnavailable
 from .ingest import IngestOutcome, ingest_cell, mark_empty_cell
+from .landform import LandformSettings
 from .lattice import Run, cell_runs
 from .planner import LeafIndex, PlannerSettings, lead_point, leaf_parts, plan_queue
+from .processing import LandformProcessor, ensure_theatre_store
 from .throttle import Throttle, ThrottleSettings
 from .trace import GatherTrace
 
@@ -52,6 +54,7 @@ _MAX_EMPTY_PER_STEP = 20
 class GatherSettings:
     planner: PlannerSettings = field(default_factory=PlannerSettings)
     throttle: ThrottleSettings = field(default_factory=ThrottleSettings)
+    landform: LandformSettings = field(default_factory=LandformSettings)
     #: Provisional, to be retuned from the P1 probe flight.
     interval_s: float = 1.0
     answer_timeout_s: float = 3.0
@@ -86,6 +89,7 @@ class Gatherer:
         self._conn: sqlite3.Connection | None = None
         self._index: LeafIndex | None = None
         self._source_id: int | None = None
+        self._landform: LandformProcessor | None = None
         #: Cells left out for the rest of this session: oversized (a wrong
         #: leaf depth) or answered with a failed point. Either would
         #: otherwise stay at the head of the queue and stall it; a later
@@ -101,6 +105,7 @@ class Gatherer:
         if theatre == self._theatre:
             return
         self.close()
+        ensure_theatre_store(self._dir, theatre)
         path = theatre_probe_path(self._dir, theatre)
         conn = open_probe_store(path, theatre, BASE_SCHEMA_VERSION)
         self._source_id = insert_source(
@@ -117,6 +122,14 @@ class Gatherer:
         self._theatre = theatre
         self._index = LeafIndex(theatre, self._settings.planner.leaf_depth)
         self._skipped = set()
+        self._landform = LandformProcessor(
+            theatre,
+            conn,
+            self._dir,
+            self._settings.landform,
+            clock=self._clock,
+            trace=self._trace,
+        )
         logger.info("gathering for %s into %s", theatre, path)
         planner = self._settings.planner
         self._trace.write(
@@ -150,6 +163,8 @@ class Gatherer:
         if ownship is None:
             self._trace.write("idle", reason="no_ownship")
             return None
+        assert self._landform is not None
+        self._landform.maybe_pass(ownship.x, ownship.z)
         queried = queried_cells(conn, "elevation") | self._skipped
         queue = plan_queue(
             index,
@@ -273,6 +288,8 @@ class Gatherer:
                     answer.surface_types,
                     self._source_id,
                 )
+                if outcome is IngestOutcome.STORED and self._landform is not None:
+                    self._landform.mark_stored(ref)
                 if outcome is IngestOutcome.INCOMPLETE:
                     self._skipped.add(ref)
                     self._trace.write("skip", cell=ref, reason="incomplete")

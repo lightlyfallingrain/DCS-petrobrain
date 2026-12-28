@@ -3,6 +3,8 @@ source ./petrobrain.env
 # from the running DCS mission, through the collector, into the theatre's
 # <theatre>-full-probe.sqlite in the same directory run-world-model-api.sh
 # serves. Needs the LOS Hook deployed on the DCS box.
+# WM-M13: derives ridge/valley lines into <theatre>-full.sqlite, created when
+# missing.
 # --gather-log: JSONL trace of every step (world-model/src/gather/trace.py),
 # appended to world-model/logs/gather.jsonl (git-ignored).
 pushd ../world-model/

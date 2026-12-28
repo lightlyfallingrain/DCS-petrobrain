@@ -12,6 +12,7 @@ never silently disagree. It also computes `feature.name_ascii` from
 """
 
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -171,3 +172,56 @@ def insert_grid(conn: sqlite3.Connection, grid: ElevationGrid | SurfaceGrid) -> 
             )
     conn.commit()
     return grid_id
+
+
+def create_store_if_missing(db_path: Path, region: Region) -> bool:
+    """Create an empty store with `region` at `db_path` unless a file is
+    there; True when created. A store built incrementally from gathered
+    data starts this way. Written to a temporary file and renamed, so a
+    reader never sees a store without its region row."""
+    if db_path.exists():
+        return False
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = db_path.with_name(db_path.name + ".creating")
+    tmp_path.unlink(missing_ok=True)
+    conn = sqlite3.connect(tmp_path)
+    try:
+        create_schema(conn)
+        insert_region(conn, region)
+    finally:
+        conn.close()
+    try:
+        # `os.link` fails if another process created the store meanwhile;
+        # its store is kept.
+        os.link(tmp_path, db_path)
+    except FileExistsError:
+        return False
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    return True
+
+
+def replace_features_by_ref_prefix(
+    conn: sqlite3.Connection,
+    source_id: int,
+    ref_prefix: str,
+    features: list[StoredFeature],
+) -> None:
+    """Delete `source_id`'s features whose `source_ref` starts with
+    `ref_prefix`, then insert `features`, in one transaction. A derived
+    area's rows are replaced whole, so a line that changed or vanished
+    leaves nothing behind."""
+    stale = [
+        row[0]
+        for row in conn.execute(
+            "SELECT id FROM feature WHERE source_id = ? "
+            "AND substr(source_ref, 1, ?) = ?",
+            (source_id, len(ref_prefix), ref_prefix),
+        )
+    ]
+    conn.executemany("DELETE FROM feature_bbox WHERE id = ?", [(i,) for i in stale])
+    conn.executemany("DELETE FROM feature WHERE id = ?", [(i,) for i in stale])
+    if features:
+        insert_features(conn, features)
+    else:
+        conn.commit()

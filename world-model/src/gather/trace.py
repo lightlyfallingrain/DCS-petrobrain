@@ -17,6 +17,7 @@ Every record has `t` (wall clock, ISO 8601) and `event`:
 | `timeout` | no answer in time | `seq`, `cell`, `wait_s`, `latest_seq` |
 | `discard` | answer not stored | `seq`, `cell`, `reason`: `theatre_mismatch` (with `answer_theatre`, `store_theatre`) |
 | `throttle` | request size switched | `deep` (asking leaf parts), `bridge_call_ms`, `leaf_projection_ms`, `budget_ms` |
+| `landform` | ridge/valley pass over one 11.1 km cell | `cell`, `outcome`: `stored` (`ridges`, `valleys`, `provisional`, `final`, `ms`), `waiting` (`gathered`: share of the window), `no_store`, `store_error` |
 
 An `idle` record repeating the one just before it (same reason, nothing in
 between) is not written again, so a gatherer waiting for a mission logs one

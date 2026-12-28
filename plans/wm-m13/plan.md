@@ -13,63 +13,56 @@ ridge/valley lines derived from heights the gatherer stored (WM-M12), with no SR
 ## Design
 
 ```
-gatherer step ──stored leaf──► mark depth-2 cells whose window holds the leaf dirty
-                               │
-every process pass (≤ 1 per 30 s, between requests)
-  dirty cell C ──► window W = C ⊕ (2 km classify margin + 5 km trace pad), 100 m lattice
-                   heights from probe store `elevation` grid; missing = NaN
-               ──► valid = points whose whole 2 km neighbourhood has heights
-               ──► C core not all valid? ─ yes ─► wait (stays dirty)
-               ──► geomorphons → family mask ∩ valid → close+thin → trace (whole window)
-               ──► components from whole lines → relief filter on whole line → clip to C core
-               ──► line touches invalid area or W edge → provisional
-               ──► base store: replace C's gathered rows; SRTM lines inside C per D1
-               ──► W all valid → C final, never processed again
+gatherer step ──stored leaf──► every 11.1 km cell whose window holds it → dirty (≈ 9 cells)
+every pass (≥ 5 s apart, between requests): nearest dirty cell C, dropped from dirty
+  ──► final in store meta? ─ yes ─► skip
+  ──► window W = C ⊕ (2 km classify margin + 5 km trace pad), 100 m lattice, probe heights, gaps NaN
+  ──► valid = points with heights over their whole 2 km neighbourhood; C not all valid → wait
+  ──► geomorphons → close+thin → skeleton ∩ valid → trace over W
+  ──► judge each whole line (length, relief) → cut to C
+  ──► line touches a valid point next to a gap inside W → provisional
+  ──► theatre store: replace C's rows; W gap-free → C final (meta key, LANDFORM_VERSION)
 ```
 
-- **Reuse**: `terrain.geomorphons`, `terrain.skeleton`, `terrain.features` and
-  `build.ingest_terrain._split_core_segments` unchanged; same knobs in cells (15-cell lookup,
-  20-cell margin) at 100 m instead of 90 m. Core = lattice points `in_snail_cell_array` puts in C.
-- **Filter before clip**: unlike the SRTM tile path, relief and length are judged on the whole traced
-  line, then clipped to C. This removes the ~8 % edge loss P0 measured for cell-only tracing. Lines
-  crossing C's edge are stored per cell as touching rows, same as SRTM tile seams.
-- **Rows**: `kind` ridge/valley, one `source` row "in-flight gather (derived)", `source_ref`
-  `<C>/<kind>_<n>`, tags add `snail_cell` and `provisional`; provenance `dcs_derived`, confidence low.
-  Replacing C deletes rows with that source and `source_ref` prefix, then inserts.
-- **Where it runs**: the gatherer process (`python -m gather`), which already owns probe writes and
-  knows which leaf it just stored. One window is about 230 × 230 points (< 0.2 s, P0). Startup marks
-  every depth-2 cell with covered leaves dirty unless its rows are final, so a base rebuild heals on
-  the next session.
-- **Base store written in place**: the reviewed architecture puts derived features in the base store;
-  this departs from `store.writer.open_for_build`'s "never patched in place". Short write
-  transactions on a fresh connection per pass; readers (`mode=ro`, rollback journal) wait out the
-  lock under the default 5 s busy timeout.
-- Window, pad, pass interval: bounded `GatherSettings` values.
+- Code: `gather/landform.py` (pure window processor), `gather/processing.py` (dirty cells, passes,
+  theatre store), wired in `gather/runner.py`. Reuses `terrain.*` and
+  `build.ingest_terrain.split_core_segments` unchanged; classifier knobs in cells at 100 m.
+- **Judge whole, then cut**: recall 0.90 → 0.94 against the P0 reference; pad 5 km chosen
+  (`world-model/research/2026-12-28-wm-m13-gathered-lines.md`). Lines crossing C's edge are stored
+  per cell as touching rows, as at SRTM tile seams.
+- **Rows**: kind ridge/valley, source "in-flight gather, derived", `source_ref` `<C>/<kind>_<n>`, tags
+  `snail_cell`, `provisional`; provenance `dcs_derived`, confidence low.
+- **Theatre store written in place**: derived from the probe store, so deleting it is safe: at start
+  every cell holding gathered heights is dirty and refills. Departs from `open_for_build`'s "never
+  patched in place". Short transactions; read-only readers wait under SQLite's 5 s busy timeout.
+- Cost: ≈ 145 ms per pass, ≈ 3 ms per stored leaf.
 
 ## Decisions Requiring User Input
 
-- **D1 — SRTM lines where gathered lines exist.** A base store built with SRTM already has ridge/valley
-  lines. Inside a processed cell:
-  - **A (recommended):** gathered lines replace SRTM: SRTM lines are cut at C's edge and the inside
-    part dropped. DCS geometry is authoritative; no doubled ridges for `divides_between`.
-  - B: gathered lines only when the store has no SRTM lines. Nothing changes on a store built with
-    SRTM until WM-M16.
-- **D2 — no base store.** The gatherer runs without one (WM-M12).
-  - **A (recommended):** process nothing, log once. Creating a base store from gathered data is
-    WM-M16 ("describe without a base store").
-  - B: create a minimal base store now.
+- **D1 — Answered (user, 2026-12-28): no SRTM stores.** Existing theatre databases moved aside;
+  stores start empty. No SRTM-line handling; a store built with SRTM is not this milestone's case.
+- **D2 — Answered (user, 2026-12-28): world-model creates the store.** When a mission starts on a
+  theatre with no database, world-model creates it and inserts data incrementally; where a cell's
+  ridge/valley lines change, they are overwritten.
+  - Created store: schema plus the theatre's `<theatre>-full` region row from `build.region.REGIONS`
+    (readers need it: theatre check, offset marks).
+  - body-layer refuses commands when the store is missing at its own mission-start check, so the
+    gatherer also ensures every registered theatre's store at its own start; a mission on a theatre
+    whose store is missing then races only when the gatherer starts after the mission.
 
 ## Stages
 
-| # | Stage | Checks |
-|---|---|---|
-| S1 | `terrain` window processor: heights array + core mask → features, filter-before-clip, provisional | unit: synthetic ridge across a cell edge kept whole-filtered; NaN frontier → provisional; equals tile path on a full window |
-| S2 | base-store writer: replace cell rows; D1 cut of SRTM lines | unit: replace idempotent; SRTM cut leaves outside parts; reader sees rows |
-| S3 | gatherer wiring: dirty cells, pass interval, final cells, startup reconcile, trace records | fake-collector loop test: covered area → rows appear, provisional then final; no base store per D2 |
-| S4 | evidence: P0-style comparison of gathered pipeline vs SRTM tile path on DCS-like heights | measured agreement recorded in research note |
+| # | Stage | Status | Checks |
+|---|---|---|---|
+| S1 | window processor | done | judged whole then cut; gap → provisional; waits for context; empty cell |
+| S2 | theatre store: create when missing, replace a cell's rows | done | created store opens read-only with region; replace scoped to source and prefix |
+| S3 | gatherer wiring | done | heights → rows `nearest_feature` finds; provisional then final; start marks; marking reach; pass interval |
+| S4 | evidence | done | research note above |
 
-Full world-model suite at DoD; body-layer suite (reader seam unchanged).
+Verified by hand: `describe_position` on a created empty store and on a filled one. Full suites
+pass; self-review in `review.md`. Next: user decision on integration without independent
+review.
 
 ## Out of scope
 
-Settlements, roads, airfields (WM-M14–M15); base store from gathered data alone (WM-M16).
+Settlements, roads, airfields (WM-M14–M15); SRTM/build made optional in docs and setup (WM-M16).

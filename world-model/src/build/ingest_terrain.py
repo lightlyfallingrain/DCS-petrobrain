@@ -9,7 +9,7 @@ footprint plus a `margin_cells`-cell margin pulled from neighbouring tiles
 (via `terrain.resample.sample_tiles_bilinear` reading the whole `tiles`
 list, not just the one being processed), so classification/thinning near a
 tile edge sees real context on both sides. After tracing, every line is
-clipped to its own tile's `is_core` region (`_split_core_segments`) -- a
+clipped to its own tile's `is_core` region (`split_core_segments`) -- a
 real ridge crossing a tile boundary is stored as two touching `LineString`
 rows, a feature-identity discontinuity accepted elsewhere in this codebase
 too (road junction splitting), not a positional one.
@@ -171,7 +171,7 @@ def tiles_for_region(
     return kept
 
 
-def _split_core_segments(
+def split_core_segments(
     cells: list[tuple[int, int]],
     is_core: npt.NDArray[np.bool_],
     min_cells: int,
@@ -244,7 +244,7 @@ def _process_tile(
             skeleton, min_cells=min_line_length_cells, max_turn_cos=max_turn_cos
         )
         for cells in lines:
-            for segment in _split_core_segments(cells, is_core, min_line_length_cells):
+            for segment in split_core_segments(cells, is_core, min_line_length_cells):
                 components.append(
                     component_from_trace(
                         kind, segment, dem, origin_x, origin_z, spacing_m
