@@ -2,14 +2,15 @@
 `attack` WB-6, `plans/wb-6-attack/plan.md`; `set_target` and `engage`
 WB-7, `plans/wb-7-target-engage/plan.md`).
 
-A `WingmanCommand` is what a rule action or the debug API asks for: any
-field may be left out. A `Goal` is what a wingbrain holds once it has filled
-the gaps (`resolve`): from its current goal, else from the wingman's state.
+A `WingmanCommand` is what a rule action or the debug API asks for. A `Goal`
+is what a wingbrain holds once it has filled any omitted flight parameters
+from its current goal or the wingman's state.
 
 | kind | command fields | goal |
 |---|---|---|
 | fly | heading_deg (true), speed_kmh, altitude_m + ref | all four |
 | fly_to | x, z (DCS metres), then, speed_kmh, altitude_m + ref | all |
+| break_turn | direction (left/right) | fly_to from the current state, then rejoin |
 | hold | x and z, or neither (where it is) | as given |
 | rejoin | – | – |
 | attack | target (DCS unit name), weapon | target, weapons |
@@ -40,7 +41,8 @@ if TYPE_CHECKING:
 Kind = Literal["fly", "fly_to", "hold", "rejoin", "attack"]
 #: `set_target` and `engage` change what a wingbrain is after, not a goal
 #: directly: the wingbrain turns an engage into `attack` goals (WB-7).
-CommandKind = Literal[Kind, "set_target", "engage"]
+CommandKind = Literal[Kind, "set_target", "engage", "break_turn"]
+Direction = Literal["left", "right"]
 Ref = Literal["agl", "msl"]
 Then = Literal["hold", "rejoin"]
 Weapon = Literal["atgm", "cannon", "rockets"]
@@ -72,6 +74,7 @@ MAX_CONTACT_ID_CHARS: Final = 64
 _KINDS: Final[tuple[CommandKind, ...]] = (
     "fly",
     "fly_to",
+    "break_turn",
     "hold",
     "rejoin",
     "attack",
@@ -81,6 +84,7 @@ _KINDS: Final[tuple[CommandKind, ...]] = (
 _FIELDS: Final[dict[str, tuple[str, ...]]] = {
     "fly": ("heading_deg", "speed_kmh", "altitude_m", "ref"),
     "fly_to": ("x", "z", "then", "speed_kmh", "altitude_m", "ref"),
+    "break_turn": ("direction",),
     "hold": ("x", "z"),
     "rejoin": (),
     "attack": ("target", "weapon"),
@@ -115,6 +119,7 @@ class WingmanCommand:
     target: str | None = None
     weapon: Weapon | None = None
     contact: str | None = None
+    direction: Direction | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +173,8 @@ def parse_command(data: Mapping[str, object]) -> WingmanCommand:
         raise WingmanCommandError("'altitude_m' and 'ref' come together or not at all")
     if kind == "fly_to" and ("x" not in values or "z" not in values):
         raise WingmanCommandError("'x' and 'z' are required for 'fly_to'")
+    if kind == "break_turn" and "direction" not in values:
+        raise WingmanCommandError("'direction' is required for 'break_turn'")
     if kind == "hold" and ("x" in values) != ("z" in values):
         raise WingmanCommandError("'x' and 'z' come together or not at all")
     if kind == "attack" and "target" not in values:
@@ -178,6 +185,12 @@ def parse_command(data: Mapping[str, object]) -> WingmanCommand:
 
 
 def _checked(key: str, value: object) -> object:
+    if key == "direction":
+        if value not in ("left", "right"):
+            raise WingmanCommandError(
+                f"'direction' must be 'left' or 'right', got {value!r}"
+            )
+        return value
     if key == "ref":
         if value not in ("agl", "msl"):
             raise WingmanCommandError(f"'ref' must be 'agl' or 'msl', got {value!r}")
@@ -234,9 +247,9 @@ def resolve(
 ) -> Goal:
     """The goal `command` asks for, its gaps filled from `current` (a fly or
     fly-to goal), else from `state`. Raises `CannotFill`; `set_target` and
-    `engage` are the wingbrain's own (`Wingbrain.command`), never here."""
-    if command.kind in ("set_target", "engage"):
-        raise WingmanCommandError(f"{command.kind!r} is not a goal")
+    `engage` and `break_turn` are handled by `Wingbrain.command`."""
+    if command.kind in ("set_target", "engage", "break_turn"):
+        raise WingmanCommandError(f"{command.kind!r} requires wingbrain resolution")
     if command.kind == "rejoin":
         return Goal(kind="rejoin")
     if command.kind == "hold":

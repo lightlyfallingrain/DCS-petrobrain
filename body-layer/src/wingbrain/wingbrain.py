@@ -54,7 +54,11 @@ from perception.naked_eye_source import _resolve_velocity_by_object_id
 from perception.source import OwnshipState
 from perception.wingman_source import SightlineGate, WingmanPerception
 from wingbrain.commands import (
+    MAX_ALTITUDE_M,
+    MAX_COORD_ABS_M,
+    MAX_SPEED_KMH,
     CannotFill,
+    Direction,
     Goal,
     Weapon,
     WingmanCommand,
@@ -92,6 +96,15 @@ ARRIVAL_RADIUS_M: Final[float] = tuning.real(
     300.0,
     lo=50.0,
     hi=2000.0,
+    status="judgement",
+)
+
+#: Distance beyond the arrival radius for a break waypoint.
+BREAK_WAYPOINT_MARGIN_M: Final[float] = tuning.real(
+    "wingbrain.wingbrain.BREAK_WAYPOINT_MARGIN_M",
+    1200.0,
+    lo=100.0,
+    hi=3000.0,
     status="judgement",
 )
 
@@ -251,7 +264,11 @@ class Wingbrain:
                 return False
             return self._engage(command.weapon, now_sim)
         try:
-            goal = resolve(command, self.goal, self.state)
+            goal = (
+                self._break_goal(command.direction)
+                if command.kind == "break_turn"
+                else resolve(command, self.goal, self.state)
+            )
         except CannotFill as exc:
             logger.warning(
                 "wingman %d (%s): %s dropped: %s",
@@ -265,6 +282,38 @@ class Wingbrain:
         self._pick_pending = False
         self._adopt(goal)
         return True
+
+    def _break_goal(self, direction: Direction | None) -> Goal:
+        state = self.state
+        if (
+            direction is None
+            or state is None
+            or state.x_m is None
+            or state.z_m is None
+            or state.grid_north_rad is None
+            or state.speed_mps is None
+        ):
+            raise CannotFill("break direction or flight state unknown")
+        speed_kmh = state.speed_mps * 3.6
+        turn_rad = math.pi / 2 if direction == "right" else -math.pi / 2
+        bearing_rad = state.heading_true_rad + state.grid_north_rad + turn_rad
+        inputs = (state.x_m, state.z_m, state.alt_m, speed_kmh, bearing_rad)
+        if not all(map(math.isfinite, inputs)):
+            raise CannotFill("break flight state is not finite")
+        distance_m = ARRIVAL_RADIUS_M + BREAK_WAYPOINT_MARGIN_M
+        x = round(state.x_m + distance_m * math.cos(bearing_rad))
+        z = round(state.z_m + distance_m * math.sin(bearing_rad))
+        if max(abs(x), abs(z)) > MAX_COORD_ABS_M:
+            raise CannotFill("break waypoint outside command bounds")
+        return Goal(
+            kind="fly_to",
+            x=x,
+            z=z,
+            then="rejoin",
+            altitude_m=max(0, min(MAX_ALTITUDE_M, round(state.alt_m))),
+            ref="msl",
+            speed_kmh=max(200, min(MAX_SPEED_KMH, round(speed_kmh))),
+        )
 
     def _engage(self, weapon: Weapon | None, now_sim: float | None) -> bool:
         if self.target_contact is None or not self.target_objects(

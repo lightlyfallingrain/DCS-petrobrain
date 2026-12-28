@@ -907,6 +907,11 @@ PLAYER_SHARE_RADIUS_M = 500.0
 # source: wingbrain/wingbrain.py:ARRIVAL_RADIUS_M
 ARRIVAL_RADIUS_M = 300.0
 
+# Distance beyond the arrival radius for a break waypoint.
+# status: judgement | range: 100.0 .. 3000.0
+# source: wingbrain/wingbrain.py:BREAK_WAYPOINT_MARGIN_M
+BREAK_WAYPOINT_MARGIN_M = 1200.0
+
 # Shortest time between two `wingman-damaged` triggers.
 # status: judgement | range: 5.0 .. 300.0
 # source: wingbrain/wingbrain.py:DAMAGED_COOLDOWN_S

@@ -55,6 +55,14 @@ when.speech("wingman_altitude",
     end
   end)
 
+when.speech("wingman_break", "break <direction:left|right>", "wingman",
+  function(s)
+    local result = wingman.break_turn(s.direction)
+    if result.ok then
+      say("Break " .. s.direction .. " requested.")
+    end
+  end)
+
 -- Acknowledgement and retuning use the live radio exchange, outside the sandbox.
 when.speech("wingman_radio_channel",
     "set radio channel <channel:quantity> <radio:radio_name>",

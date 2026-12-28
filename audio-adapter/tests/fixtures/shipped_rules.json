@@ -763,6 +763,14 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_break",
+  "patterns": [
+   "break <direction:left|right>"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_cover_me",
   "patterns": [
    "cover me"

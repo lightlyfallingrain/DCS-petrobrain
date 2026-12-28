@@ -315,6 +315,53 @@ class TestRadioCommands:
         assert shipped.said == ["Three, Speed 2 0 0."]
         assert shipped.queued() == [{"kind": "fly", "number": 3}]
 
+    @pytest.mark.parametrize(
+        ("direction", "addressee", "recipients", "numbers", "said"),
+        [
+            ("left", 2, {2}, {2}, ["Two, Break left requested."]),
+            (
+                "right",
+                "flight",
+                {2, 3},
+                {2, 3},
+                ["Two, Break right requested.", "Three."],
+            ),
+            ("left", 3, set(), set(), []),
+        ],
+    )
+    def test_break_reaches_addressed_wingmen(
+        self,
+        shipped: Radio,
+        feeds: PlayerFeeds,
+        direction: str,
+        addressee: RadioAddressee,
+        recipients: set[int],
+        numbers: set[int],
+        said: list[str],
+    ) -> None:
+        now = _poll(shipped.manager, 0.0)
+        shipped.radio.receive(
+            RadioCommand(
+                f"break {direction}",
+                "wingman_break",
+                {"direction": direction},
+                frozenset(recipients),
+                addressee=addressee,
+            )
+        )
+        assert shipped.said == said
+        commands = [command for command, _ in shipped.manager._commands]
+        assert {command.number for command in commands} == numbers
+        assert all(
+            command.kind == "break_turn" and command.direction == direction
+            for command in commands
+        )
+
+        _poll(shipped.manager, now)
+
+        assert {message["number"] for message in feeds.sent} == numbers
+        assert all(message["kind"] == "fly_to" for message in feeds.sent)
+
     def test_heading(self, shipped: Radio) -> None:
         shipped.radio.command(
             "heading 320", "wingman_heading", False, {"heading_deg": 320}
