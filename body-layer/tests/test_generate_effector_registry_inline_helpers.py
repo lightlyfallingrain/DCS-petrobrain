@@ -71,7 +71,7 @@ def gen() -> ModuleType:
 def _scan(gen: ModuleType, calls: str, helpers: str = _HELPERS) -> tuple[Any, Any]:
     command_defs = gen.parse_command_defs(_COMMAND_DEFS)
     _, handled, unhandled, _, _ = gen.scan_clickabledata(
-        helpers + calls, _DEVICES, command_defs, gen.MI_8MT
+        helpers + calls, _DEVICES, command_defs, helpers + calls
     )
     return handled, unhandled
 

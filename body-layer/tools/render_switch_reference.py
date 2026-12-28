@@ -40,8 +40,9 @@ from typing import Any
 _BODY_LAYER_ROOT = Path(__file__).resolve().parent.parent
 _CONFIG = _BODY_LAYER_ROOT / "config"
 
-#: DCS type names; the lower-cased form names each aircraft's files.
-AIRCRAFT_TYPES = ("Mi-24P", "Mi-8MT")
+#: `generate_effector_registry.AIRCRAFT_MODULES`' names; the lower-cased form
+#: names each aircraft's files.
+AIRCRAFT_TYPES = ("Mi-24P", "Mi-8MT", "SA342")
 
 
 def _raw_dump_path(aircraft: str) -> Path:
