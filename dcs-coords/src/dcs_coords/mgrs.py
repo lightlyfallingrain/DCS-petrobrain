@@ -61,6 +61,17 @@ def _utm_zone(lat: float, lon: float) -> int:
     return zone
 
 
+def band_letter(lat: float) -> str:
+    """The MGRS latitude band letter for `lat` (C..X, 8° bands, X 12°)."""
+    return _BAND_LETTERS[min(int((lat + 80.0) // 8.0), len(_BAND_LETTERS) - 1)]
+
+
+def utm_zone(lat: float, lon: float) -> int:
+    """The natural UTM zone for `(lat, lon)`, Norway/Svalbard exceptions
+    included -- the zone `wgs84_to_mgrs` labels that position with."""
+    return _utm_zone(lat, lon)
+
+
 def wgs84_to_mgrs(lat: float, lon: float, digits: int = 5) -> str:
     """`"37S BV 12345 67890"` for `digits=5` (1 m), the F10 map's own
     precision. Raises `ValueError` on a non-finite or out-of-range input."""
@@ -72,7 +83,7 @@ def wgs84_to_mgrs(lat: float, lon: float, digits: int = 5) -> str:
         raise ValueError(f"digits must be 1..5, got {digits!r}")
 
     zone = _utm_zone(lat, lon)
-    band = _BAND_LETTERS[min(int((lat + 80.0) // 8.0), len(_BAND_LETTERS) - 1)]
+    band = band_letter(lat)
     easting, northing = _utm_transformer(zone, lat >= 0.0).transform(lat, lon)
 
     column_set = _COLUMN_SETS[(zone - 1) % 3]
