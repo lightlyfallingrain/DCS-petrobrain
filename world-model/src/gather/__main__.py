@@ -1,0 +1,52 @@
+"""`python -m gather --collector http://<host>:<port> --world-model-dir <dir>`:
+gathers terrain height and surface type from the running DCS mission into
+`<dir>/<theatre>-full-probe.sqlite` (WM-M12)."""
+
+import argparse
+import logging
+from pathlib import Path
+
+from .client import CollectorClient
+from .planner import PlannerSettings
+from .runner import Gatherer, GatherSettings
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="World-model in-flight gathering")
+    parser.add_argument(
+        "--collector", required=True, help="aircraft-layer API base URL"
+    )
+    parser.add_argument("--world-model-dir", type=Path, required=True)
+    parser.add_argument(
+        "--interval-s",
+        type=float,
+        default=GatherSettings.interval_s,
+        help="seconds between requests (provisional, P1 retunes)",
+    )
+    parser.add_argument(
+        "--radius-km",
+        type=float,
+        default=PlannerSettings.radius_m / 1000.0,
+        help="cells farther than this drop out of the queue",
+    )
+    args = parser.parse_args()
+    if not 0.25 <= args.interval_s <= 60.0:
+        parser.error("--interval-s must be within 0.25-60 s")
+    if not 2.0 <= args.radius_km <= 60.0:
+        parser.error("--radius-km must be within 2-60 km")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    settings = GatherSettings(
+        planner=PlannerSettings(radius_m=args.radius_km * 1000.0),
+        interval_s=args.interval_s,
+    )
+    gatherer = Gatherer(CollectorClient(args.collector), args.world_model_dir, settings)
+    try:
+        gatherer.run_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        gatherer.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -19,16 +19,18 @@ Branch `feature/wm-b21` (M12's roadmap entry and design live there). Workflow: n
 ```
 every gather tick (world-model, ~1 Hz):
   ownship x,z,heading  ──►  candidates = leaf cells (depth 4, 1.23 km) with centre ≤ R of ownship
-                            minus cells already covered (self or an ancestor)
+                            minus cells already asked for (with data or empty)
                        ──►  order: hierarchical, depth 1 → 4; at each level the cell holding the
-                            reference point first, then ahead-weighted distance
+                            lead point first, then ahead-weighted distance
                        ──►  head of queue → one gather request
 ```
 
 - The queue is recomputed from position and coverage each tick, so "drop when far" and "back in when
   near" need no stored state: a cell beyond R is simply not a candidate.
-- Reference point: the cell holding ownship at depths 2–4; at depth 1 a point `LEAD_M` ahead, so the
-  next depth-1 cell starts when the player nears its edge (U2/U3).
+- Lead point: `LEAD_M` ahead of ownship, at every depth (self-review change). If the recursion were
+  centred on ownship, it would finish the aircraft's own cell, the part behind included, before
+  anything ahead, which breaks M2. Centred on the lead point, data ahead is stored before the aircraft
+  arrives, and the next depth-1 cell starts when the player nears its edge (U2/U3).
 - Ahead weighting: `distance × (2 − cos(angle off the nose))`: ahead ×1, abeam ×2, behind ×3.
 - Provisional tuning: R = 20 km, `LEAD_M` = 5 km, leaf depth 4, one request per second. Lua caps a
   call at 256 points (a depth-4 cell holds about 152).

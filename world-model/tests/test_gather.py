@@ -1,0 +1,268 @@
+"""In-flight gathering (WM-M12, `plans/wm-m12/plan.md`): lattice runs, the
+queue rules the user set (decision M2), storing answers, and the loop
+against a fake collector."""
+
+import math
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from dcs_coords import wgs84_to_dcs
+from dcs_coords.snail import canonical_snail_ref, dcs_to_snail
+from gather.client import GatherAnswer, Ownship
+from gather.ingest import IngestOutcome, ingest_cell
+from gather.lattice import Run, cell_runs, run_points
+from gather.planner import LeafIndex, PlannerSettings, plan_queue
+from gather.runner import Gatherer, GatherSettings, theatre_probe_path
+from probe_store.models import ChunkStatus
+from probe_store.reader import queried_cells, sample_probe_grid
+from probe_store.schema import PROBE_SCHEMA_VERSION
+from probe_store.writer import open_probe_store
+from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
+
+THEATRE = "Syria"
+#: Somewhere over land in zone 37, away from any zone or band edge.
+X0, Z0 = wgs84_to_dcs(THEATRE, 34.6, 36.9)
+NORTH = 0.0
+SOUTH = math.pi
+
+
+def _leaf(x: float, z: float) -> str:
+    return canonical_snail_ref(dcs_to_snail(THEATRE, x, z, 4))
+
+
+# --- lattice ----------------------------------------------------------------
+
+
+def test_cell_runs_hold_exactly_the_cells_points() -> None:
+    ref = _leaf(X0, Z0)
+    runs = cell_runs(THEATRE, ref)
+    points = run_points(runs)
+    assert 130 <= len(points) <= 175  # (1,234.6 m / 100 m)^2 is about 152
+    assert len(runs) <= 32
+    assert len(set(points)) == len(points)
+    for ix, iz in points:
+        assert _leaf(ix * 100.0, iz * 100.0) == ref
+    # Each point just outside a run's ends belongs to another cell.
+    for ix, iz0, n in runs:
+        assert _leaf(ix * 100.0, (iz0 - 1) * 100.0) != ref
+        assert _leaf(ix * 100.0, (iz0 + n) * 100.0) != ref
+
+
+# --- planner: the user's queue rules -------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def index() -> LeafIndex:
+    return LeafIndex(THEATRE, 4)
+
+
+SETTINGS = PlannerSettings(radius_m=8_000.0)
+
+
+def _centre(index: LeafIndex, ref: str) -> tuple[float, float]:
+    for top in {_top(ref)}:
+        for leaf in index.leaves(top):
+            if leaf.ref == ref:
+                return leaf.x, leaf.z
+    raise AssertionError(ref)
+
+
+def _top(ref: str) -> str:
+    head, digits = ref.rsplit(" ", 1)
+    return canonical_snail_ref(f"{head} {digits.split('-')[0]}")
+
+
+def _lead(heading: float) -> tuple[float, float]:
+    return (
+        X0 + SETTINGS.lead_m * math.cos(heading),
+        Z0 + SETTINGS.lead_m * math.sin(heading),
+    )
+
+
+def test_queue_starts_at_the_lead_point_ahead(index: LeafIndex) -> None:
+    for heading in (NORTH, SOUTH):
+        queue = plan_queue(index, X0, Z0, heading, set(), SETTINGS)
+        assert queue[0] == _leaf(*_lead(heading)), heading
+
+
+def test_cells_ahead_come_first(index: LeafIndex) -> None:
+    for heading in (NORTH, SOUTH):
+        queue = plan_queue(index, X0, Z0, heading, set(), SETTINGS)
+        ahead = []
+        for ref in queue[:20]:
+            x, z = _centre(index, ref)
+            ahead.append(
+                (x - X0) * math.cos(heading) + (z - Z0) * math.sin(heading) > 0
+            )
+        assert all(ahead), heading
+        x, z = _centre(index, queue[-1])
+        assert (x - X0) * math.cos(heading) + (z - Z0) * math.sin(heading) < 0
+
+
+def test_queried_cells_are_never_queued(index: LeafIndex) -> None:
+    first = plan_queue(index, X0, Z0, NORTH, set(), SETTINGS)
+    queried = set(first[:10])
+    second = plan_queue(index, X0, Z0, NORTH, queried, SETTINGS)
+    assert not queried & set(second)
+    assert len(second) == len(first) - 10
+
+
+def test_far_cells_drop_out_and_come_back_when_near(index: LeafIndex) -> None:
+    ref = _leaf(X0, Z0)
+    far_x = X0 + 3 * SETTINGS.radius_m
+    assert ref not in plan_queue(index, far_x, Z0, NORTH, set(), SETTINGS)
+    assert ref in plan_queue(index, X0 + 1_000.0, Z0, NORTH, set(), SETTINGS)
+
+
+def test_every_queued_cell_is_within_the_radius(index: LeafIndex) -> None:
+    for ref in plan_queue(index, X0, Z0, NORTH, set(), SETTINGS):
+        x, z = _centre(index, ref)
+        assert math.hypot(x - X0, z - Z0) <= SETTINGS.radius_m
+
+
+# --- ingest -----------------------------------------------------------------
+
+
+def _store(tmp_path: Path) -> sqlite3.Connection:
+    return open_probe_store(
+        tmp_path / "syria-full-probe.sqlite", THEATRE, BASE_SCHEMA_VERSION
+    )
+
+
+def test_answer_is_stored_on_the_lattice(tmp_path: Path) -> None:
+    conn = _store(tmp_path)
+    runs: list[Run] = [(10, 20, 2), (11, 20, 1)]
+    outcome = ingest_cell(
+        conn, "37S BU 1-1-1-1", runs, [5.0, 6.0, 7.5], [1, 3, 1], None
+    )
+    assert outcome is IngestOutcome.STORED
+    assert sample_probe_grid(conn, "elevation", 1_100.0, 2_000.0) == 7.5
+    assert sample_probe_grid(conn, "surface_type", 1_000.0, 2_100.0) == 3.0
+    assert queried_cells(conn, "elevation") == {"37S BU 1-1-1-1"}
+
+
+def test_incomplete_answer_marks_nothing(tmp_path: Path) -> None:
+    conn = _store(tmp_path)
+    runs: list[Run] = [(10, 20, 2)]
+    assert ingest_cell(conn, "c", runs, [5.0, None], [1, 1], None) is (
+        IngestOutcome.INCOMPLETE
+    )
+    assert ingest_cell(conn, "c", runs, [5.0], [1], None) is IngestOutcome.INCOMPLETE
+    assert queried_cells(conn, "elevation") == set()
+    assert sample_probe_grid(conn, "elevation", 1_000.0, 2_000.0) is None
+
+
+def test_version_one_store_gains_cell_coverage(tmp_path: Path) -> None:
+    path = tmp_path / "old-probe.sqlite"
+    conn = open_probe_store(path, THEATRE, BASE_SCHEMA_VERSION)
+    conn.execute("DROP TABLE cell_coverage")
+    conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+    conn = open_probe_store(path, THEATRE, BASE_SCHEMA_VERSION)
+    version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'")
+    assert version.fetchone()[0] == str(PROBE_SCHEMA_VERSION)
+    assert queried_cells(conn, "elevation") == set()
+
+
+# --- the loop against a fake collector -----------------------------------------
+
+
+class _FakeCollector:
+    """Answers each gather request with heights from a simple slope, as
+    the Hook would, once the request has been 'served'."""
+
+    def __init__(self, theatre: str | None = THEATRE, answers: bool = True) -> None:
+        self.theatre_name = theatre
+        self.answers = answers
+        self.position = Ownship(X0, Z0, NORTH)
+        self.requests: list[tuple[int, list[Run]]] = []
+        self._latest: GatherAnswer | None = None
+
+    def theatre(self) -> str | None:
+        return self.theatre_name
+
+    def ownship(self) -> Ownship | None:
+        return self.position
+
+    def send_gather(self, seq: int, runs: list[Run]) -> None:
+        self.requests.append((seq, runs))
+        if self.answers:
+            points = run_points(runs)
+            self._latest = GatherAnswer(
+                seq=seq,
+                heights_m=[ix * 0.1 + iz * 0.01 for ix, iz in points],
+                surface_types=[1] * len(points),
+                bridge_call_ms=1.0,
+            )
+
+    def latest_gather(self) -> GatherAnswer | None:
+        return self._latest
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _gatherer(tmp_path: Path, collector: _FakeCollector) -> Gatherer:
+    clock = _Clock()
+    return Gatherer(
+        collector,  # type: ignore[arg-type]
+        tmp_path,
+        GatherSettings(planner=SETTINGS),
+        clock=clock,
+        sleep=clock.sleep,
+    )
+
+
+def test_loop_gathers_the_cell_under_the_aircraft_then_moves_on(tmp_path: Path) -> None:
+    collector = _FakeCollector()
+    gatherer = _gatherer(tmp_path, collector)
+    assert gatherer.step() is IngestOutcome.STORED
+    assert gatherer.step() is IngestOutcome.STORED
+    gatherer.close()
+    first, second = (run_points(runs) for _seq, runs in collector.requests)
+    assert not set(first) & set(second)
+    conn = sqlite3.connect(theatre_probe_path(tmp_path, THEATRE))
+    covered = {row[0] for row in conn.execute("SELECT cell FROM cell_coverage")}
+    assert _leaf(*_lead(NORTH)) in covered
+    assert len(covered) == 2
+    ix, iz = first[0]
+    height = conn.execute(
+        "SELECT value FROM grid_sample WHERE row = ? AND col = ?", (ix, iz)
+    )
+    assert height.fetchone()[0] == pytest.approx(ix * 0.1 + iz * 0.01)
+
+
+def test_loop_stores_nothing_without_an_answer(tmp_path: Path) -> None:
+    collector = _FakeCollector(answers=False)
+    gatherer = _gatherer(tmp_path, collector)
+    assert gatherer.step() is None
+    assert gatherer.step() is None
+    gatherer.close()
+    # The unanswered cell is asked for again, not skipped.
+    assert collector.requests[0][1] == collector.requests[1][1]
+    conn = sqlite3.connect(theatre_probe_path(tmp_path, THEATRE))
+    assert conn.execute("SELECT COUNT(*) FROM cell_coverage").fetchone()[0] == 0
+
+
+def test_loop_waits_for_a_known_theatre(tmp_path: Path) -> None:
+    for theatre in (None, "../../etc", "NotATheatre"):
+        collector = _FakeCollector(theatre=theatre)
+        gatherer = _gatherer(tmp_path, collector)
+        assert gatherer.step() is None
+        assert collector.requests == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_coverage_status_values_are_the_shared_ones() -> None:
+    assert ChunkStatus.QUERIED_WITH_DATA.value == "queried_with_data"
