@@ -1,8 +1,8 @@
 # BL-21 stage 3: Mode 1 for the Mi-8 (plan)
 
 Measured 2026-12-29:
-`aircraft-layer/research/2026-12-29-bl21-mi8-mode1-probe-findings.md`. DCS World video game add-on: the simulated Mi-8MTV2; no real
-hardware. Facts and gaps: `body-layer/ROADMAP/BL-21.md`.
+`aircraft-layer/research/2026-12-29-bl21-mi8-mode1-probe-findings.md`; a second flight with the SAU on
+is next. DCS World video game add-on: the simulated Mi-8MTV2; no real hardware. Facts and gaps: `body-layer/ROADMAP/BL-21.md`.
 
 ## Goal
 
@@ -75,17 +75,20 @@ The manual (`Mi-8MTV2/Doc`, sections 2.2, 3.1, 3.3, 10.9 and table 8.9) against 
   Mi-8 needs its own, still inside the bounded tuning mechanism. Unset, an aircraft keeps today's.
 - The VRS limit starts lower than the Mi-24P's, because the user says the Mi-8 is more prone to it.
   Measured: past about 6 m/s near the hover the sink ran away to 39 m/s and cost about 370 m. First
-  values: 1.5 m/s at the hover, 3 m/s at 50 km/h, by horizontal speed and not indicated airspeed,
-  which reads falsely high in the sink.
+  values: 1.5 m/s at the hover, 3 m/s at 50 km/h, by horizontal speed: in a fast sink the airspeed is
+  mostly downward and would loosen the limit.
 - Collective ceiling for a sustained climb: about 0.75 of travel. At 0.80 the rotor was still falling
-  through 91 %; at full it fell to 85 % with the pedals almost at their stop.
+  through 91 %; at full it fell to 85 %, the generators tripped and the pedals were almost at their stop. A generator
+  trip also takes the SAU, so the ceiling is a hard limit, not a preference.
 - A speed goal above the Mi-8's top speed is held to it, as on the Mi-24P.
 
 ## Autopilot
 
-Mode 1 keeps the Mi-24P's stabilisation off and turns it back on at handover ([[BL-B183]]). The Mi-8's
-AP-34B works by push buttons with lamps, not switches, so that code does not cover it. The probe is
-flown with it off. See U2.
+Unlike the Mi-24P ([[BL-B183]]), the Mi-8's SAU pitch and roll stay **on** while Petrovich flies: they
+are always on in normal flight and the panel has no OFF button (user, 2026-12-29). The SAU damps and
+holds attitude, and moving the stick moves the attitude it holds. So the law's pitch and roll cells must
+come from a flight with it on; the second flight also shows whether a held stick settles at an attitude
+rather than a steady rate, which the law does not expect. Heading and altitude channels stay off.
 
 ## Out of scope
 
@@ -109,6 +112,5 @@ real Mi-8 radio.
 ## Decisions Requiring User Input
 
 - **U1. Weight to measure and tune at.** Recommended: normal, about 11 t, with a later check at 13 t.
-- **U2. Autopilot in Mode 1.** Recommended: off while Petrovich flies, back on at handover, as on the
-  Mi-24P.
+- **U2. Autopilot in Mode 1.** Decided by the user's note: SAU pitch and roll stay on.
 - **U3. First version.** Recommended: forward flight first, slow flight and hover as the step after.

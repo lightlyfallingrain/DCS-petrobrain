@@ -2,7 +2,9 @@
 
 DCS World video game add-on; simulated Mi-8MTV2, no real hardware. One flight, 2026-12-29, hot start,
 `aircraft-layer/dcs-export/Export.probe-mi8-mode1.lua`. All 12 nudges ran without a guard stop.
-Loaded weight and autopilot state were not logged.
+Loaded weight was not logged. **Flown with the SAU without power** (user: the inverters were tripped
+to get pitch and roll off). In normal flight SAU pitch and roll are always on, so the pitch and roll
+effects and trims below are the bare aircraft's.
 
 ## Controls (settled)
 
@@ -52,7 +54,7 @@ rotor 99.6 %.
 
 Climb at about 120 km/h. Collective 0.80 gave 9 to 10 m/s with the rotor falling through 94 to 91 %.
 Full collective gave up to 15.6 m/s, but the rotor fell to 84.6 %, below the manual's 88 % minimum,
-with the pedals at -0.97, almost at the stop. At 0.75 in fast level flight the rotor held 94 %.
+with the pedals at -0.97, almost at the stop. The generators tripped off line (user). At 0.75 in fast level flight the rotor held 94 %.
 
 ## Vortex ring
 
@@ -61,17 +63,27 @@ From a hover near 980 m above ground, collective lowered slowly, one entry:
 - To about 6 m/s sink the build-up was gradual. Then, with horizontal speed 7 to 10 km/h and the
   collective lowered only a little further, sink went from 7 to 36 m/s in about 6 s, 39 at worst.
 - Recovery by nose down and speed. From 6 m/s sink to level: 367 m lost in 18 s.
-- **Indicated airspeed is false here.** It read 41 km/h at 13 m/s sink and 116 at 36, while
-  horizontal speed was about 10 km/h. A VRS limit keyed on indicated airspeed loosens as the
-  aircraft falls. The law keys on it today (`flight_law_one.lua`, sink bound by `ias_kmh`).
+- **Airspeed is correct but does not mean forward flight here.** It read 116 km/h at 36 m/s sink:
+  nearly all of the speed was downward, about 10 km/h was horizontal. A VRS limit keyed on indicated
+  airspeed loosens as the aircraft falls. The law keys on it today (`flight_law_one.lua`, sink bound
+  by `ias_kmh`).
 
 ## Seats (settled)
 
 Both seats sit 4.0 m ahead of the aircraft's reference point; left is 0.6 m to the left, right 0.6 m
 to the right. The lateral offset separates them; the forward offset cannot.
 
+## SAU (AP-34B)
+
+- Pitch and roll are one channel. Its panel has an ON button and no OFF button (user, `clickabledata.lua`).
+  The module also defines an "Autopilot Off" button on each stick (args 183, 226); not tried.
+- The manual (7.11): the SAU adds its own movement, up to 20 % of travel, without moving the stick.
+  Moving the stick moves the attitude it holds. The IN-4 needles (args 122 to 125) show what it uses.
+- It needs 36 V AC, so a generator trip also takes the SAU away.
+
 ## Not settled
 
+- **Pitch and roll with the SAU on:** needs a second flight, `Export.probe-mi8-mode1.lua`.
 - **Sideslip at rest.** Level flight showed -3 to -13°, but the ball was not centred, and ball against
   sideslip correlates weakly except at 230 km/h (centre near -4°).
 - Effects at other weights, at bank, and in the hover (no nudges there).

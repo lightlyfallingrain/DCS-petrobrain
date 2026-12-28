@@ -10,9 +10,9 @@ TWO PARTS. A hot start on the ground flies both in one mission; an air start fli
     axis command at a few small levels and reads the cockpit argument, fits arg = k * command + b, saves
     the fit beside the log. The collective stays in the lowest fifth of its travel. Any lift, tilt or
     turn lowers it and stops the probe. Then the camera position in both seats.
-  AIR: the player flies level at a speed; the probe records, then nudges each control +-0.05 for 1 s.
-    Then climb, descent, slowing, hover and a sink near the hover. Without a saved ground fit it only
-    records.
+  AIR, with the SAU pitch and roll channels ON as in normal flight: the player flies level at a speed;
+    the probe records, then nudges each control +-0.05, the stick for 3 s to show whether the SAU
+    settles the attitude. Then climb, slow flight and hover. Without a saved ground fit it only records.
 
 OUTCOMES   yes: every axis fits a line, and the nudges show a matching acceleration
            no: an axis does not follow its command (Mode 1 cannot fly that control)
@@ -42,6 +42,8 @@ local CMD = { pitch = 2001, roll = 2002, pedals = 2003, collective = 2087 }
 local ARG = { pitch = 180, roll = 181, pedals = 266, collective = 191 }
 local ARG_ROTOR, ARG_ENG_L, ARG_ENG_R = 42, 40, 41
 local ARG_BALL_L, ARG_BALL_R = 15, 94
+-- IN-4 needles: how much of its share of the travel the SAU is using.
+local ARG_SAU = { sauyaw = 122, sauroll = 123, saupitch = 124, saualt = 125 }
 
 -- Ground sweep: command levels, each held LEVEL_S and read over its last READ_S. The rotor is turning,
 -- so they are small. The collective's are steps up from its bottom end.
@@ -60,7 +62,8 @@ local GROUND_LIFT_M, GROUND_TILT_DEG, GROUND_TURN_DEG = 0.4, 3, 5
 
 -- Air: a control is nudged by this much, in its cockpit argument's units (the collective's run 0..1).
 local NUDGE = { pitch = 0.05, roll = 0.05, pedals = 0.05, collective = 0.03 }
-local CATCH_S, PULSE_S, RETURN_S = 1.0, 1.0, 0.8
+local CATCH_S, RETURN_S = 1.0, 1.0
+local PULSE_S = { pitch = 3.0, roll = 3.0, pedals = 1.0, collective = 1.0 }
 -- The first write may sit off the player's hand position (a trimmed stick). The offset is learnt from
 -- the argument during CATCH_S. Further off than CATCH_MAX the nudge stops, and is tried again with the
 -- offset it just met (the Mi-24P's pedals land about 0.32 off in flight).
@@ -178,6 +181,9 @@ local function sample(now)
     }
     for _, axis in ipairs(AXES) do
         fields[#fields + 1] = axis .. "=" .. num(readArg(ARG[axis]))
+    end
+    for name, arg in pairs(ARG_SAU) do
+        fields[#fields + 1] = name .. "=" .. num(readArg(arg))
     end
     fields[#fields + 1] = "write=" .. tostring(state.writeAxis) .. ":" .. num(state.written)
         .. " phase=" .. tostring(state.phase)
@@ -359,7 +365,7 @@ end
 
 local GROUND = {
     { name = "HANDS_OFF", run = ready, must = true,
-        text = "wheel brake ON, autopilot OFF, collective fully DOWN. Then hands and feet OFF: in 12 s the "
+        text = "wheel brake ON, SAU heading and altitude OFF, collective fully DOWN. Then hands and feet OFF: in 12 s the "
             .. "probe moves the controls a little for 25 s" },
     { name = "SWEEP_PITCH", text = "stick moves forward and back. Hands off", run = sweep("pitch") },
     { name = "SWEEP_ROLL", text = "stick moves left and right. Hands off", run = sweep("roll") },
@@ -416,7 +422,8 @@ local function nudge(axis, ias)
             end
             state.nudgeAt, state.base, state.offset, state.writeAt = now, value, airOffset[axis] or 0, now
             state.tries = (state.tries or 0) + 1
-            show("hold still: the probe nudges the " .. axis .. " for 4 s", 4)
+            local seconds = CATCH_S + 2 * PULSE_S[axis] + RETURN_S
+            show(string.format("hold still: the probe nudges the %s for %d s", axis, seconds), seconds)
         end
         local reason = guardReason(f)
         local since = now - state.nudgeAt
@@ -445,11 +452,11 @@ local function nudge(axis, ias)
                 local step = clamp(state.base - value, -1, 1) * CATCH_RATE_PER_S * (now - state.writeAt)
                 state.offset = clamp(state.offset + step, -OFFSET_MAX, OFFSET_MAX)
             end
-        elseif since < CATCH_S + PULSE_S then
+        elseif since < CATCH_S + PULSE_S[axis] then
             state.phase, target = "plus", state.base + size
-        elseif since < CATCH_S + 2 * PULSE_S then
+        elseif since < CATCH_S + 2 * PULSE_S[axis] then
             state.phase, target = "minus", state.base - size
-        elseif since < CATCH_S + 2 * PULSE_S + RETURN_S then
+        elseif since < CATCH_S + 2 * PULSE_S[axis] + RETURN_S then
             state.phase = "return"
         else
             stopWriting()
@@ -465,7 +472,7 @@ local function nudge(axis, ias)
 end
 
 local AIR = {
-    { name = "SETUP", text = "back to your seat, autopilot OFF. Fly level at 150 km/h, above 400 m. "
+    { name = "SETUP", text = "SAU pitch and roll ON, heading and altitude OFF. Fly level at 150 km/h, above 400 m. "
         .. "Do not use the trimmer during this flight", limit = 600,
         run = function(now)
             local f = flight()
@@ -474,7 +481,7 @@ local AIR = {
 }
 local function addSpeed(ias)
     AIR[#AIR + 1] = { name = "TRIM_" .. ias, limit = 120, run = trim(ias),
-        text = "fly level at " .. ias .. " km/h, hold it steady for 10 s" }
+        text = "fly level at " .. ias .. " km/h, ball centred, steady for 10 s" }
     for _, axis in ipairs(AXES) do
         AIR[#AIR + 1] = { name = "NUDGE_" .. string.upper(axis) .. "_" .. ias, limit = 60, nudges = axis,
             text = "stay level at " .. ias .. " km/h. Next: a small " .. axis .. " nudge",
@@ -486,17 +493,13 @@ addSpeed(200)
 AIR[#AIR + 1] = { name = "TRIM_230", limit = 120, run = trim(230),
     text = "fly level at 230 km/h, hold it steady for 10 s" }
 addSpeed(100)
+-- Full collective drops the rotor until the generators trip, so the climb is measured below that.
 AIR[#AIR + 1] = { name = "CLIMB", limit = 120,
-    text = "climb at 120 km/h with full power for 20 s",
+    text = "climb at 120 km/h with the collective at about 3/4, for 20 s. Lower it if the rotor sinks below 92 %",
     run = function(now)
-        local f = flight()
-        return heldFor(now, f.ias and f.vs and math.abs(f.ias - 120) <= 15 and f.vs > 3, 20)
-    end }
-AIR[#AIR + 1] = { name = "DESCENT", limit = 120,
-    text = "descend at 120 km/h, sinking 6 to 8 m/s, for 10 s. Stay above 600 m",
-    run = function(now)
-        local f = flight()
-        return heldFor(now, f.ias and f.vs and math.abs(f.ias - 120) <= 15 and f.vs < -5, 10)
+        local f, lever = flight(), readArg(ARG.collective)
+        return heldFor(now, f.ias and f.vs and lever and math.abs(f.ias - 120) <= 15 and f.vs > 3
+            and lever > 0.62 and lever < 0.82, 20)
     end }
 AIR[#AIR + 1] = { name = "SLOWING", limit = 150,
     text = "level at 60 km/h, hold it steady for 10 s", run = trim(60) }
@@ -507,17 +510,6 @@ AIR[#AIR + 1] = { name = "HOVER", limit = 180,
         local ok = v.x and v.z and f.vs and math.sqrt(v.x * v.x + v.z * v.z) < 4 and math.abs(f.vs) < 1.5
         return heldFor(now, ok, SETTLE_S + RECORD_S)
     end }
-AIR[#AIR + 1] = { name = "SINK", limit = 120,
-    text = "from the hover, lower the collective SLOWLY until it starts to fall away, then recover: "
-        .. "nose down, gain speed. Half press to skip",
-    run = function(now)
-        local f = flight()
-        if f.vs and f.vs < -4 then
-            state.sank = true
-        end
-        return heldFor(now, state.sank and f.ias and f.ias > 80 and f.vs and f.vs > -3, 3)
-    end }
-
 -- ---- The run
 
 function finish(text)
