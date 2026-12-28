@@ -263,6 +263,14 @@ holds never again. While one call takes longer than `--frame-budget-ms` (default
 for 410 m parts instead. Answers go to `<theatre>-full-probe.sqlite` beside the base store, which the API
 then answers from. Design: `plans/wm-m12/plan.md`.
 
+From the gathered heights the same process derives ridge and valley lines (WM-M13) into
+`<theatre>-full.sqlite`, creating that store, empty but for its region, when missing; at start it
+creates it for every registered theatre, so body-layer finds one at mission start. A 11.1 km snail
+cell is processed once its heights and 2 km around are in; its lines are judged over 5 km more and
+cut to the cell. Lines that may continue into ungathered terrain are tagged `provisional` and
+replaced as gathering fills the gap. The store holds only derived data: delete it and the next
+session rebuilds it from the probe store. Design: `plans/wm-m13/plan.md`.
+
 ## 5. Diagnostics
 
 Each writes an image or report for eyeballing one layer. Pass `--help` for arguments.

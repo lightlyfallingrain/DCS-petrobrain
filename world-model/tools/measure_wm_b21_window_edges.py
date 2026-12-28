@@ -28,7 +28,7 @@ import numpy.typing as npt
 
 from build.ingest_terrain import (
     DEFAULT_SPACING_M,
-    _split_core_segments,
+    split_core_segments,
 )
 from dcs_coords import wgs84_to_dcs
 from dcs_coords.arrays import dcs_to_wgs84_array
@@ -99,7 +99,7 @@ def _run(
         components = [
             component_from_trace(kind, segment, dem, ox, oz, spacing)
             for cells in trace(skeleton)
-            for segment in _split_core_segments(
+            for segment in split_core_segments(
                 cells, line_core, DEFAULT_MIN_LINE_LENGTH_CELLS
             )
         ]

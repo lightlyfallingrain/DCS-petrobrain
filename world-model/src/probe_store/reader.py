@@ -14,6 +14,9 @@ databases.
 import sqlite3
 from dataclasses import dataclass
 
+import numpy as np
+import numpy.typing as npt
+
 from store.chunks import CHUNK_SIZE_M, chunk_bounds, chunks_covering
 from store.models import ElevationGrid
 
@@ -50,6 +53,19 @@ def queried_cells(
         row[0]
         for row in conn.execute(
             f"SELECT cell FROM {schema}.cell_coverage WHERE kind = ?", (kind,)
+        )
+    }
+
+
+def queried_cells_with_data(
+    conn: sqlite3.Connection, kind: str, schema: str = "main"
+) -> set[str]:
+    """Every snail cell whose `kind` values were stored."""
+    return {
+        row[0]
+        for row in conn.execute(
+            f"SELECT cell FROM {schema}.cell_coverage WHERE kind = ? AND status = ?",
+            (kind, ChunkStatus.QUERIED_WITH_DATA.value),
         )
     }
 
@@ -208,3 +224,29 @@ def load_chunk_elevation_window(
         stats={},
         samples=samples,
     )
+
+
+def load_grid_window(
+    conn: sqlite3.Connection,
+    kind: str,
+    row0: int,
+    col0: int,
+    n_rows: int,
+    n_cols: int,
+    schema: str = "main",
+) -> npt.NDArray[np.float64]:
+    """The `kind` grid's samples at global `(row0 .. row0+n_rows-1,
+    col0 .. col0+n_cols-1)` as a float array, `NaN` where nothing was
+    written (or no such grid exists): absence stays absence."""
+    window = np.full((n_rows, n_cols), np.nan, dtype=np.float64)
+    meta = _load_grid_meta(conn, kind, schema)
+    if meta is None:
+        return window
+    for row, col, value in conn.execute(
+        f"SELECT row, col, value FROM {schema}.grid_sample "
+        "WHERE grid_id = ? AND row BETWEEN ? AND ? AND col BETWEEN ? AND ?",
+        (meta.grid_id, row0, row0 + n_rows - 1, col0, col0 + n_cols - 1),
+    ):
+        if value is not None:
+            window[row - row0, col - col0] = float(value)
+    return window

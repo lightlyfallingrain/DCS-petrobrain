@@ -9,6 +9,7 @@ in, so cells of one depth never share or miss a point.
 import math
 
 import numpy as np
+import numpy.typing as npt
 
 from dcs_coords import wgs84_to_dcs
 from dcs_coords.arrays import in_snail_cell_array
@@ -20,9 +21,12 @@ from probe_store.schema import PROBE_SPACING_M
 Run = tuple[int, int, int]
 
 
-def cell_runs(theatre: str, ref: str, step_m: float = PROBE_SPACING_M) -> list[Run]:
-    """The lattice points of cell `ref`, as runs ordered by `ix` then `iz0`.
-    Empty when the cell holds no point (a cell past a UTM zone edge)."""
+def cell_index_bounds(
+    theatre: str, ref: str, step_m: float = PROBE_SPACING_M
+) -> tuple[int, int, int, int]:
+    """`(ix_min, ix_max, iz_min, iz_max)`: lattice indices enclosing cell
+    `ref`, one step of slack each side, since the cell's edges are not
+    straight lines in DCS x/z, only nearly so at these sizes."""
     cell = snail_cell_utm(ref)
     xs: list[float] = []
     zs: list[float] = []
@@ -32,21 +36,40 @@ def cell_runs(theatre: str, ref: str, step_m: float = PROBE_SPACING_M) -> list[R
             x, z = wgs84_to_dcs(theatre, lat, lon)
             xs.append(x)
             zs.append(z)
-    # One step of slack each side: the cell's edges are not straight lines in
-    # DCS x/z, only nearly so at this size.
-    ix_min = math.floor(min(xs) / step_m) - 1
-    ix_max = math.ceil(max(xs) / step_m) + 1
-    iz_min = math.floor(min(zs) / step_m) - 1
-    iz_max = math.ceil(max(zs) / step_m) + 1
+    return (
+        math.floor(min(xs) / step_m) - 1,
+        math.ceil(max(xs) / step_m) + 1,
+        math.floor(min(zs) / step_m) - 1,
+        math.ceil(max(zs) / step_m) + 1,
+    )
+
+
+def cell_mask(
+    theatre: str,
+    ref: str,
+    ix0: int,
+    iz0: int,
+    n_rows: int,
+    n_cols: int,
+    step_m: float = PROBE_SPACING_M,
+) -> npt.NDArray[np.bool_]:
+    """Which points of the lattice window starting at `(ix0, iz0)` belong
+    to cell `ref`; row = ix, column = iz."""
+    ixs = np.arange(ix0, ix0 + n_rows, dtype=np.float64)
+    izs = np.arange(iz0, iz0 + n_cols, dtype=np.float64)
+    grid_ix, grid_iz = np.meshgrid(ixs, izs, indexing="ij")
+    return in_snail_cell_array(
+        theatre, snail_cell_utm(ref), grid_ix * step_m, grid_iz * step_m
+    )
+
+
+def cell_runs(theatre: str, ref: str, step_m: float = PROBE_SPACING_M) -> list[Run]:
+    """The lattice points of cell `ref`, as runs ordered by `ix` then `iz0`.
+    Empty when the cell holds no point (a cell past a UTM zone edge)."""
+    ix_min, ix_max, iz_min, iz_max = cell_index_bounds(theatre, ref, step_m)
     ixs = np.arange(ix_min, ix_max + 1)
     izs = np.arange(iz_min, iz_max + 1)
-    grid_ix, grid_iz = np.meshgrid(ixs, izs, indexing="ij")
-    inside = in_snail_cell_array(
-        theatre,
-        cell,
-        grid_ix.astype(np.float64) * step_m,
-        grid_iz.astype(np.float64) * step_m,
-    )
+    inside = cell_mask(theatre, ref, ix_min, iz_min, len(ixs), len(izs), step_m)
     runs: list[Run] = []
     for row, ix in enumerate(ixs):
         members = izs[inside[row]]
