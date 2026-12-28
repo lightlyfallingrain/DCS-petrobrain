@@ -1,0 +1,8 @@
+# Curated effector registry for the Mi-8MT: the friendly names a sequence file
+# may use. Same format as `config/sequences/mi-24p/effectors.toml`; numbers are
+# resolved from `config/effectors-raw/mi-8mt.toml` via `source_element`.
+#
+# `switch-reference.md` beside this file lists every control available. Empty
+# until a Mi-8 sequence needs one.
+
+[effectors]

@@ -1,8 +1,8 @@
-"""Generate `body-layer/config/effectors-raw/mi-24p.toml` from ED's own Mi-24P
-cockpit scripts.
+"""Generate `body-layer/config/effectors-raw/<aircraft>.toml` from ED's own
+cockpit scripts, for each aircraft in `AIRCRAFT_MODULES`.
 
 Reads `devices.lua`, `command_defs.lua` and `clickabledata.lua` from the
-installed Mi-24P module's `Cockpit/Scripts` directory, resolves every
+installed module's `Cockpit/Scripts` directory, resolves every
 `elements[...]` entry's symbolic device/command references to integers,
 and emits one TOML entry per clickable element (`device`/`device_name`,
 `cmds`/`cmd_names`, `args`, optional `arg_values`, optional `helper_args`,
@@ -20,11 +20,18 @@ bodies are mesh/sound triggers irrelevant to id resolution, and only the
 *parameter order* (which this generator needs) is fixed, known Lua
 source.
 
+**The Mi-8 is written differently** (BL-21, build 2.9.32.30490): it declares
+its helpers inside `clickabledata.lua`, and several share a Mi-24P helper's
+name with other parameters. Their parameter positions are therefore read
+from those declarations (`_parse_inline_helpers`), and their value rules
+are separate (`_inline_value_ranges`). It declares no `crew_member_access`,
+so every seat comes out as the unstated default.
+
 **DCS-BIOS is never read by this tool** -- it is GPL-3.0 and this
 project's registry must stay DCS-native. DCS-BIOS is read by hand, by a
 human, when a curated entry's label is ambiguous -- never parsed here.
 
-**Only runs on a machine with the Mi-24P module installed** (a Windows
+**Only runs on a machine with the aircraft's module installed** (a Windows
 box, same posture as every other "read the installed DCS tree" tool in
 this project). Not runnable from this repo's own dev checkout or CI.
 
@@ -38,6 +45,7 @@ Usage:
 
     # on the DCS machine itself, with DCS_INSTALL_PATH set, no --scripts-dir needed
     python tools/generate_effector_registry.py --write
+    python tools/generate_effector_registry.py --aircraft Mi-8MT --write
 
 **Fails closed, at two levels.** A single `elements[...]` entry this
 parser cannot make sense of (unrecognised helper, unresolved device/
@@ -76,13 +84,33 @@ from pathlib import Path
 from typing import Final
 
 _BODY_LAYER_ROOT = Path(__file__).resolve().parent.parent
-#: One raw dump per aircraft directory name
-#: (`effector_registry.aircraft_dir_name`) -- this tool only reads the
-#: Mi-24P scripts tree (`_SCRIPTS_SUBPATH` below), so its own default
-#: output names that one aircraft explicitly rather than generalising the
-#: input side too.
-_DEFAULT_OUT_PATH = _BODY_LAYER_ROOT / "config" / "effectors-raw" / "mi-24p.toml"
-_SCRIPTS_SUBPATH = Path("Mods") / "aircraft" / "Mi-24P" / "Cockpit" / "Scripts"
+
+
+@dataclass(frozen=True)
+class AircraftModule:
+    """Where one aircraft's cockpit scripts are and how they are written."""
+
+    #: DCS's own type name; its lower-cased form names the output file
+    #: (`effector_registry.aircraft_dir_name`).
+    type_name: str
+    #: The folder under `Mods/aircraft/`, which is not always the type name.
+    module_dir: str
+    #: Whether `clickabledata.lua` declares its own helper functions.
+    inline_helpers: bool = False
+
+    @property
+    def scripts_subpath(self) -> Path:
+        return Path("Mods") / "aircraft" / self.module_dir / "Cockpit" / "Scripts"
+
+    @property
+    def out_path(self) -> Path:
+        name = f"{self.type_name.lower()}.toml"
+        return _BODY_LAYER_ROOT / "config" / "effectors-raw" / name
+
+
+MI_24P: Final = AircraftModule("Mi-24P", "Mi-24P")
+MI_8MT: Final = AircraftModule("Mi-8MT", "Mi-8MTV2", inline_helpers=True)
+AIRCRAFT_MODULES: Final = {m.type_name: m for m in (MI_24P, MI_8MT)}
 
 #: `clickable_defs.lua`'s 22 helper signatures, confirmed live 2026-10-23
 #: (`aircraft-layer/research/2026-10-23-mi24p-clickabledata-forms.md`
@@ -137,6 +165,29 @@ _LOOP_RE = re.compile(
     r"[\s;]*for\s+(\w+)\s*=\s*(\d+)\s*,\s*(\d+)\s*do\s*"
     r'(\w+)\[\s*"([^"]*)"\s*\.\.\s*(\w+)\s*\]\s*=\s*counter\(\)\s*[;\s]*end'
 )
+
+# -- command_defs.lua, Mi-8 form: `device_commands = {}` filled by a loop over
+# a named start number, then module-level names such as `cb_start_cmd =
+# device_commands.Button_31`, which clickabledata.lua offsets (`cb_start_cmd + 5`).
+_LINEAR_LOOP_RE = re.compile(
+    r"^(?P<table>\w+)\s*=\s*\{\s*\}\s*"
+    r"for\s+(?P<var>\w+)\s*=\s*(?P<first>\d+)\s*,\s*(?P<last>\d+)\s*do\s*"
+    r'(?P=table)\[\s*"(?P<prefix>[^"]*)"\s*\.\.\s*(?P=var)\s*\]\s*=\s*'
+    r"(?P<base>\w+)\s*\+\s*(?P=var)\s*;?\s*end\b",
+    re.MULTILINE,
+)
+_COMMAND_NAME_RE = re.compile(
+    r"^(\w+)[ \t]*=[ \t]*(\w+)\.(\w+)[ \t]*;?[ \t]*$", re.MULTILINE
+)
+_COMMAND_OFFSET_RE = re.compile(r"^(\w+)(?:\s*\+\s*(\d+))?$")
+#: `parse_command_defs` keeps those module-level names under this key, which
+#: no Lua table can have.
+_MODULE_NAMES: Final = ""
+
+# -- clickabledata.lua, Mi-8 form: helper declarations.
+_INLINE_HELPER_RE = re.compile(r"^function\s+(\w+)\s*\(([^)]*)\)", re.MULTILINE)
+_COMMAND_PARAM_RE = re.compile(r"^command_?\d?_?$")
+_ARG_PARAM_RE = re.compile(r"^arg_?\d?_?$")
 
 # -- clickabledata.lua.
 _ELEMENTS_HEAD_RE = re.compile(r"elements\s*\[")
@@ -594,6 +645,144 @@ def _value_range_for_helper(helper: str, args: list[str], arg_idx: int) -> Value
     return _unknown_value(f"no value-range rule for helper {helper!r}")
 
 
+@dataclass(frozen=True)
+class InlineHelper:
+    """A helper declared in `clickabledata.lua` itself, by its parameter names."""
+
+    params: tuple[str, ...]
+    command_idxs: tuple[int, ...]
+    arg_idxs: tuple[int, ...]
+
+
+def _parse_inline_helpers(stripped_text: str) -> dict[str, InlineHelper]:
+    helpers: dict[str, InlineHelper] = {}
+    for m in _INLINE_HELPER_RE.finditer(stripped_text):
+        name = m.group(1)
+        if name in helpers:
+            raise DuplicateNameError(f"helper `{name}` is declared more than once")
+        params = tuple(p.strip() for p in m.group(2).split(",") if p.strip())
+        helpers[name] = InlineHelper(
+            params=params,
+            command_idxs=tuple(
+                i for i, p in enumerate(params) if _COMMAND_PARAM_RE.match(p)
+            ),
+            arg_idxs=tuple(i for i, p in enumerate(params) if _ARG_PARAM_RE.match(p)),
+        )
+    return helpers
+
+
+class _NotLiteral(Exception):
+    """A value-bearing parameter is not a literal this generator evaluates."""
+
+
+def _stepped(lo: float, hi: float, step: float) -> list[float]:
+    """`lo` to `hi` in `step`s, both ends included."""
+    if step <= 0 or hi < lo:
+        raise _NotLiteral(f"cannot step from {lo} to {hi} by {step}")
+    n = int((hi - lo) / step + 1e-6)
+    return [lo + k * step for k in range(n + 1)] + [hi]
+
+
+def _inline_value_ranges(
+    helper: str, decl: InlineHelper, args: list[str]
+) -> tuple[ValueRange, ...]:
+    """One `ValueRange` per draw argument of an inline-helper call, from the
+    Mi-8's own helper bodies (`clickabledata.lua`, DCS 2.9.32.30490).
+    Parameters are looked up by declared name, so a parameter ED moves still
+    resolves and one it removes becomes "unknown"."""
+
+    def text(param: str) -> str:
+        if param not in decl.params:
+            raise _NotLiteral(f"{helper} no longer declares {param}")
+        return _trailing_param(args, decl.params.index(param))
+
+    def number(param: str, default: float | None = None) -> float:
+        value = _lua_scalar(text(param))
+        if isinstance(value, _Unresolved) or (value is None and default is None):
+            raise _NotLiteral(f"{helper}'s {param} is not a literal number")
+        if value is not None:
+            return value
+        assert default is not None
+        return default
+
+    def pair(param: str, default: tuple[float, float]) -> tuple[float, float]:
+        value = _lua_pair(text(param))
+        if isinstance(value, _Unresolved):
+            raise _NotLiteral(f"{helper}'s {param} is not a literal pair")
+        return default if value is None else value
+
+    def ranges() -> tuple[ValueRange, ...]:
+        if helper == "stick_button":
+            return (_discrete([0.0, 1.0], momentary=True),)
+        if helper == "default_button":
+            return (_discrete(list(pair("arg_lim_", (0.0, 1.0))), momentary=True),)
+        if helper == "default_1_position_tumb":
+            return (_discrete(list(pair("arg_lim_", (0.0, 1.0))), momentary=False),)
+        if helper in (
+            "default_2_position_tumb",
+            "small_2_position_tumb",
+            "tumb_cover",
+            "signal_flares",
+        ):
+            return (_discrete([0.0, 1.0], momentary=False),)
+        if helper == "default_3_position_tumb":
+            lo, hi = pair("arg_limit_", (-1.0, 1.0))
+            step = abs(number("arg_value_", 1.0))
+            return (_discrete(_stepped(lo, hi, step), momentary=False),)
+        if helper == "triple_switch":
+            return (_discrete([0.0, 0.1, 0.2, 0.3], momentary=False),)
+        if helper in ("multiposition_switch", "multiposition_switch_limited"):
+            # `inversed_` only swaps the click direction; the limits do not move.
+            count = int(number("count_"))
+            if count < 1:
+                raise _NotLiteral(f"{helper}'s count_ must be >= 1, got {count}")
+            lo, delta = number("min_", 0.0), number("delta_", 0.5)
+            return (_discrete([lo + k * delta for k in range(count)], momentary=False),)
+        if helper == "default_springloaded_tumb":
+            return (_discrete([-1.0, 0.0, 1.0], momentary=True),)
+        if helper == "springloaded_3_pos_tumb":
+            values = [number("val1_", -1.0), number("val2_", 0.0), number("val3_", 1.0)]
+            return (_discrete(values, momentary=True),)
+        if helper in ("default_axis", "default_movable_axis"):
+            return (_continuous(0.0, 1.0, gain=number("gain_", 0.1)),)
+        if helper == "default_axis_limited":
+            lo, hi = pair("arg_lim_", (0.0, 1.0))
+            return (_continuous(lo, hi, gain=number("gain_", 0.1)),)
+        if helper == "default_button_axis":
+            return (
+                _discrete([0.0, number("limit_1", 1.0)], momentary=True),
+                _continuous(0.0, number("limit_2", 1.0), gain=0.1),
+            )
+        if helper == "radio_wheel_1":
+            lo, hi = pair("arg_lim_", (0.0, 1.0))
+            step = abs(pair("arg_value_", (-0.1, 0.1))[1])
+            values = _stepped(lo, hi, step)
+            return (_discrete(values, momentary=False, relative=True),)
+        if helper == "radio_wheel_arc":
+            # Unlike `radio_wheel_1`, `relative` is false and the wheel stops
+            # at its limits.
+            lo, hi = pair("arg_lim_", (0.0, 1.0))
+            step = abs(pair("arg_value_", (-0.1, 0.1))[1])
+            return (_discrete(_stepped(lo, hi, step), momentary=False),)
+        if helper == "radio_wheel_double":
+            # Classes TUMB, TUMB, LEV over `{arg1, arg1, arg2, arg2}`: a stepped
+            # wheel and a lever.
+            steps = _parse_gain_list(text("arg_value_"))
+            if steps is None or len(steps) < 2 or steps[1] == 0:
+                raise _NotLiteral(f"{helper}'s arg_value_ is not a literal list")
+            values = _stepped(0.0, 1.0, abs(steps[1]))
+            return (
+                _discrete(values, momentary=False, relative=True),
+                _continuous(0.0, 1.0),
+            )
+        raise _NotLiteral(f"no value-range rule for helper {helper!r}")
+
+    try:
+        return ranges()
+    except _NotLiteral as exc:
+        return tuple(_unknown_value(str(exc)) for _ in decl.arg_idxs)
+
+
 #: `class_type`'s own enum (`clickable_defs.lua:14`, confirmed live
 #: 2026-10-23) -- used only to resolve a bare-integer `class` entry
 #: (`BRAKE-LEVEL-OP-PTR`'s third action, `class = {TUMB, LEV, 0}`); every
@@ -1030,7 +1219,41 @@ def parse_command_defs(stripped_text: str) -> dict[str, dict[str, int]]:
                 value = int(rhs)
                 tables[table_name][name] = value
                 next_id = value + 1
+    _add_linear_tables(stripped_text, tables)
     return tables
+
+
+def _add_linear_tables(stripped_text: str, tables: dict[str, dict[str, int]]) -> None:
+    """Adds the Mi-8 forms (`_LINEAR_LOOP_RE`, `_COMMAND_NAME_RE`) to `tables`;
+    a file without them is left as it was."""
+    for loop in _LINEAR_LOOP_RE.finditer(stripped_text):
+        table, base = loop.group("table"), loop.group("base")
+        if table in tables:
+            raise DuplicateNameError(f'table "{table}" is declared more than once')
+        starts = re.findall(
+            rf"^{base}[ \t]*=[ \t]*(\d+)\b", stripped_text, re.MULTILINE
+        )
+        if len(starts) != 1:
+            raise CommandDefsParseError(
+                f"table `{table}` counts from `{base}`, which has {len(starts)} "
+                "literal assignments, expected one"
+            )
+        numbers = range(int(loop.group("first")), int(loop.group("last")) + 1)
+        tables[table] = {
+            f"{loop.group('prefix')}{i}": int(starts[0]) + i for i in numbers
+        }
+    names: dict[str, int] = {}
+    for m in _COMMAND_NAME_RE.finditer(stripped_text):
+        name, table, symbol = m.groups()
+        if symbol not in tables.get(table, {}):
+            continue
+        if name in names:
+            raise DuplicateNameError(
+                f'command name "{name}" is assigned more than once'
+            )
+        names[name] = tables[table][symbol]
+    if names:
+        tables[_MODULE_NAMES] = names
 
 
 # --- clickabledata.lua ---------------------------------------------------
@@ -1082,6 +1305,83 @@ def _resolve_cmd(
     if name not in command_defs[table]:
         return f"unknown command symbol: {table}.{name}"
     return command_defs[table][name], f"{table}.{name}"
+
+
+def _parse_inline_call(
+    name: str,
+    helper: str,
+    args: list[str],
+    devices: dict[str, int],
+    command_defs: dict[str, dict[str, int]],
+    inline_helpers: dict[str, InlineHelper],
+) -> RawElement | UnhandledElement:
+    """`_parse_helper_call` for a module that declares its own helpers."""
+    decl = inline_helpers.get(helper)
+    if decl is None:
+        return UnhandledElement(name, f"unrecognised helper call: {helper}")
+    if not decl.command_idxs or not decl.arg_idxs or decl.params[1:2] != ("device_",):
+        return UnhandledElement(
+            name, f"{helper} is not declared as (hint, device_, command.., arg.., ...)"
+        )
+    if len(args) <= decl.arg_idxs[-1]:
+        return UnhandledElement(
+            name,
+            f"{helper}(...) has {len(args)} argument(s), expected at least "
+            f"{decl.arg_idxs[-1] + 1}",
+        )
+
+    device_match = _DEVICE_REF_RE.match(args[1])
+    if device_match is None:
+        return UnhandledElement(
+            name, f"expected devices.<symbol> as argument 2 to {helper}, got: {args[1]}"
+        )
+    device_resolved = _resolve_device(device_match.group(1), devices)
+    if isinstance(device_resolved, str):
+        return UnhandledElement(name, device_resolved)
+
+    cmd_ids: list[int] = []
+    cmd_symbols: list[str] = []
+    for i in decl.command_idxs:
+        dotted = _DOTTED_REF_RE.match(args[i])
+        offset = _COMMAND_OFFSET_RE.match(args[i])
+        if dotted is not None:
+            resolved = _resolve_cmd(dotted.group(1), dotted.group(2), command_defs)
+            if isinstance(resolved, str):
+                return UnhandledElement(name, resolved)
+            cmd_ids.append(resolved[0])
+        elif offset and offset.group(1) in command_defs.get(_MODULE_NAMES, {}):
+            base = command_defs[_MODULE_NAMES][offset.group(1)]
+            cmd_ids.append(base + int(offset.group(2) or 0))
+        else:
+            return UnhandledElement(
+                name, f"cannot resolve argument {i + 1} to {helper}: {args[i]}"
+            )
+        cmd_symbols.append(args[i])
+
+    draw_args: list[int] = []
+    for i in decl.arg_idxs:
+        if not _INT_RE.match(args[i]):
+            return UnhandledElement(
+                name,
+                f"expected an integer draw argument as argument {i + 1} to {helper}, "
+                f"got: {args[i]}",
+            )
+        draw_args.append(int(args[i]))
+
+    return RawElement(
+        name=name,
+        device_id=device_resolved[0],
+        device_symbol=device_resolved[1],
+        cmd_ids=cmd_ids,
+        cmd_symbols=cmd_symbols,
+        args=draw_args,
+        label=_extract_label(args[0]),
+        shape=helper,
+        seat="pilot",
+        seat_explicit=False,
+        helper_args=tuple(args[decl.arg_idxs[-1] + 1 :]) or None,
+        value_ranges=_inline_value_ranges(helper, decl, args),
+    )
 
 
 def _parse_helper_call(
@@ -1291,6 +1591,7 @@ def _parse_element_at(
     rhs_start: int,
     devices: dict[str, int],
     command_defs: dict[str, dict[str, int]],
+    inline_helpers: dict[str, InlineHelper] | None,
 ) -> tuple[RawElement | UnhandledElement, int]:
     """Returns the parsed element (or an `UnhandledElement`) alongside the
     offset immediately after the value it consumed -- the closing `)`/`}`
@@ -1313,6 +1614,13 @@ def _parse_element_at(
             )
         close_pos = open_paren + len(args_text) + 2
         args = _split_top_level(args_text)
+        if inline_helpers is not None:
+            return (
+                _parse_inline_call(
+                    name, helper, args, devices, command_defs, inline_helpers
+                ),
+                close_pos,
+            )
         return (
             _parse_helper_call(name, helper, args, devices, command_defs),
             close_pos,
@@ -1379,7 +1687,10 @@ def _find_ignored_statements(
 
 
 def scan_clickabledata(
-    text: str, devices: dict[str, int], command_defs: dict[str, dict[str, int]]
+    text: str,
+    devices: dict[str, int],
+    command_defs: dict[str, dict[str, int]],
+    module: AircraftModule = MI_24P,
 ) -> tuple[
     int, dict[str, RawElement], list[UnhandledElement], int, list[tuple[int, str]]
 ]:
@@ -1401,6 +1712,7 @@ def scan_clickabledata(
     `ignored` is `_find_ignored_statements`'s result -- see its own
     docstring; it plays no part in the completeness arithmetic above."""
     stripped = _strip_lua_comments(text)
+    inline_helpers = _parse_inline_helpers(stripped) if module.inline_helpers else None
     heads = 0
     handled: dict[str, RawElement] = {}
     unhandled: list[UnhandledElement] = []
@@ -1449,7 +1761,7 @@ def scan_clickabledata(
             consumed_spans.append((ref.start(), _line_end(stripped, ref.start())))
             continue
         result, consumed_end = _parse_element_at(
-            stripped, name, def_match.end(), devices, command_defs
+            stripped, name, def_match.end(), devices, command_defs, inline_helpers
         )
         consumed_spans.append((ref.start(), consumed_end))
         if isinstance(result, RawElement):
@@ -1611,16 +1923,18 @@ def render_toml(
     n_unhandled: int,
     n_post_assigns: int,
     n_ignored: int,
+    module: AircraftModule = MI_24P,
 ) -> str:
-    source_subpath = "/".join(_SCRIPTS_SUBPATH.parts)
+    source_subpath = "/".join(module.scripts_subpath.parts)
+    aircraft_flag = "" if module is MI_24P else f" --aircraft {module.type_name}"
     inputs = ", ".join(f"{name} {digest}" for name, digest in sha256_by_file.items())
     n_unknown_value_ranges = len(_unknown_value_ranges(handled))
     lines = [
         "# GENERATED by body-layer/tools/generate_effector_registry.py. DO NOT HAND-EDIT.",
-        "# Regenerate against the installed Mi-24P module (a Windows box with the",
+        f"# Regenerate against the installed {module.module_dir} module (a Windows box with the",
         "# module installed -- this tool reads the live DCS tree and never runs from",
         "# this repo's own dev checkout or CI):",
-        "#   python tools/generate_effector_registry.py --write",
+        f"#   python tools/generate_effector_registry.py{aircraft_flag} --write",
         f"# Source: {source_subpath}, DCS {dcs_build}",
         f"# Inputs (sha256): {inputs}",
         (
@@ -1657,13 +1971,13 @@ def render_toml(
 # --- CLI --------------------------------------------------------------------
 
 
-def _resolve_scripts_dir(explicit: Path | None) -> Path | None:
+def _resolve_scripts_dir(explicit: Path | None, module: AircraftModule) -> Path | None:
     if explicit is not None:
         return explicit
     env = os.environ.get("DCS_INSTALL_PATH")
     if not env:
         return None
-    return Path(env) / _SCRIPTS_SUBPATH
+    return Path(env) / module.scripts_subpath
 
 
 def _read_dcs_build_from_autoupdate_cfg(install_path: Path) -> str | None:
@@ -1706,15 +2020,21 @@ def _unknown_value_ranges(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--aircraft",
+        choices=sorted(AIRCRAFT_MODULES),
+        default=MI_24P.type_name,
+        help="DCS type name (default %(default)s)",
+    )
+    parser.add_argument(
         "--scripts-dir",
         type=Path,
         default=None,
-        help="Mi-24P Cockpit/Scripts directory; overrides DCS_INSTALL_PATH",
+        help="Cockpit/Scripts directory; overrides DCS_INSTALL_PATH",
     )
     parser.add_argument(
         "--write",
         action="store_true",
-        help="write config/effectors-raw/mi-24p.toml; without this, report only",
+        help="write config/effectors-raw/<aircraft>.toml; without this, report only",
     )
     parser.add_argument(
         "--allow-unhandled",
@@ -1733,11 +2053,12 @@ def main(argv: list[str] | None = None) -> int:
         "--output",
         type=Path,
         default=None,
-        help=f"override output path (default {_DEFAULT_OUT_PATH})",
+        help="override output path",
     )
     args = parser.parse_args(argv)
 
-    scripts_dir = _resolve_scripts_dir(args.scripts_dir)
+    module = AIRCRAFT_MODULES[args.aircraft]
+    scripts_dir = _resolve_scripts_dir(args.scripts_dir, module)
     if scripts_dir is None:
         print(
             "DCS_INSTALL_PATH is not set -- not on the DCS machine; pass "
@@ -1769,9 +2090,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"command_defs.lua: {exc}", file=sys.stderr)
         return 2
 
-    heads, handled, unhandled, n_post_assigns, ignored = scan_clickabledata(
-        clickable_text, devices, command_defs
-    )
+    try:
+        heads, handled, unhandled, n_post_assigns, ignored = scan_clickabledata(
+            clickable_text, devices, command_defs, module
+        )
+    except DuplicateNameError as exc:
+        print(f"clickabledata.lua: {exc}", file=sys.stderr)
+        return 2
     assert heads == len(handled) + len(unhandled) + n_post_assigns, (
         heads,
         len(handled),
@@ -1830,7 +2155,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
 
-    out_path = args.output or _DEFAULT_OUT_PATH
+    out_path = args.output or module.out_path
     sha256_by_file = {f: sha256_hexdigest(scripts_dir / f) for f in required}
     rendered = render_toml(
         handled,
@@ -1840,6 +2165,7 @@ def main(argv: list[str] | None = None) -> int:
         len(unhandled),
         n_post_assigns,
         len(ignored),
+        module,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(rendered, encoding="utf-8")
