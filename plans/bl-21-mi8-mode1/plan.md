@@ -1,6 +1,7 @@
 # BL-21 stage 3: Mode 1 for the Mi-8 (plan)
 
-Draft, before the measuring flight. DCS World video game add-on: the simulated Mi-8MTV2; no real
+Measured 2026-12-29:
+`aircraft-layer/research/2026-12-29-bl21-mi8-mode1-probe-findings.md`. DCS World video game add-on: the simulated Mi-8MTV2; no real
 hardware. Facts and gaps: `body-layer/ROADMAP/BL-21.md`.
 
 ## Goal
@@ -48,7 +49,7 @@ controls" for flight 3. Whichever comes first creates `profiles/mi-8mt.lua`.
 | `cmd` 2001, 2002, 2003, 2087 | Known: the generic DCS commands, as in the player's saved Mi-8 bindings |
 | Control args 180, 181, 266, 191 | Known. One set for both seats. The collective reads 0 to 1; the Mi-24P's reads −1 to 1 |
 | Rotor and engine args and scale | Known: 42, 40, 41, 0 to 110 %, as on the Mi-24P |
-| `sign`, `law_dir`, scale, write offset | Probe |
+| `sign`, `law_dir`, scale, write offset | Measured: signs as on the Mi-24P, collective `command = 1 - 2 * argument`, no write offset |
 | Effect of each control (`a_p`, `b_p`, `a_r`, `b_r`, `lift_cell`, cross cells) | Probe nudges; the load terms need a banked flight later |
 | Trim by speed, sideslip at rest, pedal per collective | Probe trims |
 | Rotor and engine RPM lines, power left in a climb | Probe climb |
@@ -73,7 +74,11 @@ The manual (`Mi-8MTV2/Doc`, sections 2.2, 3.1, 3.3, 10.9 and table 8.9) against 
 - The first two and the VRS limits are sent by body-layer and are the same for every aircraft. The
   Mi-8 needs its own, still inside the bounded tuning mechanism. Unset, an aircraft keeps today's.
 - The VRS limit starts lower than the Mi-24P's, because the user says the Mi-8 is more prone to it.
-  The probe's last step shows where the sink runs away; the number comes from that.
+  Measured: past about 6 m/s near the hover the sink ran away to 39 m/s and cost about 370 m. First
+  values: 1.5 m/s at the hover, 3 m/s at 50 km/h, by horizontal speed and not indicated airspeed,
+  which reads falsely high in the sink.
+- Collective ceiling for a sustained climb: about 0.75 of travel. At 0.80 the rotor was still falling
+  through 91 %; at full it fell to 85 % with the pedals almost at their stop.
 - A speed goal above the Mi-8's top speed is held to it, as on the Mi-24P.
 
 ## Autopilot
