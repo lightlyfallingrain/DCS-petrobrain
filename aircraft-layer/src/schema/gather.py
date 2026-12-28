@@ -11,14 +11,18 @@ bounds below match the Hook's own `MAX_GATHER_*` constants exactly; the
 Hook checks them again.
 
 Answer (Hook -> collector, its own datagram on the LOS port):
-`{"gather": "<seq>|<h>,<s>;...", "bridge_call_ms": <float>}`, one token
-per point in request order. An empty height or surface field is a failed
-or non-finite engine answer, kept as missing, never guessed.
+`{"gather": "<seq>|<theatre>|<h>,<s>;...", "bridge_call_ms": <float>}`,
+one token per point in request order. An empty height or surface field is
+a failed or non-finite engine answer, kept as missing, never guessed.
+`<theatre>` is the running mission's `env.mission.theatre`, read in the
+same call as the heights (empty when unreadable): the caller stores an
+answer only for the theatre it planned the request in.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,6 +32,9 @@ GATHER_INDEX_ABS_MAX = 20_000
 GATHER_SEQ_MAX = 2_147_483_647
 
 Run = tuple[int, int, int]
+
+#: What the Hook leaves of `env.mission.theatre`.
+_THEATRE_RE = re.compile(r"[A-Za-z0-9_]{0,64}")
 
 
 class GatherRequestError(ValueError):
@@ -91,6 +98,9 @@ class GatherAnswer:
     where the engine gave no usable answer."""
 
     seq: int
+    #: The mission's theatre when the heights were read; `None` when the
+    #: Hook could not read it.
+    theatre: str | None
     heights_m: tuple[float | None, ...]
     surface_types: tuple[int | None, ...]
     bridge_call_ms: float
@@ -100,11 +110,14 @@ class GatherAnswer:
     def from_wire(
         raw: str, *, bridge_call_ms: float, received_wall_clock_s: float
     ) -> GatherAnswer:
-        """Parse `"<seq>|<h>,<s>;..."`. Raises `GatherParseError` when
-        malformed; the receiver drops such an answer whole."""
-        seq_str, sep, body = raw.partition("|")
-        if not sep:
-            raise GatherParseError(f"gather answer has no '|': {raw[:80]!r}")
+        """Parse `"<seq>|<theatre>|<h>,<s>;..."`. Raises `GatherParseError`
+        when malformed; the receiver drops such an answer whole."""
+        seq_str, sep, rest = raw.partition("|")
+        theatre, sep2, body = rest.partition("|")
+        if not sep or not sep2:
+            raise GatherParseError(f"gather answer needs two '|': {raw[:80]!r}")
+        if _THEATRE_RE.fullmatch(theatre) is None:
+            raise GatherParseError(f"bad gather theatre {theatre[:80]!r}")
         try:
             seq = int(seq_str)
         except ValueError as exc:
@@ -131,6 +144,7 @@ class GatherAnswer:
             surfaces.append(surface)
         return GatherAnswer(
             seq=seq,
+            theatre=theatre or None,
             heights_m=tuple(heights),
             surface_types=tuple(surfaces),
             bridge_call_ms=bridge_call_ms,
@@ -140,6 +154,7 @@ class GatherAnswer:
     def to_dict(self) -> dict[str, Any]:
         return {
             "seq": self.seq,
+            "theatre": self.theatre,
             "heights_m": list(self.heights_m),
             "surface_types": list(self.surface_types),
             "bridge_call_ms": self.bridge_call_ms,

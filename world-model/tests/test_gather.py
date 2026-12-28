@@ -215,6 +215,8 @@ class _FakeCollector:
         ms_per_point: float | None = None,
     ) -> None:
         self.theatre_name = theatre
+        #: The theatre DCS is running when it serves a request.
+        self.dcs_theatre: str | None = theatre
         self.answers = answers
         #: DCS cost per point; `None` answers a flat 1 ms, within budget.
         self.ms_per_point = ms_per_point
@@ -234,6 +236,7 @@ class _FakeCollector:
             points = run_points(runs)
             self._latest = GatherAnswer(
                 seq=seq,
+                theatre=self.dcs_theatre,
                 heights_m=[ix * 0.1 + iz * 0.01 for ix, iz in points],
                 surface_types=[1] * len(points),
                 bridge_call_ms=1.0
@@ -334,6 +337,36 @@ def test_loop_on_a_cold_start_gathers_the_players_cell_first(tmp_path: Path) -> 
         "SELECT value FROM grid_sample WHERE row = ? AND col = ?", (ix, iz)
     )
     assert height.fetchone()[0] == pytest.approx(ix * 0.1 + iz * 0.01)
+
+
+@pytest.mark.parametrize("dcs_theatre", ["Caucasus", None])
+def test_loop_stores_nothing_from_a_switched_mission(
+    tmp_path: Path, dcs_theatre: str | None
+) -> None:
+    # The collector still reports Syria (the request was planned there);
+    # DCS has switched (or its theatre is unreadable) by the time it serves.
+    collector = _FakeCollector()
+    collector.dcs_theatre = dcs_theatre
+    log = tmp_path / "gather.jsonl"
+    trace = GatherTrace(log)
+    gatherer = _gatherer(tmp_path / "store", collector, trace)
+    assert gatherer.step() is None
+    assert len(collector.requests) == 1
+    gatherer.close()
+    trace.close()
+    conn = open_probe_store(
+        theatre_probe_path(tmp_path / "store", THEATRE), THEATRE, BASE_SCHEMA_VERSION
+    )
+    assert queried_cells(conn, "elevation") == set()
+    assert queried_cells(conn, "surface_type") == set()
+    for ix, iz in run_points(collector.requests[0][1]):
+        assert sample_probe_grid(conn, "elevation", ix * 100.0, iz * 100.0) is None
+        assert sample_probe_grid(conn, "surface_type", ix * 100.0, iz * 100.0) is None
+    conn.close()
+    discard = _records(log)[-1]
+    assert discard["event"] == "discard"
+    assert discard["reason"] == "theatre_mismatch"
+    assert discard["answer_theatre"] == dcs_theatre
 
 
 def test_loop_stores_nothing_without_an_answer(tmp_path: Path) -> None:

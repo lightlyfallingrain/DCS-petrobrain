@@ -28,6 +28,8 @@ class Ownship:
 @dataclass(frozen=True)
 class GatherAnswer:
     seq: int
+    #: The mission's theatre when DCS read the heights; `None` when unread.
+    theatre: str | None
     heights_m: list[float | None]
     surface_types: list[int | None]
     bridge_call_ms: float
@@ -80,11 +82,13 @@ class CollectorClient:
         if not isinstance(answer, dict):
             return None
         seq = answer.get("seq")
+        theatre = answer.get("theatre")
         heights = answer.get("heights_m")
         surfaces = answer.get("surface_types")
         bridge_call_ms = answer.get("bridge_call_ms")
         if (
             not isinstance(seq, int)
+            or not (theatre is None or isinstance(theatre, str))
             or not isinstance(heights, list)
             or not isinstance(surfaces, list)
             or not _is_finite_number(bridge_call_ms)
@@ -97,6 +101,7 @@ class CollectorClient:
             return None
         return GatherAnswer(
             seq=seq,
+            theatre=theatre,
             heights_m=[None if h is None else float(h) for h in heights],
             surface_types=surfaces,
             bridge_call_ms=float(bridge_call_ms),

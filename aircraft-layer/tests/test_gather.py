@@ -76,14 +76,34 @@ def test_bad_request_refused(body: object) -> None:
 
 def test_answer_keeps_missing_values_missing() -> None:
     answer = GatherAnswer.from_wire(
-        "9|12.5,1;,3;7.0,;nan,1", bridge_call_ms=1.2, received_wall_clock_s=5.0
+        "9|Syria|12.5,1;,3;7.0,;nan,1", bridge_call_ms=1.2, received_wall_clock_s=5.0
     )
     assert answer.seq == 9
+    assert answer.theatre == "Syria"
     assert answer.heights_m == (12.5, None, 7.0, None)
     assert answer.surface_types == (1, 3, None, 1)
 
 
-@pytest.mark.parametrize("raw", ["9", "x|1,1", "9|1", "9|a,1", "9|1,b"])
+def test_answer_without_a_readable_theatre_names_none() -> None:
+    answer = GatherAnswer.from_wire(
+        "9||1.0,1", bridge_call_ms=0.0, received_wall_clock_s=0.0
+    )
+    assert answer.theatre is None and answer.heights_m == (1.0,)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "9",
+        "9|1,1",
+        "x|Syria|1,1",
+        "9|Syria|1",
+        "9|Syria|a,1",
+        "9|Syria|1,b",
+        "9|Sy ria|1,1",
+        "9|" + "S" * 65 + "|1,1",
+    ],
+)
 def test_malformed_answer_refused(raw: str) -> None:
     with pytest.raises(GatherParseError):
         GatherAnswer.from_wire(raw, bridge_call_ms=0.0, received_wall_clock_s=0.0)
@@ -106,7 +126,7 @@ def test_receiver_routes_gather_answers_apart_from_los() -> None:
     receiver.open()
     thread = threading.Thread(target=receiver.serve_forever, daemon=True)
     thread.start()
-    _send_udp(receiver.port, {"gather": "3|10.0,1;11.0,3", "bridge_call_ms": 1.5})
+    _send_udp(receiver.port, {"gather": "3|Syria|10.0,1;11.0,3", "bridge_call_ms": 1.5})
     _send_udp(receiver.port, {"gather": "bad", "bridge_call_ms": 1.5})
     time.sleep(0.2)
     receiver.close()
@@ -114,6 +134,7 @@ def test_receiver_routes_gather_answers_apart_from_los() -> None:
     answer = cache.latest_gather()
     assert answer is not None
     assert answer.seq == 3 and answer.surface_types == (1, 3)
+    assert answer.theatre == "Syria"
     assert cache.latest() is None
 
 
@@ -195,12 +216,15 @@ def test_gather_latest_serves_the_cached_answer(
     api, cache, _sender = server
     assert _request(api, "/gather/latest", None) == (200, None)
     cache.push_gather(
-        GatherAnswer.from_wire("5|1.5,1", bridge_call_ms=0.9, received_wall_clock_s=2.0)
+        GatherAnswer.from_wire(
+            "5|Syria|1.5,1", bridge_call_ms=0.9, received_wall_clock_s=2.0
+        )
     )
     status, body = _request(api, "/gather/latest", None)
     assert status == 200
     assert body == {
         "seq": 5,
+        "theatre": "Syria",
         "heights_m": [1.5],
         "surface_types": [1],
         "bridge_call_ms": 0.9,
@@ -289,6 +313,7 @@ land = {
     getSurfaceType = function(p) return 1 end
 }
 timer = { getTime = function() return time end }
+env = { mission = { theatre = "Syria" } }
 assert(load(arg[1]))()
 callbacks.onSimulationStart()
 
@@ -301,7 +326,7 @@ assert(heightCalls == 0)
 time = 0.1
 callbacks.onSimulationFrame()
 local answer = sent[#sent]
-assert(answer.gather == "7|2.5,1;,1;2.9,1", answer.gather)
+assert(answer.gather == "7|Syria|2.5,1;,1;2.9,1", answer.gather)
 assert(type(answer.bridge_call_ms) == "number")
 assert(heightCalls == 3)
 
@@ -338,6 +363,23 @@ currentRequest = { op = "gather", seq = 11, runs = { { 1, 0, 1 } } }
 time = 0.96
 callbacks.onSimulationFrame()
 assert(#sent == before + 1)
+
+-- The theatre is read in the same call: a switched mission names its own,
+-- stripped to letters, digits and _; an unreadable one is empty.
+env.mission.theatre = "Cau|ca;sus"
+currentRequest = { op = "gather", seq = 12, runs = { { 1, 0, 1 } } }
+time = 1.5
+callbacks.onSimulationFrame() -- an LOS poll frame or the gather one
+time = 1.6
+callbacks.onSimulationFrame()
+assert(sent[#sent].gather == "12|Caucasus|1.0,1", sent[#sent].gather)
+env.mission = nil
+currentRequest = { op = "gather", seq = 13, runs = { { 1, 0, 1 } } }
+time = 2.5
+callbacks.onSimulationFrame()
+time = 2.6
+callbacks.onSimulationFrame()
+assert(sent[#sent].gather == "13||1.0,1", sent[#sent].gather)
 """
     script = tmp_path / "gather_harness.lua"
     script.write_text(harness, encoding="utf-8")

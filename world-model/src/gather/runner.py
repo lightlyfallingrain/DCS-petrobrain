@@ -4,7 +4,9 @@ Each step reads theatre and ownship from the collector, recomputes the
 queue (`planner.plan_queue`), sends the head cell's lattice runs, waits for
 the answer with the same `seq`, and stores it. No answer within
 `answer_timeout_s` (DCS paused, stopped, or the Hook not deployed) stores
-nothing; the cell stays queued.
+nothing; the cell stays queued. Neither does an answer naming another
+theatre than the store's: the mission switched after the request was
+planned, so its heights belong to other terrain.
 
 The head leaf is asked for whole, or as its parts one depth deeper while
 the throttle says calls cost too much (`throttle`). A leaf with some parts
@@ -245,6 +247,24 @@ class Gatherer:
             answer = self._client.latest_gather()
             latest_seq = None if answer is None else answer.seq
             if answer is not None and answer.seq == seq:
+                if answer.theatre != self._theatre:
+                    logger.warning(
+                        "cell %s: answer from theatre %r, store is %r; discarded",
+                        ref,
+                        answer.theatre,
+                        self._theatre,
+                    )
+                    self._trace.write(
+                        "discard",
+                        seq=seq,
+                        cell=ref,
+                        reason="theatre_mismatch",
+                        answer_theatre=None
+                        if answer.theatre is None
+                        else answer.theatre[:64],
+                        store_theatre=self._theatre,
+                    )
+                    return None
                 outcome = ingest_cell(
                     conn,
                     ref,

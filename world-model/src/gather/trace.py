@@ -15,6 +15,7 @@ Every record has `t` (wall clock, ISO 8601) and `event`:
 | `request` | gather sent | `seq`, `cell`, `leaf` (the cell itself or its parent), `runs`, `points` |
 | `answer` | matching answer stored | `seq`, `cell`, `outcome`, `wait_s`, `bridge_call_ms`, counts, height range |
 | `timeout` | no answer in time | `seq`, `cell`, `wait_s`, `latest_seq` |
+| `discard` | answer not stored | `seq`, `cell`, `reason`: `theatre_mismatch` (with `answer_theatre`, `store_theatre`) |
 | `throttle` | request size switched | `deep` (asking leaf parts), `bridge_call_ms`, `leaf_projection_ms`, `budget_ms` |
 
 An `idle` record repeating the one just before it (same reason, nothing in

@@ -254,7 +254,8 @@ optional-key shape `probes` has.
 `land.getHeight` and `land.getSurfaceType` on runs of 100 m lattice points
 for world-model's store. It is served in its own bounded bridge call and
 answered as a separate `{"gather": ..., "bridge_call_ms": ...}` datagram to
-the same collector port; see `GATHER_CODE` below.
+the same collector port, naming the mission's theatre; see `GATHER_CODE`
+below.
 --]]
 
 log.write("PetrobrainLineOfSight", log.INFO, "Loading - Petrobrain line of sight")
@@ -456,8 +457,12 @@ local GATHER_PREFIX_TEMPLATE = "local seq=%d\nlocal nRuns=%d\nlocal runs={"
     .. "}\n"
 
 --: Raw `land.getHeight` and `land.getSurfaceType` per lattice point, in
---: request order: `"<seq>|<h>,<s>;..."`. A failed or non-finite answer is an
---: empty token, never a guess.
+--: request order: `"<seq>|<theatre>|<h>,<s>;..."`. A failed or non-finite
+--: answer is an empty token, never a guess. `<theatre>` is
+--: `env.mission.theatre` read in the same call, letters, digits and `_`
+--: only, at most 64, empty when unreadable: it names the terrain the
+--: heights came from, so a mission switched after the request was planned
+--: cannot pass for the planned theatre.
 local GATHER_CODE = "local STEP = "
     .. string.format("%d", GATHER_LATTICE_STEP_M)
     .. "\n"
@@ -481,7 +486,12 @@ for r = 1, nRuns do
         out[#out + 1] = ht .. "," .. st
     end
 end
-return tostring(seq) .. "|" .. table.concat(out, ";")
+local theatre = ""
+local okT, t = pcall(function() return env.mission.theatre end)
+if okT and type(t) == "string" then
+    theatre = string.sub((string.gsub(t, "[^%w_]", "")), 1, 64)
+end
+return tostring(seq) .. "|" .. theatre .. "|" .. table.concat(out, ";")
 ]]
 
 --: Enumerates every live unit **and every static object** across all

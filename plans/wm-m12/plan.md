@@ -68,13 +68,15 @@ leaf parts    ── 3 answers in a row: ms/point × leaf points ≤ 75 % of bud
   points, validated in both the collector and Lua. The Lua splice is a fixed-shape `%d` template.
 - **Hook**: serves at most one pending request per `GATHER_MIN_INTERVAL_S` (0.25 s floor, set in
   Lua). It is a separate `dostring_in` call from the 1 Hz LOS poll. Raw `land.getHeight` and
-  `land.getSurfaceType` only. It answers `{"gather": "<seq>|h,s;h,s;...", "bridge_call_ms"}` to the
-  LOS receiver port. A failed point answers an empty token, never a guess.
+  `land.getSurfaceType` only. It answers `{"gather": "<seq>|<theatre>|h,s;h,s;...", "bridge_call_ms"}`
+  to the LOS receiver port. A failed point answers an empty token, never a guess. `<theatre>` is
+  `env.mission.theatre` read in the same call (letters, digits, `_`; empty when unreadable).
 - **Collector**: `POST /command/gather` and `GET /gather/latest` (the latest answer, with
   `bridge_call_ms` and receipt time).
 - **world-model gatherer**: its own process (`python -m gather`), so the API stays read-only. It reads
   theatre from `/mission_start/latest` and ownship from `/telemetry/latest`, then sends, awaits the
-  answer by `seq` (timeout, then drop), and ingests.
+  answer by `seq` (timeout, then drop), and ingests. An answer whose theatre is not the store's (the
+  mission switched after planning, or unreadable) is discarded: no samples, no coverage.
 - **Probe store**: `PROBE_SCHEMA_VERSION` 2 adds `cell_coverage(kind, cell, status, updated_at)`. A
   version-1 store migrates by creating that table. Elevation and `surface_type` samples go into the
   existing 100 m grids. A cell is marked covered only if every point answered; otherwise it stays
