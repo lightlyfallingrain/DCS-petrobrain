@@ -2,17 +2,33 @@
 
 - [ ] **WB-B6 — Evasive actions** #status/open
 
-Investigate whether the DCS Mission Editor can configure AI aircraft to evade
-and whether Wingbrain can control that setting. Support Wingbrain control
-where DCS exposes it. Use the result to choose how the simulator handles these reactions:
+## Stage 1 — Stock DCS behavior
 
-- Trigger the affected Wingbrain aircraft's evasive action on its own
-  `incoming-fire-self` observation. Keep the warning internal.
-- Support target aircraft evasion on an incoming-fire radio warning
-  addressed to it, or on its own incoming-fire detection.
-- For a SAM/AAM observation, deploy simulated countermeasures for each
-  Petrobrain- or Wingbrain-controlled aircraft assessed to be in the
-  missile path.
+Use DCS-provided AI threat reactions. Verify which Mission Editor settings
+Wingbrain can control and how they interact with its current flight tasks.
+Expose Wingbrain control where DCS supports it.
 
-Use the observation and radio contracts in
+## Stage 2 — Wingbrain behavior
+
+Start the appropriate simulated response immediately on the wingman's
+`incoming-fire-self` observation. Keep self warnings internal. An
+incoming-fire radio warning addressed to the aircraft can also trigger a
+response. Use the observation and radio contracts in
 [BL-B185](../../body-layer/ROADMAP/BL-B185.md).
+
+- **Tracers.** Make a prompt heading and altitude change, then alternate
+  heading and altitude on a three-second simulator timer. Use simple DCS
+  steering rules. Move away from the shooter toward safety or the flight
+  lead, using terrain occlusion from the shooter where feasible. Stop
+  zigzagging once outside the simulated engagement range, then rejoin.
+- **SAM or AAM.** Deploy simulated countermeasures, descend quickly
+  within the aircraft's in-game limits, and prioritize breaking DCS
+  line of sight to the missile behind terrain or buildings. Move into
+  cover at the highest permitted in-game speed, slow to remain in cover,
+  and hold briefly after the threat clears before rejoining.
+- **Both.** Prioritize missile occlusion and countermeasures. Continue
+  the tracer zigzag wherever the steering can preserve cover.
+
+For a SAM/AAM observation, deploy simulated countermeasures for each
+Petrobrain- or Wingbrain-controlled aircraft assessed to be in the
+missile path.
