@@ -397,6 +397,42 @@ def test_the_shipped_radio_rules_match_their_wording(
     assert (match.token, dict(match.slots or {})) == (token, slots)
 
 
+@pytest.mark.parametrize(
+    ("text", "addressee", "formation"),
+    [
+        ("Flight, formation echelon left", "flight", "echelon left"),
+        ("formation finger four", None, "finger four"),
+        ("Two, formation wedge", 2, "wedge"),
+    ],
+)
+def test_shipped_formation_rule_parses_callsign_and_full_name(
+    text: str, addressee: int | str | None, formation: str
+) -> None:
+    match = match_radio_transcript(text, RADIO)
+    assert match.radio_addressee == addressee
+    assert match.token == "wingman_formation"
+    assert match.slots == {"formation": formation}
+
+
+@pytest.mark.parametrize(
+    "text", ["formation echelon", "formation loose", "formation wedge left"]
+)
+def test_formation_requires_a_complete_supported_name(text: str) -> None:
+    assert match_radio_transcript(text, RADIO).token is None
+
+
+def test_the_radio_prompt_contains_formation_names() -> None:
+    prompt = radio_prompt(RADIO, frozenset()).split()
+    assert {"formation", "echelon", "wedge", "abreast", "column"} <= set(prompt)
+
+
+def test_shipped_cover_me_rule_parses_numbered_call() -> None:
+    match = match_radio_transcript("Two, cover me", RADIO)
+    assert match.radio_addressee == 2
+    assert match.token == "wingman_cover_me"
+    assert not match.slots
+
+
 def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
     assert {rule.id for rule in RADIO} == {
         "wingman_speed",
@@ -406,6 +442,8 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
         "wingman_engage",
         "wingman_disengage",
         "wingman_status",
+        "wingman_formation",
+        "wingman_cover_me",
         "wingman_bingo_ack",
         "wingman_radio_channel",
     }
@@ -443,14 +481,11 @@ def test_channel_prompt_includes_the_two_canonical_radio_names_once() -> None:
         prompt.count(word) == 1 for word in ("status", "copy", "roger", "bingo", "fuel")
     )
     # This byte-only counter deliberately exercises overflow reporting.
-    assert radio_prompt_overflow(RADIO, WhisperTokenCounter(frozenset({b"x"}))) == (
-        "altitude",
-        "radar",
-        "barometric",
-        "copy",
-        "roger",
-        "bingo",
-    )
+    counter = WhisperTokenCounter(frozenset({b"x"}))
+    dropped = radio_prompt_overflow(RADIO, counter, budget=220)
+    assert dropped and list(dropped) == prompt[: len(dropped)]
+    assert counter.count(" ".join(prompt[len(dropped) :])) <= 220
+    assert counter.count(" ".join(prompt[len(dropped) - 1 :])) > 220
 
 
 @pytest.mark.parametrize(

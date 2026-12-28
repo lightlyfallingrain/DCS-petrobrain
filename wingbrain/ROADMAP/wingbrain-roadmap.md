@@ -1,5 +1,13 @@
 # Wingbrain — Roadmap
 
+## Open
+
+- [[WB-B4]] — Cover me
+- [[WB-B5]] — Break turns
+- [[WB-B6]] — Evasive actions
+- [[WB-B7]] — Incoming fire detection
+- [[WB-B9]] — Second element in a four-ship flight
+
 ## Deferred
 
 - [[WB-B1]] — Steering waypoints disturb the flight plan route
@@ -20,3 +28,5 @@
 - [[WB-13]] — Wingman aircraft status report
 - [[WB-14]] — Automatic wingman state reports
 - [[WB-15]] — Briefing bingo fuel setting
+- [[WB-B8]] — Cockpit mask
+- [[WB-B3]] — Formation options and radio command

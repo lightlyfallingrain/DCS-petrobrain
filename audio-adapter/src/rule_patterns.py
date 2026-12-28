@@ -478,6 +478,34 @@ def _consume_quantity(
     return value, next_idx
 
 
+_FORMATION_NAMES: Final = (
+    "line abreast",
+    "trail",
+    "wedge",
+    "echelon right",
+    "echelon left",
+    "finger four",
+    "spread four",
+    "front right",
+    "front left",
+    "column",
+)
+
+
+def _consume_formation(
+    words: list[str], idx: int, stop: frozenset[str]
+) -> tuple[str, int] | None:
+    for size in (2, 1):
+        end = idx + size
+        phrase = words[idx:end]
+        if len(phrase) != size or any(word in stop for word in phrase):
+            continue
+        name = " ".join(phrase)
+        if name in _FORMATION_NAMES:
+            return name, end
+    return None
+
+
 def _consume_radio_name(
     words: list[str], idx: int, stop: frozenset[str] = frozenset()
 ) -> tuple[object, int] | None:
@@ -895,6 +923,7 @@ SLOT_TYPES: dict[str, SlotType] = {
     "oclock": SlotType("oclock", _consume_oclock, lambda: "three o'clock"),
     "quantity": SlotType("quantity", _consume_quantity, lambda: "two zero zero"),
     "radio_name": SlotType("radio_name", _consume_radio_name, lambda: "r 863"),
+    "formation": SlotType("formation", _consume_formation, lambda: "echelon left"),
     "speed_target": SlotType(
         "speed_target", _consume_speed_target, lambda: "two zero zero"
     ),
@@ -2399,6 +2428,8 @@ def _words_in(elements: tuple[Element, ...], letters: bool = True) -> list[str]:
         elif isinstance(element, WordSetElement):
             if letters or not _is_irsa(element):
                 words.extend(element.words)
+        elif isinstance(element, SlotElement) and element.type_name == "formation":
+            words.extend(word for name in _FORMATION_NAMES for word in name.split())
         elif isinstance(element, SlotElement) and element.type_name == "callsign":
             words.extend(
                 sorted(
@@ -2430,8 +2461,8 @@ def rule_words(rule: CompiledRule, letters: bool = True) -> list[str]:
     """Every literal/word-set word this rule's pattern can produce --
     what `server.py` adds to the whisper prompt bias (D10) alongside the
     existing vocabulary. Callsign slots also contribute their briefing
-    names and the fixed flight name, since these are a bounded vocabulary.
-    Other slots' own *value* words are never included,
+    names and the fixed flight name. Formation slots contribute their
+    bounded set of names. Other slots' own *value* words are never included,
     by deliberate decision (`plans/speech-rules/review-stage3a.md`
     Required Fix 1, and the user's direction overriding its suggested
     per-slot-type vocabulary list): `angle`/`quantity`/`speed_target`'s

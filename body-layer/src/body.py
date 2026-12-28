@@ -146,6 +146,7 @@ from belief.ai_pilot_wheel import (
 from belief.aircraft_config import (
     EQUIPMENT_9K113,
     EQUIPMENT_AI_PILOT_WHEEL,
+    EQUIPMENT_FLIGHT_MODE1,
     AircraftConfig,
     equipment_in_dir,
     known_aircraft_types,
@@ -246,6 +247,18 @@ from belief.mission_phase import (
     TaggedTheatre,
     value_arrived_edge,
 )
+from belief.mode1_switch_hold import (
+    CORRECTION_LABEL as MODE1_HOLD_CORRECTION_LABEL,
+)
+from belief.mode1_switch_hold import ENTRY_LABEL as MODE1_HOLD_ENTRY_LABEL
+from belief.mode1_switch_hold import HANDOVER_LABEL as MODE1_HOLD_HANDOVER_LABEL
+from belief.mode1_switch_hold import correction_due as mode1_hold_correction_due
+from belief.mode1_switch_hold import correction_rows as mode1_hold_correction_rows
+from belief.mode1_switch_hold import enabled as mode1_hold_enabled
+from belief.mode1_switch_hold import entry_rows as mode1_hold_entry_rows
+from belief.mode1_switch_hold import handover_rows as mode1_hold_handover_rows
+from belief.mode1_switch_hold import hold_table_queued as mode1_hold_table_queued
+from belief.mode1_switch_hold import polled_args as mode1_hold_polled_args
 from belief.optic_policy import (
     HANDS_BUSY_DURATION_S,
     SIGHT_SEARCH_FAR_M,
@@ -449,6 +462,19 @@ MISSION_START_RESOLVE_FALLBACK_S: Final[float] = tuning.real(
     "body.MISSION_START_RESOLVE_FALLBACK_S",
     30.0,
     lo=5.0,
+    hi=120.0,
+    status="judgement",
+)
+
+#: `[[BL-B184]]`: sim seconds `MISSION_START` waits, once the mission start has resolved and
+#: its aircraft is latched, for the mission clock to run (two different readings) before firing
+#: without it. Sim time, not wall time: DCS starts a mission paused on its briefing screen,
+#: possibly for minutes, and the clock is not expected to run then. 15 s of flying time is many
+#: of the Hook's 1 Hz readings, so only a missing or broken Hook reaches it.
+MISSION_START_CLOCK_WAIT_S: Final[float] = tuning.real(
+    "body.MISSION_START_CLOCK_WAIT_S",
+    15.0,
+    lo=3.0,
     hi=120.0,
     status="judgement",
 )
@@ -855,6 +881,10 @@ class ConsolePerceptionRunner:
     watched_args_unavailable_warned: bool = False
     watch_args_unconfirmed_warned: bool = False
 
+    #: `[[BL-B183]]`: the last sim time a mode-1 hold table was queued or still running, `None`
+    #: before the first this mission (`belief.mode1_switch_hold.correction_due`).
+    mode1_hold_last_busy_sim: float | None = None
+
     #: Petrovich's **simulated** 9K113 sight head (`[[BL-B80]]`) -- carried
     #: the same way `optic_state`/`guidance_unit_state` are, advanced once
     #: per poll by `advance_sight_head` inside `run_once`. This **is** his
@@ -1049,11 +1079,27 @@ class ConsolePerceptionRunner:
     #: own telemetry).
     pending_mission_start_in_air_check: bool = False
 
-    #: `True` once the mission start resolved (fresh sample or fallback)
-    #: before this mission's aircraft was latched: `EffectorTrigger.
-    #: MISSION_START` then waits for the latch (BL-18: late, never on the
-    #: wrong aircraft). Per-mission, reset with every other such field.
-    mission_start_awaiting_aircraft: bool = False
+    #: `True` once the mission start resolved (fresh sample or fallback) and
+    #: `EffectorTrigger.MISSION_START` is still owed: it waits for this
+    #: mission's aircraft latch (BL-18: late, never on the wrong aircraft)
+    #: and for the mission clock to run (`[[BL-B184]]`: rules read the light
+    #: at mission start; DCS starts paused on its briefing screen). See
+    #: `_fire_owed_mission_start`. Per-mission, reset with every other such
+    #: field.
+    mission_start_awaiting: bool = False
+    #: The `last_t_sim` when `mission_start_awaiting` was set, the anchor of
+    #: `MISSION_START_CLOCK_WAIT_S` (sim time, so a pause does not count).
+    mission_start_awaiting_since_t_sim: float | None = None
+    #: `MISSION_START_IN_AIR` was decided while `MISSION_START` was still
+    #: owed; it fires right after it, keeping the documented order.
+    mission_start_in_air_owed: bool = False
+    #: The mission-clock reading held immediately before the reset (`None`
+    #: if none): the collector can keep serving it after a restart, so this
+    #: mission never counts it as one of its own readings.
+    mission_start_clock_baseline: tuple[float, int, int, int] | None = None
+    #: Distinct mission-clock readings taken this mission. Two or more means
+    #: the clock runs: a paused mission keeps reporting the same reading.
+    light_level_clock_readings: int = 0
 
     #: The `last_t_sim` this runner held *immediately before* the reset
     #: that just set the two flags above -- `None` if no ownship sample
@@ -1137,6 +1183,10 @@ class ConsolePerceptionRunner:
     #: the two disagreeing because the ownship sample or clock moved on
     #: between the two calls).
     light_level_sun_elevation_deg: float | None = None
+    #: `[[BL-B184]]`: whether this poll's `light_level_sun_elevation_deg` was computed from a
+    #: mission-clock reading, not the full-dark placeholder used before the first reading and
+    #: after the clock is lost. `param.light()` reads only a computed value.
+    light_level_from_clock: bool = False
 
     def reset_for_new_mission(self) -> None:
         """Give a clean slate on a genuine DCS mission (re)start.
@@ -1152,6 +1202,7 @@ class ConsolePerceptionRunner:
         `atgm_run_state`,
         `guidance_unit_state`, `effector_state`, `watch_args_last_sent_sim`,
         `watched_args_unavailable_warned`, `watch_args_unconfirmed_warned`,
+        `mode1_hold_last_busy_sim`,
         `sight_head`, `last_sight_look_sim`, `attitude_history`, `optic`,
         `_last_look_direction`, `last_mission_start_sequence`,
         `pending_mission_start_fire`, `pending_mission_start_in_air_check`,
@@ -1159,7 +1210,10 @@ class ConsolePerceptionRunner:
         `mission_start_resolving_since_wall`, `altimeter_qnh_sync`,
         `light_level_last_clock`, `light_level_last_clock_model_time_s`,
         `light_level_unavailable_since_wall`, `light_level_error_logged`,
-        `light_level_sun_elevation_deg`) resets to its
+        `light_level_sun_elevation_deg`, `light_level_from_clock`,
+        `light_level_clock_readings`, `mission_start_awaiting`,
+        `mission_start_awaiting_since_t_sim`, `mission_start_in_air_owed`,
+        `mission_start_clock_baseline`) resets to its
         declared default (a mission (re)start drops every running/pending
         effector-sequence run with nothing carried over; the three
         mission-start-trigger fields reset to `False`/`False`/`None` here
@@ -3124,13 +3178,19 @@ def _resolve_sun_elevation_deg(
     correct unit to bound *its* responsiveness against -- a paused mission
     legitimately reporting the same sample is a known, accepted gap, to
     be checked live rather than guarded in the unit suite."""
+    runner.light_level_from_clock = False
     if runner.theatre is None:
         return None
     now_wall = time.monotonic()
     fresh = _parse_mission_clock_dict(
         firing.get("mission_clock") if firing is not None else None
     )
-    if fresh is not None and fresh != runner.light_level_last_clock:
+    if (
+        fresh is not None
+        and fresh != runner.light_level_last_clock
+        and fresh != runner.mission_start_clock_baseline
+    ):
+        runner.light_level_clock_readings += 1
         runner.light_level_last_clock = fresh
         runner.light_level_last_clock_model_time_s = ownship.t_sim
         runner.light_level_unavailable_since_wall = None
@@ -3156,7 +3216,7 @@ def _resolve_sun_elevation_deg(
             lat_deg, lon_deg = None, None
         if lat_deg is not None and lon_deg is not None:
             try:
-                return _compute_sun_elevation_deg(
+                elevation = _compute_sun_elevation_deg(
                     year=year,
                     month=month,
                     day=day,
@@ -3173,6 +3233,9 @@ def _resolve_sun_elevation_deg(
                 # the same as the coordinate-projection failure below:
                 # beyond-grace, never a silent daylight fallback.
                 pass
+            else:
+                runner.light_level_from_clock = True
+                return elevation
         # Coordinate projection failed for an already-validated theatre, or
         # the sun-elevation computation itself produced a non-finite value
         # -- should not happen, but treated as beyond-grace (always surfaced)
@@ -5643,6 +5706,7 @@ def _check_for_new_mission(
     # fresh, not the previous mission's last cached one (explore-notes,
     # "Two new triggers: mission start").
     pre_reset_t_sim = runner.last_t_sim
+    pre_reset_clock = runner.light_level_last_clock
     # Captured for the same reason as `pre_reset_t_sim` above:
     # `_reset_mission_state` below wipes `runner.briefing_state` back to its
     # declared default before `_maybe_start_mission_briefing` ever runs, so
@@ -5724,6 +5788,7 @@ def _check_for_new_mission(
     runner.pending_mission_start_fire = True
     runner.pending_mission_start_in_air_check = True
     runner.mission_start_fresh_sample_baseline_t_sim = pre_reset_t_sim
+    runner.mission_start_clock_baseline = pre_reset_clock
     # Starts the bounded-fallback clock the resolving block below checks
     # against `MISSION_START_RESOLVE_FALLBACK_S` -- see that field's own
     # docstring for why this is wall-clock time, not a poll count.
@@ -6884,11 +6949,14 @@ def _load_effector_config(
     polled_by_aircraft: dict[str, PolledSet] = {}
     polled_warnings: list[str] = []
     for dir_name, registry in sorted(registries_only.items()):
-        required = (
-            REQUIRED_POLLED_ARGS
-            if EQUIPMENT_9K113 in equipment_in_dir(sequences_dir / dir_name)
-            else {}
+        equipment = equipment_in_dir(sequences_dir / dir_name)
+        required: dict[int, str] = (
+            dict(REQUIRED_POLLED_ARGS) if EQUIPMENT_9K113 in equipment else {}
         )
+        # BL-B183: the mode-1 hold reads its switches and SAU lamps from the same feed.
+        if EQUIPMENT_FLIGHT_MODE1 in equipment:
+            for arg, reason in mode1_hold_polled_args(registry).items():
+                required.setdefault(arg, reason)
         polled, polled_errors, dir_warnings = load_polled_config(
             sequences_dir / dir_name / "polled.toml", registry, required
         )
@@ -7112,6 +7180,64 @@ def _apply_point_request_transition(
         bounded_look=new_bounded_look,
         look_started_sim=(None if reset_clock else optic_state.look_started_sim),
     )
+
+
+def _fire_owed_mission_start(runner: ConsolePerceptionRunner) -> None:
+    """Fires an owed `MISSION_START` (then an owed `MISSION_START_IN_AIR`)
+    once this mission's aircraft is latched and the mission clock runs --
+    two different readings this mission (`[[BL-B184]]`: a rule at mission
+    start reads the light; DCS starts paused on its briefing screen, and the
+    clock does not run until the player starts the mission). Without a
+    running clock after `MISSION_START_CLOCK_WAIT_S` of sim time it fires
+    anyway, loudly: a missing Hook must not swallow the mission start."""
+    if (
+        not runner.mission_start_awaiting
+        or runner.aircraft_config is None
+        or runner.last_t_sim is None
+    ):
+        return
+    if runner.light_level_clock_readings < 2:
+        since = runner.mission_start_awaiting_since_t_sim
+        if since is None or runner.last_t_sim - since < MISSION_START_CLOCK_WAIT_S:
+            return
+        logger.warning(
+            "mission-start: mission clock not running after %.0f s of sim time "
+            "-- firing without it (firing-events Hook missing?)",
+            MISSION_START_CLOCK_WAIT_S,
+        )
+    runner.effector_state = fire_effector_trigger(
+        runner.effector_state, EffectorTrigger.MISSION_START, runner.last_t_sim
+    )
+    if runner.mission_start_in_air_owed:
+        runner.effector_state = fire_effector_trigger(
+            runner.effector_state,
+            EffectorTrigger.MISSION_START_IN_AIR,
+            runner.last_t_sim,
+        )
+    runner.mission_start_awaiting = False
+    runner.mission_start_in_air_owed = False
+
+
+def _enqueue_mode1_hold(
+    runner: ConsolePerceptionRunner,
+    effector_registries: Mapping[str, Mapping[str, EffectorDef]],
+    rows: list[Row],
+    label: str,
+) -> bool:
+    """`[[BL-B183]]`: queues one mode-1 hold table on the effector engine, for an aircraft with
+    `flight_mode1` whose registry has every switch the hold writes. Returns whether it queued."""
+    if runner.last_t_sim is None or not runner.equipped(EQUIPMENT_FLIGHT_MODE1):
+        return False
+    registry = effector_registries.get(runner.flown_aircraft_dir() or "", {})
+    if not mode1_hold_enabled(registry):
+        return False
+    table = make_effector_table(rows, 0.0, label, registry)
+    runner.effector_state = enqueue_effector_table(
+        runner.effector_state, table, runner.last_t_sim
+    )
+    runner.mode1_hold_last_busy_sim = runner.last_t_sim
+    logger.info("mode 1 hold: queued %s (%d rows)", label, len(rows))
+    return True
 
 
 def _run_crew_text_poll_loop(
@@ -7836,12 +7962,11 @@ def _run_crew_text_poll_loop(
                             crew_console.speak_flight_authority_decision(
                                 authority_decision, runner.last_t_sim
                             )
-                        # SAU in mode 1 -- the controls going to the
-                        # player, for *any* cause (unlike
-                        # `authority_decision` above, which only speaks on
-                        # the causes that are not in `_SILENT_OFF_CAUSES`):
-                        # sets the SAU pitch/bank/heading channels on,
-                        # silently.
+                        # The controls going to the player, for *any* cause
+                        # (unlike `authority_decision` above, which only speaks
+                        # on the causes not in `_SILENT_OFF_CAUSES`): the
+                        # trigger for rules, and BL-B183's handover table
+                        # (SAU H/K/T, stops, dampers on), silently.
                         if controls_to_player_edge(
                             previous_flight_authority,
                             crew_console.flight_authority_state,
@@ -7857,10 +7982,17 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.CONTROLS_TO_PLAYER,
                                 runner.last_t_sim,
                             )
+                            _enqueue_mode1_hold(
+                                runner,
+                                effector_registries,
+                                mode1_hold_handover_rows(),
+                                MODE1_HOLD_HANDOVER_LABEL,
+                            )
                         # The twin of the edge above, the other
                         # direction: Petrovich taking the raw axes
                         # (`controls_to_petrovich_edge`), whichever path
-                        # got him there -- sets SAU H/K/T off, B on.
+                        # got him there -- the trigger for rules, and
+                        # BL-B183's entry table (everything off).
                         assert runner.last_t_sim is not None
                         if controls_to_petrovich_edge(
                             previous_flight_authority,
@@ -7871,6 +8003,34 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.CONTROLS_TO_PETROVICH,
                                 runner.last_t_sim,
                             )
+                            _enqueue_mode1_hold(
+                                runner,
+                                effector_registries,
+                                mode1_hold_entry_rows(),
+                                MODE1_HOLD_ENTRY_LABEL,
+                            )
+                        # BL-B183: in mode 1, whatever reads ON is switched OFF again,
+                        # silently. The retry gap counts from the last hold table's end:
+                        # the feed shows a switch a poll or two after its write.
+                        elif crew_console.flight_authority_state.fd_mode == "m1":
+                            if mode1_hold_table_queued(runner.effector_state):
+                                runner.mode1_hold_last_busy_sim = runner.last_t_sim
+                            elif mode1_hold_correction_due(
+                                runner.mode1_hold_last_busy_sim, runner.last_t_sim
+                            ):
+                                correction = mode1_hold_correction_rows(
+                                    readback_args,
+                                    effector_registries.get(
+                                        runner.flown_aircraft_dir() or "", {}
+                                    ),
+                                )
+                                if correction:
+                                    _enqueue_mode1_hold(
+                                        runner,
+                                        effector_registries,
+                                        correction,
+                                        MODE1_HOLD_CORRECTION_LABEL,
+                                    )
                         # BL-B144: a hover goal ended without a command
                         # (the move down's stop, the speed-up for control,
                         # a mode change); the rule says what it means.
@@ -7883,15 +8043,6 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.HOVER_STOP,
                                 runner.last_t_sim,
                             )
-                            # A single fire, no re-fire window: each
-                            # channel press is followed by an explicit
-                            # release (`config/rules/switches.lua`'s
-                            # `t.wait(0.5)` rows) and `blind_write` makes
-                            # the press independent of the readback, so
-                            # this is reliable on its own -- a re-fire
-                            # would only ever re-press every channel again,
-                            # the "repeat" the user's own direction rules
-                            # out.
                         # A move up already running cannot climb on the
                         # right pedal left; the move itself keeps running,
                         # so this is its own edge, never the ending one
@@ -7993,16 +8144,7 @@ def _run_crew_text_poll_loop(
                         # to match the baseline exactly) is covered by the
                         # bounded fallback below
                         # (`MISSION_START_RESOLVE_FALLBACK_S`).
-                        if (
-                            runner.mission_start_awaiting_aircraft
-                            and runner.aircraft_config is not None
-                        ):
-                            runner.effector_state = fire_effector_trigger(
-                                runner.effector_state,
-                                EffectorTrigger.MISSION_START,
-                                runner.last_t_sim,
-                            )
-                            runner.mission_start_awaiting_aircraft = False
+                        _fire_owed_mission_start(runner)
                         mission_start_resolving = (
                             runner.pending_mission_start_fire
                             or runner.pending_mission_start_in_air_check
@@ -8046,20 +8188,16 @@ def _run_crew_text_poll_loop(
                                 )
                             if fresh_sample_confirmed or fallback_due:
                                 if runner.pending_mission_start_fire:
-                                    # Fires on either path -- `MISSION_
+                                    # Owed on either path -- `MISSION_
                                     # START` is a one-shot setup hook that
-                                    # does not depend on air state -- once
-                                    # this mission's aircraft is latched;
-                                    # until then it waits
-                                    # (`mission_start_awaiting_aircraft`).
-                                    if runner.aircraft_config is not None:
-                                        runner.effector_state = fire_effector_trigger(
-                                            runner.effector_state,
-                                            EffectorTrigger.MISSION_START,
-                                            runner.last_t_sim,
-                                        )
-                                    else:
-                                        runner.mission_start_awaiting_aircraft = True
+                                    # does not depend on air state -- and
+                                    # fired by `_fire_owed_mission_start`
+                                    # below once the aircraft is latched
+                                    # and the mission clock runs.
+                                    runner.mission_start_awaiting = True
+                                    runner.mission_start_awaiting_since_t_sim = (
+                                        runner.last_t_sim
+                                    )
                                     runner.pending_mission_start_fire = False
                                 if runner.pending_mission_start_in_air_check:
                                     # `crew_console.on_ground` was just
@@ -8076,11 +8214,8 @@ def _run_crew_text_poll_loop(
                                         fresh_sample_confirmed
                                         and not crew_console.on_ground
                                     ):
-                                        runner.effector_state = fire_effector_trigger(
-                                            runner.effector_state,
-                                            EffectorTrigger.MISSION_START_IN_AIR,
-                                            runner.last_t_sim,
-                                        )
+                                        # Fires right after `MISSION_START`.
+                                        runner.mission_start_in_air_owed = True
                                         # U8 (user, 2026-12-22): "air start -
                                         # warm model right away". MI only
                                         # reads the route on an air start.
@@ -8096,6 +8231,7 @@ def _run_crew_text_poll_loop(
                                     # the pending flag is cleared either way.
                                     runner.pending_mission_start_in_air_check = False
                                 runner.mission_start_resolving_since_wall = None
+                                _fire_owed_mission_start(runner)
                             # `TAKEOFF` is suppressed for every poll this
                             # mission (re)start is still resolving,
                             # including the one that just resolved it --
@@ -10185,6 +10321,11 @@ def main() -> None:
         theatre=lambda: crew_runner.theatre,
         mission_phase=lambda: _mission_phase_name(crew_runner),
         waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
+        sun_elevation_deg=lambda: (
+            crew_runner.light_level_sun_elevation_deg
+            if crew_runner.light_level_from_clock
+            else None
+        ),
         wingman_command=wingbrain_manager.submit,
         wingman_view=wingbrain_manager.rule_view,
         wingman_belief=wingbrain_manager.belief,
@@ -10292,6 +10433,8 @@ def main() -> None:
         ),
         radio_worker.retune if radio_worker is not None else None,
         status=wingbrain_manager.status,
+        request_cover_me=aircraft_client.post_cover_me,
+        request_formation=wingbrain_manager.request_formation,
         flight_numbers=lambda: (brain.number for brain in wingbrain_manager.wingbrains),
         contacts=contact_radio,
         acknowledge_bingo=automatic_status.acknowledge

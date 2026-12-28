@@ -89,6 +89,16 @@ values = { on = 1.0, off = 0.0 }
 source_element = "PEDAL-DAMPER-COVER-PTR-PTR"    # arg 289
 values = { open = 1.0, closed = 0.0 }
 
+# The operator seat's own damper and cover (BL-B183: both dampers held OFF in
+# mode 1). Same element shapes as the pilot's pair above, so the same values.
+[effectors.p_pedal_damper_op]
+source_element = "PEDAL-DAMPER-OP-PTR"    # arg 667
+values = { on = 1.0, off = 0.0 }
+
+[effectors.p_pedal_damper_op_cover]
+source_element = "PEDAL-DAMPER-OP-COVER-PTR"    # arg 666
+values = { open = 1.0, closed = 0.0 }
+
 [effectors.p_spuu_power]
 source_element = "SPUU-ON-OFF-PTR"    # arg 270, device 19 SPUU_52
 values = { on = 1.0, off = 0.0 }
@@ -131,7 +141,7 @@ blind_write = true
 # systems model is unverified -- no clickable-data or flight evidence
 # either way, same open question `effectors.cplr_distr` flags above.
 # `blind_write` (fix round 2026-11-29, extending the channel-off fix to
-# the hand-back channel-on presses `controls-to-player` fires --
+# the hand-back channel-on presses (now BL-B183's handover table) --
 # user, verbatim, "yes": the same readback-timeout exposure the
 # channel-off presses had now also applies here, so a stale/unknown
 # readback must never leave a channel off at hand-back). Scope is this
@@ -191,3 +201,10 @@ source_element = "OP-AIM-RESET-RAD-PTR"   # arg 882 -- `[[BL-B67]]` Stage 6
 # feedback.md`) confirms 3029 presses/releases it.
 values = { pressed = 1.0, released = 0.0 }
 
+
+# The operator's (copilot's) cabin flood light (BL-B184, config/rules/lights.lua).
+# WHITE/OFF/RED -> 1/0/-1 follows ED's labels-to-values order on the curated
+# 2-position switches (first label = 1.0); not yet seen on this switch in DCS.
+[effectors.o_cabin_light]
+source_element = "LTG-COCKPIT-OP-PTR"    # arg 682
+values = { white = 1.0, off = 0.0, red = -1.0 }

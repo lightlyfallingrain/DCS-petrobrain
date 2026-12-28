@@ -367,6 +367,7 @@ class Wingbrain:
         candidates: tuple[WorldObjectCandidate, ...] | None = None,
         belief_time: float | None = None,
         sightline: SightlineGate | None = None,
+        attitude_rad: tuple[float, float] | None = None,
     ) -> None:
         """Update the wingman's state from this poll's snapshots, decide
         whether it is gone, and switch a fly-to at its point. `now` is
@@ -381,6 +382,7 @@ class Wingbrain:
             and state.z_m is not None
             and state.grid_north_rad is not None
         ):
+            pitch, bank = attitude_rad if attitude_rad is not None else (0.0, 0.0)
             ownship = OwnshipState(
                 t_sim=state.dcs_model_time_s,
                 x=state.x_m,
@@ -389,6 +391,8 @@ class Wingbrain:
                 heading_true_deg=math.degrees(
                     state.heading_true_rad + state.grid_north_rad
                 ),
+                pitch_deg=math.degrees(pitch),
+                bank_deg=math.degrees(bank),
                 aircraft_type=self.unit_type,
             )
             observations = self.perception.scan(

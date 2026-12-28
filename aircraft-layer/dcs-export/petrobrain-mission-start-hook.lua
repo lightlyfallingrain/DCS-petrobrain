@@ -131,7 +131,9 @@ for number, u in ipairs(grp:getUnits() or {}) do
         lines[#lines + 1] = u:getName() .. "\t" .. tostring(u:getTypeName()) .. "\t" .. human .. "\t" .. tostring(number)
     end
 end
-_G.PetrobrainFlight = { units = units, steer = {}, sequence = petrobrainSequence }
+_G.PetrobrainFlight = {
+    units = units, steer = {}, sequence = petrobrainSequence, groupId = grp:getID(),
+}
 return table.concat(lines, "\n")
 ]]
 
@@ -272,6 +274,43 @@ ctrl:resetTask()
 ctrl:pushTask({ id = "AttackUnit", params = { unitId = t:getID(), weaponType = FLAGS[pick] } })
 return "attack " .. tostring(FLAGS[pick])
 ]]
+
+--: Splices: mission sequence, helicopter code, airplane code. Zero means
+--: the name is unavailable for that category. Keep group options outside
+--: wingman task state so applying one preserves any active wingman goal.
+local FORMATION_CODE = [[
+local ok, msg = pcall(function()
+    local f = _G.PetrobrainFlight
+    local player = world.getPlayer()
+    local grp = player and player:getGroup()
+    if not f or f.sequence ~= %d or not grp or grp:getID() ~= f.groupId then
+        error("no current census group", 0)
+    end
+    local category = grp:getCategory()
+    local code = 0
+    if category == Group.Category.HELICOPTER then code = %d end
+    if category == Group.Category.AIRPLANE then code = %d end
+    if code == 0 then error("formation unavailable for this category", 0) end
+    grp:getController():setOption(AI.Option.Air.id.FORMATION, code)
+    return "formation requested"
+end)
+return (ok and "OK|" or "ERR|") .. tostring(msg)
+]]
+
+--: Default spacing in DCS's packed formation enum. Each row orders
+--: helicopter and airplane codes, using zero for unavailable combinations.
+local FORMATIONS = {
+    ["line abreast"] = {0, 65537},
+    trail = {0, 131073},
+    wedge = {524288, 196609},
+    ["echelon right"] = {589826, 262145},
+    ["echelon left"] = {590082, 327681},
+    ["finger four"] = {0, 393217},
+    ["spread four"] = {0, 458753},
+    ["front right"] = {655361, 0},
+    ["front left"] = {655617, 0},
+    column = {720896, 0},
+}
 
 --: No splice. `resetTask` sends the wingman back to formation (WB-1).
 local REJOIN_BODY = [[
@@ -614,12 +653,14 @@ local function showMessage(text)
 end
 
 --: Drains pending commands; per flight number only the last one this frame
---: is applied, and only the last message. `now` is real time.
+--: is applied, with formation and screen messages coalesced separately.
+--: `now` is real time.
 local function pollWingmanCommands(now)
     if listenSocket == nil then
         return
     end
     local latest = {}
+    local formation = nil
     local message = nil
     for _ = 1, MAX_WINGMAN_DATAGRAMS_PER_FRAME do
         local data = listenSocket:receivefrom()
@@ -628,9 +669,15 @@ local function pollWingmanCommands(now)
         end
         local decodeOk, decoded = pcall(function() return JSON:decode(data) end)
         if decodeOk and type(decoded) == "table" and decoded.op == "wingman" then
-            local number = strictInt(decoded.number, 1, MAX_FLIGHT_NUMBER)
-            if number ~= nil then
-                latest[number] = decoded
+            if decoded.kind == "formation" then
+                if decoded.sequence == sequence and decoded.number == nil and decoded.goal_id == nil then
+                    formation = FORMATIONS[decoded.formation] or formation
+                end
+            else
+                local number = strictInt(decoded.number, 1, MAX_FLIGHT_NUMBER)
+                if number ~= nil then
+                    latest[number] = decoded
+                end
             end
         elseif decodeOk and type(decoded) == "table" and decoded.op == "message" then
             message = decoded
@@ -638,6 +685,11 @@ local function pollWingmanCommands(now)
     end
     for _, decoded in pairs(latest) do
         applyWingman(decoded, now)
+    end
+    if formation ~= nil then
+        local chunk = string.format(FORMATION_CODE, sequence, formation[1], formation[2])
+        local ok, result = dostring("scripting", chunk)
+        logi("flight formation: " .. tostring(ok) .. " " .. tostring(result))
     end
     if message ~= nil then
         showMessage(message.text)

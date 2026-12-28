@@ -157,11 +157,25 @@ local function ammunition(unit)
     end
     return table.concat(fields, ","), table.concat(grouped, ",")
 end
+local function finite(value)
+    return type(value) == "number" and value > -math.huge and value < math.huge
+end
+local function attitude(unit)
+    local pos = unit:getPosition()
+    local x, y, z = pos.x, pos.y, pos.z
+    if not (finite(x.x) and finite(x.y) and finite(x.z)
+        and finite(y.y) and finite(z.y)) then return nil end
+    local horizontal = math.sqrt(x.x * x.x + x.z * x.z)
+    if not finite(horizontal) or horizontal <= 1e-9
+        or (y.y == 0 and z.y == 0) then return nil end
+    return math.atan2(x.y, horizontal), math.atan2(-z.y, y.y)
+end
 local function wingmanStatus()
     local flight = _G.PetrobrainFlight
     if flight == nil or flight.sequence == nil then return "" end
     local records = { tostring(flight.sequence) }
     local grouped = { records[1] }
+    local attitudes = { records[1] }
     for number, name in pairs(flight.units) do
         if number <= 16 and #name <= 256 then
             local unit = Unit.getByName(name)
@@ -175,12 +189,18 @@ local function wingmanStatus()
                 records[#records + 1] = nameHex .. "|"
                     .. tostring(fuelOk and fuel or "-") .. "|"
                     .. (ammoOk and ammo or "-")
+                local attitudeOk, pitch, bank = pcall(attitude, unit)
+                if attitudeOk and pitch then
+                    attitudes[#attitudes + 1] = nameHex .. "|"
+                        .. string.format("%.17g|%.17g", pitch, bank)
+                end
                 -- Reuse the status row framing with an unused fuel column.
                 grouped[#grouped + 1] = nameHex .. "|-|" .. (ammoOk and groups or "-")
             end
         end
     end
     return table.concat(records, "\n") .. ";" .. table.concat(grouped, "\n")
+        .. ";" .. (#attitudes > 1 and table.concat(attitudes, "\n") or "")
 end
 local parts = {}
 local count = 0
@@ -238,11 +258,23 @@ local function sendPayload(payload, bridgeCallMs, status)
     local split = status:find(";", 1, true)
     local groups = split and status:sub(split + 1) or ""
     if split then status = status:sub(1, split - 1) end
+    local attitudeSplit = groups:find(";", 1, true)
+    if attitudeSplit then
+        local attitudeRows = groups:sub(attitudeSplit + 1)
+        if attitudeRows ~= "" and #attitudeRows <= 8192 then
+            data.wingman_attitude = attitudeRows
+        end
+        groups = groups:sub(1, attitudeSplit - 1)
+    end
     if status ~= "" and #status <= 8192 then
         data.wingman_status = status
         if groups ~= "" and #groups <= 8192 then data.wingman_ammo_groups = groups end
     end
     local envelope = JSON:encode(data)
+    if #envelope > 65507 and data.wingman_attitude then
+        data.wingman_attitude = nil
+        envelope = JSON:encode(data)
+    end
     if #envelope > 65507 and data.wingman_ammo_groups then
         data.wingman_ammo_groups = nil
         envelope = JSON:encode(data)

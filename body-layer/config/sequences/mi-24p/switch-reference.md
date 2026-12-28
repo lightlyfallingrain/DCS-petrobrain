@@ -182,8 +182,8 @@ rather than from this dump).
 
 | Element | Label | Seat | Shape | Cmds | Args | Arg values | Values | Curated as |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `PEDAL-DAMPER-OP-COVER-PTR` | Pedal Damper Cover, UP/DOWN | operator (explicit) | default_blue_cover | [3010] | [666] |  | 0/1 |  |
-| `PEDAL-DAMPER-OP-PTR` | Pedal Damper, ON/OFF | operator (explicit) | default_2_position_tumb | [3009] | [667] |  | 0/1 |  |
+| `PEDAL-DAMPER-OP-COVER-PTR` | Pedal Damper Cover, UP/DOWN | operator (explicit) | default_blue_cover | [3010] | [666] |  | 0/1 | `p_pedal_damper_op_cover` |
+| `PEDAL-DAMPER-OP-PTR` | Pedal Damper, ON/OFF | operator (explicit) | default_2_position_tumb | [3009] | [667] |  | 0/1 | `p_pedal_damper_op` |
 
 ### Pilot seat
 
@@ -524,7 +524,7 @@ rather than from this dump).
 | Element | Label | Seat | Shape | Cmds | Args | Arg values | Values | Curated as |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `LAMP-CONTROL-OP-PTR` | Test Warning Lights Button | operator (explicit) | default_button | [3009] | [681] |  | 0/1 momentary |  |
-| `LTG-COCKPIT-OP-PTR` | Operator Cabin Lighting Switch, WHITE/OFF/RED | operator (explicit) | default_3_position_tumb | [3001] | [682] |  | -1/0/1 |  |
+| `LTG-COCKPIT-OP-PTR` | Operator Cabin Lighting Switch, WHITE/OFF/RED | operator (explicit) | default_3_position_tumb | [3001] | [682] |  | -1/0/1 | `o_cabin_light` |
 | `RED-LTG1-OP-PTR` | Transformer 1 Group Of Red Lights Left And Operator Panel, OFF/8V/9V/10V/11V/12V/13V/14V/16V/18V/20V | operator (explicit) | multiposition_switch | [3017] | [1013] |  | 0 to 1 (11 steps) |  |
 | `RED-LTG2-OP-PTR` | Transformer 2 Group Of Red Lights Left And Operator Panel, OFF/8V/9V/10V/11V/12V/13V/14V/16V/18V/20V | operator (explicit) | multiposition_switch | [3018] | [1014] |  | 0 to 1 (11 steps) |  |
 

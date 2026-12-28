@@ -38,6 +38,7 @@ from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
 from dcs_coords.snail import MAX_DEPTH as SNAIL_MAX_DEPTH
 from dcs_coords.snail import dcs_to_snail, snail_to_dcs
 from perception.geometry import GeoPosition
+from perception.light_level import light_period
 from wingbrain.commands import SPOKEN_WEAPONS
 
 if TYPE_CHECKING:
@@ -233,6 +234,9 @@ class ActionContext:
     #: `body.py`'s runner. `None` (a bare context) reads `nil`.
     mission_phase: Callable[[], str | None] | None = None
     waypoint_reached: Callable[[], int | None] | None = None
+    #: `param.light()`: this poll's sun elevation in degrees, `None` without a mission-clock
+    #: reading. `None` here (a bare context) reads `nil`.
+    sun_elevation_deg: Callable[[], float | None] | None = None
     #: `wingman.*`'s hand-off (WB-3): `WingbrainManager.submit`, which
     #: checks the command and queues it for the poll thread. `None` (a bare
     #: context) answers `"NOT_READY"`.
@@ -1689,6 +1693,16 @@ def _param_waypoint_reached(ctx: ActionContext) -> int | None:
     return None if ctx.waypoint_reached is None else ctx.waypoint_reached()
 
 
+def _param_light(ctx: ActionContext) -> str | None:
+    """`param.light()`: `"day"`, `"dusk"` (dawn too) or `"night"`, from the
+    sun elevation his own eyes are dimmed by (`perception.light_level.
+    light_period`); `nil` until the mission clock has been read and while
+    it is lost (perception then assumes full dark; a rule is told it does
+    not know)."""
+    elevation = None if ctx.sun_elevation_deg is None else ctx.sun_elevation_deg()
+    return None if elevation is None else light_period(elevation)
+
+
 #: `param.<name>()` -- read-only state a rule branches on (the start of
 #: `[[BL-B94]]`'s catalogue). Petrovich's belief only, never DCS truth he could not
 #: have perceived.
@@ -1704,6 +1718,7 @@ PARAMS: dict[str, Callable[[ActionContext], str | int | bool | None]] = {
     "mission_phase": _param_mission_phase,
     "waypoint_reached": _param_waypoint_reached,
     "wingman": _param_wingman,
+    "light": _param_light,
 }
 
 

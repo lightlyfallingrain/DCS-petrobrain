@@ -1,6 +1,6 @@
-"""The real shipped `config/rules/switches.lua` -- content checks against
-the tables the Lua handlers build, plus `seat-pilot` switching nothing
-while Petrovich flies."""
+"""The real shipped `config/rules/switches.lua` and `lights.lua` -- content
+checks against the tables the Lua handlers build, plus `seat-pilot`
+switching nothing while Petrovich flies."""
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ def _run(
     fd_mode: str = "off",
     seat: str = "pilot",
     aircraft_type: str | None = "Mi-24P",
+    sun_elevation_deg: float | None = None,
 ) -> list[EffectorTable]:
     _sequences, registries, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
@@ -61,7 +62,10 @@ def _run(
         return None
 
     ctx = ActionContext(
-        console=console, validate_effector_row=validate, request_effector_table=request
+        console=console,
+        validate_effector_row=validate,
+        request_effector_table=request,
+        sun_elevation_deg=lambda: sun_elevation_deg,
     )
     sandbox = RuleSandbox()
     rule_set = RuleSet.load(
@@ -81,44 +85,14 @@ def _waits(table: EffectorTable) -> list[float]:
     return [r.wait_s for r in table.rows if isinstance(r, WaitRow)]
 
 
-@pytest.mark.parametrize("role", ["pilot", "copilot"])
-def test_controls_to_petrovich_turns_every_sau_channel_and_the_stops_off(
-    role: str,
+@pytest.mark.parametrize("trigger", ["controls-to-petrovich", "controls-to-player"])
+@pytest.mark.parametrize("fd_mode", ["off", "m1"])
+def test_no_shipped_rule_switches_at_a_change_of_controls(
+    trigger: str, fd_mode: str
 ) -> None:
-    # User's rule: H, K, T off and B "set off on take"; stops off.
-    # Momentary buttons are press / wait 0.5 s / release. Either seat.
-    (table,) = _run("controls-to-petrovich", role, fd_mode="m1")
-    assert _switches(table) == [
-        ("p_sau_h_channel_off", "on"),
-        ("p_sau_h_channel_off", "off"),
-        ("p_sau_k_channel_off", "on"),
-        ("p_sau_k_channel_off", "off"),
-        ("p_sau_t_channel_off", "on"),
-        ("p_sau_t_channel_off", "off"),
-        ("p_sau_b_channel_off", "on"),
-        ("p_sau_b_channel_off", "off"),
-        ("p_spuu_power", "off"),
-    ]
-    assert _waits(table) == [0.5] * 4
-    assert table.step_delay_s == 0.0
-    assert all(r.petrovich_says == "" for r in table.rows if isinstance(r, SwitchRow))
-
-
-@pytest.mark.parametrize("role", ["pilot", "copilot"])
-def test_controls_to_player_turns_hkt_and_the_stops_on(role: str) -> None:
-    # Was `controls-to-player.md`: B (altitude) is left off at hand-back.
-    (table,) = _run("controls-to-player", role)
-    assert _switches(table) == [
-        ("p_sau_h_channel_on", "on"),
-        ("p_sau_h_channel_on", "off"),
-        ("p_sau_k_channel_on", "on"),
-        ("p_sau_k_channel_on", "off"),
-        ("p_sau_t_channel_on", "on"),
-        ("p_sau_t_channel_on", "off"),
-        ("p_spuu_power", "on"),
-    ]
-    assert _waits(table) == [0.5] * 3
-    assert table.step_delay_s == 0.0
+    # BL-B183: body-layer itself holds the SAU, stops and dampers
+    # (`belief.mode1_switch_hold`); the triggers stay for other rules.
+    assert _run(trigger, "copilot", fd_mode=fd_mode) == []
 
 
 _DAMPER = [("p_pedal_damper", "on"), ("p_pedal_damper_cover", "closed")]
@@ -144,11 +118,48 @@ def test_the_three_tables_are_no_longer_md_files() -> None:
 
 
 @pytest.mark.parametrize("aircraft_type", ["UH-1H", None])
-@pytest.mark.parametrize(
-    "trigger", ["controls-to-petrovich", "controls-to-player", "seat-pilot"]
-)
+@pytest.mark.parametrize("trigger", ["seat-pilot"])
 def test_the_switch_rules_are_the_mi_24ps_own(
     trigger: str, aircraft_type: str | None
 ) -> None:
     """BL-18: another aircraft, or one not yet known, switches nothing."""
     assert _run(trigger, "copilot", aircraft_type=aircraft_type) == []
+
+
+# -- lights.lua (BL-B184): the copilot's cabin flood light --------------------
+
+_DAY, _DUSK, _NIGHT = 20.0, -3.0, -30.0
+
+
+@pytest.mark.parametrize(
+    ("trigger", "value"), [("mission-start", "white"), ("takeoff", "red")]
+)
+@pytest.mark.parametrize("elevation", [_DUSK, _NIGHT])
+def test_cabin_light_when_it_is_not_day(
+    trigger: str, value: str, elevation: float
+) -> None:
+    (table,) = _run(trigger, "copilot", sun_elevation_deg=elevation)
+    assert _switches(table) == [("o_cabin_light", value)]
+
+
+@pytest.mark.parametrize("trigger", ["mission-start", "takeoff"])
+@pytest.mark.parametrize("elevation", [_DAY, None])
+def test_no_cabin_light_by_day_or_without_a_clock(
+    trigger: str, elevation: float | None
+) -> None:
+    assert _run(trigger, "copilot", sun_elevation_deg=elevation) == []
+
+
+@pytest.mark.parametrize("trigger", ["mission-start", "takeoff"])
+def test_cabin_light_only_with_petrovich_in_the_copilot_seat(trigger: str) -> None:
+    assert _run(trigger, "pilot", sun_elevation_deg=_NIGHT) == []
+
+
+@pytest.mark.parametrize("aircraft_type", ["UH-1H", None])
+def test_cabin_light_is_the_mi_24ps_own(aircraft_type: str | None) -> None:
+    assert (
+        _run(
+            "takeoff", "copilot", aircraft_type=aircraft_type, sun_elevation_deg=_NIGHT
+        )
+        == []
+    )

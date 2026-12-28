@@ -39,6 +39,7 @@
 a AX
 aaa T R IH P AX L EY
 abort AX B AO R T
+abreast AX B R EH S T
 again AX G EH N
 ah AA
 ahead AX HH EH D
@@ -74,9 +75,11 @@ climb K L AY M
 clock K L AA K
 close K L OW S
 closer K L OW S ER
+column K AA L AX M
 contacts K AA N T AE K T S
 controls K AX N T R OW L Z
 copy K AA P IY
+cover K AH V ER
 current K ER AX N T
 data D EY T AX
 day D EY
@@ -93,6 +96,7 @@ do D UW
 down D AW N
 drop D R AA P
 east IY S T
+echelon EH SH AX L AA N
 echo EH K OW
 eight EY T
 eighteen EY T IY N
@@ -108,12 +112,14 @@ farther F AA R DH ER
 fence F EH N S
 fifteen F IH F T IY N
 fifty F IH F T IY
+finger F IH NG G ER
 five F AY V
 flight F L AY T
 fly F L AY
 follow F AA L OW
 following F AA L OW IH NG
 for F AO R
+formation F AO R M EY SH AX N
 forty F AO R T IY
 forward F AO R W ER D
 four F AO R
@@ -121,6 +127,7 @@ fourteen F AO R T IY N
 foxtrot F AA K S T R AA T
 friendly F R EH N D L IY
 from F R AH M
+front F R AH N T
 fuel F Y UW AX L
 full F UH L
 further F ER DH ER
@@ -149,10 +156,12 @@ launch L AO N CH
 left L EH F T
 level L EH V AX L
 lima L AY M AX
+line L AY N
 location L OW K EY SH AX N
 long L AO NG
 look L UH K
 mark M AA R K
+me M IY
 medium M IY D IY AX M
 mid M IH D
 mike M AY K
@@ -227,6 +236,7 @@ south S AW TH
 southeast S AW TH IY S T
 southwest S AW TH W EH S T
 speed S P IY D
+spread S P R EH D
 status S T AE T AX S
 step S T EH P
 stop S T AA P
@@ -243,6 +253,7 @@ this DH IH S
 thousand TH AW Z AX N D
 three TH R IY
 to T UW
+trail T R EY L
 transmit T R AE N Z M IH T
 triple T R IH P AX L
 truck T R AH K
@@ -258,6 +269,7 @@ victor V IH K T ER
 watch W AA CH
 watching W AA CH IH NG
 weapons W EH P AX N Z
+wedge W EH JH
 well W EH L
 west W EH S T
 what W AH T

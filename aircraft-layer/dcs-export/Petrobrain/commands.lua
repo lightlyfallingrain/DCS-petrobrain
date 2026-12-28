@@ -74,6 +74,7 @@ if petrovich ~= nil then
     handlers.petrovich_search = petrovich.handle_petrovich_search_command
 end
 if effectors ~= nil then
+    handlers.cover_me = effectors.handle_cover_me_command
     handlers.cockpit_switch = effectors.handle_cockpit_switch_command
     handlers.watch_args = effectors.handle_watch_args_command
     handlers.read_args = effectors.handle_read_args_command

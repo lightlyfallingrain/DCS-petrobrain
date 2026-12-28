@@ -78,7 +78,7 @@ def _group_stub(units: str, player: str) -> str:
     return (
         _UNIT_STUB
         + f"local units = {{ {units} }}\n"
-        + "local grp = { getUnits = function() return units end }\n"
+        + "local grp = { getUnits = function() return units end, getID = function() return 7 end }\n"
         + f"local player = {player}\n"
         + "if player then player.getGroup = function() return grp end end\n"
         + "world = { getPlayer = function() return player end }\n"

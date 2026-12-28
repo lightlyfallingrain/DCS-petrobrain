@@ -61,6 +61,15 @@ when.speech("wingman_radio_channel",
     "wingman",
     function() end)
 
+-- Formation is a group option, dispatched with the radio recipient context.
+when.speech("wingman_formation",
+    "formation <formation:formation>",
+    "wingman",
+    function() end)
+
+-- The stock shortcut is dispatched once for the flight, outside the sandbox.
+when.speech("wingman_cover_me", "cover me", "wingman", function() end)
+
 -- Aircraft status is queried for each recipient on the crew poll.
 when.speech("wingman_status", "status", "wingman", function() end)
 -- The live radio exchange accepts only literal acknowledgements.

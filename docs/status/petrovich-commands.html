@@ -40,7 +40,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-27. Read left to right and say the words on each node in order. Dashed arrows show optional words.</p>
+  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-28. Read left to right and say the words on each node in order. Dashed arrows show optional words.</p>
   <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
   <p>A half-heard command still needs its first word to sound right: “candle task” cancels the task, “be careful” does nothing. Every command's wording now comes from the rule files: reword a command in <code>body-layer/config/rules/</code>, restart, and he hears and matches the new wording; the old one stops working.</p>
 </header>
@@ -273,6 +273,8 @@ flowchart LR
   S(["speed"]) --> K["km/h"]
   H(["heading · fly heading"]) --> D["three digits"]
   A(["altitude"]) --> M["meters"] -.-> R["radar · barometric"]
+  FM(["Flight, formation"]) --> FS{{"formation name"}}
+  CM(["cover me ⟵ new"]) --> CW["temporary stock Cover Me request for the whole flight"]
   T(["set target · target"]) --> F{{"what or where · card 2"}} --> B["target readback"]
   E(["engage"]) -.-> G{{"what or where · card 2"}}
   E -.-> W(["with"])
@@ -283,12 +285,14 @@ flowchart LR
   WS(["status"]) --> SR["remaining weapons, total fuel, overall damage"]
   BK(["copy · roger"]) -.-> BF(["bingo fuel"])
   FC(["flight"]) --> CI["check in by number"]
-  TD(["send target data · transmit target data ⟵ new"]) -.-> TF{{"what or where · card 2"}}
+  TD(["send target data · transmit target data"]) -.-> TF{{"what or where · card 2"}}
   TD --> TR["Petrovich reports on selected frequency"]
   TF --> TR
   RT(["set radio channel"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
   </pre></div>
   <p class="note">Wingmen call when a carried weapon type runs out or total fuel drops below the flight’s bingo threshold, set in Briefing → Loadout and defaulting to 200 kilograms. Say “copy” or “roger”, optionally followed by “bingo fuel”, to acknowledge the latest bingo call on your frequency. Say “Two, roger” to acknowledge wingman two. A wingman repeats its bingo warning after 20 seconds without acknowledgement.</p>
+  <p class="note">Say “Flight, formation wedge” when the whole flight is on your frequency. Helicopters can use wedge, echelon right, echelon left, front right, front left or column. Airplanes can use line abreast, trail, wedge, echelon right, echelon left, finger four or spread four.</p>
+  <p class="note">Say “Two, cover me.” The temporary shortcut requests cover from the whole flight even when you name one wingman.</p>
   <p class="note">For target sharing, start with a contact Petrovich knows about.</p>
   <ol class="note">
     <li>On the radio, say “Two, engage armor two o’clock with rockets.” If Two has no contact, he asks for target data.</li>
@@ -316,6 +320,8 @@ flowchart LR
   "rule:set_mark_from": 8,
   "rule:set_mark_bearing": 8,
   "rule:wingman_status": 11,
+  "rule:wingman_cover_me": 11,
+  "rule:wingman_formation": 11,
   "rule:wingman_bingo_ack": 11,
   "rule:wingman_speed": 11,
   "rule:wingman_heading": 11,
@@ -389,7 +395,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "1409298b4e8fad4c67973a604e803bd5ae228a1b9f5d9fb77186a48933ed65de"
+ "rules_sha256": "48fa4eef9cc6e038c87b5802a823475b958c0d217ab2a16d85a5fd8ebc965ac9"
 }
 </script>
 </div>

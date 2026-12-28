@@ -18,8 +18,14 @@ from typing import Final
 
 import tuning
 from perception.association import WorldObjectCandidate
+from perception.cockpit_mask import (
+    COCKPIT_MASKS,
+    STATION_CO_PILOT,
+    cockpit_station,
+    is_visible,
+)
 from perception.estimation import look_sigma_m
-from perception.geometry import angular_delta_deg
+from perception.geometry import GeoPosition, angular_delta_deg, body_relative_direction
 from perception.object_model import (
     classification_for_tier,
     distinctiveness_of,
@@ -147,6 +153,8 @@ class WingmanPerception:
                     ownship.z,
                     ownship.alt_m,
                     ownship.heading_true_deg,
+                    ownship.pitch_deg,
+                    ownship.bank_deg,
                 ),
             )
         ):
@@ -176,6 +184,9 @@ class WingmanPerception:
             return observations
         self._last_scan = ownship.t_sim
         exposure = min(elapsed, MAX_SCAN_ELAPSED_S)
+        station = cockpit_station(ownship.aircraft_type, "copilot")
+        mask = COCKPIT_MASKS.get(station, COCKPIT_MASKS[STATION_CO_PILOT])
+        observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
         # Resume after the last admitted ray so saturated scans progress
         # through all candidates as answers expire or come back unknown.
         start = 0
@@ -213,6 +224,15 @@ class WingmanPerception:
             angle_ratio = off_axis_deg / ANGLE_HALF_RANGE_DEG
             effective_distance_m = distance_m * (1.0 + angle_ratio * angle_ratio)
             if effective_distance_m >= presence:
+                continue
+            direction = body_relative_direction(
+                observer,
+                GeoPosition(x=candidate.x, z=candidate.z, alt_m=candidate.alt_m),
+                heading_true_deg=ownship.heading_true_deg,
+                pitch_deg=ownship.pitch_deg,
+                bank_deg=ownship.bank_deg,
+            )
+            if not is_visible(mask, direction.azimuth_deg, direction.elevation_deg):
                 continue
             rate = NEAR_DETECTION_RATE_HZ * (1.0 - effective_distance_m / presence)
             if self._rng.random() >= -math.expm1(-rate * exposure):

@@ -30,6 +30,7 @@ import pytest
 
 _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
 _CORE_LUA = _PETROBRAIN_DIR / "core.lua"
+_EFFECTORS_LUA = _PETROBRAIN_DIR / "effectors.lua"
 _COMMANDS_LUA = _PETROBRAIN_DIR / "commands.lua"
 
 _EXEC_TOOLS: tuple[str, ...] = ("luajit", "lua5.5", "lua5.1", "lua")
@@ -125,7 +126,14 @@ def _run_commands_lua(
         # `dispatch_log` entries, and `admit_read` on the same table as
         # the real file's own `effectors.admit_read(...)` call expects.
         preamble_parts.append(
-            "effectors = {\n"
+            "function LoSetCommand(command, ...)\n"
+            '    assert(command == 119 and select("#", ...) == 0)\n'
+            '    table.insert(dispatch_log, "cover_me")\n'
+            "end\n"
+            "local safe_call = pcall\n"
+            + _extract_lua_function(_EFFECTORS_LUA, "handle_cover_me_command")
+            + "\neffectors = {\n"
+            "    handle_cover_me_command = handle_cover_me_command,\n"
             "    handle_cockpit_switch_command = function(data, t) "
             'table.insert(dispatch_log, "cockpit_switch") end,\n'
             "    handle_watch_args_command = function(data, t) "
@@ -174,6 +182,16 @@ def _run_commands_lua(
         f"Lua harness failed (exe={exe}): {result.stderr}\nscript:\n{script}"
     )
     return result.stdout.split(",") if result.stdout else []
+
+
+def test_cover_me_dispatches_one_fixed_stock_action() -> None:
+    assert _run_commands_lua(
+        petrovich_present=False,
+        effectors_present=True,
+        sight_present=False,
+        ops=['{"op":"cover_me"}'],
+        equipment=None,
+    ) == ["cover_me"]
 
 
 class TestMissingHandlerOwningModule:

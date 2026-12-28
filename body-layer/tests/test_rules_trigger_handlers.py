@@ -14,6 +14,10 @@ from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from belief.effector_sequences import EffectorTable
 from belief.flight_authority import FlightAuthorityState
+from perception.light_level import (
+    EYE_FULL_DAYLIGHT_SUN_ELEV_DEG,
+    SIGHT_FULL_DARK_SUN_ELEV_DEG,
+)
 from rules.actions import ACTION_NAMESPACES, ActionContext, TableRowSpec
 from rules.engine import RuleSet, run_rule, run_trigger_handlers
 from rules.sandbox import RuleSandbox
@@ -373,6 +377,55 @@ def test_params_read_who_flies_and_where_the_player_sits(
     )
     outcome = run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox)
     assert outcome.lines == [expected]
+
+
+@pytest.mark.parametrize(
+    ("elevation", "expected"),
+    [
+        (None, "nil"),
+        (30.0, "day"),
+        (EYE_FULL_DAYLIGHT_SUN_ELEV_DEG, "day"),
+        (EYE_FULL_DAYLIGHT_SUN_ELEV_DEG - 0.1, "dusk"),
+        (-3.0, "dusk"),
+        (SIGHT_FULL_DARK_SUN_ELEV_DEG + 0.1, "dusk"),
+        (SIGHT_FULL_DARK_SUN_ELEV_DEG, "night"),
+        (-40.0, "night"),
+    ],
+)
+def test_param_light_is_day_dusk_or_night(
+    tmp_path: Path, elevation: float | None, expected: str
+) -> None:
+    # BL-B184: the optics' own two thresholds, nil before a theatre.
+    (tmp_path / "a.lua").write_text(
+        'when.trigger("seat-pilot", "any", function()\n'
+        "  say(tostring(param.light()))\n"
+        "end)\n",
+        encoding="utf-8",
+    )
+    ctx = ActionContext(
+        console=CrewConsole(store=ContactStore()),
+        sun_elevation_deg=lambda: elevation,
+    )
+    sandbox = RuleSandbox()
+    rule_set = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx, None)
+    outcome = run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox)
+    assert outcome.lines == [expected]
+
+
+def test_param_light_without_a_source_is_nil(tmp_path: Path) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": (
+                'when.trigger("seat-pilot", "any", function()\n'
+                "  say(tostring(param.light()))\n"
+                "end)\n"
+            )
+        },
+    )
+    assert run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox).lines == [
+        "nil"
+    ]
 
 
 def test_param_with_an_argument_is_an_error(tmp_path: Path) -> None:

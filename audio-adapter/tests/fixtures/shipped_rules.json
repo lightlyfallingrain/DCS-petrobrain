@@ -763,6 +763,14 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_cover_me",
+  "patterns": [
+   "cover me"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_disengage",
   "patterns": [
    "disengage",
@@ -778,6 +786,14 @@
    "engage",
    "engage target",
    "engage <filters:engage_filters>"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
+  "id": "wingman_formation",
+  "patterns": [
+   "formation <formation:formation>"
   ],
   "category": "wingman",
   "channel": "radio"

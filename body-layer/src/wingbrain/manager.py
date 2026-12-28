@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol
 import tuning
 from aircraft_client import AircraftLayerError
 from perception.association import WorldObjectCandidate
+from perception.motion import MOTION_VELOCITY_MAX_SKEW_S
 from wingbrain.commands import WingmanCommand, WingmanCommandError, parse_command
 from wingbrain.sightlines import SightlineFeeds, WingmanSightlines
 from wingbrain.status import nonnegative_number, status_report
@@ -325,6 +326,43 @@ class WingbrainManager:
                 ):
                     self._send(brain)
 
+    def _attitude_for(
+        self, name: str, world_time: float | None
+    ) -> tuple[float, float] | None:
+        snapshot = self._unit_velocity or {}
+        sidecar = snapshot.get("wingman_attitude")
+        sample_time = nonnegative_number(snapshot.get("dcs_model_time_s"))
+        received = nonnegative_number(snapshot.get("received_wall_clock_s"))
+        if (
+            world_time is None
+            or sample_time is None
+            or abs(sample_time - world_time) > MOTION_VELOCITY_MAX_SKEW_S
+            or self._sequence is None
+            or not isinstance(sidecar, dict)
+            or type(sidecar.get("sequence")) is not int
+            or sidecar["sequence"] != self._sequence
+            or (
+                self._roster_started_at is not None
+                and (received is None or received < self._roster_started_at)
+            )
+        ):
+            return None
+        wingmen = sidecar.get("wingmen")
+        fields = wingmen.get(name) if isinstance(wingmen, dict) else None
+        if not isinstance(fields, dict):
+            return None
+        pitch, bank = fields.get("pitch_rad"), fields.get("bank_rad")
+        if (
+            not isinstance(pitch, (int, float))
+            or not isinstance(bank, (int, float))
+            or isinstance(pitch, bool)
+            or isinstance(bank, bool)
+            or not -math.pi / 2 <= pitch <= math.pi / 2
+            or not -math.pi <= bank <= math.pi
+        ):
+            return None
+        return float(pitch), float(bank)
+
     def _tick(self, now: float, now_sim: float | None) -> None:
         world_objects = _degradable(self._feeds.get_world_objects_latest)
         unit_velocity = _degradable(self._feeds.get_unit_velocity_latest)
@@ -381,6 +419,7 @@ class WingbrainManager:
                 now,
                 theatre,
                 candidates=candidates,
+                attitude_rad=self._attitude_for(name, world_time),
                 belief_time=now_sim if now_sim is not None else world_time,
                 sightline=partial(sightlines.check, brain)
                 if sightlines is not None
@@ -397,6 +436,23 @@ class WingbrainManager:
             self._send(brain)
         if sightlines is not None:
             sightlines.send()
+
+    def request_formation(self, formation: str) -> bool:
+        """Send one group option for the current flight from the crew poll."""
+        if self._sequence is None or not self._wingbrains:
+            return False
+        try:
+            self._feeds.post_wingman_goal(
+                {
+                    "kind": "formation",
+                    "sequence": self._sequence,
+                    "formation": formation,
+                }
+            )
+        except AircraftLayerError as exc:
+            logger.warning("formation request not sent: %s", exc)
+            return False
+        return True
 
     def _send(self, brain: Wingbrain) -> None:
         if self._sequence is None:

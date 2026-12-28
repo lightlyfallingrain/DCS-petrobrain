@@ -3,10 +3,24 @@
 # unless something needs them all the time. Max 64 args in total, including code-required ones.
 
 # Clickable controls, by their effectors.toml name.
-effectors = ["observ"]                 # 886 OBSERV -- home_phase follows it
+effectors = [
+  "observ",                            # 886 OBSERV -- home_phase follows it
+  "p_spuu_power",                      # 270 adjustable stops -- BL-B183 mode 1 hold
+  "p_pedal_damper",                    # 290 pilot's pedal damper -- BL-B183
+  "p_pedal_damper_op",                 # 667 operator's pedal damper -- BL-B183
+]
 
 # Indicators: not clickable, so not in effectors.toml. By DCS arg number, with a name.
 [indicators.align_lamp]
 arg = 898                              # L5 gyro alignment -- sight head caged -> free
 [indicators.ready_lamp]
 arg = 960                              # guidance unit READY -- sight_ready, "Guidance unit ready"
+# SAU channel ON lamps (green), read by the BL-B183 mode 1 hold. Args from DCS-BIOS Mi-24P.lua.
+[indicators.sau_h_on_lamp]
+arg = 279
+[indicators.sau_k_on_lamp]
+arg = 281
+[indicators.sau_t_on_lamp]
+arg = 294
+[indicators.sau_b_on_lamp]
+arg = 296

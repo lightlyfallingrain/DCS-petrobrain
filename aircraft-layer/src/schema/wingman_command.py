@@ -18,6 +18,9 @@ limits.
 | rejoin | none |
 | attack | target (DCS unit name), weapons (1-3 distinct of `atgm`, `cannon`, `rockets`, in preference order) |
 
+A formation request uses `{"kind": "formation", "sequence": <int>,
+"formation": <name>}` and applies to the flight as a group option.
+
 All numbers are integers; `ref` is `agl` or `msl`. `target` is spliced
 into bridged Lua by the hook (with `%q`), so it is held to
 `MAX_TARGET_BYTES` UTF-8 bytes and no control characters here and again
@@ -37,6 +40,18 @@ MAX_COORD_ABS_M: Final = 2_000_000
 MAX_TARGET_BYTES: Final = 128
 WEAPONS: Final = ("atgm", "cannon", "rockets")
 
+_FORMATIONS: Final = (
+    "line abreast",
+    "trail",
+    "wedge",
+    "echelon right",
+    "echelon left",
+    "finger four",
+    "spread four",
+    "front right",
+    "front left",
+    "column",
+)
 _FLIGHT_FIELDS: Final = ("speed_kmh", "altitude_m", "ref")
 _FIELDS_BY_KIND: Final[dict[str, tuple[str, ...]]] = {
     "fly": ("heading_deg", *_FLIGHT_FIELDS),
@@ -44,6 +59,7 @@ _FIELDS_BY_KIND: Final[dict[str, tuple[str, ...]]] = {
     "hold": ("x", "z"),
     "rejoin": (),
     "attack": ("target", "weapons"),
+    "formation": ("formation",),
 }
 _BOUNDS: Final[dict[str, tuple[int, int]]] = {
     "sequence": (0, MAX_GOAL_ID),
@@ -67,11 +83,14 @@ def parse_wingman_command(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise WingmanCommandError("body must be a JSON object")
     kind = data.get("kind")
-    if kind not in _FIELDS_BY_KIND:
+    if not isinstance(kind, str) or kind not in _FIELDS_BY_KIND:
         raise WingmanCommandError(
             f"'kind' must be one of {tuple(_FIELDS_BY_KIND)}, got {kind!r}"
         )
-    allowed = ("sequence", "number", "goal_id", "kind", *_FIELDS_BY_KIND[kind])
+    identity = (
+        ("sequence",) if kind == "formation" else ("sequence", "number", "goal_id")
+    )
+    allowed = (*identity, "kind", *_FIELDS_BY_KIND[kind])
     unknown = sorted(set(data) - set(allowed))
     if unknown:
         raise WingmanCommandError(f"fields not allowed for {kind!r}: {unknown}")
@@ -94,6 +113,12 @@ def _checked(key: str, value: Any) -> Any:
     if key == "ref":
         if value not in ("agl", "msl"):
             raise WingmanCommandError(f"'ref' must be 'agl' or 'msl', got {value!r}")
+        return value
+    if key == "formation":
+        if value not in _FORMATIONS:
+            raise WingmanCommandError(
+                f"'formation' must be one of {_FORMATIONS}, got {value!r}"
+            )
         return value
     if key == "target":
         return check_target(value)

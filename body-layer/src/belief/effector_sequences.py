@@ -99,15 +99,15 @@ class EffectorTrigger(Enum):
     ATTACK_RUN_START = "attack-run-start"
     ATTACK_RUN_START_MISSILES = "attack-run-start-missiles"
     ATTACK_RUN_STOP = "attack-run-stop"
-    #: User's rule: on handover to the player (mode off), set the pitch,
-    #: bank and heading SAU channels ON. Fired from `body.py`'s own `belief.
+    #: Handover to the player (mode off). Fired from `body.py`'s own `belief.
     #: flight_authority` neighbourhood, on the same `fd_mode` edge
     #: `decide_flight_speech` watches into `"off"` from `"m1"`/`"m2"`/
     #: `"taking"` -- but for *every* cause, not just the ones that get the
-    #: urgent line, since the SAU channels need to be on for the player
-    #: regardless of why he got the controls back.
+    #: urgent line. The SAU, stops and dampers are not a rule's:
+    #: `belief.mode1_switch_hold` (BL-B183) switches them on the same edge.
     CONTROLS_TO_PLAYER = "controls-to-player"
-    #: User's rule: on entering mode 1, SAU H, K, T OFF, B ON. Fired from
+    #: Entering mode 1 (the SAU, stops and dampers: `belief.mode1_switch_hold`,
+    #: BL-B183, on the same edge). Fired from
     #: `body.py`'s own `belief.flight_authority` neighbourhood, on
     #: `controls_to_petrovich_edge` -- `fd_mode` moving into `"m1"` from
     #: anything else, whichever path got him there (a voice take or the
@@ -216,7 +216,11 @@ TRIGGER_INFO: Final[Mapping[EffectorTrigger, TriggerInfo]] = {
     EffectorTrigger.MISSION_START: TriggerInfo(
         description=(
             "Fires exactly once at every DCS mission (re)start, whether "
-            "the aircraft spawns on the ground or in the air."
+            "the aircraft spawns on the ground or in the air -- once the "
+            "mission clock runs (DCS starts paused on its briefing screen, "
+            "so this can be minutes after the load), so param.light() is "
+            "known. Without a running clock (no firing-events Hook) it "
+            "fires after MISSION_START_CLOCK_WAIT_S of unpaused sim time."
         ),
         cardinality="once",
     ),
@@ -224,7 +228,7 @@ TRIGGER_INFO: Final[Mapping[EffectorTrigger, TriggerInfo]] = {
         description=(
             "Fires exactly once at a DCS mission (re)start, only when the "
             "aircraft is already airborne at that moment -- never on a "
-            "ground start. Fires after MISSION_START, same poll, but may "
+            "ground start. Fires right after MISSION_START, same poll, but may "
             "not fire at all if no fresh telemetry arrives within "
             "MISSION_START_RESOLVE_FALLBACK_S (30s default) of the "
             "mission start, e.g. a long load or a mission that starts "
