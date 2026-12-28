@@ -76,7 +76,7 @@ timer = {getTime = function() return 10 end}
 
 def test_lua_telemetry_companion_preserves_status_and_velocity() -> None:
     lua = next(
-        (path for tool in ("lua5.1", "lua", "luajit") if (path := shutil.which(tool))),
+        (path for tool in ("lua5.1", "luajit") if (path := shutil.which(tool))),
         None,
     )
     if lua is None:

@@ -24,6 +24,7 @@ from .schema import (
     PROBE_SPACING_M,
     check_probe_schema_version,
     create_probe_schema,
+    migrate_probe_schema,
 )
 
 
@@ -70,6 +71,7 @@ def open_probe_store(
         conn.commit()
         return conn
 
+    migrate_probe_schema(conn)
     check_probe_schema_version(conn)
     stored: dict[str, str] = {}
     for key in IDENTITY_META_KEYS:
@@ -130,6 +132,25 @@ def upsert_chunk_coverage(
         "INSERT OR REPLACE INTO chunk_coverage "
         "(kind, chunk_ix, chunk_iz, status, updated_at) VALUES (?, ?, ?, ?, ?)",
         (kind, chunk_ix, chunk_iz, status.value, updated_at),
+    )
+    conn.commit()
+
+
+def upsert_cell_coverage(
+    conn: sqlite3.Connection,
+    kind: str,
+    cell: str,
+    status: ChunkStatus,
+    updated_at: str | None = None,
+) -> None:
+    """Record snail cell `cell`'s coverage of `kind` as `status` (WM-M12),
+    replacing any earlier status for it."""
+    if updated_at is None:
+        updated_at = datetime.datetime.now(datetime.UTC).isoformat()
+    conn.execute(
+        "INSERT OR REPLACE INTO cell_coverage (kind, cell, status, updated_at) "
+        "VALUES (?, ?, ?, ?)",
+        (kind, cell, status.value, updated_at),
     )
     conn.commit()
 

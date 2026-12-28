@@ -14,7 +14,15 @@
   | C | DCS only (B without OSM) | none | none | forest occlusion, OSM names, water names | as B |
   | D | Finish decoding `.surface5` heights (maybe trees) for an offline DCS-native build | no external downloads, still a build | only if the format holds across theatres | none if trees decode | 1–2 weeks, uncertain; layout checked on Syria only |
 
-  Inference, not a decision: B is the only option that removes both burdens without dropping data. It
-  depends on open questions 1–3 in the research note, each a small live probe.
+  Decision (2026-12-27): B. Core use should require neither external downloads nor a full-theatre
+  build. Keep OSM opt-in for forest coverage and extra names. Refined 2026-12-28 (user): no prebuilt
+  store; gather from DCS during flight, by snail cell, where the player flies.
 
-  Next action: the user picks an option. B or C → probes for those open questions first. D reopens X-B32.
+  Ridges/valleys from gathered heights: exact per cell with a 1.8 km margin, lines traced area-wide
+  (`world-model/research/2026-12-28-wm-b21-ridge-window-check.md`).
+
+  Architecture reviewed 2026-12-28 (user). Delivered as [[WM-M12]]–[[WM-M16]]; design in the
+  [plan](../../plans/wm-b21/plan.md).
+
+  [[WM-M12]] done 2026-12-28. Next action: fly the P1 probe
+  (`docs/acceptance/2026-12-28-wm-b21-gather-probe.md`) to retune call size and rate; [[WM-M13]] next.

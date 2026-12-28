@@ -1,0 +1,13 @@
+# WM-M16 — Theatre build and SRTM become optional
+
+- [ ] **WM-M16 — a fresh clone runs on gathered data alone; SRTM and the full-theatre build are no
+  longer required.** #status/open · raised 2026-12-28 (user, [[WM-B21]])
+
+  Why: the goal of [[WM-B21]]: no external downloads and no 80 min build for core use.
+
+  Scope: setup and run documentation without the build; the build pipeline kept as an optional import.
+  OSM stays opt-in for forest and extra names (no DCS call sees trees). Design: `plans/wm-b21/plan.md`.
+
+  Depends on: [[WM-M12]]–[[WM-M15]].
+
+  Next action: after WM-M15.

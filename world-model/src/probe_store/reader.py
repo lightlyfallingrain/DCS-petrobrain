@@ -41,6 +41,19 @@ def chunk_status(
     return ChunkStatus(row[0])
 
 
+def queried_cells(
+    conn: sqlite3.Connection, kind: str, schema: str = "main"
+) -> set[str]:
+    """Every snail cell with a recorded `kind` coverage row, with data or
+    void alike: both mean "asked already", never to be asked again."""
+    return {
+        row[0]
+        for row in conn.execute(
+            f"SELECT cell FROM {schema}.cell_coverage WHERE kind = ?", (kind,)
+        )
+    }
+
+
 def chunks_in_bbox(
     conn: sqlite3.Connection,
     kind: str,

@@ -73,6 +73,9 @@ swallow) -- except the audio paths, below.
   -- to the LOS Hook script's own listener (not Export.lua's).
 - `POST /command/probe_points`, `POST /command/terrain_points` -- sibling
   ops on the LOS Hook listener.
+- `POST /command/gather` `{"seq", "runs"}` -- world-model's world data
+  gathering request (`schema.gather`), another op on the LOS Hook
+  listener; the answer is `GET /gather/latest`.
 - `POST /command/wingman` -- one WB-3 wingman goal (`schema.wingman_command`)
   to the mission-start Hook's listener.
 - `POST /command/message` `{"text"}` -- one DCS on-screen text message
@@ -164,6 +167,7 @@ from collector.firing_receiver import EmitterTracker
 from collector.mission_file import MissionFileCache
 from collector.radio_cache import RadioCache
 from schema import MAX_WATCHED_ARG_NUMBER, MAX_WATCHED_ARGS
+from schema.gather import GatherRequestError, validate_gather_request
 from schema.line_of_sight import (
     MAX_PROBE_POINTS,
     MAX_TERRAIN_POINTS,
@@ -184,6 +188,7 @@ _TELEMETRY_LATEST_PATH = "/telemetry/latest"
 _WORLD_OBJECTS_LATEST_PATH = "/world_objects/latest"
 _UNIT_VELOCITY_LATEST_PATH = "/unit_velocity/latest"
 _LINE_OF_SIGHT_LATEST_PATH = "/line_of_sight/latest"
+_GATHER_LATEST_PATH = "/gather/latest"
 _MISSION_START_LATEST_PATH = "/mission_start/latest"
 _MISSION_START_MIZ_PATH = "/mission_start/miz"
 _FLIGHT_ROSTER_LATEST_PATH = "/flight_roster/latest"
@@ -204,6 +209,9 @@ _COMMAND_PETROVICH_SEARCH_PATH = "/command/petrovich_search"
 _COMMAND_LOOK_DIRECTION_PATH = "/command/look_direction"
 _COMMAND_PROBE_POINTS_PATH = "/command/probe_points"
 _COMMAND_TERRAIN_POINTS_PATH = "/command/terrain_points"
+_COMMAND_GATHER_PATH = "/command/gather"
+#: 32 runs of three 6-digit integers fit in well under 2 KiB.
+_GATHER_MAX_BODY_BYTES = 4096
 _COMMAND_WINGMAN_SIGHTLINES_PATH = "/command/wingman_sightlines"
 _COMMAND_COVER_ME_PATH = "/command/cover_me"
 _COMMAND_COCKPIT_SWITCH_PATH = "/command/cockpit_switch"
@@ -720,6 +728,10 @@ def _make_handler(
                     200, _handle_line_of_sight_latest(line_of_sight_cache)
                 )
                 return
+            if path == _GATHER_LATEST_PATH:
+                answer = line_of_sight_cache.latest_gather()
+                self._respond_json(200, None if answer is None else answer.to_dict())
+                return
             if path == _MISSION_START_LATEST_PATH:
                 self._respond_json(
                     200, _handle_mission_start_latest(mission_start_cache)
@@ -820,6 +832,9 @@ def _make_handler(
                 return
             if path == _COMMAND_TERRAIN_POINTS_PATH:
                 self._handle_command_terrain_points()
+                return
+            if path == _COMMAND_GATHER_PATH:
+                self._handle_command_gather()
                 return
             if path == _AUDIO_PLAY_PATH:
                 self._handle_audio_play()
@@ -1132,6 +1147,36 @@ def _make_handler(
                 return
             try:
                 look_direction_sender.send_wingman_sightlines(request_id, rays)
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
+
+        def _handle_command_gather(self) -> None:
+            """`POST /command/gather` -- validated by `schema.gather`,
+            relayed to the LOS Hook listener (WM-M12)."""
+            if look_direction_sender is None:
+                self._respond_json(503, {"error": "look direction not configured"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                length = -1
+            if not 0 <= length <= _GATHER_MAX_BODY_BYTES:
+                self._respond_json(400, {"error": "bad Content-Length"})
+                return
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                data = json.loads(raw_body.decode("utf-8"))
+                seq, runs = validate_gather_request(data)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            except GatherRequestError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+            try:
+                look_direction_sender.send_gather(seq, runs)
             except CommandSendError as exc:
                 self._respond_json(500, {"error": str(exc)})
                 return

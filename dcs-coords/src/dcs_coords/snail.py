@@ -25,9 +25,10 @@ shows to within that metre.
 """
 
 import re
+from dataclasses import dataclass
 
 from . import dcs_to_wgs84, wgs84_to_dcs
-from .mgrs import mgrs_to_wgs84, wgs84_to_mgrs
+from .mgrs import band_letter, mgrs_to_wgs84, wgs84_to_mgrs, wgs84_to_utm
 
 SQUARE_M = 100_000
 #: Deepest reference accepted: 100 km / 3^10 = 1.7 m, past any use.
@@ -114,13 +115,9 @@ def snail_to_mgrs(ref: str) -> str:
     """`"37S CU 5-8-2"` -> the 5-digit MGRS of that cell's centre. Raises
     `ValueError` on a malformed reference (the zone/band and square letters
     themselves are checked when the MGRS is converted)."""
-    match = _SNAIL_RE.match(ref.strip())
-    if match is None:
-        raise ValueError(f"malformed snail reference: {ref!r}")
-    zone_band, square, digit_str = match.groups()
-    digits = [int(d) for d in digit_str.split("-")]
+    zone_band, square, digits = parse_snail(ref)
     east, north = snail_centre_offset(digits)
-    return f"{zone_band.upper()} {square.upper()} {int(east):05d} {int(north):05d}"
+    return f"{zone_band} {square} {int(east):05d} {int(north):05d}"
 
 
 def dcs_to_snail(theatre: str, x: float, z: float, depth: int) -> str:
@@ -136,6 +133,76 @@ def snail_to_dcs(theatre: str, ref: str) -> tuple[float, float]:
     unregistered theatre."""
     lat, lon = mgrs_to_wgs84(snail_to_mgrs(ref))
     return wgs84_to_dcs(theatre, lat, lon)
+
+
+@dataclass(frozen=True)
+class SnailCellUtm:
+    """A snail cell as the UTM square it is: `[east_min, east_max) x
+    [north_min, north_max)` in `zone`'s grid."""
+
+    zone: int
+    north: bool
+    east_min: float
+    east_max: float
+    north_min: float
+    north_max: float
+
+
+def parse_snail(ref: str) -> tuple[str, str, list[int]]:
+    """`"37S CU 5-8-2"` -> `("37S", "CU", [5, 8, 2])`. Raises `ValueError`
+    on a malformed reference."""
+    match = _SNAIL_RE.match(ref.strip())
+    if match is None:
+        raise ValueError(f"malformed snail reference: {ref!r}")
+    zone_band, square, digit_str = match.groups()
+    digits = [int(d) for d in digit_str.split("-")]
+    _check_depth(len(digits))
+    return zone_band.upper(), square.upper(), digits
+
+
+def snail_cell_utm(ref: str) -> SnailCellUtm:
+    """The UTM square of the cell `ref` names. The 100 km square's
+    south-west corner is the MGRS reference `<square> 00000 00000`,
+    snapped to the 100 km grid it lies on by construction."""
+    zone_band, square, digits = parse_snail(ref)
+    zone = int(zone_band[:-1])
+    lat, lon = mgrs_to_wgs84(f"{zone_band} {square} 00000 00000")
+    east0, north0 = wgs84_to_utm(lat, lon, zone)
+    east0 = round(east0 / SQUARE_M) * SQUARE_M
+    north0 = round(north0 / SQUARE_M) * SQUARE_M
+    size = SQUARE_M / 3.0 ** len(digits)
+    centre_east, centre_north = snail_centre_offset(digits)
+    east_min = east0 + centre_east - size / 2.0
+    north_min = north0 + centre_north - size / 2.0
+    return SnailCellUtm(
+        zone=zone,
+        north=lat >= 0.0,
+        east_min=east_min,
+        east_max=east_min + size,
+        north_min=north_min,
+        north_max=north_min + size,
+    )
+
+
+def canonical_snail_ref(ref: str) -> str:
+    """`ref` with its band letter taken from the cell centre's latitude.
+
+    A 100 km square can straddle a latitude band edge, so one cell can be
+    written with either band; this picks one, so a cell has one key. The
+    zone is kept, even where the centre lies past the zone edge."""
+    zone_band, square, digits = parse_snail(ref)
+    lat, _lon = mgrs_to_wgs84(snail_to_mgrs(ref))
+    band = band_letter(lat)
+    return f"{zone_band[:-1]}{band} {square} " + "-".join(map(str, digits))
+
+
+def snail_children(ref: str) -> list[str]:
+    """The nine cells one level below `ref`, in digit order 1-9, each in
+    canonical form (`canonical_snail_ref`)."""
+    zone_band, square, digits = parse_snail(ref)
+    _check_depth(len(digits) + 1)
+    prefix = f"{zone_band} {square} " + "-".join(map(str, digits))
+    return [canonical_snail_ref(f"{prefix}-{d}") for d in range(1, 10)]
 
 
 def _check_depth(depth: int) -> None:

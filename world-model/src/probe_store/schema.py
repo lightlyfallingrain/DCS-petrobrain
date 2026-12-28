@@ -25,7 +25,7 @@ import sqlite3
 
 from store.chunks import CHUNK_SIZE_M
 
-PROBE_SCHEMA_VERSION = 1
+PROBE_SCHEMA_VERSION = 2
 
 PROBE_SPACING_M = 100.0
 
@@ -115,6 +115,31 @@ CREATE VIRTUAL TABLE feature_bbox USING rtree(
 """
 
 
+#: Version 2 (WM-M12): coverage per snail cell, beside the 5 km chunks.
+#: `cell` is a canonical snail reference (`dcs_coords.snail.
+#: canonical_snail_ref`); `status` holds `models.ChunkStatus` values.
+_CELL_COVERAGE_DDL = """
+CREATE TABLE cell_coverage (
+    kind TEXT NOT NULL,
+    cell TEXT NOT NULL,
+    status TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (kind, cell)
+) WITHOUT ROWID;
+"""
+
+
+def migrate_probe_schema(conn: sqlite3.Connection) -> None:
+    """Bring an older probe store up to `PROBE_SCHEMA_VERSION` in place.
+    Additive only: version 1 -> 2 adds `cell_coverage`. Data is never
+    rewritten, since the probe store cannot be rebuilt."""
+    row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    if row is not None and int(row[0]) == 1:
+        conn.executescript(_CELL_COVERAGE_DDL)
+        conn.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+        conn.commit()
+
+
 def create_probe_schema(conn: sqlite3.Connection) -> None:
     """Create all probe-store tables on an empty connection and record
     `PROBE_SCHEMA_VERSION` in `meta`. Raises `sqlite3.OperationalError` if
@@ -123,6 +148,7 @@ def create_probe_schema(conn: sqlite3.Connection) -> None:
     -- the probe store accumulates across calls, it is never deleted and
     recreated)."""
     conn.executescript(_DDL)
+    conn.executescript(_CELL_COVERAGE_DDL)
     conn.execute(
         "INSERT INTO meta (key, value) VALUES ('schema_version', ?)",
         (str(PROBE_SCHEMA_VERSION),),
