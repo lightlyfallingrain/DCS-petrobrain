@@ -1,7 +1,7 @@
 # WM-B21 — gather world data from DCS where the player flies
 
 Petrobrain is a single-player DCS World simulation add-on; nothing controls real hardware.
-Goal and the user's gathering scheme: [explore](explore.md). Status: design; decisions answered; P0 done; P1 written, not flown; P2 reviewed; milestones WM-M12–WM-M16.
+Goal and the user's gathering scheme: [explore](explore.md). Status: P0 done; P1 written, not flown; P2 reviewed; WM-M12 staging in progress (U6).
 
 ## Architecture
 
@@ -114,3 +114,7 @@ All answered 2026-12-28.
   only. Waypoint areas first is a later option.
 - **U5 — Answered: write the probe now, fly later.** Design proceeds without P1 data; P1 values stay
   marked unmeasured until flown.
+- **U6 — Answered (user, 2026-12-28): ahead first; stale cells drop.** When the aircraft outruns
+  gathering, cells ahead keep priority. Queued cells left behind drop out ungathered and are queued
+  again the next time the player is near them. The store grows only where the player flies. A covered
+  cell is never polled again: once an area is in, gathering there costs no frames.
