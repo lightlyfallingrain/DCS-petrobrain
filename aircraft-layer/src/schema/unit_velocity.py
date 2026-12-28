@@ -178,6 +178,39 @@ def _parse_wingman_status(raw: object) -> tuple[int, dict[str, WingmanStatus]] |
     return int(sequence), wingmen
 
 
+def _parse_wingman_attitude(
+    raw: object,
+) -> tuple[int, dict[str, tuple[float, float]]] | None:
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 8192:
+        return None
+    sequence, *rows = raw.split("\n")
+    if (
+        len(rows) > 16
+        or len(sequence) > 12
+        or not sequence.isascii()
+        or not sequence.isdecimal()
+    ):
+        return None
+    wingmen: dict[str, tuple[float, float]] = {}
+    try:
+        for row in rows:
+            name_hex, pitch_text, bank_text = row.split("|")
+            if not 1 <= len(name_hex) <= 512 or any(
+                char not in "0123456789abcdefABCDEF" for char in name_hex
+            ):
+                return None
+            name = bytes.fromhex(name_hex).decode("utf-8")
+            pitch, bank = float(pitch_text), float(bank_text)
+            if name in wingmen or not (
+                -math.pi / 2 <= pitch <= math.pi / 2 and -math.pi <= bank <= math.pi
+            ):
+                return None
+            wingmen[name] = pitch, bank
+    except ValueError:
+        return None
+    return int(sequence), wingmen
+
+
 @dataclass(frozen=True, slots=True)
 class UnitVelocitySnapshot:
     """All unit velocities from one mission-scripting poll, plus that poll's
@@ -191,6 +224,7 @@ class UnitVelocitySnapshot:
     bridge_call_ms: float
     samples: dict[str, UnitVelocitySample]
     wingman_status: tuple[int, dict[str, WingmanStatus]] | None = None
+    wingman_attitude: tuple[int, dict[str, tuple[float, float]]] | None = None
 
     @staticmethod
     def from_wire(
@@ -200,6 +234,7 @@ class UnitVelocitySnapshot:
         received_wall_clock_s: float,
         wingman_status: object = None,
         wingman_ammo_groups: object = None,
+        wingman_attitude: object = None,
     ) -> UnitVelocitySnapshot:
         """Parse one `"<unit_count>|<dcs_model_time_s>|<entries>"` compact
         string (module docstring) into a typed snapshot. `entries` may be
@@ -250,6 +285,7 @@ class UnitVelocitySnapshot:
             bridge_call_ms=bridge_call_ms,
             samples=samples,
             wingman_status=status,
+            wingman_attitude=_parse_wingman_attitude(wingman_attitude),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -268,6 +304,15 @@ class UnitVelocitySnapshot:
             data["wingman_status"] = {
                 "sequence": sequence,
                 "wingmen": {name: status.to_dict() for name, status in wingmen.items()},
+            }
+        if self.wingman_attitude is not None:
+            sequence, attitudes = self.wingman_attitude
+            data["wingman_attitude"] = {
+                "sequence": sequence,
+                "wingmen": {
+                    name: {"pitch_rad": pitch, "bank_rad": bank}
+                    for name, (pitch, bank) in attitudes.items()
+                },
             }
         return data
 

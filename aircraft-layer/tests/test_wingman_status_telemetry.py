@@ -42,6 +42,18 @@ make("Two:|", 1.25, {
     {count = 1, desc = {displayName = "Bomb C", category = 3}},
 })
 make("Three", 0, {})
+local function pose(pitch, bank)
+    return function()
+        local horizontal = math.cos(pitch)
+        return {
+            x = {x = horizontal, y = math.sin(pitch), z = 0},
+            y = {y = horizontal * math.cos(bank)},
+            z = {y = -horizontal * math.sin(bank)},
+        }
+    end
+end
+byName["Two:|"].getPosition = pose(-0.2, 0.4)
+byName["Three"].getPosition = pose(0.3, -0.5)
 make("Four", nil, {{count = 1, desc = {typeName = "Shell"}}})
 make("Five", 0.5, nil)
 make("Human", 0.2, {}, "Pilot")
@@ -86,16 +98,44 @@ def test_lua_telemetry_companion_preserves_status_and_velocity() -> None:
     cache = UnitVelocityCache()
     receiver = UnitVelocityReceiver(cache)
     raw, _, groups = frame[end:].partition(b";")
+    groups, _, attitude = groups.partition(b";")
     envelope = {
         "payload": frame[:end].decode(),
         "bridge_call_ms": 1.0,
         "wingman_status": raw.decode(),
         "wingman_ammo_groups": groups.decode(),
+        "wingman_attitude": attitude.decode(),
     }
     receiver._handle_datagram(json.dumps(envelope).encode())
     snapshot = cache.latest()
     assert snapshot is not None
     assert snapshot.samples["Two:|"].life == 75
+    parsed = snapshot.to_dict()["wingman_attitude"]
+    assert parsed["sequence"] == 7
+    assert set(parsed["wingmen"]) == {"Two:|", "Three"}
+    assert parsed["wingmen"]["Two:|"] == pytest.approx(
+        {"pitch_rad": -0.2, "bank_rad": 0.4}
+    )
+    assert parsed["wingmen"]["Three"] == pytest.approx(
+        {"pitch_rad": 0.3, "bank_rad": -0.5}
+    )
+
+    for malformed in (
+        "7\nff|0|0",
+        "7\n54|nan|0",
+        "7\n54|0|4",
+        "7\n54|0|0\n54|0|0",
+        "7\n54|2|0",
+    ):
+        receiver._handle_datagram(
+            json.dumps({**envelope, "wingman_attitude": malformed}).encode()
+        )
+        degraded = cache.latest()
+        assert degraded is not None
+        assert degraded.samples == snapshot.samples
+        assert degraded.wingman_status == snapshot.wingman_status
+        assert "wingman_attitude" not in degraded.to_dict()
+    envelope.pop("wingman_attitude")
     assert snapshot.to_dict()["wingman_status"] == {
         "sequence": 7,
         "wingmen": {

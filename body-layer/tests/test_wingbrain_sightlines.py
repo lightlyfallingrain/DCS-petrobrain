@@ -182,6 +182,37 @@ def test_wingman_cockpit_mask_gates_sightlines_by_aircraft_type(
         assert not feeds.requests
 
 
+@pytest.mark.parametrize(
+    ("sequence", "skew", "angles", "visible"),
+    [
+        (1, 0.0, (-0.35, 0.0), True),
+        (1, 0.0, (0.0, 1.57), True),
+        (2, 0.0, (-0.35, 0.0), False),
+        (1, 3.0, (-0.35, 0.0), False),
+        (1, 0.0, (-0.35, float("nan")), False),
+    ],
+)
+def test_wingman_cockpit_mask_uses_only_current_valid_attitude(
+    sequence: int, skew: float, angles: tuple[float, float], visible: bool
+) -> None:
+    class AttitudeFlight(_SightlineFlight):
+        def get_unit_velocity_latest(self) -> dict[str, Any]:
+            snapshot = super().get_unit_velocity_latest()
+            assert snapshot is not None
+            snapshot["dcs_model_time_s"] -= skew
+            snapshot["wingman_attitude"] = {
+                "sequence": sequence,
+                "wingmen": {"Two": {"pitch_rad": angles[0], "bank_rad": angles[1]}},
+            }
+            return snapshot
+
+    feeds = AttitudeFlight()
+    feeds.contact_altitude = 150.0
+    manager = _start(feeds)
+    _tick(manager, feeds, 1)
+    assert bool(feeds.requests) is visible
+
+
 def test_mismatched_unknown_and_stale_answers_never_clear_a_draw() -> None:
     feeds = _SightlineFlight()
     manager = _start(feeds)
