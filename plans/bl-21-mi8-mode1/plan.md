@@ -1,0 +1,109 @@
+# BL-21 stage 3: Mode 1 for the Mi-8 (plan)
+
+Draft, before the measuring flight. DCS World video game add-on: the simulated Mi-8MTV2; no real
+hardware. Facts and gaps: `body-layer/ROADMAP/BL-21.md`.
+
+## Goal
+
+Petrovich flies the Mi-8 on heading, altitude and speed as he does the Mi-24P, but like a transport:
+slower, less power, and careful about sinking at low speed. The Mi-24P flies exactly as before.
+
+The law (`flight_law_one.lua`) stays common ([[BL-18]]). Only its values and the axis mapping are the
+Mi-8's.
+
+## What decides what
+
+```mermaid
+flowchart LR
+  P["1 Probe<br/>ground + air"] --> V["2 Mi-8 values<br/>bench"]
+  P --> M["2 Axis mapping"]
+  L["2 Limits per aircraft"] --> F
+  V --> F["3 First flight<br/>debug API"]
+  M --> F
+  F --> T["4 Tune, then<br/>low speed and hover"]
+```
+
+## Stages
+
+1. **Measure.** `aircraft-layer/dcs-export/Export.probe-mi8-mode1.lua`. Ground, cold: which way and how
+   far each command moves its control, and the camera position in both seats. Air: level trim at 60,
+   100, 150, 200 and 230 km/h; small nudges of each control at 100, 150 and 200; climb, descent,
+   hover, and a sink near the hover. Result goes to `aircraft-layer/research/`.
+2. **Build, Mode 1 still off.**
+   - `profiles/mi-8mt.lua` with `mode1_axes`, and `PROFILES["Mi-8MT"]` in `flight_profile.lua`.
+   - Speed, stall and VRS limits per aircraft (below).
+   - The toy plant and `replay_one_law.py` take the aircraft; both name the Mi-24P today.
+   - Until its `one_law` block exists a take is refused (`no_law`), while the flight trace records.
+3. **First flight with the debug API** (`debug-flight` skill), in forward flight at 100 to 200 km/h:
+   take, hold, turns, height and speed changes. `flight_mode1` goes into both equipment lists here.
+4. **Tune, then slow flight and hover.** Each its own flight.
+
+Stage 2 of BL-21 (triggers) is not needed for the measuring flight. The debug API can say "you have
+controls" for flight 3. Whichever comes first creates `profiles/mi-8mt.lua`.
+
+## Where the Mi-8's values come from
+
+| Values | Source |
+| --- | --- |
+| `cmd` 2001, 2002, 2003, 2087 | Known: the generic DCS commands, as in the player's saved Mi-8 bindings |
+| Control args 180, 181, 266, 191 | Known. One set for both seats. The collective reads 0 to 1; the Mi-24P's reads −1 to 1 |
+| Rotor and engine args and scale | Known: 42, 40, 41, 0 to 110 %, as on the Mi-24P |
+| `sign`, `law_dir`, scale, write offset | Probe |
+| Effect of each control (`a_p`, `b_p`, `a_r`, `b_r`, `lift_cell`, cross cells) | Probe nudges; the load terms need a banked flight later |
+| Trim by speed, sideslip at rest, pedal per collective | Probe trims |
+| Rotor and engine RPM lines, power left in a climb | Probe climb |
+| Paces, jerks, bandwidths, estimator windows | Start from the Mi-24P's, then flight |
+
+The collective's 0 to 1 scale is not covered by today's `sign`, which only turns an axis round. The
+mapping needs a scale and an offset per axis, neutral for the Mi-24P.
+
+## Limits
+
+The manual (`Mi-8MTV2/Doc`, sections 2.2, 3.1, 3.3, 10.9 and table 8.9) against today's values:
+
+| Limit | Mi-8 manual | Today, for every aircraft |
+| --- | --- | --- |
+| Top speed, below 1000 m | 250 km/h normal weight, 230 at maximum | 280 (`MAX_IAS_KMH`) |
+| Blade stall line | none given; stay at or under the top speed | 335 (`RETREATING_BLADE_STALL_IAS_KMH`) |
+| Best climb speed | 120 km/h | 135 (`best_climb_kmh`, Mi-24P profile) |
+| Climb rate near the ground | 9 m/s normal weight, 7 at maximum | 8 routine |
+| Vortex ring | sink over 3 m/s straight down, or over 4 m/s below 40 km/h; getting out costs 50 to 200 m | 2 m/s at 0 rising to 4 m/s at 50 km/h |
+| Rotor RPM | 88 % at least, 30 s | 88 % |
+
+- The first two and the VRS limits are sent by body-layer and are the same for every aircraft. The
+  Mi-8 needs its own, still inside the bounded tuning mechanism. Unset, an aircraft keeps today's.
+- The VRS limit starts lower than the Mi-24P's, because the user says the Mi-8 is more prone to it.
+  The probe's last step shows where the sink runs away; the number comes from that.
+- A speed goal above the Mi-8's top speed is held to it, as on the Mi-24P.
+
+## Autopilot
+
+Mode 1 keeps the Mi-24P's stabilisation off and turns it back on at handover ([[BL-B183]]). The Mi-8's
+AP-34B works by push buttons with lamps, not switches, so that code does not cover it. The probe is
+flown with it off. See U2.
+
+## Out of scope
+
+Mode 2 (ED's AI pilot is Mi-24P only), sling loads, weapons, engine failure, landing and take-off,
+real Mi-8 radio.
+
+## Verification
+
+- Mi-24P flight outputs unchanged on the existing law fixtures.
+- The law bench passes on a toy fitted to the probe, with the Mi-8's values.
+- Live: a debug flight per stage 3 and 4, by agreement with the user.
+
+## Risks
+
+- **A wrong sign makes the law push the wrong way.** The first guess for the Mi-24P's pedals was
+  wrong. Signs come from the probe, not from the gauge files; the first take is at 500 m or higher.
+- **The values belong to one weight.** A loaded Mi-8 has much less power. See U1.
+- **Pedals near their stop in the hover,** as on the Mi-24P: the manual calls for full right pedal at
+  full power. Forward flight comes first for that reason.
+
+## Decisions Requiring User Input
+
+- **U1. Weight to measure and tune at.** Recommended: normal, about 11 t, with a later check at 13 t.
+- **U2. Autopilot in Mode 1.** Recommended: off while Petrovich flies, back on at handover, as on the
+  Mi-24P.
+- **U3. First version.** Recommended: forward flight first, slow flight and hover as the step after.
