@@ -60,8 +60,7 @@ every pass (≥ 5 s apart, between requests): nearest dirty cell C, dropped from
 | S4 | evidence | done | research note above |
 
 Verified by hand: `describe_position` on a created empty store and on a filled one. Full suites
-pass; self-review in `review.md`. Next: user decision on integration without independent
-review.
+pass; self-review in `review.md`. Integrated by user direction, 2026-12-28.
 
 ## Out of scope
 

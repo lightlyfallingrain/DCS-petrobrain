@@ -1,6 +1,9 @@
-# WM-M13 — Ridges and valleys from gathered heights
+# WM-M13 — Ridges and valleys from gathered heights — CLOSED
 
-- [~] **WM-M13 — ridge/valley lines processed from heights gathered in flight.** #status/in-progress ·
+**Closed 2026-12-28.** Merged from `feature/wm-m13`, integrated by user direction on self-review
+(non-agentic workflow). Verdict: `plans/wm-m13/review.md`.
+
+- [x] **WM-M13 — ridge/valley lines processed from heights gathered in flight.** #status/done ·
   raised 2026-12-28 (user, [[WM-B21]])
 
   Why: Petrovich's "beyond the ridge" and "in a valley" wording must work without SRTM.
@@ -14,4 +17,6 @@
 
   Depends on: [[WM-M12]].
 
-  Next action: integrate `feature/wm-m13` (self-reviewed); DCS heights unchecked until a gather flight.
+  Known limitation (user, 2026-12-28): callers cannot tell an unprocessed cell from terrain without
+  lines, so "beyond the ridge" can be said with a second ridge in an unprocessed cell. DCS heights
+  unchecked until a gather flight.

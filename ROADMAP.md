@@ -14,7 +14,7 @@ Merged, DoD-complete scope is closed. Routine flight/use feedback is collected i
 
 | Subproject | Phase | Last milestone done | Next | Roadmap |
 |---|---|---|---|---|
-| World Model | Theatre query service | WM-M12 (2026-12-28) | P1 gather probe flight; WM-M13 | [`world-model/ROADMAP/`](world-model/ROADMAP/world-model-roadmap.md) |
+| World Model | Theatre query service | WM-M13 (2026-12-28) | P1 gather probe flight; WM-M14 | [`world-model/ROADMAP/`](world-model/ROADMAP/world-model-roadmap.md) |
 | Aircraft Layer | DCS I/O | AC-8 (2026-10-16) | Backlog | [`aircraft-layer/ROADMAP/`](aircraft-layer/ROADMAP/aircraft-layer-roadmap.md) |
 | Body Layer | Active crew runtime | BL-18 (2026-12-23) | X-T32 → X-T29; BL-15 remains open, BL-8 deferred | [`body-layer/ROADMAP/`](body-layer/ROADMAP/body-layer-roadmap.md) |
 | Brain Layer | Async model peer | BR-2 (2026-12-23) | Flight feedback in batches | [`brain-layer/ROADMAP/`](brain-layer/ROADMAP/brain-layer-roadmap.md) |
