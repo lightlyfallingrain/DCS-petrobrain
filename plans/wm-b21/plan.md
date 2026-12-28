@@ -1,7 +1,7 @@
 # WM-B21 — gather world data from DCS where the player flies
 
 Petrobrain is a single-player DCS World simulation add-on; nothing controls real hardware.
-Goal and the user's gathering scheme: [explore](explore.md). Status: design draft, decisions U1–U5 open.
+Goal and the user's gathering scheme: [explore](explore.md). Status: design; decisions answered; P1 not flown.
 
 ## Architecture
 
@@ -71,16 +71,16 @@ Goal and the user's gathering scheme: [explore](explore.md). Status: design draf
 ## Supersedes
 
 - User direction 2026-10-05, *"not poll elevation data in DCS"* ([[X-B26]], [[WM-B7]]). Rejected then
-  for a felt stutter from 2,601-point calls; this design caps each call near 215. Needs U1.
+  for a felt stutter from 2,601-point calls; this design caps each call near 215 (U1).
 
 ## Decisions Requiring User Input
 
-- **U1** — Supersede the 2026-10-05 "no live elevation polling" direction? Recommended: yes.
-- **U2** — Gathering target: the player's depth-1 cell only, or also the neighbouring depth-1 cell
-  ahead when the player is near its edge? Recommended: add the cell ahead.
-- **U3** — Order among siblings: numeric wrap as proposed, or nearest-ahead first? Same recursion
-  either way. Recommended: nearest-ahead first.
-- **U4** — First briefing in an unflown area (offline `.miz`): only `towns.lua` names and airfields,
-  no settlement outlines or ridges yet. Accept, or gather the mission's waypoint areas first at
-  mission start? Recommended: accept now; waypoint areas first later.
-- **U5** — Agree to the P1 probe flight (DCS alone, about 5 min, stutter judged by you)?
+All answered 2026-12-28.
+
+- **U1 — Answered: yes.** Live capped polling replaces the 2026-10-05 "no live elevation polling" direction.
+- **U2/U3 — Answered: cell ahead, nearest first.** The user's recursion, with siblings ordered
+  nearest-ahead first, and the neighbouring depth-1 cell ahead started when the player nears its edge.
+- **U4 — Answered: accept.** First briefing over an unflown area has `towns.lua` names and airfields
+  only. Waypoint areas first is a later option.
+- **U5 — Answered: write the probe now, fly later.** Design proceeds without P1 data; P1 values stay
+  marked unmeasured until flown.

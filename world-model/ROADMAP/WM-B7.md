@@ -3,6 +3,7 @@
 - [x] **WM-B7 — REJECTED 2026-10-05, same day it was filed. Its rationale was removed by a user
   decision hours later; the reasoning is kept because it is the record of why the elevation grid
   has no consumer left.** #status/done Replaced by [[WM-B8]] below.
+  The 2026-10-05 "not poll elevation" direction quoted below is superseded 2026-12-28 by [[WM-B21]] U1.
 
   **Why it was filed**: to be the coarse, deterministic elevation source the *offline* LOS
   primitive would read at theatre scale once [[X-B29]] moved the live answer into DCS.

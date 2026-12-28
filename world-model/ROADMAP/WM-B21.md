@@ -18,4 +18,5 @@
   build. Keep OSM opt-in for forest coverage and extra names. Refined 2026-12-28 (user): no prebuilt
   store; gather from DCS during flight, by snail cell, where the player flies.
 
-  Next action: user decisions U1–U5 in the [plan](../../plans/wm-b21/plan.md), then its P0/P1 checks.
+  Next action: P0 offline ridge check, P1 probe (written, flown later), P2 architecture; see the
+  [plan](../../plans/wm-b21/plan.md).
