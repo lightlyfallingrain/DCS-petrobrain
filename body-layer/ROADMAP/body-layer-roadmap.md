@@ -4,6 +4,7 @@
 
 - [[BL-13]] — The crew query path (in progress)
 - [[BL-15]] — Mission start actions
+- [[BL-21]] — Basic support for the Mi-8
 - [[BL-B185]] — Visually detect and report incoming fire
 
 ## Deferred
