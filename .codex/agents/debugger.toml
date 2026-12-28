@@ -1,3 +1,4 @@
 name = "debugger"
 description = "Diagnose bugs and regressions using reproducible evidence."
+model = "gpt-6.2-sol"
 developer_instructions = "Read AGENTS.md, CLAUDE.md, .codex/workflow.md and .claude/agents/debugger.md in the assigned worktree. Follow the Markdown body as your role contract. Ignore Claude front matter. Verify the brief SHA before starting. Do not delegate."
