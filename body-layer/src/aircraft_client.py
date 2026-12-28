@@ -678,6 +678,10 @@ class AircraftLayerClient:
             timeout_s=_WINGMAN_SIGHTLINES_TIMEOUT_S,
         )
 
+    def post_cover_me(self) -> None:
+        """Submit one flight-wide stock DCS Cover Me shortcut request."""
+        self._post_json("/command/cover_me", {})
+
     def post_wingman_goal(self, message: dict[str, object]) -> None:
         """`POST /command/wingman` -> one WB-3 wingbrain goal
         (`aircraft-layer/src/schema/wingman_command.py`) to the mission-start

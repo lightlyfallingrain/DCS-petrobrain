@@ -10433,6 +10433,7 @@ def main() -> None:
         ),
         radio_worker.retune if radio_worker is not None else None,
         status=wingbrain_manager.status,
+        request_cover_me=aircraft_client.post_cover_me,
         request_formation=wingbrain_manager.request_formation,
         flight_numbers=lambda: (brain.number for brain in wingbrain_manager.wingbrains),
         contacts=contact_radio,

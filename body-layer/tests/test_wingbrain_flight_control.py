@@ -419,3 +419,11 @@ def test_client_posts_wingman_goal(goal_server: tuple[str, list[Any]]) -> None:
     message = {"sequence": 1, "number": 2, "goal_id": 7, "kind": "rejoin"}
     AircraftLayerClient(base_url=url).post_wingman_goal(message)
     assert received == [("/command/wingman", message)]
+
+
+def test_client_posts_cover_me_without_a_target(
+    goal_server: tuple[str, list[Any]],
+) -> None:
+    url, received = goal_server
+    AircraftLayerClient(base_url=url).post_cover_me()
+    assert received == [("/command/cover_me", {})]

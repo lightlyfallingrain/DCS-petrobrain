@@ -426,6 +426,13 @@ def test_the_radio_prompt_contains_formation_names() -> None:
     assert {"formation", "echelon", "wedge", "abreast", "column"} <= set(prompt)
 
 
+def test_shipped_cover_me_rule_parses_numbered_call() -> None:
+    match = match_radio_transcript("Two, cover me", RADIO)
+    assert match.radio_addressee == 2
+    assert match.token == "wingman_cover_me"
+    assert not match.slots
+
+
 def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
     assert {rule.id for rule in RADIO} == {
         "wingman_speed",
@@ -436,6 +443,7 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
         "wingman_disengage",
         "wingman_status",
         "wingman_formation",
+        "wingman_cover_me",
         "wingman_bingo_ack",
         "wingman_radio_channel",
     }

@@ -1,6 +1,6 @@
 --[[
 Petrobrain / effectors -- the generic cockpit-arg channel (watch_args/
-read_args) and the unrestricted cockpit-switch write. One of the
+read_args), cockpit-switch writes, and the stock Cover Me input. One of the
 `dofile`-loaded module chunks `Export.lua` (the loader) composes. Depends
 only on `core` (loaded first), read as bare globals.
 --]]
@@ -262,6 +262,12 @@ local function handle_cockpit_switch_command(data, t)
     end)
 end
 
+-- WB-B4 temporary workaround. The documented stock shortcut applies to
+-- the flight. Replace it when an addressed stock dispatch is available.
+local function handle_cover_me_command()
+    safe_call(function() LoSetCommand(119) end)
+end
+
 -- Sends the continuous watched-args feed's own change-gated line --
 -- called inside the 5 Hz export section, *after* the telemetry line's own
 -- send has succeeded (so `client` is alive and `LoGetSelfData` worked,
@@ -327,6 +333,7 @@ end
 M.admit_read = admit_read
 M.handle_watch_args_command = handle_watch_args_command
 M.handle_read_args_command = handle_read_args_command
+M.handle_cover_me_command = handle_cover_me_command
 M.handle_cockpit_switch_command = handle_cockpit_switch_command
 M.push_watched_args_state = push_watched_args_state
 M.force_resend = force_resend

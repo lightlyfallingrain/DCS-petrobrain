@@ -17,6 +17,7 @@ from time import monotonic
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from aircraft_client import AircraftLayerError
 from belief.ptt_hold import PttHoldGate
 from belief.speech_worker import SpeechWorker
 from rules.actions import WingmanScope
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 _SET_CHANNEL = "wingman_radio_channel"
 _STATUS = "wingman_status"
+_COVER_ME = "wingman_cover_me"
 _FORMATION = "wingman_formation"
 _FORMATIONS = frozenset(
     {
@@ -266,6 +268,7 @@ class WingmanRadio:
         flight_numbers: Callable[[], Iterable[int]] = tuple,
         contacts: ContactRadio | None = None,
         request_formation: Callable[[str], bool] | None = None,
+        request_cover_me: Callable[[], None] | None = None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -280,6 +283,7 @@ class WingmanRadio:
         self._flight_numbers = flight_numbers
         self._contacts = contacts
         self._request_formation = request_formation
+        self._request_cover_me = request_cover_me
 
     def receive(self, call: RadioReception) -> bool:
         if isinstance(call, RadioContactCall):
@@ -348,6 +352,9 @@ class WingmanRadio:
         if token == _FORMATION:
             self._formation_command(slots, recipients, received)
             return False
+        if token == _COVER_ME:
+            self._cover_me_command(recipients, received)
+            return False
         if token in _TARGET_RULES:
             return self._target_command(token, slots, recipients, received)
         self._scope.begin(recipients=recipients)
@@ -366,6 +373,29 @@ class WingmanRadio:
             logger.info("radio: %s reached no wingman, nobody answers", token)
         self._respond(numbers, outcome.lines, received)
         return False
+
+    def _cover_me_command(
+        self,
+        recipients: frozenset[int] | None,
+        received: RadioCommand | None,
+    ) -> None:
+        flight = frozenset(self._flight_numbers())
+        addressed = flight if recipients is None else recipients & flight
+        if not addressed:
+            self._respond([], [], received)
+            return
+
+        line = "Unable to send cover request."
+        if self._request_cover_me is not None:
+            try:
+                # The stock shortcut addresses the flight even when this
+                # transmission reached only one wingman.
+                self._request_cover_me()
+            except AircraftLayerError as exc:
+                logger.warning("cover request not sent: %s", exc)
+            else:
+                line = "Requested cover from the flight."
+        self._respond(sorted(addressed), [line], received)
 
     def _formation_command(
         self,
