@@ -16,7 +16,7 @@ Merged, DoD-complete scope is closed. Routine flight/use feedback is collected i
 |---|---|---|---|---|
 | World Model | Theatre query service | WM-M13 (2026-12-28) | P1 gather probe flight; WM-M14 | [`world-model/ROADMAP/`](world-model/ROADMAP/world-model-roadmap.md) |
 | Aircraft Layer | DCS I/O | AC-8 (2026-10-16) | Backlog | [`aircraft-layer/ROADMAP/`](aircraft-layer/ROADMAP/aircraft-layer-roadmap.md) |
-| Body Layer | Active crew runtime | BL-18 (2026-12-23) | X-T32 → X-T29; BL-15, BL-21 (Mi-8) and BL-22 (Gazelle) open, BL-8 deferred | [`body-layer/ROADMAP/`](body-layer/ROADMAP/body-layer-roadmap.md) |
+| Body Layer | Active crew runtime | BL-18 (2026-12-23) | X-T32 → X-T29; BL-15, BL-21 (Mi-8), BL-22 (Gazelle) and BL-23 (Ka-50) open, BL-8 deferred | [`body-layer/ROADMAP/`](body-layer/ROADMAP/body-layer-roadmap.md) |
 | Brain Layer | Async model peer | BR-2 (2026-12-23) | Flight feedback in batches | [`brain-layer/ROADMAP/`](brain-layer/ROADMAP/brain-layer-roadmap.md) |
 | Audio Adapter | TTS and intercom | AA-6 (2026-10-20) | AA-4.7 | [`audio-adapter/ROADMAP/`](audio-adapter/ROADMAP/audio-adapter-roadmap.md) |
 | Mission Interpreter | Shared LAN mission brief | MI-10 (2026-12-15) | MI-B8, MI-B11 | [`mission-interpreter/ROADMAP/`](mission-interpreter/ROADMAP/mission-interpreter-roadmap.md) |
