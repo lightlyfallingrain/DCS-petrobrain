@@ -66,6 +66,9 @@ every gather tick (world-model, ~1 Hz):
   `describe_position`, which already prefers probe data. body-layer is unchanged: nothing there reads
   elevation or surface type from `describe_position` (`elevation_at` has no caller).
 - **Run**: `run-scripts/run-world-model-gather.sh`, launcher service `world-gather` (Mac).
+- **Debug trace** (user, 2026-12-28): `--gather-log` JSONL, on in the run script at
+  `world-model/logs/gather.jsonl`. Records and fields: `gather/trace.py`. The Hook logs each call's
+  bridge time to `dcs.log` (`PetrobrainLineOfSight`, `gather:`).
 
 ## Stages
 

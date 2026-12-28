@@ -9,6 +9,7 @@ nothing; the cell stays queued.
 
 import datetime
 import logging
+import math
 import random
 import sqlite3
 import time
@@ -26,7 +27,8 @@ from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
 from .client import CollectorClient, CollectorUnavailable
 from .ingest import IngestOutcome, ingest_cell, mark_empty_cell
 from .lattice import cell_runs
-from .planner import LeafIndex, PlannerSettings, plan_queue
+from .planner import LeafIndex, PlannerSettings, lead_point, plan_queue
+from .trace import GatherTrace
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +63,10 @@ class Gatherer:
         settings: GatherSettings,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        trace: GatherTrace | None = None,
     ) -> None:
         self._client = client
+        self._trace = trace if trace is not None else GatherTrace(None)
         self._dir = world_model_dir
         self._settings = settings
         self._clock = clock
@@ -104,17 +108,35 @@ class Gatherer:
         self._index = LeafIndex(theatre, self._settings.planner.leaf_depth)
         self._skipped = set()
         logger.info("gathering for %s into %s", theatre, path)
+        planner = self._settings.planner
+        self._trace.write(
+            "session",
+            theatre=theatre,
+            probe_store=str(path),
+            leaf_depth=planner.leaf_depth,
+            radius_m=planner.radius_m,
+            lead_time_s=planner.lead_time_s,
+            lead_max_m=planner.lead_max_m,
+            moving_mps=planner.moving_mps,
+            interval_s=self._settings.interval_s,
+            answer_timeout_s=self._settings.answer_timeout_s,
+        )
 
     def step(self) -> IngestOutcome | None:
         """One cell at most. `None` when nothing was stored or marked."""
         theatre = self._client.theatre()
-        if theatre is None or theatre not in THEATRE_PROJECTIONS:
+        if theatre is None:
+            self._trace.write("idle", reason="no_theatre")
+            return None
+        if theatre not in THEATRE_PROJECTIONS:
+            self._trace.write("idle", reason="unknown_theatre", theatre=theatre[:64])
             return None
         self._use_theatre(theatre)
         conn, index = self._conn, self._index
         assert conn is not None and index is not None
         ownship = self._client.ownship()
         if ownship is None:
+            self._trace.write("idle", reason="no_ownship")
             return None
         queried = queried_cells(conn, "elevation") | self._skipped
         queue = plan_queue(
@@ -126,11 +148,34 @@ class Gatherer:
             queried,
             self._settings.planner,
         )
+        if self._trace.enabled:
+            lead_x, lead_z, lead_m = lead_point(
+                ownship.x,
+                ownship.z,
+                ownship.heading_rad,
+                ownship.speed_mps,
+                self._settings.planner,
+            )
+            self._trace.write(
+                "plan",
+                x=round(ownship.x, 1),
+                z=round(ownship.z, 1),
+                heading_deg=round(math.degrees(ownship.heading_rad) % 360.0, 1),
+                speed_mps=round(ownship.speed_mps, 1),
+                lead_x=round(lead_x, 1),
+                lead_z=round(lead_z, 1),
+                lead_m=round(lead_m, 1),
+                queried=len(queried),
+                skipped=len(self._skipped),
+                queue_len=len(queue),
+                head=queue[:5],
+            )
         empties = 0
         for ref in queue:
             runs = cell_runs(theatre, ref)
             if not runs:
                 mark_empty_cell(conn, ref)
+                self._trace.write("empty_cell", cell=ref)
                 empties += 1
                 if empties >= _MAX_EMPTY_PER_STEP:
                     return IngestOutcome.EMPTY_CELL
@@ -141,8 +186,11 @@ class Gatherer:
             ):
                 logger.error("cell %s too big for one request; skipped", ref)
                 self._skipped.add(ref)
+                self._trace.write("skip", cell=ref, reason="oversized", runs=len(runs))
                 continue
             return self._ask(conn, ref, runs)
+        if not empties:
+            self._trace.write("idle", reason="queue_empty")
         return IngestOutcome.EMPTY_CELL if empties else None
 
     def _ask(
@@ -150,11 +198,16 @@ class Gatherer:
     ) -> IngestOutcome | None:
         self._seq += 1
         seq = self._seq
+        points = sum(n for *_, n in runs)
         self._client.send_gather(seq, runs)
-        deadline = self._clock() + self._settings.answer_timeout_s
+        self._trace.write("request", seq=seq, cell=ref, runs=len(runs), points=points)
+        sent_at = self._clock()
+        deadline = sent_at + self._settings.answer_timeout_s
+        latest_seq: int | None = None
         while self._clock() < deadline:
             self._sleep(self._settings.answer_poll_s)
             answer = self._client.latest_gather()
+            latest_seq = None if answer is None else answer.seq
             if answer is not None and answer.seq == seq:
                 outcome = ingest_cell(
                     conn,
@@ -166,6 +219,22 @@ class Gatherer:
                 )
                 if outcome is IngestOutcome.INCOMPLETE:
                     self._skipped.add(ref)
+                    self._trace.write("skip", cell=ref, reason="incomplete")
+                heights = [h for h in answer.heights_m if h is not None]
+                self._trace.write(
+                    "answer",
+                    seq=seq,
+                    cell=ref,
+                    outcome=outcome.value,
+                    wait_s=round(self._clock() - sent_at, 3),
+                    bridge_call_ms=round(answer.bridge_call_ms, 3),
+                    points_asked=points,
+                    points_answered=len(answer.heights_m),
+                    failed_heights=sum(h is None for h in answer.heights_m),
+                    failed_surfaces=sum(v is None for v in answer.surface_types),
+                    height_min_m=min(heights) if heights else None,
+                    height_max_m=max(heights) if heights else None,
+                )
                 logger.info(
                     "cell %s: %s, %d points, bridge %.2f ms",
                     ref,
@@ -177,6 +246,13 @@ class Gatherer:
         logger.info(
             "cell %s: no answer in %.1f s", ref, self._settings.answer_timeout_s
         )
+        self._trace.write(
+            "timeout",
+            seq=seq,
+            cell=ref,
+            wait_s=round(self._clock() - sent_at, 3),
+            latest_seq=latest_seq,
+        )
         return None
 
     def run_forever(self) -> None:
@@ -186,6 +262,9 @@ class Gatherer:
                 self.step()
             except CollectorUnavailable as exc:
                 logger.info("collector unavailable: %s", exc)
+                self._trace.write(
+                    "idle", reason="collector_unavailable", detail=str(exc)[:200]
+                )
             remaining = self._settings.interval_s - (self._clock() - started)
             if remaining > 0:
                 self._sleep(remaining)

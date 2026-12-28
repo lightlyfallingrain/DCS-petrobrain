@@ -9,6 +9,7 @@ from pathlib import Path
 from .client import CollectorClient
 from .planner import PlannerSettings
 from .runner import Gatherer, GatherSettings
+from .trace import GatherTrace
 
 
 def main() -> None:
@@ -29,6 +30,12 @@ def main() -> None:
         default=PlannerSettings.radius_m / 1000.0,
         help="cells farther than this drop out of the queue",
     )
+    parser.add_argument(
+        "--gather-log",
+        type=Path,
+        default=None,
+        help="JSONL trace of every gather step (gather.trace); off when omitted",
+    )
     args = parser.parse_args()
     if not 0.25 <= args.interval_s <= 60.0:
         parser.error("--interval-s must be within 0.25-60 s")
@@ -39,13 +46,20 @@ def main() -> None:
         planner=PlannerSettings(radius_m=args.radius_km * 1000.0),
         interval_s=args.interval_s,
     )
-    gatherer = Gatherer(CollectorClient(args.collector), args.world_model_dir, settings)
+    try:
+        trace = GatherTrace(args.gather_log)
+    except OSError as exc:
+        parser.error(f"--gather-log: {exc}")
+    gatherer = Gatherer(
+        CollectorClient(args.collector), args.world_model_dir, settings, trace=trace
+    )
     try:
         gatherer.run_forever()
     except KeyboardInterrupt:
         pass
     finally:
         gatherer.close()
+        trace.close()
 
 
 if __name__ == "__main__":

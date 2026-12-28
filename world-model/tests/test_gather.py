@@ -2,6 +2,7 @@
 queue rules the user set (decision M2), storing answers, and the loop
 against a fake collector."""
 
+import json
 import math
 import sqlite3
 from pathlib import Path
@@ -15,6 +16,7 @@ from gather.ingest import IngestOutcome, ingest_cell
 from gather.lattice import Run, cell_runs, run_points
 from gather.planner import LeafIndex, PlannerSettings, plan_queue
 from gather.runner import Gatherer, GatherSettings, theatre_probe_path
+from gather.trace import GatherTrace
 from probe_store.models import ChunkStatus
 from probe_store.reader import queried_cells, sample_probe_grid
 from probe_store.schema import PROBE_SCHEMA_VERSION
@@ -230,7 +232,9 @@ class _Clock:
         self.now += seconds
 
 
-def _gatherer(tmp_path: Path, collector: _FakeCollector) -> Gatherer:
+def _gatherer(
+    tmp_path: Path, collector: _FakeCollector, trace: GatherTrace | None = None
+) -> Gatherer:
     clock = _Clock()
     return Gatherer(
         collector,  # type: ignore[arg-type]
@@ -238,7 +242,55 @@ def _gatherer(tmp_path: Path, collector: _FakeCollector) -> Gatherer:
         GatherSettings(planner=SETTINGS),
         clock=clock,
         sleep=clock.sleep,
+        trace=trace,
     )
+
+
+def _records(path: Path) -> list[dict[str, object]]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_trace_records_a_served_cell(tmp_path: Path) -> None:
+    log = tmp_path / "logs" / "gather.jsonl"
+    trace = GatherTrace(log)
+    collector = _FakeCollector()
+    gatherer = _gatherer(tmp_path / "store", collector, trace)
+    gatherer.step()
+    gatherer.close()
+    trace.close()
+    records = _records(log)
+    assert [r["event"] for r in records] == ["session", "plan", "request", "answer"]
+    plan, request, answer = records[1:]
+    assert plan["speed_mps"] == 0.0 and plan["lead_m"] == 0.0
+    assert plan["head"][0] == _leaf(X0, Z0)  # type: ignore[index]
+    assert request["cell"] == answer["cell"] == _leaf(X0, Z0)
+    assert answer["outcome"] == "stored"
+    assert answer["points_asked"] == answer["points_answered"] == request["points"]
+    assert answer["failed_heights"] == 0
+    assert isinstance(answer["bridge_call_ms"], float)
+
+
+def test_trace_records_timeouts_and_collapses_repeated_idles(tmp_path: Path) -> None:
+    log = tmp_path / "gather.jsonl"
+    trace = GatherTrace(log)
+    waiting = _gatherer(tmp_path / "a", _FakeCollector(theatre=None), trace)
+    for _ in range(3):
+        waiting.step()
+    silent = _gatherer(tmp_path / "b", _FakeCollector(answers=False), trace)
+    silent.step()
+    silent.close()
+    trace.close()
+    events = [r["event"] for r in _records(log)]
+    assert events == ["idle", "session", "plan", "request", "timeout"]
+    timeout = _records(log)[-1]
+    assert timeout["latest_seq"] is None and timeout["wait_s"] >= 3.0  # type: ignore[operator]
+
+
+def test_no_trace_writes_nothing(tmp_path: Path) -> None:
+    gatherer = _gatherer(tmp_path, _FakeCollector())
+    gatherer.step()
+    gatherer.close()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["syria-full-probe.sqlite"]
 
 
 def test_loop_on_a_cold_start_gathers_the_players_cell_first(tmp_path: Path) -> None:

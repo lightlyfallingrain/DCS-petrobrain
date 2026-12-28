@@ -118,6 +118,14 @@ def _ahead_weighted(
     return distance * (2.0 - cos_off)
 
 
+def lead_point(
+    x: float, z: float, heading_rad: float, speed_mps: float, settings: PlannerSettings
+) -> tuple[float, float, float]:
+    """`(x, z, distance)` of the lead point the queue is centred on."""
+    lead = min(max(speed_mps, 0.0) * settings.lead_time_s, settings.lead_max_m)
+    return x + lead * math.cos(heading_rad), z + lead * math.sin(heading_rad), lead
+
+
 def plan_queue(
     index: LeafIndex,
     x: float,
@@ -143,11 +151,8 @@ def plan_queue(
             if ref is not None:
                 tops.add(ref)
 
-    speed = max(speed_mps, 0.0)
-    moving = speed >= settings.moving_mps
-    lead = min(speed * settings.lead_time_s, settings.lead_max_m)
-    lead_x = x + lead * math.cos(heading_rad)
-    lead_z = z + lead * math.sin(heading_rad)
+    moving = speed_mps >= settings.moving_mps
+    lead_x, lead_z, _lead = lead_point(x, z, heading_rad, speed_mps, settings)
     holding = {
         depth: _ref_at(theatre, lead_x, lead_z, depth)
         for depth in range(1, settings.leaf_depth + 1)
