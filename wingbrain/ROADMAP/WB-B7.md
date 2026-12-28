@@ -1,6 +1,6 @@
 # WB-B7 — Incoming fire detection
 
-- [x] **WB-B7 — Incoming fire detection research** #status/closed
+- [x] **WB-B7 — Incoming fire detection research** #status/done
 
 Petrovich's [firing event hook](../../aircraft-layer/dcs-export/petrobrain-firing-events-hook.lua)
 uses `S_EVENT_SHOOTING_START` for gunfire and reduces the event target to a
