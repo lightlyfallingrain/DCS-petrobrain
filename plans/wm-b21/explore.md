@@ -1,9 +1,25 @@
 # WM-B21 exploration
 
-Base revision `be41d2d47042d26a272fac52b982d8b9f45f9def`. The user selected B for Petrobrain, a single-player DCS World simulation add-on. Core use should require neither external downloads nor a full-theatre build. Forest coverage and extra OSM names remain opt-in.
+Petrobrain is a single-player DCS World simulation add-on; nothing controls real hardware.
 
-- **Settlement outlines.** The October 5 elevation-cost probe already confirms that a sphere search returns building objects. Measure candidate sweep sizes in sparse and dense areas, including the cost of collecting all positions, then compare outlines with known settlements. Record coverage gaps and per-batch frame cost. [Probe results](../../aircraft-layer/research/2026-10-05-elevation-cost-probe-results.md)
-- **Ridges and valleys.** Reuse the existing `terrain_points` mechanism. Compare local classifications with the existing whole-tile output over their shared interior. Record batch time against the 2 ms working budget, time to first classification and disagreement near the edges. Include the documented classifier margin. [Probe store notes](../../world-model/docs/M8_PROBE_STORE.md)
-- **Mission enrichment.** The documented workflow accepts a standalone `.miz` before flight. Preserve offline enrichment in the design. [Mission interpreter workflow](../../mission-interpreter/RUN.md)
+## Goal (user, 2026-12-28)
 
-Next action: establish live probe execution access and verify the two remaining measurements before selecting the runtime design.
+No prebuilt whole-theatre store. Gather world data from DCS during flight, where the player actually
+flies, into a persistent per-theatre store. Unused areas cost no storage and no build.
+
+- Lua queries raw data only; no processing in Lua. The aircraft layer forwards it; world-model
+  processes it in its own service as it arrives.
+- Query only what world-model does not hold yet.
+- Recursive snail-grid gathering keeps the frame cost small. Target: the player's one-digit snail
+  cell (for example `CG 5`). Start at the player's leaf cell (for example `CG 5-1-2-3-4`), take its
+  siblings (wrapping round to 1–3), pop up a level, descend into the next cell, repeat until `CG 5` is
+  covered. Leaf depth: the largest cell whose single query has minimal FPS cost (for example depth 5).
+- Elevation on a fixed grid, for example 100 m. Roads, airfields, beacons, settlements, terrain type,
+  forest if possible.
+
+## Earlier decision kept
+
+2026-12-27: option B (DCS first, OSM opt-in for forest and extra names). The goal above refines B:
+everything DCS can supply is gathered live and kept.
+
+Design and open decisions: [plan](plan.md).

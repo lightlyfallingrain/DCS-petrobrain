@@ -15,7 +15,7 @@
   | D | Finish decoding `.surface5` heights (maybe trees) for an offline DCS-native build | no external downloads, still a build | only if the format holds across theatres | none if trees decode | 1–2 weeks, uncertain; layout checked on Syria only |
 
   Decision (2026-12-27): B. Core use should require neither external downloads nor a full-theatre
-  build. Keep OSM opt-in for forest coverage and extra names.
+  build. Keep OSM opt-in for forest coverage and extra names. Refined 2026-12-28 (user): no prebuilt
+  store; gather from DCS during flight, by snail cell, where the player flies.
 
-  Next action: establish feasibility before changing runtime data sources. See the
-  [probe scope](../../plans/wm-b21/explore.md).
+  Next action: user decisions U1–U5 in the [plan](../../plans/wm-b21/plan.md), then its P0/P1 checks.
