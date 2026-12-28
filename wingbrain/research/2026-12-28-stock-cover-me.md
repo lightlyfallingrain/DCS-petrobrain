@@ -1,0 +1,9 @@
+# Stock DCS Cover Me
+
+- The [Eagle Dynamics Black Shark 3 manual](https://www.digitalcombatsimulator.com/upload/iblock/ece/ak5ecs04jakt38ubluxzfjqpv5k3zp5p/DCS_BS3_Flight_Manual_EN.pdf#page=528) describes Cover Me as an order to interrupt current tasks and cover the player when threatened by enemy aircraft. It documents both the Flight menu and the individual Wingman 2 menu.
+- The [Eagle Dynamics Yak-52 manual](https://www.digitalcombatsimulator.com/upload/iblock/c7e/DCS%20Yak-52%20Manual%20EN.pdf#page=176) describes the default keyboard shortcut as flight-wide. Community [input definitions](https://forum.dcs.world/topic/102319-input-lua-changesupdates/page/2/) identify the shortcut as `iCommandPlaneCoverMySix` and label it Easy Communication only. The [community command list](https://modding.caffeinesimulations.com/Database/iCommands/) gives its numeric ID as 119.
+- A [DCS Theatre Control report](https://forum.dcs.world/topic/392924-dcs-theatre-control-formerly-dcs-atc-free-offline-voice-atc-for-every-airfield-on-every-map-srs/page/4/) describes selecting stock menu entries by voice, including Cover Me. The report does not establish a callable interface for Petrobrain.
+
+The synced stock Export.lua reference lists action 119 as Cover My Six and demonstrates calling discrete actions with just the command number. The DCS installation and Saved Games paths were unavailable. The manuals establish the intended command behavior in the named modules. Current Mi-24P behavior, recipient selection from a script, and interaction with Wingbrain controller tasks remain unverified.
+
+The next evidence needed is a stock dispatch callable from a Petrobrain-accessible Lua context that selects exactly one wingman. Check in a flight with at least two eligible AI wingmen so a flight-wide dispatch is observable.

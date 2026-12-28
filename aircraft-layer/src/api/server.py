@@ -77,6 +77,7 @@ swallow) -- except the audio paths, below.
   to the mission-start Hook's listener.
 - `POST /command/message` `{"text"}` -- one DCS on-screen text message
   (BL-B182, `schema.screen_message`) to the same listener.
+- `POST /command/cover_me` `{}` -- submits the stock flight-wide DCS Cover Me shortcut.
 - `POST /command/cockpit_switch` `{"device", "cmd", "value"}` -- writes *any*
   clickable cockpit control; **no allow-list**, by user direction (see
   `aircraft-layer/CLAUDE.md`'s "What this is" section).
@@ -204,6 +205,7 @@ _COMMAND_LOOK_DIRECTION_PATH = "/command/look_direction"
 _COMMAND_PROBE_POINTS_PATH = "/command/probe_points"
 _COMMAND_TERRAIN_POINTS_PATH = "/command/terrain_points"
 _COMMAND_WINGMAN_SIGHTLINES_PATH = "/command/wingman_sightlines"
+_COMMAND_COVER_ME_PATH = "/command/cover_me"
 _COMMAND_COCKPIT_SWITCH_PATH = "/command/cockpit_switch"
 _COMMAND_WATCH_ARGS_PATH = "/command/watch_args"
 _QUERY_READ_ARGS_PATH = "/query/read_args"
@@ -825,6 +827,9 @@ def _make_handler(
             if path == _AUDIO_STOP_PATH:
                 self._handle_audio_stop()
                 return
+            if path == _COMMAND_COVER_ME_PATH:
+                self._handle_command_cover_me()
+                return
             if path == _COMMAND_COCKPIT_SWITCH_PATH:
                 self._handle_command_cockpit_switch()
                 return
@@ -1216,6 +1221,30 @@ def _make_handler(
 
             try:
                 look_direction_sender.send_terrain_points(seq, points)
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
+
+        def _handle_command_cover_me(self) -> None:
+            if command_sender is None:
+                self._respond_json(503, {"error": "command channel not configured"})
+                return
+
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 2 <= length <= 64:
+                    raise ValueError("invalid length for an empty JSON object")
+                data = json.loads(self.rfile.read(length).decode("utf-8"))
+            except ValueError:
+                self._respond_json(400, {"error": "body must be an empty JSON object"})
+                return
+            if data != {}:
+                self._respond_json(400, {"error": "body must be an empty JSON object"})
+                return
+
+            try:
+                command_sender.send_cover_me()
             except CommandSendError as exc:
                 self._respond_json(500, {"error": str(exc)})
                 return

@@ -114,6 +114,18 @@ class CommandSender:
             )
             raise CommandSendError(f"failed to send command {mode!r}: {exc}") from exc
 
+    def send_cover_me(self) -> None:
+        """Submit the fixed flight-wide Cover Me op to the Export listener."""
+        try:
+            if self._socket is None:
+                self.open()
+            sock = self._socket
+            assert sock is not None
+            sock.sendto(b'{"op":"cover_me"}', (self._host, self._port))
+        except OSError as exc:
+            logger.warning("cover-me command send failed", exc_info=True)
+            raise CommandSendError(f"failed to send cover-me command: {exc}") from exc
+
     def send_cockpit_switch(self, device: int, cmd: int, value: float) -> None:
         """Send `{"op": "cockpit_switch", "device": device, "cmd": cmd,
         "value": value}` to `Export.lua`'s command listener -- the generic

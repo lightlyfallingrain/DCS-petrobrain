@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 import pytest
 from test_wingbrain_lifecycle import FakeFeeds, _roster
 
+from aircraft_client import AircraftLayerError
 from belief.audio_client import AudioAdapterClient
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
@@ -224,6 +225,56 @@ class TestFormation:
         )
         assert feeds.sent == []
         assert shipped.said == ["Two, Unable to send formation request.", "Three."]
+
+
+class TestCoverMe:
+    @pytest.mark.parametrize(
+        ("addressee", "recipients", "expected_readbacks"),
+        [
+            (2, {2}, ["Two, Requested cover from the flight."]),
+            ("flight", {2, 3}, ["Two, Requested cover from the flight.", "Three."]),
+            (2, set(), []),
+            (4, {4}, []),
+        ],
+    )
+    def test_requests_cover_once_for_eligible_recipients(
+        self,
+        shipped: Radio,
+        monkeypatch: pytest.MonkeyPatch,
+        addressee: RadioAddressee,
+        recipients: set[int],
+        expected_readbacks: list[str],
+    ) -> None:
+        requests: list[None] = []
+        monkeypatch.setattr(
+            shipped.radio, "_request_cover_me", lambda: requests.append(None)
+        )
+        shipped.radio.receive(
+            RadioCommand(
+                "cover me",
+                "wingman_cover_me",
+                {},
+                frozenset(recipients),
+                addressee=addressee,
+            )
+        )
+        assert requests == ([None] if expected_readbacks else [])
+        assert shipped.said == expected_readbacks
+        assert shipped.queued() == []
+
+    def test_failed_transport_answers_unable(
+        self, shipped: Radio, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fail() -> None:
+            raise AircraftLayerError("simulated failure")
+
+        monkeypatch.setattr(shipped.radio, "_request_cover_me", fail)
+        shipped.radio.receive(
+            RadioCommand(
+                "cover me", "wingman_cover_me", {}, frozenset({2}), addressee=2
+            )
+        )
+        assert shipped.said == ["Two, Unable to send cover request."]
 
 
 class TestReadback:

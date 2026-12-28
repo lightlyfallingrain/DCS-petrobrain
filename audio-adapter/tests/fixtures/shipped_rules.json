@@ -763,6 +763,14 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_cover_me",
+  "patterns": [
+   "cover me"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_disengage",
   "patterns": [
    "disengage",
