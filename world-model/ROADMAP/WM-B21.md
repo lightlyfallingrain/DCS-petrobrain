@@ -18,5 +18,8 @@
   build. Keep OSM opt-in for forest coverage and extra names. Refined 2026-12-28 (user): no prebuilt
   store; gather from DCS during flight, by snail cell, where the player flies.
 
-  Next action: P0 offline ridge check, P1 probe (written, flown later), P2 architecture; see the
+  Ridges/valleys from gathered heights: exact per cell with a 1.8 km margin, lines traced area-wide
+  (`world-model/research/2026-12-28-wm-b21-ridge-window-check.md`).
+
+  Next action: P1 probe (written, flown later), P2 architecture; see the
   [plan](../../plans/wm-b21/plan.md).

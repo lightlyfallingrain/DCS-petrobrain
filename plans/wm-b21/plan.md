@@ -1,7 +1,7 @@
 # WM-B21 — gather world data from DCS where the player flies
 
 Petrobrain is a single-player DCS World simulation add-on; nothing controls real hardware.
-Goal and the user's gathering scheme: [explore](explore.md). Status: design; decisions answered; P1 not flown.
+Goal and the user's gathering scheme: [explore](explore.md). Status: design; decisions answered; P0 done; P1 not written yet.
 
 ## Architecture
 
@@ -24,8 +24,10 @@ Goal and the user's gathering scheme: [explore](explore.md). Status: design; dec
 - Planner and coverage live in world-model, so "already have it" has one owner.
 - Lattice points sit on a fixed DCS x/z grid (100 m). Each point belongs to the snail leaf cell it falls
   in, so cells neither overlap nor leave gaps, even though snail cells are slightly skewed in DCS x/z.
-- Processing runs when inputs are complete: ridges/valleys for a depth-2 cell (11.1 km) once it and its
-  1.8 km classifier margin are covered; settlement outlines once a building cluster's cells are all covered.
+- Processing runs when inputs are complete. Ridge/valley classes and skeleton of a depth-2 cell (11.1 km)
+  are exact once it and a 2 km margin are covered (P0). Lines are traced over the whole covered area and
+  re-traced as it grows; lines reaching its frontier are provisional. Settlement outlines once a
+  building cluster's cells are all covered.
 
 ## Data kinds
 
@@ -37,7 +39,7 @@ Goal and the user's gathering scheme: [explore](explore.md). Status: design; dec
 | Roads | `land.getClosestPointOnRoads` from lattice points | chain snapped points into lines | exists; fit and cost unmeasured. Fallback: `.routes` read on Windows (2.25 GB on Syria) |
 | Airfields, runways | `world.getAirbases()` once per mission | as today | not read yet |
 | Names, beacons | no scripting API known: `towns.lua`, `beacons.lua` read once per theatre by the collector, DCS install read-only | as today | file ingest exists |
-| Ridges, valleys | gathered heights | existing geomorphons pipeline | edge effect: check P0 |
+| Ridges, valleys | gathered heights | existing geomorphons pipeline; per-cell skeleton, area-wide tracing | P0: exact with 1.8 km margin at 90 m |
 | Forest | none: no call sees trees (11 flights) | OSM opt-in only (WM-B21 B) | `aircraft-layer/research/2026-09-29-tree-los-probe-results.md` |
 
 ## Gathering budget
@@ -59,8 +61,10 @@ Goal and the user's gathering scheme: [explore](explore.md). Status: design; dec
 
 ## Stages
 
-- **P0, offline, no flight.** Ridges/valleys from a depth-2 window plus margin against the whole-tile
-  output on SRTM. Record edge disagreement by margin, and compute time.
+- **P0, offline — done.** Classes and skeleton match the whole-tile output from a 1.8 km margin;
+  traced lines differ by about 8 % unless traced over the wider area; under 0.1 s per cell; ready
+  about 1.7 min after gathering starts. Evidence:
+  `world-model/research/2026-12-28-wm-b21-ridge-window-check.md`.
 - **P1, one probe flight, DCS alone.** A probe Hook (precedent: `petrobrain-elevation-cost-probe-hook.lua`)
   measures `getSurfaceType`, capped scenery search per cell in a village and a city, road snapping
   against the existing roadnet, `getAirbases` completeness, and felt stutter at 2 ms per call at 1 Hz
