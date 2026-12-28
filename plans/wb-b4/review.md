@@ -10,9 +10,9 @@ Next action is Performance & Security review, followed by DoD.
 
 ## DoD repair review
 
-Reviewer verdict **NEEDS REVISION** at `e1814a72`.
+Reviewer verdict **APPROVED** at `ecea109c`. No required findings.
 
-- The only runtime diff since `cf9216a0` adds the required `cover` and `me` pronunciations. All 31 phonetics tests passed, including shipped-rule vocabulary coverage.
-- The accepted-items ledger still reports U1 unanswered. It requires a line starting with `**Answered`, while the plan puts the marker after the U1 heading. Move the marker to its own line and verify the ledger reports accepted IDs accounted for.
+- The only runtime diff since `cf9216a0` adds the required `cover` and `me` pronunciations. All 31 phonetics tests passed at `e1814a72`, including shipped-rule vocabulary coverage. The follow-up changes plan metadata only.
+- The corrected U1 marker is recognized. The accepted-items ledger reports all accepted IDs accounted for.
 
-Next action is implementation correction and independent recheck of the ledger.
+Next action is DoD re-verification.
