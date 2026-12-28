@@ -122,6 +122,7 @@ class Gatherer:
             ownship.x,
             ownship.z,
             ownship.heading_rad,
+            ownship.speed_mps,
             queried,
             self._settings.planner,
         )

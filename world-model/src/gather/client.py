@@ -21,6 +21,8 @@ class Ownship:
     x: float
     z: float
     heading_rad: float
+    #: True airspeed; 0 when the sample has none (a cold start reads ~0).
+    speed_mps: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,9 @@ class CollectorClient:
                 return None
             values.append(float(value))
         x, z, heading = values
-        return Ownship(x, z, heading)
+        tas = sample.get("tas_mps")
+        speed = float(tas) if _is_finite_number(tas) else 0.0
+        return Ownship(x, z, heading, speed)
 
     def send_gather(self, seq: int, runs: list[Run]) -> None:
         self._call("/command/gather", {"seq": seq, "runs": [list(r) for r in runs]})

@@ -9,12 +9,17 @@ The queue is recomputed from ownship and the store's coverage on every
 call, so dropping and re-entering need no stored state: a cell whose centre
 is beyond `radius_m` is simply not a candidate.
 
-Order is the user's snail recursion, centred ahead: depth by depth, the
-cell holding the lead point (`lead_m` ahead of ownship) first, then the rest
-nearest-ahead first. Centring on ownship instead would finish the cell the
-aircraft is in, behind it included, before anything ahead; with the lead
-point, the area ahead is in the store before the aircraft gets there, and
-the next 33 km cell starts as the player nears its edge.
+Order is the user's snail recursion around a lead point: depth by depth,
+the cell holding the lead point first, then the rest nearest first.
+
+- The lead point is where ownship will be in `lead_time_s` at its current
+  speed, at most `lead_max_m` ahead. A mission normally starts cold on the
+  ground at zero speed, so gathering starts with the player's own cell and
+  its surroundings, and the several minutes before take-off fill them
+  (decision M3). In flight the area ahead is stored before the aircraft
+  gets there, and the next 33 km cell starts as the player nears its edge.
+- "Nearest" is weighted ahead only while moving (`moving_mps`); a parked or
+  taxiing aircraft's heading says nothing about where it will fly.
 """
 
 import math
@@ -34,7 +39,10 @@ class PlannerSettings:
 
     leaf_depth: int = 4
     radius_m: float = 20_000.0
-    lead_m: float = 5_000.0
+    lead_time_s: float = 60.0
+    lead_max_m: float = 5_000.0
+    #: Above taxi speed, below take-off: below it nearest is plain distance.
+    moving_mps: float = 15.0
     #: Spacing of the probe points that find the depth-1 cells near ownship.
     discovery_step_m: float = 2_500.0
 
@@ -97,13 +105,15 @@ def _ref_at(theatre: str, x: float, z: float, depth: int) -> str | None:
         return None
 
 
-def _ahead_weighted(x: float, z: float, heading_rad: float, node: _Node) -> float:
-    """Distance times `2 - cos(angle off the nose)`: ahead x1, abeam x2,
-    behind x3. DCS x is north, z is east."""
+def _ahead_weighted(
+    x: float, z: float, heading_rad: float, moving: bool, node: _Node
+) -> float:
+    """Distance, times `2 - cos(angle off the nose)` while moving: ahead x1,
+    abeam x2, behind x3. DCS x is north, z is east."""
     dx, dz = node.x - x, node.z - z
     distance = math.hypot(dx, dz)
-    if distance == 0.0:
-        return 0.0
+    if distance == 0.0 or not moving:
+        return distance
     cos_off = (dx * math.cos(heading_rad) + dz * math.sin(heading_rad)) / distance
     return distance * (2.0 - cos_off)
 
@@ -113,6 +123,7 @@ def plan_queue(
     x: float,
     z: float,
     heading_rad: float,
+    speed_mps: float,
     queried: set[str],
     settings: PlannerSettings,
 ) -> list[str]:
@@ -132,8 +143,11 @@ def plan_queue(
             if ref is not None:
                 tops.add(ref)
 
-    lead_x = x + settings.lead_m * math.cos(heading_rad)
-    lead_z = z + settings.lead_m * math.sin(heading_rad)
+    speed = max(speed_mps, 0.0)
+    moving = speed >= settings.moving_mps
+    lead = min(speed * settings.lead_time_s, settings.lead_max_m)
+    lead_x = x + lead * math.cos(heading_rad)
+    lead_z = z + lead * math.sin(heading_rad)
     holding = {
         depth: _ref_at(theatre, lead_x, lead_z, depth)
         for depth in range(1, settings.leaf_depth + 1)
@@ -151,7 +165,7 @@ def plan_queue(
             key = tuple(
                 0.0
                 if holding.get(depth) == node.ref
-                else _ahead_weighted(x, z, heading_rad, node)
+                else _ahead_weighted(x, z, heading_rad, moving, node)
                 for depth, node in enumerate(leaf.path, start=1)
             )
             candidates.append((key, leaf.ref))

@@ -26,8 +26,9 @@ so the failure is not from this branch and is left to its owner.
 |---|---|
 | M1 | Call size and rate are tuning values: Hook floor 0.25 s, gatherer `--interval-s` (default 1 s), leaf depth 4. |
 | M2 ahead first | `test_queue_starts_at_the_lead_point_ahead`, `test_cells_ahead_come_first` (north and south) |
+| M3 cold start, own cell first | `test_cold_start_begins_with_the_players_own_cell`, `test_loop_on_a_cold_start_gathers_the_players_cell_first` |
 | M2 drop far, back when near | `test_far_cells_drop_out_and_come_back_when_near`, `test_every_queued_cell_is_within_the_radius` |
-| M2 covered never asked again | `test_queried_cells_are_never_queued`, `test_loop_gathers_the_cell_under_the_aircraft_then_moves_on` |
+| M2 covered never asked again | `test_queried_cells_are_never_queued`, `test_loop_on_a_cold_start_gathers_the_players_cell_first` |
 | End to end (world-model side) | `test_describe_position_answers_from_gathered_cells` (API answers `source: probe`) |
 
 ## Risk surfaces

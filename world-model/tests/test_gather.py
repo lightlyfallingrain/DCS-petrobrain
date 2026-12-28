@@ -26,6 +26,8 @@ THEATRE = "Syria"
 X0, Z0 = wgs84_to_dcs(THEATRE, 34.6, 36.9)
 NORTH = 0.0
 SOUTH = math.pi
+#: 250 km/h, cruise.
+CRUISE_MPS = 70.0
 
 
 def _leaf(x: float, z: float) -> str:
@@ -76,22 +78,35 @@ def _top(ref: str) -> str:
 
 def _lead(heading: float) -> tuple[float, float]:
     return (
-        X0 + SETTINGS.lead_m * math.cos(heading),
-        Z0 + SETTINGS.lead_m * math.sin(heading),
+        X0 + CRUISE_MPS * SETTINGS.lead_time_s * math.cos(heading),
+        Z0 + CRUISE_MPS * SETTINGS.lead_time_s * math.sin(heading),
     )
 
 
 def test_queue_starts_at_the_lead_point_ahead(index: LeafIndex) -> None:
     for heading in (NORTH, SOUTH):
-        queue = plan_queue(index, X0, Z0, heading, set(), SETTINGS)
+        queue = plan_queue(index, X0, Z0, heading, CRUISE_MPS, set(), SETTINGS)
         assert queue[0] == _leaf(*_lead(heading)), heading
+
+
+def test_cold_start_begins_with_the_players_own_cell(index: LeafIndex) -> None:
+    # Decision M3: parked at zero speed, own cell first, then nearest
+    # whatever the parked heading.
+    for heading in (NORTH, SOUTH):
+        queue = plan_queue(index, X0, Z0, heading, 0.0, set(), SETTINGS)
+        assert queue[0] == _leaf(X0, Z0), heading
+        assert queue == plan_queue(index, X0, Z0, NORTH, 0.0, set(), SETTINGS)
+    queue = plan_queue(index, X0, Z0, NORTH, 0.0, {_leaf(X0, Z0)}, SETTINGS)
+    for ref in queue[:3]:
+        x, z = _centre(index, ref)
+        assert math.hypot(x - X0, z - Z0) < 2_500.0
 
 
 def test_cells_ahead_come_first(index: LeafIndex) -> None:
     for heading in (NORTH, SOUTH):
-        queue = plan_queue(index, X0, Z0, heading, set(), SETTINGS)
+        queue = plan_queue(index, X0, Z0, heading, CRUISE_MPS, set(), SETTINGS)
         ahead = []
-        for ref in queue[:20]:
+        for ref in queue[:9]:  # the lead point's own 3.7 km cell
             x, z = _centre(index, ref)
             ahead.append(
                 (x - X0) * math.cos(heading) + (z - Z0) * math.sin(heading) > 0
@@ -102,9 +117,9 @@ def test_cells_ahead_come_first(index: LeafIndex) -> None:
 
 
 def test_queried_cells_are_never_queued(index: LeafIndex) -> None:
-    first = plan_queue(index, X0, Z0, NORTH, set(), SETTINGS)
+    first = plan_queue(index, X0, Z0, NORTH, CRUISE_MPS, set(), SETTINGS)
     queried = set(first[:10])
-    second = plan_queue(index, X0, Z0, NORTH, queried, SETTINGS)
+    second = plan_queue(index, X0, Z0, NORTH, CRUISE_MPS, queried, SETTINGS)
     assert not queried & set(second)
     assert len(second) == len(first) - 10
 
@@ -112,12 +127,14 @@ def test_queried_cells_are_never_queued(index: LeafIndex) -> None:
 def test_far_cells_drop_out_and_come_back_when_near(index: LeafIndex) -> None:
     ref = _leaf(X0, Z0)
     far_x = X0 + 3 * SETTINGS.radius_m
-    assert ref not in plan_queue(index, far_x, Z0, NORTH, set(), SETTINGS)
-    assert ref in plan_queue(index, X0 + 1_000.0, Z0, NORTH, set(), SETTINGS)
+    assert ref not in plan_queue(index, far_x, Z0, NORTH, CRUISE_MPS, set(), SETTINGS)
+    assert ref in plan_queue(
+        index, X0 + 1_000.0, Z0, NORTH, CRUISE_MPS, set(), SETTINGS
+    )
 
 
 def test_every_queued_cell_is_within_the_radius(index: LeafIndex) -> None:
-    for ref in plan_queue(index, X0, Z0, NORTH, set(), SETTINGS):
+    for ref in plan_queue(index, X0, Z0, NORTH, CRUISE_MPS, set(), SETTINGS):
         x, z = _centre(index, ref)
         assert math.hypot(x - X0, z - Z0) <= SETTINGS.radius_m
 
@@ -224,7 +241,7 @@ def _gatherer(tmp_path: Path, collector: _FakeCollector) -> Gatherer:
     )
 
 
-def test_loop_gathers_the_cell_under_the_aircraft_then_moves_on(tmp_path: Path) -> None:
+def test_loop_on_a_cold_start_gathers_the_players_cell_first(tmp_path: Path) -> None:
     collector = _FakeCollector()
     gatherer = _gatherer(tmp_path, collector)
     assert gatherer.step() is IngestOutcome.STORED
@@ -234,7 +251,7 @@ def test_loop_gathers_the_cell_under_the_aircraft_then_moves_on(tmp_path: Path) 
     assert not set(first) & set(second)
     conn = sqlite3.connect(theatre_probe_path(tmp_path, THEATRE))
     covered = {row[0] for row in conn.execute("SELECT cell FROM cell_coverage")}
-    assert _leaf(*_lead(NORTH)) in covered
+    assert _leaf(X0, Z0) in covered
     assert len(covered) == 2
     ix, iz = first[0]
     height = conn.execute(

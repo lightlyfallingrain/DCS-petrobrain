@@ -13,12 +13,14 @@ Branch `feature/wm-b21` (M12's roadmap entry and design live there). Workflow: n
   - a square the player has moved far from drops out unfetched and re-enters when the player is near
     it again;
   - a square already in world-model data is never fetched, so it costs no frames.
+- **M3 — Answered (user, 2026-12-28): cold start first.** A mission normally starts cold on the ground
+  at zero speed, and take-off takes at least about 5 min. Gathering starts with the player's own cell.
 
 ## Queue (planner)
 
 ```
 every gather tick (world-model, ~1 Hz):
-  ownship x,z,heading  ──►  candidates = leaf cells (depth 4, 1.23 km) with centre ≤ R of ownship
+  ownship x,z,hdg,TAS ──►  candidates = leaf cells (depth 4, 1.23 km) with centre ≤ R of ownship
                             minus cells already asked for (with data or empty)
                        ──►  order: hierarchical, depth 1 → 4; at each level the cell holding the
                             lead point first, then ahead-weighted distance
@@ -27,13 +29,17 @@ every gather tick (world-model, ~1 Hz):
 
 - The queue is recomputed from position and coverage each tick, so "drop when far" and "back in when
   near" need no stored state: a cell beyond R is simply not a candidate.
-- Lead point: `LEAD_M` ahead of ownship, at every depth (self-review change). If the recursion were
-  centred on ownship, it would finish the aircraft's own cell, the part behind included, before
-  anything ahead, which breaks M2. Centred on the lead point, data ahead is stored before the aircraft
-  arrives, and the next depth-1 cell starts when the player nears its edge (U2/U3).
-- Ahead weighting: `distance × (2 − cos(angle off the nose))`: ahead ×1, abeam ×2, behind ×3.
-- Provisional tuning: R = 20 km, `LEAD_M` = 5 km, leaf depth 4, one request per second. Lua caps a
-  call at 256 points (a depth-4 cell holds about 152).
+- Lead point, at every depth: where ownship will be in 60 s at its true airspeed, at most 5 km ahead.
+  - Parked (M3): lead 0, so the player's own cell comes first, then its neighbours. About 300 cells
+    (a radius of about 10 km) are stored before take-off.
+  - In flight (M2): about 4.2 km ahead at 250 km/h, so data ahead is stored before the aircraft
+    arrives, and the next depth-1 cell starts as the player nears its edge (U2/U3). If the queue
+    were centred on ownship, it would finish the aircraft's own cell, behind it included, first.
+- Ahead weighting, only at or above 15 m/s (above taxi speed): `distance × (2 − cos(angle off the
+  nose))`, so ahead ×1, abeam ×2, behind ×3. Below that speed: plain distance, because a parked
+  heading says nothing about where the aircraft will fly.
+- Provisional tuning: R = 20 km, lead 60 s capped at 5 km, leaf depth 4, one request per second.
+  Lua caps a call at 256 points (a depth-4 cell holds about 152).
 
 ## Interfaces
 
