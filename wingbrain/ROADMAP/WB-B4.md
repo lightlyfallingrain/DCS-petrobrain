@@ -15,3 +15,7 @@ wingman follows at a distance, engages significant threats to the covered
 flight member, and calls out threats that engage them. Example calls are
 “One, evade, fire two o’clock” and “Three, SAM launch, ten o’clock.” Only
 infantry equipped with shoulder-fired SAMs are eligible for engagement.
+
+Provide the covered unit identity to
+[BL-B185](../../body-layer/ROADMAP/BL-B185.md) for incoming-fire warnings
+and [[WB-B10]] for the response.

@@ -16,11 +16,5 @@ has test injection only for threat alerts.
 | [Weapon launch](https://wiki.hoggit.us/view/DCS_event_shot) with a [guidance target](https://wiki.hoggitworld.com/view/DCS_func_getTarget) | A reported guidance target can identify the intended recipient. A launch without a target gives no recipient. The existing hook exports launch position for firing visibility. |
 | [Hit](https://wiki.hoggit.us/view/DCS_event_hit) | The named unit was hit. Evidence arrives after impact. |
 
-**WB-B6 decision.** Keep Wingbrain's incoming-fire observations advisory.
-Firing observed nearby does not identify the intended aircraft, and a
-simulator-provided target can attribute an event without establishing that
-the simulated crew perceived it. Let stock DCS handle reactions if
-[[WB-B6]] verifies the setting and its interaction with Wingbrain commands.
-Reconsider a Wingbrain-managed trigger only if WB-B6 finds a gap in stock
-behavior and there is timely, attributable evidence the wingman could
-perceive.
+Follow-on behavior is specified in
+[BL-B185](../../body-layer/ROADMAP/BL-B185.md), [[WB-B6]] and [[WB-B10]].

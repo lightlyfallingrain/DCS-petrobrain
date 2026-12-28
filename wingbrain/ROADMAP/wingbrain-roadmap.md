@@ -5,6 +5,7 @@
 - [[WB-B4]] — Cover me
 - [[WB-B6]] — Evasive actions
 - [[WB-B9]] — Second element in a four-ship flight
+- [[WB-B10]] — Wingbrain response to fire on escorted units
 
 ## Deferred
 
