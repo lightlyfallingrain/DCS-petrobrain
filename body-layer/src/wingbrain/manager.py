@@ -92,6 +92,10 @@ WORLD_SAMPLE_MAX_SKEW_S: Final[float] = tuning.real(
 )
 
 
+def _world_sample_matches_clock(now_sim: float | None, world_time: float) -> bool:
+    return now_sim is None or abs(now_sim - world_time) <= WORLD_SAMPLE_MAX_SKEW_S
+
+
 @dataclass(frozen=True)
 class _PublishedFlight:
     rows: tuple[dict[str, object], ...] = ()
@@ -321,9 +325,21 @@ class WingbrainManager:
                     return
                 command, recipients = self._commands.popleft()
             for brain in recipients:
-                if self._wingbrains.get(brain.unit_name) is brain and brain.command(
-                    command, now_sim
+                if self._wingbrains.get(brain.unit_name) is not brain:
+                    continue
+                state = brain.state
+                if (
+                    command.kind == "break_turn"
+                    and state is not None
+                    and not _world_sample_matches_clock(now_sim, state.dcs_model_time_s)
                 ):
+                    logger.warning(
+                        "wingman %d (%s): break_turn dropped: flight state out of sync",
+                        brain.number,
+                        brain.unit_name,
+                    )
+                    continue
+                if brain.command(command, now_sim):
                     self._send(brain)
 
     def _attitude_for(
@@ -375,9 +391,7 @@ class WingbrainManager:
         if (
             theatre is not None
             and world_time is not None
-            and (
-                now_sim is None or abs(now_sim - world_time) <= WORLD_SAMPLE_MAX_SKEW_S
-            )
+            and _world_sample_matches_clock(now_sim, world_time)
             and (
                 self._roster_started_at is None
                 or (received_at is not None and received_at >= self._roster_started_at)

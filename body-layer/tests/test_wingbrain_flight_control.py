@@ -27,7 +27,11 @@ from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from debug_api import DebugStateServer, SaidLog
 from rules.actions import WINGMAN_ACTIONS, ActionContext
 from wingbrain.commands import WingmanCommandError
-from wingbrain.manager import WINGBRAIN_TICK_S, WingbrainManager
+from wingbrain.manager import (
+    WINGBRAIN_TICK_S,
+    WORLD_SAMPLE_MAX_SKEW_S,
+    WingbrainManager,
+)
 from wingbrain.wingbrain import ARRIVAL_RADIUS_M, BREAK_WAYPOINT_MARGIN_M, REJOIN_SENDS
 
 THEATRE = "Caucasus"
@@ -272,6 +276,38 @@ class TestBreakTurn:
 
         assert brain.goal is prior_goal
         assert all(message["kind"] == "hold" for message in feeds.sent)
+
+    @pytest.mark.parametrize(
+        ("clock_offset_s", "expected_kind"),
+        [
+            (WORLD_SAMPLE_MAX_SKEW_S, "fly_to"),
+            (-WORLD_SAMPLE_MAX_SKEW_S, "fly_to"),
+            (30.0, "hold"),
+            (-30.0, "hold"),
+        ],
+    )
+    def test_break_rejects_out_of_sync_state(
+        self,
+        feeds: FakeFeeds,
+        monkeypatch: pytest.MonkeyPatch,
+        clock_offset_s: float,
+        expected_kind: str,
+    ) -> None:
+        manager = _manager(feeds, "Two")
+        manager.submit({"kind": "hold"})
+        now = _tick(manager)
+        brain = manager.wingbrains[0]
+        prior_goal = brain.goal
+        feeds.sent.clear()
+        monkeypatch.setattr(feeds, "get_world_objects_latest", lambda: None)
+
+        manager.submit({"kind": "break_turn", "direction": "left"})
+        manager.poll(1, now + WINGBRAIN_TICK_S, now_sim=feeds.t_sim + clock_offset_s)
+
+        assert feeds.sent
+        assert {message["kind"] for message in feeds.sent} == {expected_kind}
+        if expected_kind == "hold":
+            assert brain.goal is prior_goal
 
     def test_break_rejoins_at_waypoint(
         self, feeds: FakeFeeds, monkeypatch: pytest.MonkeyPatch
