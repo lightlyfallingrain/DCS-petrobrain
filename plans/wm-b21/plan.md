@@ -1,7 +1,7 @@
 # WM-B21 — gather world data from DCS where the player flies
 
 Petrobrain is a single-player DCS World simulation add-on; nothing controls real hardware.
-Goal and the user's gathering scheme: [explore](explore.md). Status: design; decisions answered; P0 done; P1 not written yet.
+Goal and the user's gathering scheme: [explore](explore.md). Status: design; decisions answered; P0 done; P1 written, not flown.
 
 ## Architecture
 
@@ -68,7 +68,8 @@ Goal and the user's gathering scheme: [explore](explore.md). Status: design; dec
 - **P1, one probe flight, DCS alone.** A probe Hook (precedent: `petrobrain-elevation-cost-probe-hook.lua`)
   measures `getSurfaceType`, capped scenery search per cell in a village and a city, road snapping
   against the existing roadnet, `getAirbases` completeness, and felt stutter at 2 ms per call at 1 Hz
-  and 4 Hz.
+  and 4 Hz. Written: `aircraft-layer/dcs-export/petrobrain-wm-b21-gather-probe-hook.lua`, card
+  `docs/acceptance/2026-12-28-wm-b21-gather-probe.md`; checked in a stubbed LuaJIT run only.
 - **P2, architecture.** Interfaces, store schema, how ownship reaches the planner, the fate of the
   build pipeline. Then roadmap entries per kind.
 
