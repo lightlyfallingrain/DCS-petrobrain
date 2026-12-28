@@ -55,8 +55,10 @@ class GatherSettings:
     planner: PlannerSettings = field(default_factory=PlannerSettings)
     throttle: ThrottleSettings = field(default_factory=ThrottleSettings)
     landform: LandformSettings = field(default_factory=LandformSettings)
-    #: Provisional, to be retuned from the P1 probe flight.
-    interval_s: float = 1.0
+    #: The LOS Hook's own floor (`GATHER_MIN_INTERVAL_S`); 4 calls/s were
+    #: not felt in the P1 probe flight
+    #: (`world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`).
+    interval_s: float = 0.25
     answer_timeout_s: float = 3.0
     answer_poll_s: float = 0.1
 

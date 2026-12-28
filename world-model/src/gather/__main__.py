@@ -27,7 +27,7 @@ def main() -> None:
         "--interval-s",
         type=float,
         default=GatherSettings.interval_s,
-        help="seconds between requests (provisional, P1 retunes)",
+        help="seconds between requests (default: the LOS Hook's floor)",
     )
     parser.add_argument(
         "--radius-km",
