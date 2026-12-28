@@ -150,9 +150,10 @@ Static read, 2.9.32.30490; nothing run. An independent view has two parts:
   functions for which no Lua access was found.
 - **Conclusion:** no practical way to an independent view in the Mi-24P was found. What remains is a compiled module of
   our own. A plugin would be a place for it without touching the Mi-24P, but it is still not recommended (no ED
-  developer kit, breaks with updates, integrity checks).
+  developer kit, breaks with updates, integrity checks). One open lead: the cockpit mirror (below).
 - The Mi-24P mirrors are an extra view configured in `MI24/mainpanel_init.lua` (`mirrors_data`), but no field for zoom
-  or in-flight aiming was found.
+  or in-flight aiming was found. A modder reports that zoom comes from the mirror's position in the cockpit model,
+  set by a cockpit arg, and not from a config field (next section).
 
 ### Prior art: DCS Control (native engine module), 2026-12-28
 
@@ -175,3 +176,39 @@ Source read: `github.com/NIGos/dcs-control` at `c219055` (2026-12-27). Static re
   the player the periphery at full resolution, aim the focus pair from the simulated sight or eye direction, do not
   composite it, and read its pixels. No DCS binary patching, so no engine signatures to track. Not designed or tested.
 - **Not applicable:** the owner flies on a monitor with TrackIR (2026-12-28). Conclusion above unchanged.
+
+### Lead: cockpit mirror as camera (modder report, 2026-12-28)
+
+Source: a DCS modding discussion relayed by the owner. One quote with a screenshot of a targeting-pod (TGP) picture on
+an MFD; no code, no aircraft named. Unverified, and nothing was read or run for this section.
+
+| Claim | Reading |
+|---|---|
+| A TGP camera built with native Lua only, no DLL or reverse engineering | The cockpit mirror is a separate render to a texture in the cockpit model, so a second camera without native code is plausible |
+| Zoom: a cockpit arg pushes the mirror plane further back while its width stays fixed, so FOV = width / distance; Lua turns the mirrors off and on to refresh | Zoom and probably aiming come from **the cockpit 3D model**: arg-animated mirror geometry, not `mirrors_data` fields. That explains why our static read found no zoom field |
+| FLIR: the mirror render target becomes a normal map on a dark screen lit by one lamp; red/green tilt the surface to give grey, auto-gain and white-hot/black-hot | Display tricks for showing the picture in the cockpit; not needed for us |
+| Slewing the view | Not described. Rotating the mirror node by another arg is the likely way; inferred |
+
+**Verdict: credible, and the only no-DLL lead for an aimed camera so far, but probably not open to us in the Mi-24P.**
+
+- **It needs our own cockpit model.** The arg-driven mirror node lives in the cockpit 3D model (EDM), and the mirror
+  setup in `mainpanel_init.lua`. The modder almost certainly controls both in their own aircraft. In the Mi-24P both
+  belong to ED's module: editing them breaks the read-only rule for the DCS install and is overwritten by updates.
+  Whether the Mi-24P's existing mirror nodes already react to args is unknown.
+- **The deciding question:** can a Saved Games plugin (`add_plugin_systems`, working since probe 5) add its own mirror
+  setup and an arg-driven mirror node to the Mi-24P cockpit? If yes, use case B becomes possible without touching the
+  install. If no, this route is closed for us.
+- **Other unknowns:**
+  - Whether the mirror camera follows the player's head (a true reflection). If it does, TrackIR moves the "sight", so
+    the view is not independent. The FOV formula suggests a fixed camera point; not confirmed.
+  - Cost of refreshing by turning mirrors off and on, and a smooth frame rate for B.
+  - Whether one mirror pair stays usable as real mirrors for the pilot.
+  - The player's mirror graphics option must be on.
+- **Use case B** (sight picture inside DCS while Petrovich flies) fits best: the picture never leaves DCS. Aiming
+  accuracy is still limited by the 9K113 angles (1.5° drift in a hold, see B).
+- **Use case A** gains nothing yet: a mirror texture is one more render target, and getting its pixels into Python
+  remains question 2b (screen capture of a visible picture, or the untested shared texture).
+
+**Next, if pursued (cheap, read only):** on the DCS machine, read the Mi-24P `mirrors_data` and list the cockpit model's
+mirror args in ED's model viewer; then test whether a Saved Games plugin can declare its own mirror. Ask the modder for
+the aircraft and how slewing works.
