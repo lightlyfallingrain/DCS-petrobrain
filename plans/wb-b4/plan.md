@@ -18,6 +18,7 @@ Live Mi-24P acceptance, Easy Communications behavior, and overlap with a running
 
 ## Decisions Requiring User Input
 
-**U1 Dispatch scope.** **Answered:** Use the stock flight-wide shortcut temporarily and mark it for replacement with addressed dispatch.
+**U1 Dispatch scope.**
+**Answered:** Use the stock flight-wide shortcut temporarily and mark it for replacement with addressed dispatch.
 
 Next action is implementation and offline verification.
