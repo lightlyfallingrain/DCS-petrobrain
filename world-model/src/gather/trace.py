@@ -9,14 +9,19 @@ Every record has `t` (wall clock, ISO 8601) and `event`:
 |---|---|---|
 | `session` | theatre (re)opened | `theatre`, `probe_store`, settings |
 | `idle` | step did nothing | `reason`: `no_theatre`, `unknown_theatre`, `no_ownship`, `queue_empty`, `collector_unavailable` |
-| `plan` | queue rebuilt | ownship, `lead_x`/`lead_z`/`lead_m`, `queried`, `queue_len`, `head` |
+| `plan` | elevation queue rebuilt | `kind`, ownship, `lead_x`/`lead_z`/`lead_m`, `queried`, `queue_len`, `head` |
 | `empty_cell` | cell with no lattice point | `cell`, `leaf` |
 | `skip` | cell left out for the session | `cell`, `reason`: `oversized`, `incomplete` |
 | `request` | gather sent | `seq`, `cell`, `leaf` (the cell itself or its parent), `runs`, `points` |
 | `answer` | matching answer stored | `seq`, `cell`, `outcome`, `wait_s`, `bridge_call_ms`, counts, height range |
-| `timeout` | no answer in time | `seq`, `cell`, `wait_s`, `latest_seq` |
+| `timeout` | no answer in time | `seq`, `cell`, `wait_s`, `latest_seq`; `kind` `scenery` for a search |
 | `discard` | answer not stored | `seq`, `cell`, `reason`: `theatre_mismatch` (with `answer_theatre`, `store_theatre`) |
 | `throttle` | request size switched | `deep` (asking leaf parts), `bridge_call_ms`, `leaf_projection_ms`, `budget_ms` |
+| `scenery_request` | scenery search sent (WM-M14) | `seq`, `cell`, `leaf`, sphere `x`/`y`/`z`/`r` |
+| `scenery_answer` | matching answer | `seq`, `cell`, `status`, `objects`, `wait_s`, `bridge_call_ms`, `outcome`: `stored` (`stored`: kept in the cell), `capped` (floor cell over the cap), `split` (asked in parts next), `failed` |
+| `scenery_void` | cell recorded without a search | `cell`, `leaf`, `reason`: `water`, `empty` |
+| `settlements` | settlement pass | `outcome`: `stored` (`objects`, `buildings`, `outlines`, `named`, `provisional`, `unclassified`: commonest non-building type names, `ms`), `no_store`, `store_error` |
+| `towns` | `towns.lua` from the collector | `theatre`, `outcome`: `stored` (`places`), `unavailable`, `not_stored` (`error`) |
 | `landform` | ridge/valley pass over one 11.1 km cell | `cell`, `outcome`: `stored` (`ridges`, `valleys`, `provisional`, `final`, `ms`), `waiting` (`gathered`: share of the window), `no_store`, `store_error` |
 
 An `idle` record repeating the one just before it (same reason, nothing in

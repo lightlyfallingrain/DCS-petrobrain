@@ -11,6 +11,12 @@ planned, so its heights belong to other terrain.
 The head leaf is asked for whole, or as its parts one depth deeper while
 the throttle says calls cost too much (`throttle`). A leaf with some parts
 stored is always finished part by part.
+
+Scenery (WM-M14, `gather.scenery`) has its own queue from the same planner,
+over leaves whose heights are in; while both queues have work the two kinds
+take turns, one request per step. Settlement outlines are derived from
+the stored scenery (`gather.settlements`), and the theatre's `towns.lua`
+places are fetched once from the collector to name them (`gather.towns`).
 """
 
 import datetime
@@ -30,12 +36,21 @@ from probe_store.writer import insert_source, open_probe_store
 from store.models import Source
 from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
 
-from .client import CollectorClient, CollectorUnavailable
+from . import scenery, towns
+from .client import CollectorClient, CollectorUnavailable, Ownship
 from .ingest import IngestOutcome, ingest_cell, mark_empty_cell
 from .landform import LandformSettings
 from .lattice import Run, cell_runs
-from .planner import LeafIndex, PlannerSettings, lead_point, leaf_parts, plan_queue
-from .processing import LandformProcessor, ensure_theatre_store
+from .planner import (
+    LeafIndex,
+    PlannerSettings,
+    finished_by_parts,
+    lead_point,
+    leaf_parts,
+    plan_queue,
+)
+from .processing import LandformProcessor, ensure_theatre_store, theatre_store_path
+from .settlements import SettlementProcessor, SettlementSettings
 from .throttle import Throttle, ThrottleSettings
 from .trace import GatherTrace
 
@@ -55,12 +70,18 @@ class GatherSettings:
     planner: PlannerSettings = field(default_factory=PlannerSettings)
     throttle: ThrottleSettings = field(default_factory=ThrottleSettings)
     landform: LandformSettings = field(default_factory=LandformSettings)
+    settlements: SettlementSettings = field(default_factory=SettlementSettings)
     #: The LOS Hook's own floor (`GATHER_MIN_INTERVAL_S`); 4 calls/s were
     #: not felt in the P1 probe flight
     #: (`world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`).
     interval_s: float = 0.25
     answer_timeout_s: float = 3.0
     answer_poll_s: float = 0.1
+    #: Search scenery as well as heights (WM-M14); off, heights only.
+    scenery: bool = True
+    #: Until the collector serves the theatre's `towns.lua`, ask again
+    #: this often.
+    towns_retry_s: float = 60.0
 
 
 def theatre_probe_path(world_model_dir: Path, theatre: str) -> Path:
@@ -97,6 +118,14 @@ class Gatherer:
         #: otherwise stay at the head of the queue and stall it; a later
         #: session asks again.
         self._skipped: set[str] = set()
+        self._scenery_source_id: int | None = None
+        #: Scenery cells answered "truncated" this session; asked in parts.
+        self._scenery_split: set[str] = set()
+        self._scenery_skipped: set[str] = set()
+        self._scenery_next = False
+        self._settlements: SettlementProcessor | None = None
+        self._towns_done = False
+        self._towns_next_try = -math.inf
 
     def close(self) -> None:
         if self._conn is not None:
@@ -120,10 +149,37 @@ class Gatherer:
                 notes="WM-M12 gather session",
             ),
         )
+        self._scenery_source_id = insert_source(
+            conn,
+            Source(
+                name="in-flight gather (world.searchObjects SCENERY)",
+                fetched_at=datetime.datetime.now(datetime.UTC).isoformat(),
+                raw_path="",
+                attribution="DCS live mission scripting (Eagle Dynamics)",
+                notes="WM-M14 gather session",
+            ),
+        )
         self._conn = conn
         self._theatre = theatre
         self._index = LeafIndex(theatre, self._settings.planner.leaf_depth)
         self._skipped = set()
+        self._scenery_split = set()
+        self._scenery_skipped = set()
+        self._towns_done = False
+        self._towns_next_try = -math.inf
+        self._settlements = (
+            SettlementProcessor(
+                theatre,
+                conn,
+                self._dir,
+                self._settings.settlements,
+                self._settings.planner.leaf_depth,
+                clock=self._clock,
+                trace=self._trace,
+            )
+            if self._settings.scenery
+            else None
+        )
         self._landform = LandformProcessor(
             theatre,
             conn,
@@ -167,6 +223,31 @@ class Gatherer:
             return None
         assert self._landform is not None
         self._landform.maybe_pass(ownship.x, ownship.z)
+        if self._settlements is not None:
+            self._ensure_towns(theatre)
+            self._settlements.maybe_pass()
+        kinds = [self._step_elevation]
+        if self._settings.scenery:
+            kinds.append(self._step_scenery)
+            if self._scenery_next:
+                kinds.reverse()
+        for kind in kinds:
+            asked, outcome = kind(conn, index, theatre, ownship)
+            if asked:
+                self._scenery_next = kind == self._step_elevation
+                return outcome
+        self._trace.write("idle", reason="queue_empty")
+        return None
+
+    def _step_elevation(
+        self,
+        conn: sqlite3.Connection,
+        index: LeafIndex,
+        theatre: str,
+        ownship: Ownship,
+    ) -> tuple[bool, IngestOutcome | None]:
+        """`(asked, outcome)`: `asked` is False when no elevation cell
+        needed anything."""
         queried = queried_cells(conn, "elevation") | self._skipped
         queue = plan_queue(
             index,
@@ -187,6 +268,7 @@ class Gatherer:
             )
             self._trace.write(
                 "plan",
+                kind="elevation",
                 x=round(ownship.x, 1),
                 z=round(ownship.z, 1),
                 heading_deg=round(math.degrees(ownship.heading_rad) % 360.0, 1),
@@ -206,14 +288,14 @@ class Gatherer:
                 self._mark_empty(conn, leaf, leaf)
                 empties += 1
                 if empties >= _MAX_EMPTY_PER_STEP:
-                    return IngestOutcome.EMPTY_CELL
+                    return True, IngestOutcome.EMPTY_CELL
                 continue
             leaf_points = _points(leaf_runs)
             parts = leaf_parts(leaf)
             pending = [part for part in parts if part not in queried]
             if not self._throttle.deep and len(pending) == len(parts):
                 if self._fits(leaf, leaf_runs):
-                    return self._ask(conn, leaf, leaf, leaf_runs, leaf_points)
+                    return True, self._ask(conn, leaf, leaf, leaf_runs, leaf_points)
                 continue
             for part in pending:
                 runs = cell_runs(theatre, part)
@@ -221,13 +303,184 @@ class Gatherer:
                     self._mark_empty(conn, part, leaf)
                     empties += 1
                     if empties >= _MAX_EMPTY_PER_STEP:
-                        return IngestOutcome.EMPTY_CELL
+                        return True, IngestOutcome.EMPTY_CELL
                     continue
                 if self._fits(part, runs):
-                    return self._ask(conn, part, leaf, runs, leaf_points)
-        if not empties:
-            self._trace.write("idle", reason="queue_empty")
-        return IngestOutcome.EMPTY_CELL if empties else None
+                    return True, self._ask(conn, part, leaf, runs, leaf_points)
+        return (True, IngestOutcome.EMPTY_CELL) if empties else (False, None)
+
+    def _step_scenery(
+        self,
+        conn: sqlite3.Connection,
+        index: LeafIndex,
+        theatre: str,
+        ownship: Ownship,
+    ) -> tuple[bool, IngestOutcome | None]:
+        """One scenery search for the first leaf, in queue order, whose
+        heights are in and whose scenery is not."""
+        depth = self._settings.planner.leaf_depth
+        heights = queried_cells(conn, "elevation")
+        heights |= finished_by_parts(heights, depth)
+        done = scenery.scenery_done(
+            queried_cells(conn, scenery.KIND) | self._scenery_skipped, depth
+        )
+        queue = plan_queue(
+            index,
+            ownship.x,
+            ownship.z,
+            ownship.heading_rad,
+            ownship.speed_mps,
+            done,
+            self._settings.planner,
+        )
+        voids = 0
+        for leaf in queue:
+            if leaf not in heights:
+                continue
+            target = scenery.scenery_target(leaf, done, self._scenery_split)
+            while target is not None:
+                sphere = scenery.cell_sphere(conn, theatre, target)
+                if isinstance(sphere, scenery.Sphere):
+                    return True, self._ask_scenery(conn, target, leaf, sphere)
+                if sphere == scenery.CellState.WAIT:
+                    break
+                scenery.mark_scenery_void(conn, target)
+                if self._settlements is not None:
+                    self._settlements.mark_stored()
+                self._trace.write("scenery_void", cell=target, leaf=leaf, reason=sphere)
+                voids += 1
+                if voids >= _MAX_EMPTY_PER_STEP:
+                    return True, IngestOutcome.EMPTY_CELL
+                done.add(target)
+                done = scenery.scenery_done(done, depth)
+                target = scenery.scenery_target(leaf, done, self._scenery_split)
+        return (True, IngestOutcome.EMPTY_CELL) if voids else (False, None)
+
+    def _ask_scenery(
+        self,
+        conn: sqlite3.Connection,
+        ref: str,
+        leaf: str,
+        sphere: "scenery.Sphere",
+    ) -> IngestOutcome | None:
+        self._seq += 1
+        seq = self._seq
+        self._client.send_scenery(seq, sphere.x, sphere.y, sphere.z, sphere.r)
+        self._trace.write(
+            "scenery_request",
+            seq=seq,
+            cell=ref,
+            leaf=leaf,
+            x=sphere.x,
+            y=sphere.y,
+            z=sphere.z,
+            r=sphere.r,
+        )
+        sent_at = self._clock()
+        deadline = sent_at + self._settings.answer_timeout_s
+        latest_seq: int | None = None
+        while self._clock() < deadline:
+            self._sleep(self._settings.answer_poll_s)
+            answer = self._client.latest_scenery()
+            latest_seq = None if answer is None else answer.seq
+            if answer is None or answer.seq != seq:
+                continue
+            fields = {
+                "seq": seq,
+                "cell": ref,
+                "status": answer.status,
+                "objects": len(answer.objects),
+                "wait_s": round(self._clock() - sent_at, 3),
+                "bridge_call_ms": round(answer.bridge_call_ms, 3),
+            }
+            if answer.theatre != self._theatre:
+                self._trace.write(
+                    "discard",
+                    seq=seq,
+                    cell=ref,
+                    reason="theatre_mismatch",
+                    answer_theatre=None
+                    if answer.theatre is None
+                    else answer.theatre[:64],
+                    store_theatre=self._theatre,
+                )
+                return None
+            if answer.status == "failed":
+                self._scenery_skipped.add(ref)
+                self._trace.write("scenery_answer", outcome="failed", **fields)
+                return IngestOutcome.INCOMPLETE
+            floor = scenery.scenery_depth(ref) >= scenery.FLOOR_DEPTH
+            if answer.status == "truncated" and not floor:
+                self._scenery_split.add(ref)
+                self._trace.write("scenery_answer", outcome="split", **fields)
+                return IngestOutcome.SPLIT
+            assert self._theatre is not None
+            stored = scenery.ingest_scenery(
+                conn,
+                self._theatre,
+                ref,
+                answer.objects,
+                self._scenery_source_id,
+                capped=answer.status == "truncated",
+            )
+            if self._settlements is not None:
+                self._settlements.mark_stored()
+            self._trace.write(
+                "scenery_answer",
+                outcome="capped" if answer.status == "truncated" else "stored",
+                stored=stored,
+                **fields,
+            )
+            logger.info(
+                "scenery %s: %d objects stored, bridge %.2f ms",
+                ref,
+                stored,
+                answer.bridge_call_ms,
+            )
+            return IngestOutcome.STORED
+        self._trace.write(
+            "timeout",
+            seq=seq,
+            cell=ref,
+            kind="scenery",
+            wait_s=round(self._clock() - sent_at, 3),
+            latest_seq=latest_seq,
+        )
+        return None
+
+    def _ensure_towns(self, theatre: str) -> None:
+        """Fetch and store the theatre's `towns.lua` places once, unless
+        the store has named places already (a theatre build)."""
+        now = self._clock()
+        if self._towns_done or now < self._towns_next_try:
+            return
+        self._towns_next_try = now + self._settings.towns_retry_s
+        path = theatre_store_path(self._dir, theatre)
+        try:
+            if towns.has_named_places(path):
+                self._towns_done = True
+                return
+        except sqlite3.Error as exc:
+            logger.warning("towns: store %s unreadable: %s", path, exc)
+            return
+        text = self._client.towns_lua(theatre)
+        if text is None:
+            self._trace.write("towns", outcome="unavailable", theatre=theatre)
+            return
+        self._towns_done = True
+        try:
+            count = towns.store_towns(path, theatre, text)
+        except (ValueError, sqlite3.Error) as exc:
+            # A changed or foreign file: say so once, gather on without it.
+            logger.error("towns: %s towns.lua not stored: %s", theatre, exc)
+            self._trace.write(
+                "towns", outcome="not_stored", theatre=theatre, error=str(exc)[:200]
+            )
+            return
+        logger.info("towns: %d places stored for %s", count, theatre)
+        self._trace.write("towns", outcome="stored", theatre=theatre, places=count)
+        if self._settlements is not None:
+            self._settlements.mark_stored()
 
     def _mark_empty(self, conn: sqlite3.Connection, ref: str, leaf: str) -> None:
         mark_empty_cell(conn, ref)
