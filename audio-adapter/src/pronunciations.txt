@@ -79,6 +79,7 @@ column K AA L AX M
 contacts K AA N T AE K T S
 controls K AX N T R OW L Z
 copy K AA P IY
+cover K AH V ER
 current K ER AX N T
 data D EY T AX
 day D EY
@@ -160,6 +161,7 @@ location L OW K EY SH AX N
 long L AO NG
 look L UH K
 mark M AA R K
+me M IY
 medium M IY D IY AX M
 mid M IH D
 mike M AY K
