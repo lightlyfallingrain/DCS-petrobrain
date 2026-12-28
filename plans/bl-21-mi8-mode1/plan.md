@@ -25,8 +25,8 @@ flowchart LR
 
 ## Stages
 
-1. **Measure.** `aircraft-layer/dcs-export/Export.probe-mi8-mode1.lua`. Ground, cold: which way and how
-   far each command moves its control, and the camera position in both seats. Air: level trim at 60,
+1. **Measure.** `aircraft-layer/dcs-export/Export.probe-mi8-mode1.lua`. Ground, hot start (without
+   hydraulic pressure the controls do not move): which way and how far each command moves its control, and the camera position in both seats. Air: level trim at 60,
    100, 150, 200 and 230 km/h; small nudges of each control at 100, 150 and 200; climb, descent,
    hover, and a sink near the hover. Result goes to `aircraft-layer/research/`.
 2. **Build, Mode 1 still off.**

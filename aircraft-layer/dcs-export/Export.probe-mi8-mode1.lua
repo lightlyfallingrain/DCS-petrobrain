@@ -5,10 +5,11 @@ Mi-8 need to fly level at each speed?
 Petrobrain is a single-player DCS World video game add-on; nothing here controls real hardware.
 Probe, not pipeline code. Replaces the production Export.lua: Petrovich does not work meanwhile.
 
-TWO PARTS, chosen by how the mission starts:
-  GROUND, cold and dark (rotor stopped, so the full collective sweep lifts nothing): writes each axis
-    command at a few levels and reads the cockpit argument, fits arg = k * command + b, saves the fit
-    beside the log for the air part. Then the camera position in both seats.
+TWO PARTS. A hot start on the ground flies both in one mission; an air start flies only the second.
+  GROUND, engines and rotor running (the controls do not move without hydraulic pressure): writes each
+    axis command at a few small levels and reads the cockpit argument, fits arg = k * command + b, saves
+    the fit beside the log. The collective stays in the lowest fifth of its travel. Any lift, tilt or
+    turn lowers it and stops the probe. Then the camera position in both seats.
   AIR: the player flies level at a speed; the probe records, then nudges each control +-0.05 for 1 s.
     Then climb, descent, slowing, hover and a sink near the hover. Without a saved ground fit it only
     records.
@@ -42,13 +43,20 @@ local ARG = { pitch = 180, roll = 181, pedals = 266, collective = 191 }
 local ARG_ROTOR, ARG_ENG_L, ARG_ENG_R = 42, 40, 41
 local ARG_BALL_L, ARG_BALL_R = 15, 94
 
--- Ground sweep: command levels, each held LEVEL_S and read over its last READ_S.
+-- Ground sweep: command levels, each held LEVEL_S and read over its last READ_S. The rotor is turning,
+-- so they are small. The collective's are steps up from its bottom end.
 local LEVELS = {
-    pitch = { -0.5, 0.0, 0.5 }, roll = { -0.5, 0.0, 0.5 }, pedals = { -0.5, 0.0, 0.5 },
-    collective = { 1.0, 0.5, 0.0, -0.5, -1.0 },
+    pitch = { -0.15, 0.15, 0.0 }, roll = { -0.15, 0.15, 0.0 }, pedals = { -0.15, 0.15, 0.0 },
+    collective = { 0.0, 0.2, 0.4, 0.2, 0.0 },
 }
 local LEVEL_S, READ_S = 1.5, 0.3
-local FIT_MIN_SLOPE, FIT_MAX_ERROR = 0.2, 0.05
+local FIT_MIN_SLOPE, FIT_MAX_ERROR = 0.2, 0.02
+-- Which command end is "lever down" is not known for the Mi-8. The Mi-24P's is tried first (+1); when the
+-- argument rises instead, the probe goes to the other end at once.
+local COLLECTIVE_BOTTOM_GUESS = 1.0
+local COLLECTIVE_DOWN_ARG, COLLECTIVE_WRONG_WAY_ARG, COLLECTIVE_MAX_ARG = 0.05, 0.08, 0.3
+local GROUND_ROTOR_MIN = 0.7
+local GROUND_LIFT_M, GROUND_TILT_DEG, GROUND_TURN_DEG = 0.4, 3, 5
 
 -- Air: a control is nudged by this much, in its cockpit argument's units (the collective's run 0..1).
 local NUDGE = { pitch = 0.05, roll = 0.05, pedals = 0.05, collective = 0.03 }
@@ -71,6 +79,7 @@ local logFile, messageSocket
 local finished, part, stages, index, stageAt, pressPeak
 local nextSampleAt, nextFlushAt, state, fit, lastNow
 local airOffset = {}
+local collectiveBottom, collectiveWritten, ground, waitingForRotor
 
 -- ---- Output
 
@@ -182,7 +191,12 @@ local function write(axis, command)
     LoSetCommand(CMD[axis], state.written)
 end
 
+-- A control keeps the last written value until the player moves it, so a raised collective is put down.
 local function stopWriting()
+    if collectiveWritten then
+        collectiveWritten = false
+        LoSetCommand(CMD.collective, collectiveBottom)
+    end
     state.writeAxis, state.written, state.phase = nil, nil, nil
 end
 
@@ -219,14 +233,49 @@ end
 
 -- ---- Ground steps. A step's `run(now, t)` returns true when it is done; `t` is seconds in the step.
 
+local finish
+
+-- Why the ground part must stop now, or nil. `ground` is how the aircraft stood before the first write.
+local function groundReason()
+    local f, lever = flight(), readArg(ARG.collective)
+    if not (f.agl and f.nose and f.bank and f.yaw and lever) then
+        return "no flight data"
+    elseif f.agl - ground.agl > GROUND_LIFT_M then
+        return "the aircraft lifted"
+    elseif math.abs(f.nose - ground.nose) > GROUND_TILT_DEG or math.abs(f.bank - ground.bank) > GROUND_TILT_DEG then
+        return "the aircraft tilted"
+    elseif math.abs((f.yaw - ground.yaw + 180) % 360 - 180) > GROUND_TURN_DEG then
+        return "the aircraft turned"
+    elseif lever > COLLECTIVE_MAX_ARG then
+        return "collective too high"
+    end
+    return nil
+end
+
 local function sweep(axis)
     return function(now, t)
         local levels = LEVELS[axis]
+        ground = ground or flight()
+        local lever = readArg(ARG.collective)
+        if axis == "collective" and collectiveWritten and not state.flipped and t < 1.0
+            and lever and lever > COLLECTIVE_WRONG_WAY_ARG then
+            state.flipped, collectiveBottom = true, -collectiveBottom
+            write("collective", collectiveBottom)
+            logLine("COLLECTIVE bottom is command " .. num(collectiveBottom))
+            return false
+        end
+        -- After a wrong first guess the lever needs a moment to come back down.
+        local reason = not (state.flipped and t < 1.0) and groundReason()
+        if reason then
+            finish("stopped: " .. reason .. ". You have the controls")
+            return false
+        end
         local i = math.floor(t / LEVEL_S) + 1
         if i > #levels then
             local n, sx, sy, sxx, sxy = 0, 0, 0, 0, 0
             for j, level in ipairs(levels) do
                 local r = state.reads[j]
+                level = state.commands[j] or level
                 if r and r.n > 0 then
                     local y = r.sum / r.n
                     logLine(string.format("SWEEP %s command=%.2f arg=%.5f", axis, level, y))
@@ -239,7 +288,8 @@ local function sweep(axis)
                 local k = (n * sxy - sx * sy) / d
                 local b = (sy - k * sx) / n
                 local worst = 0
-                for j, level in ipairs(levels) do
+                for j in ipairs(levels) do
+                    local level = state.commands[j]
                     worst = math.max(worst, math.abs(state.reads[j].sum / state.reads[j].n - k * level - b))
                 end
                 local good = math.abs(k) >= FIT_MIN_SLOPE and worst <= FIT_MAX_ERROR
@@ -252,7 +302,13 @@ local function sweep(axis)
             show(axis .. (fit[axis] and ": measured" or ": did not follow, not measured"), 4)
             return true
         end
-        write(axis, levels[i])
+        local command = levels[i]
+        if axis == "collective" then
+            command = collectiveBottom * (1.0 - command)
+            collectiveWritten = true
+        end
+        state.commands[i] = command
+        write(axis, command)
         if t - (i - 1) * LEVEL_S >= LEVEL_S - READ_S then
             local value = readArg(ARG[axis])
             if value then
@@ -264,14 +320,25 @@ local function sweep(axis)
     end
 end
 
--- Puts the collective where its argument reads lowest.
-local function lowerCollective(_, t)
-    local f = fit.collective
-    if not f then
-        return true
+-- Holds `ok` for `seconds` without a break.
+local function heldFor(now, ok, seconds)
+    if not ok then
+        state.okSince = nil
+        return false
     end
-    write("collective", f.k > 0 and -1.0 or 1.0)
-    return t >= 1.5
+    state.okSince = state.okSince or now
+    return now - state.okSince >= seconds
+end
+
+-- Ready once the lever is down and nobody has touched it for a while.
+local function ready(now)
+    local lever = readArg(ARG.collective)
+    local down = lever ~= nil and lever <= COLLECTIVE_DOWN_ARG
+    if not down and now >= (state.hintAt or 0) then
+        state.hintAt = now + 10
+        show("waiting: lower the collective fully", 10)
+    end
+    return heldFor(now, down, 12)
 end
 
 local function logSeat(label)
@@ -291,13 +358,14 @@ local function logSeat(label)
 end
 
 local GROUND = {
-    { name = "HANDS_OFF", text = "hands and feet OFF all controls for 35 s. The probe moves them now",
-        run = function(_, t) return t >= 5 end },
+    { name = "HANDS_OFF", run = ready, must = true,
+        text = "wheel brake ON, autopilot OFF, collective fully DOWN. Then hands and feet OFF: in 12 s the "
+            .. "probe moves the controls a little for 25 s" },
     { name = "SWEEP_PITCH", text = "stick moves forward and back. Hands off", run = sweep("pitch") },
     { name = "SWEEP_ROLL", text = "stick moves left and right. Hands off", run = sweep("roll") },
     { name = "SWEEP_PEDALS", text = "pedals move. Feet off", run = sweep("pedals") },
-    { name = "SWEEP_COLLECTIVE", text = "collective moves. Hands off", run = sweep("collective") },
-    { name = "COLLECTIVE_DOWN", text = "collective goes back down", run = lowerCollective },
+    { name = "SWEEP_COLLECTIVE", text = "collective rises a little and goes back down. Hands off",
+        run = sweep("collective") },
     { name = "SEAT_LEFT", text = "controls are yours. Sit in the LEFT seat (key 1), look ahead",
         run = logSeat("left") },
     { name = "SEAT_RIGHT", text = "switch to the RIGHT seat (key 2), look ahead for 15 s",
@@ -309,16 +377,6 @@ local GROUND = {
 local function levelAt(f, ias, slack)
     return f.ias and f.vs and f.bank and math.abs(f.ias - ias) <= (slack or SETTLE_IAS_KMH)
         and math.abs(f.vs) <= SETTLE_VS_MPS and math.abs(f.bank) <= SETTLE_BANK_DEG
-end
-
--- Holds `ok` for `seconds` without a break.
-local function heldFor(now, ok, seconds)
-    if not ok then
-        state.okSince = nil
-        return false
-    end
-    state.okSince = state.okSince or now
-    return now - state.okSince >= seconds
 end
 
 local function trim(ias)
@@ -407,8 +465,8 @@ local function nudge(axis, ias)
 end
 
 local AIR = {
-    { name = "SETUP", text = "autopilot OFF (stick button). Fly level at 150 km/h, above 400 m. "
-        .. "Do not use the trimmer during this flight", limit = 180,
+    { name = "SETUP", text = "back to your seat, autopilot OFF. Fly level at 150 km/h, above 400 m. "
+        .. "Do not use the trimmer during this flight", limit = 600,
         run = function(now)
             local f = flight()
             return heldFor(now, levelAt(f, 150, 20) and f.agl and f.agl > 300, 3)
@@ -462,7 +520,7 @@ AIR[#AIR + 1] = { name = "SINK", limit = 120,
 
 -- ---- The run
 
-local function finish(text)
+function finish(text)
     finished = true
     if state then
         stopWriting()
@@ -489,17 +547,18 @@ local function enter(newIndex, now)
                     missing[#missing + 1] = axis
                 end
             end
-            local saved = saveFit()
-            show(#missing == 0 and "all four controls measured"
-                or "not measured: " .. table.concat(missing, ", "), 20)
-            finish("ground part finished, you can quit"
-                .. (saved and #missing == 0 and ". Next: the air start" or ""))
+            saveFit()
+            show(#missing == 0 and "all four controls measured. Now the air part"
+                or "not measured: " .. table.concat(missing, ", ") .. ". Now the air part", 20)
+            part, stages = "air", AIR
+            logLine("PART air")
+            return enter(1, now)
         else
-            finish("air part finished, you can quit")
+            finish("finished, you can quit")
         end
         return
     end
-    state = { name = stage.name, reads = {} }
+    state = { name = stage.name, reads = {}, commands = {} }
     logLine(string.format("STAGE t=%.2f %s", now, stage.name))
     show(string.format("%d/%d: %s", index, #stages, stage.text), stage.limit or 20)
 end
@@ -515,8 +574,11 @@ local function begin(now)
         if next(fit) == nil then
             show("no ground measurement found: recording only, no nudges", 20)
         end
-    elseif rotor > 0.05 then
-        finish("stopped: the rotor is turning. Start cold and dark, or in the air")
+    elseif rotor < GROUND_ROTOR_MIN then
+        if not waitingForRotor then
+            waitingForRotor = true
+            show("waiting for the rotor at flight speed. Easiest: a hot start", 60)
+        end
         return
     else
         part, stages, fit = "ground", GROUND, {}
@@ -550,11 +612,13 @@ local function tick(now)
         logFile:flush()
     end
     local timedOut = stage.limit and now - stageAt >= stage.limit
-    if press == "half" or timedOut then
+    if press == "half" and stage.must then
+        show("this step cannot be skipped. Full press stops the probe", 6)
+    elseif press == "half" or timedOut then
         logLine("SKIP " .. stage.name .. (timedOut and ": timed out" or ": half press"))
         stopWriting()
         enter(index + 1, now)
-    elseif stage.run(now, now - stageAt) then
+    elseif stage.run(now, now - stageAt) and not finished then
         logLine("DONE " .. stage.name)
         stopWriting()
         enter(index + 1, now)
@@ -566,6 +630,7 @@ function LuaExportStart()
     logLine("=== " .. TOPIC .. " " .. os.date("%Y-%m-%d %H:%M:%S"))
     finished, part, stages, index, state, fit, lastNow = false, nil, nil, nil, {}, {}, nil
     nextSampleAt, nextFlushAt, pressPeak, airOffset = 0, 0, 0, {}
+    collectiveBottom, collectiveWritten, ground, waitingForRotor = COLLECTIVE_BOTTOM_GUESS, false, nil, false
     local ok, result = pcall(function() return require("socket.core").udp() end)
     if ok then
         messageSocket = result
