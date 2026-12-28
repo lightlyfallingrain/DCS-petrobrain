@@ -24,5 +24,5 @@
   Architecture reviewed 2026-12-28 (user). Delivered as [[WM-M12]]–[[WM-M16]]; design in the
   [plan](../../plans/wm-b21/plan.md).
 
-  [[WM-M12]] done 2026-12-28. Next action: fly the P1 probe
-  (`docs/acceptance/2026-12-28-wm-b21-gather-probe.md`) to retune call size and rate; [[WM-M13]] next.
+  [[WM-M12]], [[WM-M13]] done 2026-12-28. P1 flown 2026-12-28: 4 calls/s not felt, gatherer retuned
+  (`world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`). Next action: [[WM-M14]].

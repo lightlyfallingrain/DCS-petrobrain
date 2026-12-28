@@ -12,4 +12,4 @@
 
   Depends on: [[WM-M12]]; P1 probe results for road snapping and `getAirbases`.
 
-  Next action: after WM-M12 and the P1 flight.
+  Next action: after [[WM-M14]]; P1 results in `world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`.
