@@ -15,6 +15,9 @@ Branch `feature/wm-b21` (M12's roadmap entry and design live there). Workflow: n
   - a square already in world-model data is never fetched, so it costs no frames.
 - **M3 — Answered (user, 2026-12-28): cold start first.** A mission normally starts cold on the ground
   at zero speed, and take-off takes at least about 5 min. Gathering starts with the player's own cell.
+- **M4 — Answered (user, 2026-12-28): throttle by snail depth, built before P1, P1 tunes.** When
+  requests take too long (for example over a large city), ask one snail depth deeper: a 410 m part
+  holds 9x fewer points than its 1.23 km leaf, so one call is shorter. See Throttle below.
 
 ## Queue (planner)
 
@@ -40,6 +43,20 @@ every gather tick (world-model, ~1 Hz):
   heading says nothing about where the aircraft will fly.
 - Provisional tuning: R = 20 km, lead 60 s capped at 5 km, leaf depth 4, one request per second.
   Lua caps a call at 256 points (a depth-4 cell holds about 152).
+
+## Throttle
+
+```
+answer ──► bridge_call_ms (one DCS frame)
+whole leaves  ── 2 answers in a row over budget (2 ms) ─────────────────────────►  leaf parts (depth 5)
+leaf parts    ── 3 answers in a row: ms/point × leaf points ≤ 75 % of budget ──►  whole leaves
+```
+
+- Depth 5 is the floor: a depth-6 cell holds about 2 points.
+- A leaf is done when it, or all nine of its parts, is stored. A leaf with some parts stored is
+  always finished in parts. `cell_coverage` keys hold cells of either depth; no schema change.
+- Timeouts do not count. Request size bounds one stutter; `--interval-s` bounds the share of frames.
+- Budget: `--frame-budget-ms` (0.5–20 ms, default 2 ms); counts and ratio in `gather/throttle.py`.
 
 ## Interfaces
 
@@ -78,6 +95,7 @@ every gather tick (world-model, ~1 Hz):
 | S2 | aircraft-layer: hook `gather` op, receiver dispatch, `/command/gather`, `/gather/latest` | template `%d` count, stubbed LuaJIT run, loopback wire tests, bounds |
 | S3 | world-model: schema v2, planner, ingest, gatherer process | planner rules M2 (ahead first, drop beyond R, covered skipped), fake-collector loop test |
 | S4 | readers: API probe path per theatre, run script, launcher | describe answers from gathered cells; full suites of touched subprojects |
+| S5 | throttle (M4): leaf parts one depth deeper while calls are slow | throttle switch rules; loop asks parts when slow, finishes a split leaf in parts, never re-asks a finished leaf |
 
 ## Out of scope
 

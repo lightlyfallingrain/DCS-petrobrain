@@ -14,8 +14,15 @@ from dcs_coords.snail import canonical_snail_ref, dcs_to_snail
 from gather.client import GatherAnswer, Ownship
 from gather.ingest import IngestOutcome, ingest_cell
 from gather.lattice import Run, cell_runs, run_points
-from gather.planner import LeafIndex, PlannerSettings, plan_queue
+from gather.planner import (
+    LeafIndex,
+    PlannerSettings,
+    finished_by_parts,
+    leaf_parts,
+    plan_queue,
+)
 from gather.runner import Gatherer, GatherSettings, theatre_probe_path
+from gather.throttle import Throttle, ThrottleSettings
 from gather.trace import GatherTrace
 from probe_store.models import ChunkStatus
 from probe_store.reader import queried_cells, sample_probe_grid
@@ -126,6 +133,14 @@ def test_queried_cells_are_never_queued(index: LeafIndex) -> None:
     assert len(second) == len(first) - 10
 
 
+def test_a_leaf_is_done_once_all_nine_parts_are(index: LeafIndex) -> None:
+    own = _leaf(X0, Z0)
+    parts = leaf_parts(own)
+    almost = set(parts[:-1])
+    assert own in plan_queue(index, X0, Z0, NORTH, 0.0, almost, SETTINGS)
+    assert own not in plan_queue(index, X0, Z0, NORTH, 0.0, set(parts), SETTINGS)
+
+
 def test_far_cells_drop_out_and_come_back_when_near(index: LeafIndex) -> None:
     ref = _leaf(X0, Z0)
     far_x = X0 + 3 * SETTINGS.radius_m
@@ -193,9 +208,16 @@ class _FakeCollector:
     """Answers each gather request with heights from a simple slope, as
     the Hook would, once the request has been 'served'."""
 
-    def __init__(self, theatre: str | None = THEATRE, answers: bool = True) -> None:
+    def __init__(
+        self,
+        theatre: str | None = THEATRE,
+        answers: bool = True,
+        ms_per_point: float | None = None,
+    ) -> None:
         self.theatre_name = theatre
         self.answers = answers
+        #: DCS cost per point; `None` answers a flat 1 ms, within budget.
+        self.ms_per_point = ms_per_point
         self.position = Ownship(X0, Z0, NORTH)
         self.requests: list[tuple[int, list[Run]]] = []
         self._latest: GatherAnswer | None = None
@@ -214,7 +236,9 @@ class _FakeCollector:
                 seq=seq,
                 heights_m=[ix * 0.1 + iz * 0.01 for ix, iz in points],
                 surface_types=[1] * len(points),
-                bridge_call_ms=1.0,
+                bridge_call_ms=1.0
+                if self.ms_per_point is None
+                else self.ms_per_point * len(points),
             )
 
     def latest_gather(self) -> GatherAnswer | None:
@@ -349,6 +373,82 @@ def test_loop_waits_for_a_known_theatre(tmp_path: Path) -> None:
         assert gatherer.step() is None
         assert collector.requests == []
     assert list(tmp_path.iterdir()) == []
+
+
+# --- throttle (decision M4) ---------------------------------------------------------
+
+
+def test_throttle_goes_deeper_after_two_slow_answers_in_a_row() -> None:
+    throttle = Throttle(ThrottleSettings(budget_ms=2.0))
+    assert throttle.observe(3.0, 150, 150) is None
+    assert throttle.observe(1.0, 150, 150) is None  # not in a row
+    assert throttle.observe(3.0, 150, 150) is None
+    change = throttle.observe(3.0, 150, 150)
+    assert change is not None and change.deep and throttle.deep
+
+
+def test_throttle_comes_back_once_whole_leaves_fit_again() -> None:
+    throttle = Throttle(ThrottleSettings(budget_ms=2.0))
+    throttle.observe(3.0, 150, 150)
+    throttle.observe(3.0, 150, 150)
+    # 17 points at 0.02 ms: a whole 150-point leaf would be 3 ms.
+    for _ in range(5):
+        assert throttle.observe(0.34, 17, 150) is None
+    # At 0.009 ms a leaf would be 1.35 ms; three in a row within 1.5 ms.
+    assert throttle.observe(0.153, 17, 150) is None
+    assert throttle.observe(0.153, 17, 150) is None
+    change = throttle.observe(0.153, 17, 150)
+    assert change is not None and not change.deep and not throttle.deep
+    assert change.leaf_projection_ms == pytest.approx(1.35)
+
+
+def test_throttle_near_the_budget_stays_deep() -> None:
+    throttle = Throttle(ThrottleSettings(budget_ms=2.0))
+    throttle.observe(3.0, 150, 150)
+    throttle.observe(3.0, 150, 150)
+    # A leaf would be 1.8 ms: within budget, not within 75 % of it.
+    for _ in range(10):
+        assert throttle.observe(0.204, 17, 150) is None
+    assert throttle.deep
+
+
+def test_loop_asks_for_leaf_parts_when_calls_are_slow(tmp_path: Path) -> None:
+    # 0.03 ms a point: a whole leaf of ~152 points costs ~4.6 ms.
+    collector = _FakeCollector(ms_per_point=0.03)
+    gatherer = _gatherer(tmp_path, collector)
+    for _ in range(2 + 9):
+        assert gatherer.step() is IngestOutcome.STORED
+    sizes = [len(run_points(runs)) for _seq, runs in collector.requests]
+    assert all(n >= 130 for n in sizes[:2])
+    assert all(n <= 30 for n in sizes[2:])
+    gatherer.close()
+    conn = open_probe_store(
+        theatre_probe_path(tmp_path, THEATRE), THEATRE, BASE_SCHEMA_VERSION
+    )
+    finished = finished_by_parts(queried_cells(conn, "elevation"), 4)
+    conn.close()
+    assert len(finished) == 1
+    (leaf,) = finished
+    # The finished leaf is not asked for again, whole or in parts.
+    gatherer = _gatherer(tmp_path, collector)
+    gatherer.step()
+    _seq, runs = collector.requests[-1]
+    assert leaf not in {_leaf(ix * 100.0, iz * 100.0) for ix, iz in run_points(runs)}
+
+
+def test_loop_finishes_a_split_leaf_in_parts_then_asks_whole_leaves(
+    tmp_path: Path,
+) -> None:
+    collector = _FakeCollector(ms_per_point=0.03)
+    gatherer = _gatherer(tmp_path, collector)
+    for _ in range(2 + 4):  # two whole leaves, then four parts of the third
+        gatherer.step()
+    collector.ms_per_point = 0.002  # a leaf ~0.3 ms
+    for _ in range(5 + 1):  # the remaining five parts, then one whole leaf
+        gatherer.step()
+    sizes = [len(run_points(runs)) for _seq, runs in collector.requests]
+    assert all(n <= 30 for n in sizes[2:11])
+    assert sizes[11] >= 130
 
 
 def test_coverage_status_values_are_the_shared_ones() -> None:

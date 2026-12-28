@@ -5,6 +5,10 @@ queue (`planner.plan_queue`), sends the head cell's lattice runs, waits for
 the answer with the same `seq`, and stores it. No answer within
 `answer_timeout_s` (DCS paused, stopped, or the Hook not deployed) stores
 nothing; the cell stays queued.
+
+The head leaf is asked for whole, or as its parts one depth deeper while
+the throttle says calls cost too much (`throttle`). A leaf with some parts
+stored is always finished part by part.
 """
 
 import datetime
@@ -26,8 +30,9 @@ from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
 
 from .client import CollectorClient, CollectorUnavailable
 from .ingest import IngestOutcome, ingest_cell, mark_empty_cell
-from .lattice import cell_runs
-from .planner import LeafIndex, PlannerSettings, lead_point, plan_queue
+from .lattice import Run, cell_runs
+from .planner import LeafIndex, PlannerSettings, lead_point, leaf_parts, plan_queue
+from .throttle import Throttle, ThrottleSettings
 from .trace import GatherTrace
 
 logger = logging.getLogger(__name__)
@@ -44,6 +49,7 @@ _MAX_EMPTY_PER_STEP = 20
 @dataclass(frozen=True)
 class GatherSettings:
     planner: PlannerSettings = field(default_factory=PlannerSettings)
+    throttle: ThrottleSettings = field(default_factory=ThrottleSettings)
     #: Provisional, to be retuned from the P1 probe flight.
     interval_s: float = 1.0
     answer_timeout_s: float = 3.0
@@ -72,6 +78,8 @@ class Gatherer:
         self._clock = clock
         self._sleep = sleep
         self._seq = random.randrange(1, 1_000_000)
+        #: Frame cost belongs to the DCS machine, so it outlives a theatre.
+        self._throttle = Throttle(settings.throttle)
         self._theatre: str | None = None
         self._conn: sqlite3.Connection | None = None
         self._index: LeafIndex | None = None
@@ -120,6 +128,8 @@ class Gatherer:
             moving_mps=planner.moving_mps,
             interval_s=self._settings.interval_s,
             answer_timeout_s=self._settings.answer_timeout_s,
+            budget_ms=self._settings.throttle.budget_ms,
+            deep=self._throttle.deep,
         )
 
     def step(self) -> IngestOutcome | None:
@@ -171,36 +181,62 @@ class Gatherer:
                 head=queue[:5],
             )
         empties = 0
-        for ref in queue:
-            runs = cell_runs(theatre, ref)
-            if not runs:
-                mark_empty_cell(conn, ref)
-                self._trace.write("empty_cell", cell=ref)
+        for leaf in queue:
+            leaf_runs = cell_runs(theatre, leaf)
+            if not leaf_runs:
+                self._mark_empty(conn, leaf, leaf)
                 empties += 1
                 if empties >= _MAX_EMPTY_PER_STEP:
                     return IngestOutcome.EMPTY_CELL
                 continue
-            if (
-                len(runs) > MAX_GATHER_RUNS
-                or sum(n for *_, n in runs) > MAX_GATHER_POINTS
-            ):
-                logger.error("cell %s too big for one request; skipped", ref)
-                self._skipped.add(ref)
-                self._trace.write("skip", cell=ref, reason="oversized", runs=len(runs))
+            leaf_points = _points(leaf_runs)
+            parts = leaf_parts(leaf)
+            pending = [part for part in parts if part not in queried]
+            if not self._throttle.deep and len(pending) == len(parts):
+                if self._fits(leaf, leaf_runs):
+                    return self._ask(conn, leaf, leaf, leaf_runs, leaf_points)
                 continue
-            return self._ask(conn, ref, runs)
+            for part in pending:
+                runs = cell_runs(theatre, part)
+                if not runs:
+                    self._mark_empty(conn, part, leaf)
+                    empties += 1
+                    if empties >= _MAX_EMPTY_PER_STEP:
+                        return IngestOutcome.EMPTY_CELL
+                    continue
+                if self._fits(part, runs):
+                    return self._ask(conn, part, leaf, runs, leaf_points)
         if not empties:
             self._trace.write("idle", reason="queue_empty")
         return IngestOutcome.EMPTY_CELL if empties else None
 
+    def _mark_empty(self, conn: sqlite3.Connection, ref: str, leaf: str) -> None:
+        mark_empty_cell(conn, ref)
+        self._trace.write("empty_cell", cell=ref, leaf=leaf)
+
+    def _fits(self, ref: str, runs: list[Run]) -> bool:
+        if len(runs) <= MAX_GATHER_RUNS and _points(runs) <= MAX_GATHER_POINTS:
+            return True
+        logger.error("cell %s too big for one request; skipped", ref)
+        self._skipped.add(ref)
+        self._trace.write("skip", cell=ref, reason="oversized", runs=len(runs))
+        return False
+
     def _ask(
-        self, conn: sqlite3.Connection, ref: str, runs: list[tuple[int, int, int]]
+        self,
+        conn: sqlite3.Connection,
+        ref: str,
+        leaf: str,
+        runs: list[Run],
+        leaf_points: int,
     ) -> IngestOutcome | None:
         self._seq += 1
         seq = self._seq
-        points = sum(n for *_, n in runs)
+        points = _points(runs)
         self._client.send_gather(seq, runs)
-        self._trace.write("request", seq=seq, cell=ref, runs=len(runs), points=points)
+        self._trace.write(
+            "request", seq=seq, cell=ref, leaf=leaf, runs=len(runs), points=points
+        )
         sent_at = self._clock()
         deadline = sent_at + self._settings.answer_timeout_s
         latest_seq: int | None = None
@@ -242,6 +278,23 @@ class Gatherer:
                     len(answer.heights_m),
                     answer.bridge_call_ms,
                 )
+                change = self._throttle.observe(
+                    answer.bridge_call_ms, points, leaf_points
+                )
+                if change is not None:
+                    logger.info(
+                        "requests now %s (bridge %.2f ms, whole leaf ~%.2f ms)",
+                        "leaf parts" if change.deep else "whole leaves",
+                        change.bridge_call_ms,
+                        change.leaf_projection_ms,
+                    )
+                    self._trace.write(
+                        "throttle",
+                        deep=change.deep,
+                        bridge_call_ms=round(change.bridge_call_ms, 3),
+                        leaf_projection_ms=round(change.leaf_projection_ms, 3),
+                        budget_ms=self._settings.throttle.budget_ms,
+                    )
                 return outcome
         logger.info(
             "cell %s: no answer in %.1f s", ref, self._settings.answer_timeout_s
@@ -268,3 +321,7 @@ class Gatherer:
             remaining = self._settings.interval_s - (self._clock() - started)
             if remaining > 0:
                 self._sleep(remaining)
+
+
+def _points(runs: list[Run]) -> int:
+    return sum(n for *_, n in runs)

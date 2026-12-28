@@ -9,6 +9,7 @@ from pathlib import Path
 from .client import CollectorClient
 from .planner import PlannerSettings
 from .runner import Gatherer, GatherSettings
+from .throttle import ThrottleSettings
 from .trace import GatherTrace
 
 
@@ -31,6 +32,12 @@ def main() -> None:
         help="cells farther than this drop out of the queue",
     )
     parser.add_argument(
+        "--frame-budget-ms",
+        type=float,
+        default=ThrottleSettings.budget_ms,
+        help="DCS time one request may take before requests shrink (P1 retunes)",
+    )
+    parser.add_argument(
         "--gather-log",
         type=Path,
         default=None,
@@ -41,9 +48,12 @@ def main() -> None:
         parser.error("--interval-s must be within 0.25-60 s")
     if not 2.0 <= args.radius_km <= 60.0:
         parser.error("--radius-km must be within 2-60 km")
+    if not 0.5 <= args.frame_budget_ms <= 20.0:
+        parser.error("--frame-budget-ms must be within 0.5-20 ms")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     settings = GatherSettings(
         planner=PlannerSettings(radius_m=args.radius_km * 1000.0),
+        throttle=ThrottleSettings(budget_ms=args.frame_budget_ms),
         interval_s=args.interval_s,
     )
     try:

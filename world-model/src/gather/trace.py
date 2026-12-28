@@ -10,11 +10,12 @@ Every record has `t` (wall clock, ISO 8601) and `event`:
 | `session` | theatre (re)opened | `theatre`, `probe_store`, settings |
 | `idle` | step did nothing | `reason`: `no_theatre`, `unknown_theatre`, `no_ownship`, `queue_empty`, `collector_unavailable` |
 | `plan` | queue rebuilt | ownship, `lead_x`/`lead_z`/`lead_m`, `queried`, `queue_len`, `head` |
-| `empty_cell` | cell with no lattice point | `cell` |
+| `empty_cell` | cell with no lattice point | `cell`, `leaf` |
 | `skip` | cell left out for the session | `cell`, `reason`: `oversized`, `incomplete` |
-| `request` | gather sent | `seq`, `cell`, `runs`, `points` |
+| `request` | gather sent | `seq`, `cell`, `leaf` (the cell itself or its parent), `runs`, `points` |
 | `answer` | matching answer stored | `seq`, `cell`, `outcome`, `wait_s`, `bridge_call_ms`, counts, height range |
 | `timeout` | no answer in time | `seq`, `cell`, `wait_s`, `latest_seq` |
+| `throttle` | request size switched | `deep` (asking leaf parts), `bridge_call_ms`, `leaf_projection_ms`, `budget_ms` |
 
 An `idle` record repeating the one just before it (same reason, nothing in
 between) is not written again, so a gatherer waiting for a mission logs one

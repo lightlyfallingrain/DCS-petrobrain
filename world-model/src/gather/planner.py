@@ -20,14 +20,21 @@ the cell holding the lead point first, then the rest nearest first.
   gets there, and the next 33 km cell starts as the player nears its edge.
 - "Nearest" is weighted ahead only while moving (`moving_mps`); a parked or
   taxiing aircraft's heading says nothing about where it will fly.
+
+A leaf asked for as its nine parts one depth deeper (`throttle`) is done
+when every part is; until then it stays queued and only its missing parts
+are asked for (`leaf_parts`).
 """
 
+import functools
 import math
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from dcs_coords.snail import (
     canonical_snail_ref,
     dcs_to_snail,
+    parse_snail,
     snail_children,
     snail_to_dcs,
 )
@@ -98,6 +105,35 @@ class LeafIndex:
             self._expand((*path, self._node(child)), out)
 
 
+@functools.lru_cache(maxsize=1 << 14)
+def leaf_parts(ref: str) -> tuple[str, ...]:
+    """The nine cells one depth below `ref`, canonical, in digit order."""
+    return tuple(snail_children(ref))
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _depth_and_parent(ref: str) -> tuple[int, str | None]:
+    zone_band, square, digits = parse_snail(ref)
+    if len(digits) == 1:
+        return 1, None
+    parent = f"{zone_band} {square} " + "-".join(map(str, digits[:-1]))
+    return len(digits), canonical_snail_ref(parent)
+
+
+def finished_by_parts(queried: AbstractSet[str], leaf_depth: int) -> set[str]:
+    """Leaves not in `queried` whose nine parts all are."""
+    parents = set()
+    for ref in queried:
+        depth, parent = _depth_and_parent(ref)
+        if depth == leaf_depth + 1 and parent is not None:
+            parents.add(parent)
+    return {
+        leaf
+        for leaf in parents
+        if leaf not in queried and all(part in queried for part in leaf_parts(leaf))
+    }
+
+
 def _ref_at(theatre: str, x: float, z: float, depth: int) -> str | None:
     try:
         return canonical_snail_ref(dcs_to_snail(theatre, x, z, depth))
@@ -132,10 +168,11 @@ def plan_queue(
     z: float,
     heading_rad: float,
     speed_mps: float,
-    queried: set[str],
+    queried: AbstractSet[str],
     settings: PlannerSettings,
 ) -> list[str]:
     """Leaf cells to ask for, first first."""
+    queried = set(queried) | finished_by_parts(queried, settings.leaf_depth)
     theatre = index.theatre
     radius = settings.radius_m
     steps = int(radius // settings.discovery_step_m)
