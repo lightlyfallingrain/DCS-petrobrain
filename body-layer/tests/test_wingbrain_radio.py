@@ -26,7 +26,12 @@ from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
 from wingbrain.manager import WINGBRAIN_TICK_S, WingbrainManager
 from wingbrain.radio import WingmanRadio, WingmanSpeech, readback
-from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient
+from wingbrain.radio_client import (
+    RADIO_CHECK_IN,
+    RadioAddressee,
+    RadioClient,
+    RadioCommand,
+)
 from wingbrain.triggers import (
     WINGMAN_ARRIVED,
     WINGMAN_DAMAGED,
@@ -110,6 +115,7 @@ class Radio:
             self.ctx.wingman_scope,
             lambda _number, text, _kind: self.said.append(text),
             flight_numbers=lambda: (brain.number for brain in manager.wingbrains),
+            request_formation=manager.request_formation,
         )
 
     def queued(self) -> list[dict[str, object]]:
@@ -134,6 +140,90 @@ def shipped(feeds: PlayerFeeds) -> Radio:
 def _rules(tmp_path: Path, lua: str) -> Path:
     (tmp_path / "wingman.lua").write_text(lua)
     return tmp_path
+
+
+class TestFormation:
+    @pytest.mark.parametrize("addressee", [None, "flight"])
+    def test_whole_flight_requests_one_option(
+        self, shipped: Radio, feeds: PlayerFeeds, addressee: RadioAddressee
+    ) -> None:
+        shipped.radio.receive(
+            RadioCommand(
+                "formation echelon left",
+                "wingman_formation",
+                {"formation": "echelon left"},
+                frozenset({2, 3}),
+                addressee=addressee,
+            )
+        )
+        assert feeds.sent == [
+            {"kind": "formation", "sequence": 1, "formation": "echelon left"}
+        ]
+        assert shipped.said == ["Two, Requested echelon left formation.", "Three."]
+
+    @pytest.mark.parametrize(
+        ("addressee", "recipients", "formation", "line"),
+        [
+            ("flight", {2}, "wedge", "Call the whole flight for formation."),
+            (2, {2}, "wedge", "Call the whole flight for formation."),
+            ("flight", {2, 3}, "foo", "Say again formation."),
+            ("flight", set(), "wedge", ""),
+        ],
+    )
+    def test_refused_requests_do_not_reach_dcs(
+        self,
+        shipped: Radio,
+        feeds: PlayerFeeds,
+        addressee: RadioAddressee,
+        recipients: set[int],
+        formation: str,
+        line: str,
+    ) -> None:
+        shipped.radio.receive(
+            RadioCommand(
+                "formation " + formation,
+                "wingman_formation",
+                {"formation": formation},
+                frozenset(recipients),
+                addressee=addressee,
+            )
+        )
+        assert feeds.sent == []
+        assert shipped.said == (
+            [f"Two, {line}"] + (["Three."] if 3 in recipients else []) if line else []
+        )
+
+    def test_numbered_call_cannot_scope_a_single_wingman_flight(
+        self, feeds: PlayerFeeds
+    ) -> None:
+        radio = Radio(DEFAULT_RULES_DIR, _manager(feeds, "Two"))
+        radio.radio.receive(
+            RadioCommand(
+                "formation wedge",
+                "wingman_formation",
+                {"formation": "wedge"},
+                frozenset({2}),
+                addressee=2,
+            )
+        )
+        assert feeds.sent == []
+        assert radio.said == ["Two, Call the whole flight for formation."]
+
+    def test_failed_transport_answers_unable(
+        self, shipped: Radio, feeds: PlayerFeeds
+    ) -> None:
+        feeds.down = True
+        shipped.radio.receive(
+            RadioCommand(
+                "formation wedge",
+                "wingman_formation",
+                {"formation": "wedge"},
+                frozenset({2, 3}),
+                addressee="flight",
+            )
+        )
+        assert feeds.sent == []
+        assert shipped.said == ["Two, Unable to send formation request.", "Three."]
 
 
 class TestReadback:

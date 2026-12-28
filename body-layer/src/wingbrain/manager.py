@@ -437,6 +437,23 @@ class WingbrainManager:
         if sightlines is not None:
             sightlines.send()
 
+    def request_formation(self, formation: str) -> bool:
+        """Send one group option for the current flight from the crew poll."""
+        if self._sequence is None or not self._wingbrains:
+            return False
+        try:
+            self._feeds.post_wingman_goal(
+                {
+                    "kind": "formation",
+                    "sequence": self._sequence,
+                    "formation": formation,
+                }
+            )
+        except AircraftLayerError as exc:
+            logger.warning("formation request not sent: %s", exc)
+            return False
+        return True
+
     def _send(self, brain: Wingbrain) -> None:
         if self._sequence is None:
             return

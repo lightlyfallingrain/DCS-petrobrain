@@ -42,6 +42,21 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 _SET_CHANNEL = "wingman_radio_channel"
 _STATUS = "wingman_status"
+_FORMATION = "wingman_formation"
+_FORMATIONS = frozenset(
+    {
+        "line abreast",
+        "trail",
+        "wedge",
+        "echelon right",
+        "echelon left",
+        "finger four",
+        "spread four",
+        "front right",
+        "front left",
+        "column",
+    }
+)
 _BINGO_ACK = "wingman_bingo_ack"
 _TARGET_RULES = frozenset({"wingman_set_target", "wingman_engage"})
 
@@ -250,6 +265,7 @@ class WingmanRadio:
         acknowledge_bingo: Callable[[RadioCommand], None] | None = None,
         flight_numbers: Callable[[], Iterable[int]] = tuple,
         contacts: ContactRadio | None = None,
+        request_formation: Callable[[str], bool] | None = None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -263,6 +279,7 @@ class WingmanRadio:
         self._acknowledge_bingo = acknowledge_bingo
         self._flight_numbers = flight_numbers
         self._contacts = contacts
+        self._request_formation = request_formation
 
     def receive(self, call: RadioReception) -> bool:
         if isinstance(call, RadioContactCall):
@@ -328,6 +345,9 @@ class WingmanRadio:
         if token == _SET_CHANNEL:
             self._change_channel(received, slots)
             return False
+        if token == _FORMATION:
+            self._formation_command(slots, recipients, received)
+            return False
         if token in _TARGET_RULES:
             return self._target_command(token, slots, recipients, received)
         self._scope.begin(recipients=recipients)
@@ -346,6 +366,29 @@ class WingmanRadio:
             logger.info("radio: %s reached no wingman, nobody answers", token)
         self._respond(numbers, outcome.lines, received)
         return False
+
+    def _formation_command(
+        self,
+        slots: dict[str, int | str] | None,
+        recipients: frozenset[int] | None,
+        received: RadioCommand | None,
+    ) -> None:
+        flight = frozenset(self._flight_numbers())
+        addressed = flight if recipients is None else recipients
+        if not addressed:
+            return
+        formation = (slots or {}).get("formation")
+        if addressed != flight or (
+            received is not None and received.addressee not in (None, "flight")
+        ):
+            line = "Call the whole flight for formation."
+        elif not isinstance(formation, str) or formation not in _FORMATIONS:
+            line = "Say again formation."
+        elif self._request_formation is None or not self._request_formation(formation):
+            line = "Unable to send formation request."
+        else:
+            line = f"Requested {formation} formation."
+        self._respond(sorted(addressed), [line], received)
 
     def _target_command(
         self,
