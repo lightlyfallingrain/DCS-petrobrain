@@ -1,26 +1,37 @@
 # WM-B21 — gather world data from DCS where the player flies
 
 Petrobrain is a single-player DCS World simulation add-on; nothing controls real hardware.
-Goal and the user's gathering scheme: [explore](explore.md). Status: design; decisions answered; P0 done; P1 written, not flown.
+Goal and the user's gathering scheme: [explore](explore.md). Status: design; decisions answered; P0 done; P1 written, not flown; P2 drafted, awaiting review.
 
 ## Architecture
 
 ```
- DCS (Windows)                      aircraft layer (Windows)          world-model service (Mac)
- ┌───────────────────────┐  raw    ┌──────────────────────┐  HTTP   ┌──────────────────────────────┐
- │ LOS hook, one bridge  │ ──────► │ collector: forwards; │ ──────► │ ingest → raw layer per kind  │
- │ call per poll:        │         │ once per theatre     │         │ coverage per snail leaf cell │
- │ getHeight/SurfaceType │ ◄────── │ reads towns.lua,     │ ◄────── │ gather planner (snail order, │
- │ searchObjects(SCENERY)│  next   │ beacons.lua (r/o)    │  next   │ skips covered cells)         │
- │ getClosestPointOnRoads│  cells  └──────────────────────┘  cells  │ processors: grid, coast,     │
- │ getAirbases (once)    │                                          │ settlements, roads, ridges   │
- └───────────────────────┘                                          └──────────────┬───────────────┘
-                                                                     same queries  ▼  as today
+ DCS (Windows)                 aircraft layer (Windows)             world-model service (Mac)
+ ┌──────────────────────┐ UDP ┌─────────────────────────────┐ HTTP ┌──────────────────────────────────┐
+ │ LOS hook, new op     │◄────│ POST /command/gather        │◄─────│ planner: theatre + ownship from  │
+ │ `gather`: one cell,  │     │   {seq, kind, cell}         │      │  /mission_start, /telemetry;     │
+ │ one bridge call per  │────►│ GET /gather/latest?seq      │─────►│  next uncovered cell, snail order│
+ │ tick at its own rate │ UDP │ GET /dcs_files/<theatre>/   │      │ ingest → probe store (raw,       │
+ │ raw values only      │     │  towns.lua, beacons.lua r/o │      │  precious; coverage per cell)    │
+ └──────────────────────┘     └─────────────────────────────┘      │ processors → base store          │
+                                                                    │  (derived, rebuildable)          │
+                                                                    └────────────────┬─────────────────┘
+                                                                     same queries    ▼  as today
                                                           body-layer (in-process), mission-interpreter (HTTP)
 ```
 
-- Lua returns raw values only. Its one decision is a hard cap per call: a capped scenery search
-  answers "truncated", and world-model splits that cell one level deeper.
+- world-model drives gathering as a client of the collector, the way body-layer already is. body-layer
+  stays out of the loop.
+- A cell request is a few integers (origin, counts, step, kind); Lua enumerates the lattice and returns
+  raw values. Fixed-shape `%d` template splice, same safety argument as the existing ops.
+- `gather` is a sibling op on the LOS hook's existing listener. It does not reuse `terrain_points`:
+  that op is body-layer's terrain-ahead grid for the flight law. `gather` runs on its own cadence
+  (rate and size are bounded tuning values), separate from the 1 Hz LOS call.
+- The existing two-store contract carries over: the probe store holds what only a flight can produce
+  and is never deleted; the base store is derived from it and rebuildable at any time.
+- Lua's one decision is a hard cap per call: a capped scenery search answers "truncated", and
+  world-model splits that cell one level deeper (P1 checks whether a handler returning false stops
+  the search).
 - Planner and coverage live in world-model, so "already have it" has one owner.
 - Lattice points sit on a fixed DCS x/z grid (100 m). Each point belongs to the snail leaf cell it falls
   in, so cells neither overlap nor leave gaps, even though snail cells are slightly skewed in DCS x/z.
@@ -53,11 +64,26 @@ Goal and the user's gathering scheme: [explore](explore.md). Status: design; dec
 ## Reuse, not rebuild
 
 - `dcs-coords` `snail.py`: cell maths and digit order.
-- LOS hook `terrain_points` op (32 points at 1 Hz today): extend, so gathering shares the one bridge call.
-- M8 probe store: accumulating store, coverage record per kind, drift checks. Re-key coverage from 5 km
-  chunks to snail cells.
-- world-model HTTP service (`:7792`): add the ingest and next-cells endpoints.
-- Query API (`describe_position`, `divides_between`, `find_place_by_name`): unchanged for callers.
+- LOS hook listener, template splice and answer delimiter: a `gather` op beside `probe_points` and
+  `terrain_points`.
+- M8 probe store: accumulating grids at 100 m, features, coverage, drift checks. Coverage gains a
+  per-snail-cell key beside the 5 km chunks.
+- `describe_position` already prefers probe-store elevation and surface type. Processors write
+  features to the base store, so `describe_position`, `divides_between` and `find_place_by_name` are
+  unchanged for callers.
+- Existing ingest code for `towns.lua` and `beacons.lua`; the geomorphons pipeline for ridges/valleys.
+
+## Milestones (thin chain first)
+
+1. **Elevation and surface type, end to end**: hook op, collector relay, planner, ingest, cell
+   coverage, `describe_position` answering from gathered data. Ends at body-layer's existing query.
+2. Ridges/valleys from gathered heights (per-cell skeleton, area-wide tracing).
+3. Settlements: building positions per cell → outlines; names from `towns.lua` via the collector.
+4. Roads (snapping, or `.routes` read on Windows if P1 shows snapping too sparse); airfields from
+   `getAirbases`.
+5. SRTM and the full-theatre build become optional; OSM stays opt-in for forest and extra names.
+
+Roadmap IDs are minted once this design is reviewed.
 
 ## Stages
 
@@ -70,8 +96,8 @@ Goal and the user's gathering scheme: [explore](explore.md). Status: design; dec
   against the existing roadnet, `getAirbases` completeness, and felt stutter at 2 ms per call at 1 Hz
   and 4 Hz. Written: `aircraft-layer/dcs-export/petrobrain-wm-b21-gather-probe-hook.lua`, card
   `docs/acceptance/2026-12-28-wm-b21-gather-probe.md`; checked in a stubbed LuaJIT run only.
-- **P2, architecture.** Interfaces, store schema, how ownship reaches the planner, the fate of the
-  build pipeline. Then roadmap entries per kind.
+- **P2, architecture — drafted** (sections above). Needs user review of the diagram, then roadmap
+  entries per milestone.
 
 ## Supersedes
 
