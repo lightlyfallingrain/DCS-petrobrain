@@ -4,7 +4,6 @@
 
 - [[WB-B4]] — Cover me
 - [[WB-B6]] — Evasive actions
-- [[WB-B7]] — Incoming fire detection
 - [[WB-B9]] — Second element in a four-ship flight
 
 ## Deferred
@@ -13,6 +12,8 @@
 - [[WB-B2]] — Take control of wingman flight right after takeoff
 
 ## Closed IDs
+
+- [[WB-B7]] — Incoming fire detection research
 
 - [[WB-1]] — Wingman control recon: what DCS lets a script command an AI wingman to do
 - [[WB-2]] — Wingbrain lifecycle: one per wingman, started and stopped with the mission
