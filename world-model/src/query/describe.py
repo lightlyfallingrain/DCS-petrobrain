@@ -50,7 +50,8 @@ nearest-cell `probe_store.reader.sample_probe_grid` *before* falling back to
 the base store's `sample_grid`. `elevation.source`/`surface_type.provenance`
 report `"probe"` when the probe store answered, so a caller can always tell
 which of the two stores produced a value. The `coverage` field on both
-carries that chunk's tri-state `probe_store.models.ChunkStatus` value, or
+carries that chunk's tri-state `probe_store.models.ChunkStatus` value
+(`queried_with_data` whenever the probe store answered), or
 `"no_probe_store"` when `probe_db_path` is omitted or absent --
 distinguishing "nobody has probed this chunk yet" from "this build has no
 probe store at all". Every other field is untouched, and behaviour is
@@ -110,6 +111,7 @@ from dcs_coords import dcs_to_wgs84
 from dcs_coords.mgrs import wgs84_to_mgrs
 from geometry import bearing_deg as _bearing_deg
 from geometry import distance_point_point, signed_side_of_polyline
+from probe_store.models import ChunkStatus
 from probe_store.reader import chunk_status as probe_chunk_status
 from probe_store.reader import grid_spacing_m as probe_grid_spacing_m
 from probe_store.reader import sample_probe_grid
@@ -583,13 +585,15 @@ def describe_position(
             ).value
 
         if probe_elevation_m is not None:
+            # In-flight gathering (WM-M12) records coverage per snail cell,
+            # not per chunk; a probe value means queried with data either way.
             elevation = ElevationInfo(
                 dcs_m=probe_elevation_m,
                 source="probe",
                 confidence="high",
                 external_m=None,
                 delta_m=None,
-                coverage=elevation_coverage,
+                coverage=ChunkStatus.QUERIED_WITH_DATA.value,
             )
         else:
             dcs_elevation_m = sample_grid(conn, "elevation", x, z)
@@ -621,7 +625,7 @@ def describe_position(
                 provenance="probe",
                 sampled_at_m=probe_grid_spacing_m(conn, "surface_type", schema="probe")
                 or _DEFAULT_SURFACE_SPACING_M,
-                coverage=surface_coverage,
+                coverage=ChunkStatus.QUERIED_WITH_DATA.value,
             )
         else:
             surface_code = sample_grid(conn, "surface_type", x, z)
