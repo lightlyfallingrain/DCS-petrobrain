@@ -29,6 +29,7 @@ from typing import Self
 from collector.cache import LineOfSightCache
 from schema.gather import GatherAnswer, GatherParseError
 from schema.line_of_sight import LineOfSightParseError, LineOfSightSnapshot
+from schema.scenery import SceneryAnswer, SceneryParseError
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,10 @@ class LineOfSightReceiver:
         if gather_raw is not None:
             self._handle_gather(gather_raw, envelope.get("bridge_call_ms"))
             return
+        scenery_raw = envelope.get("scenery")
+        if scenery_raw is not None:
+            self._handle_scenery(scenery_raw, envelope.get("bridge_call_ms"))
+            return
 
         payload = envelope.get("payload")
         bridge_call_ms = envelope.get("bridge_call_ms")
@@ -188,3 +193,24 @@ class LineOfSightReceiver:
             logger.debug("dropping malformed gather answer: %r", raw[:80])
             return
         self._cache.push_gather(answer)
+
+    def _handle_scenery(self, raw: object, bridge_call_ms: object) -> None:
+        """A `scenery` answer is its own datagram, like `gather`'s; a
+        malformed one is dropped whole."""
+        if (
+            not isinstance(raw, str)
+            or isinstance(bridge_call_ms, bool)
+            or not isinstance(bridge_call_ms, int | float)
+        ):
+            logger.debug("dropping malformed scenery envelope")
+            return
+        try:
+            answer = SceneryAnswer.from_wire(
+                raw,
+                bridge_call_ms=float(bridge_call_ms),
+                received_wall_clock_s=time.time(),
+            )
+        except SceneryParseError:
+            logger.debug("dropping malformed scenery answer: %r", raw[:80])
+            return
+        self._cache.push_scenery(answer)

@@ -22,6 +22,8 @@ import socket
 from types import TracebackType
 from typing import Literal, Self
 
+from schema.scenery import SceneryRequest
+
 logger = logging.getLogger(__name__)
 
 
@@ -702,6 +704,36 @@ class LookDirectionSender:
         except OSError as exc:
             logger.warning("gather command send failed: seq=%r", seq, exc_info=True)
             raise CommandSendError(f"failed to send gather seq={seq!r}: {exc}") from exc
+
+    def send_scenery(self, request: SceneryRequest) -> None:
+        """Send `{"op": "scenery", "seq", "x", "y", "z", "r"}` to the same
+        inbound listener (WM-M14). The API validates first
+        (`schema.scenery.validate_scenery_request`) and the Hook checks
+        again. Raises `CommandSendError` on send failure."""
+        if self._socket is None:
+            self.open()
+        sock = self._socket
+        assert sock is not None  # `open()` above always sets it
+
+        payload = json.dumps(
+            {
+                "op": "scenery",
+                "seq": request.seq,
+                "x": request.x,
+                "y": request.y,
+                "z": request.z,
+                "r": request.r,
+            }
+        ).encode("utf-8")
+        try:
+            sock.sendto(payload, (self._host, self._port))
+        except OSError as exc:
+            logger.warning(
+                "scenery command send failed: seq=%r", request.seq, exc_info=True
+            )
+            raise CommandSendError(
+                f"failed to send scenery seq={request.seq!r}: {exc}"
+            ) from exc
 
     def send_terrain_points(self, seq: int, points: list[tuple[int, int]]) -> None:
         """Send `{"op": "terrain_points", "seq": seq, "points": [[x, z],

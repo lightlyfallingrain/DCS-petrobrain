@@ -62,6 +62,7 @@ from schema import (
     WorldObjectsSnapshot,
 )
 from schema.gather import GatherAnswer
+from schema.scenery import SceneryAnswer
 
 
 class TelemetryCache:
@@ -229,6 +230,7 @@ class LineOfSightCache:
     def __init__(self) -> None:
         self._latest: LineOfSightSnapshot | None = None
         self._latest_gather: GatherAnswer | None = None
+        self._latest_scenery: SceneryAnswer | None = None
 
     def push_gather(self, answer: GatherAnswer) -> None:
         """Record the latest served `gather` request (WM-M12)."""
@@ -237,6 +239,14 @@ class LineOfSightCache:
     def latest_gather(self) -> GatherAnswer | None:
         """The latest `gather` answer, or `None` before the first."""
         return self._latest_gather
+
+    def push_scenery(self, answer: SceneryAnswer) -> None:
+        """Record the latest served `scenery` request (WM-M14)."""
+        self._latest_scenery = answer
+
+    def latest_scenery(self) -> SceneryAnswer | None:
+        """The latest `scenery` answer, or `None` before the first."""
+        return self._latest_scenery
 
     def push(self, snapshot: LineOfSightSnapshot) -> None:
         """Record a newly-received snapshot as the current latest state."""
