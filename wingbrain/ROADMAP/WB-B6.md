@@ -10,6 +10,10 @@ Expose Wingbrain control where DCS supports it.
 
 ## Stage 2 — Wingbrain behavior
 
+Disable stock DCS evasion for each Wingbrain aircraft before enabling its
+custom evasion. Verify that the DCS setting prevents stock reactions from
+interfering with Wingbrain commands. Stage 2 requires that control.
+
 Start the appropriate simulated response immediately on the wingman's
 `incoming-fire-self` observation. Keep self warnings internal. An
 incoming-fire radio warning addressed to the aircraft can also trigger a
