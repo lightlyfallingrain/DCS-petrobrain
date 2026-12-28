@@ -1872,6 +1872,7 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
         _WINGMAN,
     ),
     _wingman_action("engage", _optional_text("weapon"), _WINGMAN),
+    _wingman_action("break_turn", ActionParam(name="direction", kind="str"), _WINGMAN),
     _wingman_action(
         "fly", _optional_int("heading_deg", 0, 359), _SPEED, _ALTITUDE, _REF, _WINGMAN
     ),

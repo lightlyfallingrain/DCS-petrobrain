@@ -3,7 +3,6 @@
 ## Open
 
 - [[WB-B4]] — Cover me
-- [[WB-B5]] — Break turns
 - [[WB-B6]] — Evasive actions
 - [[WB-B7]] — Incoming fire detection
 - [[WB-B9]] — Second element in a four-ship flight
@@ -30,3 +29,4 @@
 - [[WB-15]] — Briefing bingo fuel setting
 - [[WB-B8]] — Cockpit mask
 - [[WB-B3]] — Formation options and radio command
+- [[WB-B5]] — Break turns

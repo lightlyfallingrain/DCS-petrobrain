@@ -433,11 +433,29 @@ def test_shipped_cover_me_rule_parses_numbered_call() -> None:
     assert not match.slots
 
 
+@pytest.mark.parametrize(
+    ("text", "addressee", "direction"),
+    [
+        ("Two, break left", 2, "left"),
+        ("Flight, break right", "flight", "right"),
+    ],
+)
+def test_shipped_break_rule_parses_address_and_direction(
+    text: str, addressee: int | str, direction: str
+) -> None:
+    match = match_radio_transcript(text, RADIO)
+    assert match.radio_addressee == addressee
+    assert match.token == "wingman_break"
+    assert match.slots == {"direction": direction}
+    assert not match.ambiguous
+
+
 def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
     assert {rule.id for rule in RADIO} == {
         "wingman_speed",
         "wingman_heading",
         "wingman_altitude",
+        "wingman_break",
         "wingman_set_target",
         "wingman_engage",
         "wingman_disengage",

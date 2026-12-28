@@ -274,7 +274,8 @@ flowchart LR
   H(["heading · fly heading"]) --> D["three digits"]
   A(["altitude"]) --> M["meters"] -.-> R["radar · barometric"]
   FM(["Flight, formation"]) --> FS{{"formation name"}}
-  CM(["cover me ⟵ new"]) --> CW["temporary stock Cover Me request for the whole flight"]
+  CM(["cover me"]) --> CW["temporary stock Cover Me request for the whole flight"]
+  WB(["break ⟵ new"]) --> WD["left · right"] --> WJ["90° waypoint leg, then rejoin"]
   T(["set target · target"]) --> F{{"what or where · card 2"}} --> B["target readback"]
   E(["engage"]) -.-> G{{"what or where · card 2"}}
   E -.-> W(["with"])
@@ -293,6 +294,7 @@ flowchart LR
   <p class="note">Wingmen call when a carried weapon type runs out or total fuel drops below the flight’s bingo threshold, set in Briefing → Loadout and defaulting to 200 kilograms. Say “copy” or “roger”, optionally followed by “bingo fuel”, to acknowledge the latest bingo call on your frequency. Say “Two, roger” to acknowledge wingman two. A wingman repeats its bingo warning after 20 seconds without acknowledgement.</p>
   <p class="note">Say “Flight, formation wedge” when the whole flight is on your frequency. Helicopters can use wedge, echelon right, echelon left, front right, front left or column. Airplanes can use line abreast, trail, wedge, echelon right, echelon left, finger four or spread four.</p>
   <p class="note">Say “Two, cover me.” The temporary shortcut requests cover from the whole flight even when you name one wingman.</p>
+  <p class="note">Say “Two, break left” or “Two, break right.” The waypoint is 90° to that side from Two’s current heading. Two is asked to fly at least 200 km/h, subject to aircraft limits, then rejoin.</p>
   <p class="note">For target sharing, start with a contact Petrovich knows about.</p>
   <ol class="note">
     <li>On the radio, say “Two, engage armor two o’clock with rockets.” If Two has no contact, he asks for target data.</li>
@@ -321,6 +323,7 @@ flowchart LR
   "rule:set_mark_bearing": 8,
   "rule:wingman_status": 11,
   "rule:wingman_cover_me": 11,
+  "rule:wingman_break": 11,
   "rule:wingman_formation": 11,
   "rule:wingman_bingo_ack": 11,
   "rule:wingman_speed": 11,
@@ -395,7 +398,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "48fa4eef9cc6e038c87b5802a823475b958c0d217ab2a16d85a5fd8ebc965ac9"
+ "rules_sha256": "f5ec1b9a8948e79f910bc380074680ea3f5fe1f61f5ade0a6e574431b9062766"
 }
 </script>
 </div>

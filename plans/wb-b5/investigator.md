@@ -1,0 +1,9 @@
+# WB-B5 stock break dispatch
+
+Investigator reviewed `85be527844f9d20ffb0c34726afaca2718ebd9c5`. **BLOCKED ON DCS EVIDENCE** for stock dispatch. No supported callable interface for an addressed break was established. The DCS installation and runtime were unavailable.
+
+- The [Yak-52 manual, p. 177](https://www.digitalcombatsimulator.com/upload/iblock/c7e/DCS%20Yak-52%20Manual%20EN.pdf#page=177) documents individual wingman breaks. The available [Mi-24P guide](https://forum.dcs.world/applications/core/interface/file/attachment.php?id=482634&key=b576cdc1a2e18b624196a2a4d8cabbe7) does not establish that menu behavior for the Mi-24P.
+- The synced DCS Export reference lists wingman actions 114–119 without a break action. The synced Sim Control API lists `onShowRadioMenu` and `onRadioCommand` as callbacks. The community references for [Controller.setCommand](https://wiki.hoggitworld.com/view/DCS_func_setCommand) and [Controller.setTask](https://wiki.hoggitworld.com/view/DCS_func_setTask) list no directed break. [missionCommands](https://wiki.hoggitworld.com/view/DCS_singleton_missionCommands) manages custom F10 entries.
+- VAICOM identifies [the stock message names](https://github.com/Penecruz/VAICOM-Community/blob/af6fac550ce7f444b6b1d5f3231749d8558d3387/VAICOM/Database/Records/Commands.cs#L56-L57) and [uses a selected communicator with the panel-local sender](https://github.com/Penecruz/VAICOM-Community/blob/af6fac550ce7f444b6b1d5f3231749d8558d3387/VAICOM/Resources/Files/Append.Core.RadioCommandDialogsPanel.lua#L793). That implementation appends to a core DCS script. The message names alone do not establish accessibility from Petrobrain’s existing Saved Games hooks or from Export.
+
+A stock implementation needs evidence of callable dispatch under the read-only installation rule and recipient isolation with two eligible Mi-24P AI wingmen. Proceed with a waypoint approximation only if the owner accepts its direction and maneuver limits.

@@ -13,6 +13,7 @@ import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -22,12 +23,16 @@ from test_wingbrain_lifecycle import FakeFeeds, _roster
 from aircraft_client import AircraftLayerClient, AircraftLayerError
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
-from dcs_coords import wgs84_to_dcs
+from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from debug_api import DebugStateServer, SaidLog
 from rules.actions import WINGMAN_ACTIONS, ActionContext
 from wingbrain.commands import WingmanCommandError
-from wingbrain.manager import WINGBRAIN_TICK_S, WingbrainManager
-from wingbrain.wingbrain import ARRIVAL_RADIUS_M, REJOIN_SENDS
+from wingbrain.manager import (
+    WINGBRAIN_TICK_S,
+    WORLD_SAMPLE_MAX_SKEW_S,
+    WingbrainManager,
+)
+from wingbrain.wingbrain import ARRIVAL_RADIUS_M, BREAK_WAYPOINT_MARGIN_M, REJOIN_SENDS
 
 THEATRE = "Caucasus"
 # FakeFeeds puts every unit at 42.0 N 41.0 E, 300 m, true heading 1.5 rad,
@@ -88,6 +93,9 @@ class TestSubmit:
             {"kind": "fly", "heading_deg": 360},
             {"kind": "fly", "speed_kmh": "fast"},
             {"kind": "climb"},
+            {"kind": "break_turn"},
+            {"kind": "break_turn", "direction": "up"},
+            {"kind": "break_turn", "direction": "left", "speed_kmh": 300},
         ],
     )
     def test_malformed_raises(self, feeds: FakeFeeds, data: dict[str, Any]) -> None:
@@ -206,6 +214,131 @@ class TestGoals:
             manager.poll(1, 0.1)
             manager.poll(1, 1.1)
         assert caplog.text.count("not sent") == 1
+
+
+class TestBreakTurn:
+    @pytest.mark.parametrize(
+        ("direction", "offset_deg", "speed_mps", "expected_speed"),
+        [("left", -90.0, 50.0, 200), ("right", 90.0, 70.0, 252)],
+    )
+    def test_break_uses_current_flight_state(
+        self,
+        feeds: FakeFeeds,
+        direction: str,
+        offset_deg: float,
+        speed_mps: float,
+        expected_speed: int,
+    ) -> None:
+        manager = _manager(feeds, "Two")
+        manager.submit(
+            {
+                "kind": "fly",
+                "heading_deg": 210,
+                "speed_kmh": 300,
+                "altitude_m": 800,
+                "ref": "agl",
+            }
+        )
+        now = _tick(manager)
+        brain = manager.wingbrains[0]
+        assert brain.state is not None
+        brain.state = replace(brain.state, speed_mps=speed_mps)
+
+        manager.submit({"kind": "break_turn", "direction": direction})
+        manager.poll(1, now + 0.1)
+
+        goal = feeds.sent[-1]
+        heading = 1.5 + math.radians(GRID_NORTH_DEG + offset_deg)
+        distance = ARRIVAL_RADIUS_M + BREAK_WAYPOINT_MARGIN_M
+        assert goal["kind"] == "fly_to"
+        assert goal["x"] == round(WINGMAN_X + distance * math.cos(heading))
+        assert goal["z"] == round(WINGMAN_Z + distance * math.sin(heading))
+        assert (goal["speed_kmh"], goal["altitude_m"], goal["ref"]) == (
+            expected_speed,
+            300,
+            "msl",
+        )
+
+    @pytest.mark.parametrize("speed_mps", [None, math.nan])
+    def test_break_with_unusable_speed_preserves_existing_goal(
+        self, feeds: FakeFeeds, speed_mps: float | None
+    ) -> None:
+        manager = _manager(feeds, "Two")
+        manager.submit({"kind": "hold"})
+        now = _tick(manager)
+        brain = manager.wingbrains[0]
+        assert brain.state is not None
+        brain.state = replace(brain.state, speed_mps=speed_mps)
+        prior_goal = brain.goal
+
+        manager.submit({"kind": "break_turn", "direction": "left"})
+        manager.poll(1, now + 0.1)
+
+        assert brain.goal is prior_goal
+        assert all(message["kind"] == "hold" for message in feeds.sent)
+
+    @pytest.mark.parametrize(
+        ("clock_offset_s", "expected_kind"),
+        [
+            (WORLD_SAMPLE_MAX_SKEW_S, "fly_to"),
+            (-WORLD_SAMPLE_MAX_SKEW_S, "fly_to"),
+            (30.0, "hold"),
+            (-30.0, "hold"),
+        ],
+    )
+    def test_break_rejects_out_of_sync_state(
+        self,
+        feeds: FakeFeeds,
+        monkeypatch: pytest.MonkeyPatch,
+        clock_offset_s: float,
+        expected_kind: str,
+    ) -> None:
+        manager = _manager(feeds, "Two")
+        manager.submit({"kind": "hold"})
+        now = _tick(manager)
+        brain = manager.wingbrains[0]
+        prior_goal = brain.goal
+        feeds.sent.clear()
+        monkeypatch.setattr(feeds, "get_world_objects_latest", lambda: None)
+
+        manager.submit({"kind": "break_turn", "direction": "left"})
+        manager.poll(1, now + WINGBRAIN_TICK_S, now_sim=feeds.t_sim + clock_offset_s)
+
+        assert feeds.sent
+        assert {message["kind"] for message in feeds.sent} == {expected_kind}
+        if expected_kind == "hold":
+            assert brain.goal is prior_goal
+
+    def test_break_rejoins_at_waypoint(
+        self, feeds: FakeFeeds, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        manager = _manager(feeds, "Two")
+        manager.submit({"kind": "break_turn", "direction": "right"})
+        now = _tick(manager)
+        goal = feeds.sent[-1]
+        assert goal["kind"] == "fly_to"
+        x, z = goal["x"], goal["z"]
+        assert isinstance(x, int) and isinstance(z, int)
+        latitude, longitude = dcs_to_wgs84(THEATRE, x, z)
+        snapshot = feeds.get_world_objects_latest()
+        assert snapshot is not None
+        snapshot["objects"][0].update(lat_deg=latitude, lon_deg=longitude)
+        monkeypatch.setattr(feeds, "get_world_objects_latest", lambda: snapshot)
+
+        _tick(manager, start=now)
+
+        assert feeds.sent[-1]["kind"] == "rejoin"
+
+    def test_later_command_supersedes_break(self, feeds: FakeFeeds) -> None:
+        manager = _manager(feeds, "Two")
+        manager.submit({"kind": "break_turn", "direction": "right"})
+        now = _tick(manager)
+        assert feeds.sent[-1]["kind"] == "fly_to"
+
+        manager.submit({"kind": "hold"})
+        _tick(manager, start=now)
+
+        assert feeds.sent[-1]["kind"] == "hold"
 
 
 class TestArrival:
