@@ -255,6 +255,24 @@ def test_loop_stores_nothing_without_an_answer(tmp_path: Path) -> None:
     assert conn.execute("SELECT COUNT(*) FROM cell_coverage").fetchone()[0] == 0
 
 
+def test_loop_moves_on_from_a_cell_with_a_failed_point(tmp_path: Path) -> None:
+    collector = _FakeCollector()
+    original = collector.send_gather
+
+    def send_with_one_failure(seq: int, runs: list[Run]) -> None:
+        original(seq, runs)
+        latest = collector._latest
+        assert latest is not None
+        latest.heights_m[0] = None
+
+    collector.send_gather = send_with_one_failure  # type: ignore[method-assign]
+    gatherer = _gatherer(tmp_path, collector)
+    assert gatherer.step() is IngestOutcome.INCOMPLETE
+    assert gatherer.step() is IngestOutcome.INCOMPLETE
+    gatherer.close()
+    assert collector.requests[0][1] != collector.requests[1][1]
+
+
 def test_loop_waits_for_a_known_theatre(tmp_path: Path) -> None:
     for theatre in (None, "../../etc", "NotATheatre"):
         collector = _FakeCollector(theatre=theatre)

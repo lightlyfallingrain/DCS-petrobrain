@@ -72,9 +72,11 @@ class Gatherer:
         self._conn: sqlite3.Connection | None = None
         self._index: LeafIndex | None = None
         self._source_id: int | None = None
-        #: Cells refused as oversized this session, so a misconfigured
-        #: depth cannot stall the queue on one cell.
-        self._refused: set[str] = set()
+        #: Cells left out for the rest of this session: oversized (a wrong
+        #: leaf depth) or answered with a failed point. Either would
+        #: otherwise stay at the head of the queue and stall it; a later
+        #: session asks again.
+        self._skipped: set[str] = set()
 
     def close(self) -> None:
         if self._conn is not None:
@@ -100,7 +102,7 @@ class Gatherer:
         self._conn = conn
         self._theatre = theatre
         self._index = LeafIndex(theatre, self._settings.planner.leaf_depth)
-        self._refused = set()
+        self._skipped = set()
         logger.info("gathering for %s into %s", theatre, path)
 
     def step(self) -> IngestOutcome | None:
@@ -114,7 +116,7 @@ class Gatherer:
         ownship = self._client.ownship()
         if ownship is None:
             return None
-        queried = queried_cells(conn, "elevation") | self._refused
+        queried = queried_cells(conn, "elevation") | self._skipped
         queue = plan_queue(
             index,
             ownship.x,
@@ -137,7 +139,7 @@ class Gatherer:
                 or sum(n for *_, n in runs) > MAX_GATHER_POINTS
             ):
                 logger.error("cell %s too big for one request; skipped", ref)
-                self._refused.add(ref)
+                self._skipped.add(ref)
                 continue
             return self._ask(conn, ref, runs)
         return IngestOutcome.EMPTY_CELL if empties else None
@@ -161,6 +163,8 @@ class Gatherer:
                     answer.surface_types,
                     self._source_id,
                 )
+                if outcome is IngestOutcome.INCOMPLETE:
+                    self._skipped.add(ref)
                 logger.info(
                     "cell %s: %s, %d points, bridge %.2f ms",
                     ref,

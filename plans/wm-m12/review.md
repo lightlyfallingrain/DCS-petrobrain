@@ -1,0 +1,37 @@
+# WM-M12 — self-review
+
+Petrobrain is a single-player DCS World video game add-on; nothing controls real hardware.
+
+- **Role:** self-review (non-agentic workflow). It does not replace an independent review or DoD.
+- **Revision:** `feature/wm-b21`, S1–S4 plus the review fix below.
+- **Verdict:** pass, with the risks below open until the P1 flight.
+
+## Findings
+
+| # | Finding | Resolution |
+|---|---|---|
+| R1 | One failed engine point leaves its cell uncovered; the cell stays at the head of the queue and stalls gathering. | Fixed: such a cell is skipped for the session; a later session asks again. Test `test_loop_moves_on_from_a_cell_with_a_failed_point`. |
+| R2 | `test_wingman_status_telemetry` failed locally (from main): it fell back to Lua 5.5 `lua`. | Fixed: Lua 5.1 or LuaJIT only, as DCS runs 5.1. |
+
+## Decisions met
+
+| ID | Evidence |
+|---|---|
+| M1 | Call size and rate are tuning values: Hook floor 0.25 s, gatherer `--interval-s` (default 1 s), leaf depth 4. |
+| M2 ahead first | `test_queue_starts_at_the_lead_point_ahead`, `test_cells_ahead_come_first` (north and south) |
+| M2 drop far, back when near | `test_far_cells_drop_out_and_come_back_when_near`, `test_every_queued_cell_is_within_the_radius` |
+| M2 covered never asked again | `test_queried_cells_are_never_queued`, `test_loop_gathers_the_cell_under_the_aircraft_then_moves_on` |
+| End to end (world-model side) | `test_describe_position_answers_from_gathered_cells` (API answers `source: probe`) |
+
+## Risk surfaces
+
+- **Frame cost (open, P1):** a depth-4 cell is 144–169 points × 2 engine calls. Using P0's per-point
+  `getHeight` cost, and if `getSurfaceType` costs the same (unmeasured), that is about 0.4 ms warm
+  and 3 ms cold, above the 2 ms budget when cold.
+  The bridge time is logged per call (Hook and gatherer).
+- **Security:** request bounded in the collector (body ≤ 4 KiB, ≤ 32 runs, ≤ 256 points, integer
+  indices) and again in Lua (whole request refused on any bad field). The splice is `%d` only; the
+  answer is parsed strictly. Theatre is checked against the registry before any path is built.
+- **Host cost (Mac):** queue rebuild 4 ms warm, 50 ms on first use of a 33 km cell; lattice runs
+  0.2 ms per cell.
+- **Not verified live:** the Hook op has run only in a stubbed Lua harness.
