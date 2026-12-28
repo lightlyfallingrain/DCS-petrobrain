@@ -14,8 +14,10 @@ Exercise real Lua matching and radio recipient filtering for both directions, a 
 
 ## Decisions Requiring User Input
 
-**U1 Maneuver and exit.** **Answered:** Use a waypoint ±90° from current heading, with automatic rejoin.
+**U1 Maneuver and exit.**
+**Answered:** Use a waypoint ±90° from current heading, with automatic rejoin.
 
-**U2 Speed.** **Answered:** Accelerate to at least 200 km/h when slower and retain the sampled current speed when faster, subject to existing simulator limits.
+**U2 Speed.**
+**Answered:** Accelerate to at least 200 km/h when slower and retain the sampled current speed when faster, subject to existing simulator limits.
 
 Next, implement the body-layer rule, command resolution and regression coverage.
