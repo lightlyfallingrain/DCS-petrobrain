@@ -4,8 +4,8 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
 
 - **Role / workflow:** self-review (non-agentic workflow); not an independent review or DoD.
 - **Revision:** `4de03b15` (code); this file is the only later change.
-- **Verdict:** code correct for its scope; one behavioural finding (F1) needs a user decision before
-  integration.
+- **Verdict:** ready to integrate. F1 accepted by the user as a known limitation, no backlog item;
+  integration without independent DoD approved (user, 2026-12-28).
 
 ## Evidence
 
@@ -20,7 +20,7 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
 
 ## Findings
 
-- **F1 (open, behavioural): absent lines read as absent terrain.** Before WM-M13 the store covered the
+- **F1 (accepted, known limitation): absent lines read as absent terrain.** Before WM-M13 the store covered the
   theatre; now it covers only processed cells. Callers cannot tell "no ridge" from "not processed":
   - `divides_between` across an unprocessed cell can count 1 where the terrain has 2 →
     `terrain_divide_qualifier` says "beyond the ridge"/"next valley", a confident wrong claim (its
@@ -28,9 +28,6 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
   - Dominance test (`TERRAIN_QUALIFIER_MAX_M` 300 m, factor 2): a valley in an unprocessed cell is
     missing, so "on a ridge" can fire where it would not.
   - Likely where: cells straddling the 20 km swath edge stay unprocessed; contacts at 3–8 km sit there.
-  - Options: (a) integrate, backlog item for coverage-aware answers; (b) here: readers answer silence
-    when the segment/target touches an unprocessed or provisional cell (needs coverage readable by the
-    query, departs from "callers unchanged").
 - **F2 (nit):** `tools/measure_wm_m13_gathered_lines.py` has I001 and RUF007; tools are outside the
   project's lint scope (many existing tools fail too).
 - **F3 (nit):** `create_store_if_missing` uses `os.link`; a directory on a filesystem without hard links
@@ -50,4 +47,4 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
   cost, lines stay provisional.
 - DCS heights and in-flight behaviour unchecked until a gather flight.
 
-Next action: user picks F1 option; then integrate (no independent DoD without user approval).
+Next action: integrate into main.
