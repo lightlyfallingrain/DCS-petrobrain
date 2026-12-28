@@ -42,6 +42,8 @@ _MAC: tuple[Service, ...] = (
     Service("brain", "run-brain.sh"),
     # world-model's multi-theatre API, which body-layer and MI talk to.
     Service("world-model", "run-world-model-api.sh"),
+    # WM-M12: gathers terrain data from the running mission into world-model's store.
+    Service("world-gather", "run-world-model-gather.sh"),
     # MI never reads stdin (the pilot answers on the brief page), so it can run here.
     Service("mission-interpreter", "run-mission-interpreter.sh"),
     Service("radio", "run-radio.sh"),

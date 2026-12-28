@@ -24,7 +24,11 @@ import pytest
 from api.server import WorldModelAPIServer
 from dcs_coords import dcs_to_wgs84
 from dcs_coords.mgrs import wgs84_to_mgrs
+from gather.ingest import ingest_cell
+from gather.runner import theatre_probe_path
+from probe_store.writer import open_probe_store
 from store.models import Region, StoredFeature
+from store.schema import SCHEMA_VERSION
 from store.writer import insert_features, insert_region, open_for_build
 
 _SYRIA = "Syria"
@@ -293,3 +297,31 @@ def test_store_at_another_schema_version_is_400_and_says_so(
     finally:
         server.close()
         thread.join(timeout=5)
+
+
+def test_describe_position_answers_from_gathered_cells(
+    running_server: WorldModelAPIServer, world_model_dir: Path
+) -> None:
+    # WM-M12 end to end on the world-model side: a cell stored by the
+    # gatherer is what the API answers with, from the theatre's own probe
+    # store, with no --probe-db flag.
+    conn = open_probe_store(
+        theatre_probe_path(world_model_dir, _SYRIA), _SYRIA, SCHEMA_VERSION
+    )
+    ingest_cell(conn, "37S BU 1-1-1-1", [(2, 3, 1)], [412.5], [1], None)
+    conn.close()
+
+    status, body = _get(
+        running_server, f"/describe_position?x=200&z=300&theatre={_SYRIA}"
+    )
+    assert status == 200
+    assert body["elevation"]["dcs_m"] == 412.5
+    assert body["elevation"]["source"] == "probe"
+    assert body["elevation"]["coverage"] == "queried_with_data"
+    assert body["surface_type"]["value"] == "LAND"
+
+    status, body = _get(
+        running_server, f"/describe_position?x=900&z=300&theatre={_SYRIA}"
+    )
+    assert status == 200
+    assert body["elevation"]["source"] != "probe"

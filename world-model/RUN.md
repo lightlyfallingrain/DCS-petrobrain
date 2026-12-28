@@ -254,6 +254,14 @@ the region name is needed. `gemerek-20km` has none; give it inputs explicitly li
 .venv/bin/python tools/describe_position.py data/world-model/syria-full.sqlite Syria --latlon 35.53 35.78
 ```
 
+### 4.1 Gather in flight (WM-M12)
+
+While a mission runs, `run-scripts/run-world-model-gather.sh` (launcher: `world-gather`) asks DCS,
+through the collector and the LOS Hook, for terrain height and surface type on a 100 m lattice:
+one snail cell (1.23 km) per second, cells ahead of the aircraft first, cells the store already
+holds never again. Answers go to `<theatre>-full-probe.sqlite` beside the base store, which the API
+then answers from. Design: `plans/wm-m12/plan.md`.
+
 ## 5. Diagnostics
 
 Each writes an image or report for eyeballing one layer. Pass `--help` for arguments.

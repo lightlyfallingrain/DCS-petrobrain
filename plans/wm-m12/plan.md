@@ -56,8 +56,10 @@ every gather tick (world-model, ~1 Hz):
   version-1 store migrates by creating that table. Elevation and `surface_type` samples go into the
   existing 100 m grids. A cell is marked covered only if every point answered; otherwise it stays
   queued. The gatherer opens the store with theatre from the mission and does not need a base store.
-- **Readers**: body-layer's `elevation_at` and the world-model API pass the theatre's probe store
-  to `describe_position`, which already prefers probe data.
+- **Readers**: the world-model API (multi-theatre mode) passes each theatre's probe store to
+  `describe_position`, which already prefers probe data. body-layer is unchanged: nothing there reads
+  elevation or surface type from `describe_position` (`elevation_at` has no caller).
+- **Run**: `run-scripts/run-world-model-gather.sh`, launcher service `world-gather` (Mac).
 
 ## Stages
 
@@ -66,7 +68,7 @@ every gather tick (world-model, ~1 Hz):
 | S1 | dcs-coords: cell UTM bounds, lattice membership, leaf enumeration | partition tests: every point in one cell, including a zone edge |
 | S2 | aircraft-layer: hook `gather` op, receiver dispatch, `/command/gather`, `/gather/latest` | template `%d` count, stubbed LuaJIT run, loopback wire tests, bounds |
 | S3 | world-model: schema v2, planner, ingest, gatherer process | planner rules M2 (ahead first, drop beyond R, covered skipped), fake-collector loop test |
-| S4 | readers: body-layer `elevation_at`, API probe path, run scripts | describe answers from gathered cells; full suites of touched subprojects |
+| S4 | readers: API probe path per theatre, run script, launcher | describe answers from gathered cells; full suites of touched subprojects |
 
 ## Out of scope
 

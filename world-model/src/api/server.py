@@ -100,6 +100,7 @@ from urllib.parse import parse_qs, urlparse
 from dcs_coords import wgs84_to_dcs
 from dcs_coords.mgrs import mgrs_to_wgs84
 from dcs_coords.projections import THEATRE_PROJECTIONS
+from probe_store.paths import probe_store_path
 from query.describe import describe_position
 from query.line_of_sight import line_of_sight_clear
 from query.search import find_place_by_name
@@ -371,6 +372,13 @@ class _TheatreConnectionCache:
         self._connections[theatre] = conn
         return conn
 
+    def probe_path(self, theatre: str) -> Path:
+        """The theatre's probe store, where in-flight gathering (WM-M12)
+        writes. Call only after `resolve` accepted `theatre`."""
+        return probe_store_path(
+            self._world_model_dir / f"{theatre.lower()}-full.sqlite"
+        )
+
     def close_all(self) -> None:
         for conn in self._connections.values():
             conn.close()
@@ -511,7 +519,9 @@ def _make_multi_theatre_handler(
                 conn,
                 theatre,
                 params,
-                probe_db_path,
+                probe_db_path
+                if probe_db_path is not None
+                else cache.probe_path(theatre),
                 named_places_radius_m,
                 navaids_radius_m,
             )
