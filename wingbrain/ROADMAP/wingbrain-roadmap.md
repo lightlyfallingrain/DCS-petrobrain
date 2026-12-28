@@ -7,7 +7,6 @@
 - [[WB-B5]] — Break turns
 - [[WB-B6]] — Evasive actions
 - [[WB-B7]] — Incoming fire detection
-- [[WB-B8]] — Cockpit mask
 - [[WB-B9]] — Second element in a four-ship flight
 
 ## Deferred
@@ -30,3 +29,4 @@
 - [[WB-13]] — Wingman aircraft status report
 - [[WB-14]] — Automatic wingman state reports
 - [[WB-15]] — Briefing bingo fuel setting
+- [[WB-B8]] — Cockpit mask
