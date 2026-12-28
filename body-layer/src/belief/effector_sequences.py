@@ -216,7 +216,11 @@ TRIGGER_INFO: Final[Mapping[EffectorTrigger, TriggerInfo]] = {
     EffectorTrigger.MISSION_START: TriggerInfo(
         description=(
             "Fires exactly once at every DCS mission (re)start, whether "
-            "the aircraft spawns on the ground or in the air."
+            "the aircraft spawns on the ground or in the air -- once the "
+            "mission clock runs (DCS starts paused on its briefing screen, "
+            "so this can be minutes after the load), so param.light() is "
+            "known. Without a running clock (no firing-events Hook) it "
+            "fires after MISSION_START_CLOCK_WAIT_S of unpaused sim time."
         ),
         cardinality="once",
     ),
@@ -224,7 +228,7 @@ TRIGGER_INFO: Final[Mapping[EffectorTrigger, TriggerInfo]] = {
         description=(
             "Fires exactly once at a DCS mission (re)start, only when the "
             "aircraft is already airborne at that moment -- never on a "
-            "ground start. Fires after MISSION_START, same poll, but may "
+            "ground start. Fires right after MISSION_START, same poll, but may "
             "not fire at all if no fresh telemetry arrives within "
             "MISSION_START_RESOLVE_FALLBACK_S (30s default) of the "
             "mission start, e.g. a long load or a mission that starts "

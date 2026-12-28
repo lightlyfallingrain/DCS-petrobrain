@@ -201,3 +201,10 @@ source_element = "OP-AIM-RESET-RAD-PTR"   # arg 882 -- `[[BL-B67]]` Stage 6
 # feedback.md`) confirms 3029 presses/releases it.
 values = { pressed = 1.0, released = 0.0 }
 
+
+# The operator's (copilot's) cabin flood light (BL-B184, config/rules/lights.lua).
+# WHITE/OFF/RED -> 1/0/-1 follows ED's labels-to-values order on the curated
+# 2-position switches (first label = 1.0); not yet seen on this switch in DCS.
+[effectors.o_cabin_light]
+source_element = "LTG-COCKPIT-OP-PTR"    # arg 682
+values = { white = 1.0, off = 0.0, red = -1.0 }
