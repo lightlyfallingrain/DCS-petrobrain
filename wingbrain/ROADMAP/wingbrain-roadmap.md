@@ -2,7 +2,6 @@
 
 ## Open
 
-- [[WB-B3]] — Formation options and radio command
 - [[WB-B4]] — Cover me
 - [[WB-B5]] — Break turns
 - [[WB-B6]] — Evasive actions
@@ -30,3 +29,4 @@
 - [[WB-14]] — Automatic wingman state reports
 - [[WB-15]] — Briefing bingo fuel setting
 - [[WB-B8]] — Cockpit mask
+- [[WB-B3]] — Formation options and radio command

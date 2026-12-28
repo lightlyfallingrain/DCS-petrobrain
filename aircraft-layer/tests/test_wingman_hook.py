@@ -73,6 +73,9 @@ local function controller(name)
                 t.id, pr.pattern, fmt(pr.point.x), fmt(pr.point.y), fmt(pr.altitude), fmt(pr.speed)))
         end,
         resetTask = function() call("resetTask") end,
+        setOption = function(_, id, value)
+            call("setOption", string.format(" %d %d", id, value))
+        end,
     }
 end
 
@@ -101,7 +104,14 @@ local lead = unit("Lead", 1, "me")
 local two = unit("Two", 1, nil)
 local three = unit("Three", 1, "friend")
 local four = unit("Four", 0, nil)
-local group = { getUnits = function() return { lead, two, three, four } end }
+GROUP_ID, GROUP_CATEGORY = 7, 1
+local group = {
+    getUnits = function() return { lead, two, three, four } end,
+    getID = function() return GROUP_ID end,
+    getCategory = function() return GROUP_CATEGORY end,
+    getController = function() return GROUP_CONTROLLER end,
+}
+GROUP_CONTROLLER = controller("Flight")
 unit("Tank", 2, nil, 1)    -- enemy vehicle, unitId 105
 unit("Friend", 2, nil, 2)  -- same coalition as the flight
 -- getAmmo entries: Weapon.Category 0 shell, 1 missile, 2 rocket; AAM is 1.
@@ -121,7 +131,11 @@ SCRIPT = {
         getByName = function(name) return UNITS[name] end,
         Category = { AIRPLANE = 0, HELICOPTER = 1 },
     },
-    AI = { Task = { OrbitPattern = { CIRCLE = "Circle" } } },
+    Group = { Category = { AIRPLANE = 0, HELICOPTER = 1 } },
+    AI = {
+        Task = { OrbitPattern = { CIRCLE = "Circle" } },
+        Option = { Air = { id = { FORMATION = 5 } } },
+    },
     Weapon = {
         Category = { SHELL = 0, MISSILE = 1, ROCKET = 2, BOMB = 3 },
         MissileCategory = { AAM = 1, OTHER = 6 },
@@ -161,7 +175,7 @@ end
 function send(t)
     t.op = t.op or "wingman"
     t.sequence = t.sequence or 1
-    t.number = t.number or 2
+    if t.kind ~= "formation" then t.number = t.number or 2 end
     INBOX[#INBOX + 1] = t
 end
 """
@@ -217,6 +231,43 @@ class TestCensusTable:
         assert "Two\tMi-24P\t0\t2" in lines
         assert "Three\tMi-24P\t1\t3" in lines
         assert "Four\tMi-24P\t0\t4" in lines
+
+
+class TestFormation:
+    def test_group_option_coexists_with_wingman_goal_and_coalesces(self) -> None:
+        calls = _calls(
+            _run(
+                _FLY
+                + """
+send({kind = "formation", formation = "wedge"})
+send({kind = "formation", formation = "echelon left"})
+send({kind = "formation", formation = "wedge", sequence = 2})
+send({kind = "formation", formation = "column", number = 2})
+frame(0)
+"""
+                + _FLY
+                + "frame(8)\n"
+            )
+        )
+        assert calls == [
+            "Two setTask Mission x=1000.00 z=3500.00 alt=300.00 RADIO speed=55.56",
+            "Flight setOption 5 590082",
+        ]
+
+    def test_category_mapping_and_census_guards(self) -> None:
+        calls = _calls(
+            _run("""
+GROUP_CATEGORY = 0
+send({kind = "formation", formation = "echelon left"})
+frame(0)
+send({kind = "formation", formation = "column"})
+frame(0)
+GROUP_ID = 8
+send({kind = "formation", formation = "wedge"})
+frame(0)
+""")
+        )
+        assert calls == ["Flight setOption 5 327681"]
 
 
 class TestGoals:

@@ -783,6 +783,14 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_formation",
+  "patterns": [
+   "formation <formation:formation>"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_heading",
   "patterns": [
    "[fly] heading <heading_deg:heading>"

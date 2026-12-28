@@ -32,11 +32,15 @@ _FLY = {
 _ATTACK = {**_BASE, "kind": "attack", "target": "Tank", "weapons": ["atgm"]}
 
 
+_FORMATION = {"sequence": 3, "kind": "formation", "formation": "echelon left"}
+
+
 class TestParse:
     @pytest.mark.parametrize(
         "command",
         [
             _FLY,
+            _FORMATION,
             {
                 **_BASE,
                 "kind": "fly_to",
@@ -69,6 +73,10 @@ class TestParse:
         [
             [],
             {**_BASE, "kind": "loop"},
+            {**_FORMATION, "number": 2},
+            {**_FORMATION, "goal_id": 41},
+            {**_FORMATION, "formation": "left"},
+            {**_FORMATION, "formation": None},
             {**_BASE, "kind": "rejoin", "x": 1},
             {**_FLY, "heading_deg": 360},
             {**_FLY, "heading_deg": 90.5},
@@ -142,6 +150,8 @@ class TestRoute:
             datagram = json.loads(hook.recv(4096))
             attack_status, _ = _post(server.port, _ATTACK)
             attack = json.loads(hook.recv(4096))
+            formation_status, _ = _post(server.port, _FORMATION)
+            formation = json.loads(hook.recv(4096))
             bad_status, bad_body = _post(server.port, {**_FLY, "ref": "qfe"})
         finally:
             server.close()
@@ -150,6 +160,7 @@ class TestRoute:
         assert (status, body) == (200, {"ok": True})
         assert datagram == {"op": "wingman", **_FLY}
         assert attack_status == 200 and attack == {"op": "wingman", **_ATTACK}
+        assert formation_status == 200 and formation == {"op": "wingman", **_FORMATION}
         assert bad_status == 400 and "'ref'" in bad_body["error"]
 
     def test_unconfigured_channel_answers_503(self) -> None:
