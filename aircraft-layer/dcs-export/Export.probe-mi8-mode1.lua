@@ -493,13 +493,15 @@ addSpeed(200)
 AIR[#AIR + 1] = { name = "TRIM_230", limit = 120, run = trim(230),
     text = "fly level at 230 km/h, hold it steady for 10 s" }
 addSpeed(100)
--- Full collective drops the rotor until the generators trip, so the climb is measured below that.
+-- Mode 1 will limit the rotor RPM (never below 88 %), not the collective: this measures the climb and the
+-- collective that go with an RPM just above it.
+local CLIMB_ROTOR_LO, CLIMB_ROTOR_HI = 88.5, 92.0
 AIR[#AIR + 1] = { name = "CLIMB", limit = 120,
-    text = "climb at 120 km/h with the collective at about 3/4, for 20 s. Lower it if the rotor sinks below 92 %",
+    text = "climb at 120 km/h: raise the collective until the rotor is at 90 %, hold it there for 20 s",
     run = function(now)
-        local f, lever = flight(), readArg(ARG.collective)
-        return heldFor(now, f.ias and f.vs and lever and math.abs(f.ias - 120) <= 15 and f.vs > 3
-            and lever > 0.62 and lever < 0.82, 20)
+        local f, rotor = flight(), (readArg(ARG_ROTOR) or 0) * 110
+        return heldFor(now, f.ias and f.vs and math.abs(f.ias - 120) <= 15 and f.vs > 3
+            and rotor > CLIMB_ROTOR_LO and rotor < CLIMB_ROTOR_HI, 20)
     end }
 AIR[#AIR + 1] = { name = "SLOWING", limit = 150,
     text = "level at 60 km/h, hold it steady for 10 s", run = trim(60) }

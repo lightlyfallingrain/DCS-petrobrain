@@ -77,9 +77,12 @@ The manual (`Mi-8MTV2/Doc`, sections 2.2, 3.1, 3.3, 10.9 and table 8.9) against 
   Measured: past about 6 m/s near the hover the sink ran away to 39 m/s and cost about 370 m. First
   values: 1.5 m/s at the hover, 3 m/s at 50 km/h, by horizontal speed: in a fast sink the airspeed is
   mostly downward and would loosen the limit.
-- Collective ceiling for a sustained climb: about 0.75 of travel. At 0.80 the rotor was still falling
-  through 91 %; at full it fell to 85 %, the generators tripped and the pedals were almost at their stop. A generator
-  trip also takes the SAU, so the ceiling is a hard limit, not a preference.
+- **Rotor RPM never below 88 %; the collective itself is not capped** (user, 2026-12-29: *"there may be
+  situations where it's needed"*). Full collective stays available while the rotor holds. Measured: at
+  full collective the rotor fell to 85 % and the generators tripped, which also takes the SAU.
+  The law has this line already (`k_rpm`, `rpm_zero_pct`, `t_rpm_s`), but it balances at 88 % and can
+  dip under. The Mi-8's `rpm_zero_pct` sits higher, first value 90 %, set on the bench so that the
+  lowest RPM of any manoeuvre stays at 88 % or more.
 - A speed goal above the Mi-8's top speed is held to it, as on the Mi-24P.
 
 ## Autopilot
@@ -98,7 +101,8 @@ real Mi-8 radio.
 ## Verification
 
 - Mi-24P flight outputs unchanged on the existing law fixtures.
-- The law bench passes on a toy fitted to the probe, with the Mi-8's values.
+- The law bench passes on a toy fitted to the probe, with the Mi-8's values. It includes a hardest climb
+  and a hard pull-out in which the rotor never goes below 88 %.
 - Live: a debug flight per stage 3 and 4, by agreement with the user.
 
 ## Risks
