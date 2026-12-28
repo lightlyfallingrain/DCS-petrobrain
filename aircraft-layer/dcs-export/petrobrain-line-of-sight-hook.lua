@@ -249,6 +249,12 @@ as its own `"terrain"` envelope key, `"<seq>|<i>:<h>;..."`, carried on a
 probes segment stays `"\1"`-delimited; `pollAndSend` splits on both in
 order) -- no `"terrain"` key reads as "no grid this poll," the same
 optional-key shape `probes` has.
+
+**Gathering (WM-M12).** A fourth inbound op, `gather`, asks for raw
+`land.getHeight` and `land.getSurfaceType` on runs of 100 m lattice points
+for world-model's store. It is served in its own bounded bridge call and
+answered as a separate `{"gather": ..., "bridge_call_ms": ...}` datagram to
+the same collector port; see `GATHER_CODE` below.
 --]]
 
 log.write("PetrobrainLineOfSight", log.INFO, "Loading - Petrobrain line of sight")
@@ -427,6 +433,56 @@ local SET_TERRAIN_TEMPLATE = "PB_TERRAIN_SEQ=%d\nPB_TERRAIN_N=%d\n"
 --: one coordinate domain.
 local TERRAIN_COORD_ABS_MAX = 2000000
 local TERRAIN_SEQ_MAX = 2147483647
+
+--: World data gathering (WM-M12, `plans/wm-m12/plan.md`): a fourth inbound
+--: op, `{"op":"gather","seq":n,"runs":[[ix,iz0,n],...]}`, in 100 m lattice
+--: indices. Bounds match `schema.gather` exactly. One request is served at
+--: most once, in its own `dostring_in` call, never in a frame that ran the
+--: LOS poll, and never sooner than `GATHER_MIN_INTERVAL_S` after the last
+--: one: the frame-cost bound lives here, whatever the client asks.
+local MAX_GATHER_RUNS = 32
+local MAX_GATHER_POINTS = 256
+local GATHER_LATTICE_STEP_M = 100
+local GATHER_INDEX_ABS_MAX = 20000 -- x 100 m = the coordinate bound above
+local GATHER_SEQ_MAX = 2147483647
+local GATHER_MIN_INTERVAL_S = 0.25
+
+--: Runtime-value splice, same safety argument as `SET_LOOK_TEMPLATE`: only
+--: `%d` conversions (seq, run count, then MAX_GATHER_RUNS (ix, iz0, n)
+--: triples), no other `%` specifier. `GATHER_CODE` is concatenated after
+--: formatting, never passed through `string.format`.
+local GATHER_PREFIX_TEMPLATE = "local seq=%d\nlocal nRuns=%d\nlocal runs={"
+    .. string.rep("{%d,%d,%d},", MAX_GATHER_RUNS)
+    .. "}\n"
+
+--: Raw `land.getHeight` and `land.getSurfaceType` per lattice point, in
+--: request order: `"<seq>|<h>,<s>;..."`. A failed or non-finite answer is an
+--: empty token, never a guess.
+local GATHER_CODE = "local STEP = "
+    .. string.format("%d", GATHER_LATTICE_STEP_M)
+    .. "\n"
+    .. [[
+local out = {}
+for r = 1, nRuns do
+    local run = runs[r]
+    local x = run[1] * STEP
+    for k = 0, run[3] - 1 do
+        local p = { x = x, y = (run[2] + k) * STEP }
+        local okH, h = pcall(land.getHeight, p)
+        local okS, s = pcall(land.getSurfaceType, p)
+        local ht = ""
+        if okH and type(h) == "number" and h == h and h ~= math.huge and h ~= -math.huge then
+            ht = string.format("%.1f", h)
+        end
+        local st = ""
+        if okS and type(s) == "number" and s == math.floor(s) then
+            st = string.format("%d", s)
+        end
+        out[#out + 1] = ht .. "," .. st
+    end
+end
+return tostring(seq) .. "|" .. table.concat(out, ";")
+]]
 
 --: Enumerates every live unit **and every static object** across all
 --: three coalition sides within
@@ -876,6 +932,8 @@ local simulationRunning = false
 local nextPollAt = 0
 local sendSocket = nil
 local listenSocket = nil
+local pendingGather = nil
+local nextGatherAt = 0
 local lastSentHour = nil
 local lastSentFovHalfDeg = nil
 
@@ -1063,6 +1121,70 @@ local function queueWingmanRays(decoded)
     }
 end
 
+--: Validates one `gather` request and keeps it as the pending one (a newer
+--: request replaces an unserved older one). Any bad field rejects the
+--: whole request, never a clamped partial: a partial answer would be
+--: stored as data for points nobody asked about.
+local function queueGather(decoded)
+    local seq = decoded.seq
+    local runs = decoded.runs
+    if type(seq) ~= "number" or not (seq >= 0 and seq <= GATHER_SEQ_MAX)
+        or seq ~= math.floor(seq)
+        or type(runs) ~= "table" or #runs < 1 or #runs > MAX_GATHER_RUNS then
+        return
+    end
+    local args = { seq, #runs }
+    local total = 0
+    for i = 1, MAX_GATHER_RUNS do
+        local ix, iz0, n = 0, 0, 0
+        if i <= #runs then
+            local run = runs[i]
+            if type(run) ~= "table" or #run ~= 3 then return end
+            for j = 1, 3 do
+                local value = run[j]
+                if type(value) ~= "number" or value ~= math.floor(value)
+                    or not (value >= -GATHER_INDEX_ABS_MAX and value <= GATHER_INDEX_ABS_MAX) then
+                    return
+                end
+            end
+            ix, iz0, n = run[1], run[2], run[3]
+            if n < 1 then return end
+            total = total + n
+            if total > MAX_GATHER_POINTS then return end
+        end
+        args[#args + 1] = ix
+        args[#args + 1] = iz0
+        args[#args + 1] = n
+    end
+    pendingGather = args
+end
+
+local function sendGather(answer, bridgeCallMs)
+    if sendSocket == nil then
+        sendSocket = socket.udp()
+    end
+    local encoded = JSON:encode({ gather = answer, bridge_call_ms = bridgeCallMs })
+    local ok, err = sendSocket:sendto(encoded, LOS_SEND_HOST, LOS_SEND_PORT)
+    if not ok then
+        logi("gather send failed: " .. tostring(err))
+    end
+end
+
+local function runGather()
+    local args = pendingGather
+    pendingGather = nil
+    local code = string.format(GATHER_PREFIX_TEMPLATE, unpack(args)) .. GATHER_CODE
+    local startClock = os.clock()
+    local ok, result = dostring("scripting", code)
+    local bridgeCallMs = (os.clock() - startClock) * 1000.0
+    if not ok or type(result) ~= "string" then
+        logi("gather failed: seq=" .. tostring(args[1]) .. " result=" .. tostring(result))
+        return
+    end
+    logi("gather: seq=" .. tostring(args[1]) .. " bridge_call_ms=" .. string.format("%.2f", bridgeCallMs))
+    sendGather(result, bridgeCallMs)
+end
+
 local function pollInbound()
     if listenSocket == nil then
         return
@@ -1085,6 +1207,8 @@ local function pollInbound()
                 latestTerrain = decoded
             elseif decoded.op == "wingman_sightlines" then
                 queueWingmanRays(decoded)
+            elseif decoded.op == "gather" then
+                queueGather(decoded)
             end
         end
     end
@@ -1206,6 +1330,8 @@ function petrobrainLineOfSight.onSimulationStart()
     nextPollAt = 0
     pendingWingmanRays = nil
     lastWingmanRayId = nil
+    pendingGather = nil
+    nextGatherAt = 0
     -- Mission-scripting-state globals are cleared on a mission
     -- restart (the same reason `petrobrain-mission-telemetry-hook.lua`'s
     -- sibling feeds reset their own per-mission state here) -- forcing an
@@ -1241,6 +1367,15 @@ function petrobrainLineOfSight.onSimulationFrame()
     end
     local now = DCS.getRealTime()
     if now < nextPollAt then
+        -- Gathering only in frames without the LOS poll, so the two bridge
+        -- calls never add up in one frame.
+        if pendingGather ~= nil and now >= nextGatherAt then
+            nextGatherAt = now + GATHER_MIN_INTERVAL_S
+            local gatherOk, gatherErr = pcall(runGather)
+            if not gatherOk then
+                logi("gather failed: " .. tostring(gatherErr))
+            end
+        end
         return
     end
     nextPollAt = now + POLL_INTERVAL_S
@@ -1253,6 +1388,7 @@ end
 function petrobrainLineOfSight.onSimulationStop()
     logi("onSimulationStop")
     simulationRunning = false
+    pendingGather = nil
     if listenSocket ~= nil then
         listenSocket:close()
         listenSocket = nil

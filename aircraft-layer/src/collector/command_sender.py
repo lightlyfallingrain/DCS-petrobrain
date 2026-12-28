@@ -684,6 +684,25 @@ class LookDirectionSender:
                 f"failed to send probe points seq={seq!r} points={points!r}: {exc}"
             ) from exc
 
+    def send_gather(self, seq: int, runs: list[tuple[int, int, int]]) -> None:
+        """Send `{"op": "gather", "seq": seq, "runs": [[ix, iz0, n], ...]}`
+        to the same inbound listener as the ops above (WM-M12). The API
+        validates first (`schema.gather.validate_gather_request`) and the
+        Hook checks again. Raises `CommandSendError` on send failure."""
+        if self._socket is None:
+            self.open()
+        sock = self._socket
+        assert sock is not None  # `open()` above always sets it
+
+        payload = json.dumps(
+            {"op": "gather", "seq": seq, "runs": [list(r) for r in runs]}
+        ).encode("utf-8")
+        try:
+            sock.sendto(payload, (self._host, self._port))
+        except OSError as exc:
+            logger.warning("gather command send failed: seq=%r", seq, exc_info=True)
+            raise CommandSendError(f"failed to send gather seq={seq!r}: {exc}") from exc
+
     def send_terrain_points(self, seq: int, points: list[tuple[int, int]]) -> None:
         """Send `{"op": "terrain_points", "seq": seq, "points": [[x, z],
         ...]}` to the **same** inbound listener `send_look_direction`/

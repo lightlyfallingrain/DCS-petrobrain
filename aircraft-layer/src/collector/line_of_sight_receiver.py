@@ -27,6 +27,7 @@ from types import TracebackType
 from typing import Self
 
 from collector.cache import LineOfSightCache
+from schema.gather import GatherAnswer, GatherParseError
 from schema.line_of_sight import LineOfSightParseError, LineOfSightSnapshot
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,11 @@ class LineOfSightReceiver:
             logger.debug("dropping non-object line of sight datagram: %r", data)
             return
 
+        gather_raw = envelope.get("gather")
+        if gather_raw is not None:
+            self._handle_gather(gather_raw, envelope.get("bridge_call_ms"))
+            return
+
         payload = envelope.get("payload")
         bridge_call_ms = envelope.get("bridge_call_ms")
         if not isinstance(payload, str) or isinstance(bridge_call_ms, bool):
@@ -161,3 +167,24 @@ class LineOfSightReceiver:
             snapshot.bridge_call_ms,
         )
         self._cache.push(snapshot)
+
+    def _handle_gather(self, raw: object, bridge_call_ms: object) -> None:
+        """A `gather` answer is its own datagram (no LOS payload); a
+        malformed one is dropped whole."""
+        if (
+            not isinstance(raw, str)
+            or isinstance(bridge_call_ms, bool)
+            or not isinstance(bridge_call_ms, int | float)
+        ):
+            logger.debug("dropping malformed gather envelope")
+            return
+        try:
+            answer = GatherAnswer.from_wire(
+                raw,
+                bridge_call_ms=float(bridge_call_ms),
+                received_wall_clock_s=time.time(),
+            )
+        except GatherParseError:
+            logger.debug("dropping malformed gather answer: %r", raw[:80])
+            return
+        self._cache.push_gather(answer)
