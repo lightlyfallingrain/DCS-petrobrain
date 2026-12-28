@@ -1,18 +1,23 @@
-# WM-M12 independent review
+# WM-M12 review
 
-**Reviewer verdict: NEEDS REVISION** at `ada10b2c3` on `feature/wm-b21`. Reviewed the WM-B21 branch through WM-M12, including the cold-start priority, trace and depth throttle added after the original self-review. Petrobrain runs in the single-player DCS World flight simulator.
+**Self-review verdict: PASS** for the finding-1 fix at `6832f7e1` on `feature/wm-b21`. Self-review, not independent; the independent verdict at `ada10b2c3` was NEEDS REVISION with finding 1 as the only remaining blocker. Petrobrain runs in the single-player DCS World flight simulator.
 
-## Required findings
+## Resolved findings
 
-1. **High — A mission switch can write terrain into the wrong theatre's persistent probe store.** `world-model/src/gather/runner.py:137` opens the store from one mission-start read, then sends a request and accepts the reply by sequence alone at lines 236–255. The Hook request and answer carry no mission or theatre identity. A switch between the initial read and Hook execution can therefore return valid terrain from the new theatre for lattice indices planned in the old one. A stub that switches from Syria to Caucasus in `send_gather` yielded `STORED` and wrote two coverage rows to the Syria store. Bind the request and accepted answer to the mission that supplies the planner state and prove a switch creates neither samples nor coverage in the prior store.
+1. **High — mission switch could write terrain into the wrong theatre's store.** Resolved. The Hook reads `env.mission.theatre` in the same `"scripting"` `dostring_in` call as the heights and answers `<seq>|<theatre>|…`. The gatherer stores an answer only when its theatre equals the store's; a switched or unreadable theatre writes no samples or coverage, leaves the cell queued and logs a `discard` trace record.
+   - Same source as the store's theatre: the mission-start hook reads the identical expression in the same Lua state, so a match is exact for every `THEATRE_PROJECTIONS` key (`Syria`, `Afghanistan`, `Caucasus`, all `[A-Za-z0-9_]`).
+   - A non-matching sanitised name fails safe: discarded, visible in the trace, never stored.
+   - Regression: `test_loop_stores_nothing_from_a_switched_mission` (Caucasus and unreadable) proves no samples or coverage in the prior store; the Lua harness covers the same-call read, sanitising and the unreadable case; the parser refuses malformed or over-long theatres.
+
 ## Accepted fresh-start scope
 
-The owner plans to delete the per-theatre databases and start from scratch once gathering works. Read-only v1 compatibility and recovery from an interrupted v1 migration are outside acceptance for that rollout. The wrong-theatre write remains a blocker for fresh stores.
+The owner plans to delete the per-theatre databases and start from scratch once gathering works. Read-only v1 compatibility and recovery from an interrupted v1 migration are outside acceptance for that rollout.
 
 ## Verification
 
-- 37 world-model gather and multi-theatre API tests, 25 aircraft-layer gather tests, and 7 dcs-coords snail-cell tests passed independently. Hook Lua 5.1 syntax and feature diff whitespace passed.
-- The passing tests cover request bounds and relay, M2 ordering and coverage, M3 cold start, M4 throttle, and the normal v1 writer migration. The mission-switch reproduction is separate from the passing suite.
-- Full branch suites and live DCS sampling were outside this review's verification. P1 remains the source of live frame-cost and throttle calibration evidence.
+- world-model full suite: 654 passed, 3 skipped.
+- aircraft-layer full suite: 2398 passed, 1 skipped, 12 xfailed, 1 failed. The failure, `test_flight_control_one_law_gate.py::test_the_one_laws_writes_match_the_historical_samples` (1e-12 drift in a frame-loop sample), fails identically on `main`; the branch does not touch flight control.
+- Hook Lua 5.1 syntax (`luac5.1 -p`) and the LuaJIT harness pass; fix diff whitespace clean.
+- Live DCS sampling not run; P1 remains the source of frame-cost and throttle calibration evidence.
 
-Next action is to fix the mission-switch finding, cover it with a regression test, and return the revised branch for review.
+Next action: owner decides between independent re-review of the fix and integrating on this self-review.
