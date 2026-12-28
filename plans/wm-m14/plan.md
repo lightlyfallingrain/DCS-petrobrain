@@ -63,12 +63,15 @@ before any building is gathered (U4).
 
 ## Stages
 
-| # | Stage | Checks |
-|---|---|---|
-| S1 | aircraft-layer: Hook `scenery` op, receiver, `/command/scenery`, `/scenery/latest`, `/dcs_files/<theatre>/towns.lua`, run script `--dcs-install` | `%d` template, stubbed LuaJIT run, wire bounds, path confined to `Mods/terrains/<theatre>/map/towns.lua` |
-| S2 | world-model: scenery ingest, planner/runner kind alternation, split on truncation | cell membership, water skip, waits for heights, split then parts, floor stored capped |
-| S3 | world-model: settlement processor + towns ingest | clusters, provisional while incomplete, outline contains its buildings, naming rules, rows replace |
-| S4 | readers end to end | `describe_position` inside/near a gathered settlement; full suites |
+| # | Stage | Status | Checks |
+|---|---|---|---|
+| S1 | aircraft-layer: Hook `scenery` op, receiver, `/command/scenery`, `/scenery/latest`, `/dcs_files/<theatre>/towns.lua`, run script `--dcs-install` | done | `%d` template, stubbed LuaJIT run, wire bounds, path confined to `Mods/terrains/<theatre>/map/towns.lua` |
+| S2 | world-model: scenery ingest, runner kind alternation, split on truncation | done | cell membership, water skip, waits for heights, split then parts, floor stored capped |
+| S3 | world-model: settlement processor + towns ingest | done | clusters, provisional while incomplete, outline holds its buildings, naming rules, rows replace |
+| S4 | readers end to end | done | `describe_position` inside/near and `find_place_by_name` on a gathered settlement; full suites |
+
+Self-review: [review.md](review.md). Unflown: the first gather flight's trace (`scenery_answer`
+`bridge_call_ms`, `settlements` `unclassified`) measures call cost and type-name coverage.
 
 ## Out of scope
 

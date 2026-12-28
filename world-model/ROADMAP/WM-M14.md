@@ -13,4 +13,5 @@
   Depends on: [[WM-M12]]; P1 probe results for search cost per cell, dense and sparse, and whether a
   handler returning false stops the search.
 
-  Next action: ready; P1 results in `world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`.
+  Next action: built on `feature/wm-m14` (self-review `plans/wm-m14/review.md`); integrate after the
+  user's call on its findings.
