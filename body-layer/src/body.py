@@ -146,6 +146,7 @@ from belief.ai_pilot_wheel import (
 from belief.aircraft_config import (
     EQUIPMENT_9K113,
     EQUIPMENT_AI_PILOT_WHEEL,
+    EQUIPMENT_FLIGHT_MODE1,
     AircraftConfig,
     equipment_in_dir,
     known_aircraft_types,
@@ -246,6 +247,18 @@ from belief.mission_phase import (
     TaggedTheatre,
     value_arrived_edge,
 )
+from belief.mode1_switch_hold import (
+    CORRECTION_LABEL as MODE1_HOLD_CORRECTION_LABEL,
+)
+from belief.mode1_switch_hold import ENTRY_LABEL as MODE1_HOLD_ENTRY_LABEL
+from belief.mode1_switch_hold import HANDOVER_LABEL as MODE1_HOLD_HANDOVER_LABEL
+from belief.mode1_switch_hold import correction_due as mode1_hold_correction_due
+from belief.mode1_switch_hold import correction_rows as mode1_hold_correction_rows
+from belief.mode1_switch_hold import enabled as mode1_hold_enabled
+from belief.mode1_switch_hold import entry_rows as mode1_hold_entry_rows
+from belief.mode1_switch_hold import handover_rows as mode1_hold_handover_rows
+from belief.mode1_switch_hold import hold_table_queued as mode1_hold_table_queued
+from belief.mode1_switch_hold import polled_args as mode1_hold_polled_args
 from belief.optic_policy import (
     HANDS_BUSY_DURATION_S,
     SIGHT_SEARCH_FAR_M,
@@ -855,6 +868,10 @@ class ConsolePerceptionRunner:
     watched_args_unavailable_warned: bool = False
     watch_args_unconfirmed_warned: bool = False
 
+    #: `[[BL-B183]]`: the last sim time a mode-1 hold table was queued or still running, `None`
+    #: before the first this mission (`belief.mode1_switch_hold.correction_due`).
+    mode1_hold_last_busy_sim: float | None = None
+
     #: Petrovich's **simulated** 9K113 sight head (`[[BL-B80]]`) -- carried
     #: the same way `optic_state`/`guidance_unit_state` are, advanced once
     #: per poll by `advance_sight_head` inside `run_once`. This **is** his
@@ -1152,6 +1169,7 @@ class ConsolePerceptionRunner:
         `atgm_run_state`,
         `guidance_unit_state`, `effector_state`, `watch_args_last_sent_sim`,
         `watched_args_unavailable_warned`, `watch_args_unconfirmed_warned`,
+        `mode1_hold_last_busy_sim`,
         `sight_head`, `last_sight_look_sim`, `attitude_history`, `optic`,
         `_last_look_direction`, `last_mission_start_sequence`,
         `pending_mission_start_fire`, `pending_mission_start_in_air_check`,
@@ -6884,11 +6902,14 @@ def _load_effector_config(
     polled_by_aircraft: dict[str, PolledSet] = {}
     polled_warnings: list[str] = []
     for dir_name, registry in sorted(registries_only.items()):
-        required = (
-            REQUIRED_POLLED_ARGS
-            if EQUIPMENT_9K113 in equipment_in_dir(sequences_dir / dir_name)
-            else {}
+        equipment = equipment_in_dir(sequences_dir / dir_name)
+        required: dict[int, str] = (
+            dict(REQUIRED_POLLED_ARGS) if EQUIPMENT_9K113 in equipment else {}
         )
+        # BL-B183: the mode-1 hold reads its switches and SAU lamps from the same feed.
+        if EQUIPMENT_FLIGHT_MODE1 in equipment:
+            for arg, reason in mode1_hold_polled_args(registry).items():
+                required.setdefault(arg, reason)
         polled, polled_errors, dir_warnings = load_polled_config(
             sequences_dir / dir_name / "polled.toml", registry, required
         )
@@ -7112,6 +7133,28 @@ def _apply_point_request_transition(
         bounded_look=new_bounded_look,
         look_started_sim=(None if reset_clock else optic_state.look_started_sim),
     )
+
+
+def _enqueue_mode1_hold(
+    runner: ConsolePerceptionRunner,
+    effector_registries: Mapping[str, Mapping[str, EffectorDef]],
+    rows: list[Row],
+    label: str,
+) -> bool:
+    """`[[BL-B183]]`: queues one mode-1 hold table on the effector engine, for an aircraft with
+    `flight_mode1` whose registry has every switch the hold writes. Returns whether it queued."""
+    if runner.last_t_sim is None or not runner.equipped(EQUIPMENT_FLIGHT_MODE1):
+        return False
+    registry = effector_registries.get(runner.flown_aircraft_dir() or "", {})
+    if not mode1_hold_enabled(registry):
+        return False
+    table = make_effector_table(rows, 0.0, label, registry)
+    runner.effector_state = enqueue_effector_table(
+        runner.effector_state, table, runner.last_t_sim
+    )
+    runner.mode1_hold_last_busy_sim = runner.last_t_sim
+    logger.info("mode 1 hold: queued %s (%d rows)", label, len(rows))
+    return True
 
 
 def _run_crew_text_poll_loop(
@@ -7836,12 +7879,11 @@ def _run_crew_text_poll_loop(
                             crew_console.speak_flight_authority_decision(
                                 authority_decision, runner.last_t_sim
                             )
-                        # SAU in mode 1 -- the controls going to the
-                        # player, for *any* cause (unlike
-                        # `authority_decision` above, which only speaks on
-                        # the causes that are not in `_SILENT_OFF_CAUSES`):
-                        # sets the SAU pitch/bank/heading channels on,
-                        # silently.
+                        # The controls going to the player, for *any* cause
+                        # (unlike `authority_decision` above, which only speaks
+                        # on the causes not in `_SILENT_OFF_CAUSES`): the
+                        # trigger for rules, and BL-B183's handover table
+                        # (SAU H/K/T, stops, dampers on), silently.
                         if controls_to_player_edge(
                             previous_flight_authority,
                             crew_console.flight_authority_state,
@@ -7857,10 +7899,17 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.CONTROLS_TO_PLAYER,
                                 runner.last_t_sim,
                             )
+                            _enqueue_mode1_hold(
+                                runner,
+                                effector_registries,
+                                mode1_hold_handover_rows(),
+                                MODE1_HOLD_HANDOVER_LABEL,
+                            )
                         # The twin of the edge above, the other
                         # direction: Petrovich taking the raw axes
                         # (`controls_to_petrovich_edge`), whichever path
-                        # got him there -- sets SAU H/K/T off, B on.
+                        # got him there -- the trigger for rules, and
+                        # BL-B183's entry table (everything off).
                         assert runner.last_t_sim is not None
                         if controls_to_petrovich_edge(
                             previous_flight_authority,
@@ -7871,6 +7920,34 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.CONTROLS_TO_PETROVICH,
                                 runner.last_t_sim,
                             )
+                            _enqueue_mode1_hold(
+                                runner,
+                                effector_registries,
+                                mode1_hold_entry_rows(),
+                                MODE1_HOLD_ENTRY_LABEL,
+                            )
+                        # BL-B183: in mode 1, whatever reads ON is switched OFF again,
+                        # silently. The retry gap counts from the last hold table's end:
+                        # the feed shows a switch a poll or two after its write.
+                        elif crew_console.flight_authority_state.fd_mode == "m1":
+                            if mode1_hold_table_queued(runner.effector_state):
+                                runner.mode1_hold_last_busy_sim = runner.last_t_sim
+                            elif mode1_hold_correction_due(
+                                runner.mode1_hold_last_busy_sim, runner.last_t_sim
+                            ):
+                                correction = mode1_hold_correction_rows(
+                                    readback_args,
+                                    effector_registries.get(
+                                        runner.flown_aircraft_dir() or "", {}
+                                    ),
+                                )
+                                if correction:
+                                    _enqueue_mode1_hold(
+                                        runner,
+                                        effector_registries,
+                                        correction,
+                                        MODE1_HOLD_CORRECTION_LABEL,
+                                    )
                         # BL-B144: a hover goal ended without a command
                         # (the move down's stop, the speed-up for control,
                         # a mode change); the rule says what it means.
@@ -7883,15 +7960,6 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.HOVER_STOP,
                                 runner.last_t_sim,
                             )
-                            # A single fire, no re-fire window: each
-                            # channel press is followed by an explicit
-                            # release (`config/rules/switches.lua`'s
-                            # `t.wait(0.5)` rows) and `blind_write` makes
-                            # the press independent of the readback, so
-                            # this is reliable on its own -- a re-fire
-                            # would only ever re-press every channel again,
-                            # the "repeat" the user's own direction rules
-                            # out.
                         # A move up already running cannot climb on the
                         # right pedal left; the move itself keeps running,
                         # so this is its own edge, never the ending one

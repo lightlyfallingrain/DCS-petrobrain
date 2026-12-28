@@ -53,6 +53,7 @@ from belief.mission_phase import (
     MissionPhaseTracker,
     MissionUnderstandingData,
 )
+from belief.mode1_switch_hold import hold_table_queued as mode1_hold_table_queued
 from belief.optic_policy import BoundedSightLook
 from belief.sight_effector import GuidanceUnitState
 from belief.tasks import TaskStore
@@ -10780,3 +10781,181 @@ class TestSightLockEyeSeen:
             body_module._sight_lock_eye_seen(store, other, BINOCULAR_OPTIC, seen_sim)
             is False
         )
+
+
+# -- BL-B183: mode 1 holds SAU, stops and dampers OFF; handover turns them ON
+# once. Through the real poll loop with the shipped Mi-24P registry. -----------
+
+_HOLD_H_OFF_PRESS = (10, 3007, 1.0)  # p_sau_h_channel_off pressed
+_HOLD_H_ON_PRESS = (10, 3005, 1.0)  # p_sau_h_channel_on pressed
+_HOLD_STOPS_OFF = (19, 3010, 0.0)  # p_spuu_power off
+_HOLD_OP_DAMPER_OFF = (4, 3009, 0.0)  # p_pedal_damper_op off
+_HOLD_OP_DAMPER_ON = (4, 3009, 1.0)  # p_pedal_damper_op on
+
+#: Everything ON as the feed shows it: SAU lamps lit, stops and dampers on, covers closed.
+_HOLD_ALL_ON_ARGS = {
+    "279": 1.0,
+    "281": 1.0,
+    "294": 1.0,
+    "296": 1.0,
+    "270": 1.0,
+    "290": 1.0,
+    "289": 0.0,
+    "667": 1.0,
+    "666": 0.0,
+}
+
+
+def _shipped_mi24p_effector_config() -> tuple[
+    dict[tuple[str, str, str], Any], dict[str, Any]
+]:
+    _sequences, registries, had_errors, _polled = body_module._load_effector_config()
+    assert had_errors is False
+    return {}, dict(registries["mi-24p"])
+
+
+def _advance_sim_until(
+    aircraft_client: FakeConsoleAircraftClient,
+    runner: ConsolePerceptionRunner,
+    predicate: Callable[[], bool],
+) -> bool:
+    """Steps sim time 0.3 s at a time (each step after the loop has seen the last) until
+    `predicate` holds, so `WaitRow`s and the retry gap can elapse."""
+    for _ in range(60):
+        if predicate():
+            return True
+        assert runner.last_t_sim is not None
+        aircraft_client._telemetry["dcs_model_time_s"] = runner.last_t_sim + 0.3
+        seen = runner.last_t_sim + 0.3
+        _wait_for(
+            lambda seen=seen: (
+                runner.last_t_sim is not None and runner.last_t_sim >= seen
+            )
+        )
+    return predicate()
+
+
+def test_mode1_entry_turns_everything_off_and_corrects_what_stays_on(
+    tmp_path: Path,
+) -> None:
+    aircraft_client, runner, console, stop_event, poll_thread = (
+        _start_effector_poll_loop(tmp_path, _shipped_mi24p_effector_config())
+    )
+    try:
+        aircraft_client.raw_args = dict(_HOLD_ALL_ON_ARGS)
+        aircraft_client.flight_desired_state = _flight_desired_sample(
+            "taking", 1, "take"
+        )
+        assert _wait_for(lambda: console.flight_authority_state.mode_n == 1)
+        time.sleep(0.05)
+        assert aircraft_client.cockpit_switch_writes == [], "nothing before mode 1"
+        aircraft_client.flight_desired_state = _flight_desired_sample("m1", 2, "take")
+        assert _wait_for(
+            lambda: _HOLD_H_OFF_PRESS in aircraft_client.cockpit_switch_writes
+        )
+        assert _advance_sim_until(
+            aircraft_client,
+            runner,
+            lambda: _HOLD_OP_DAMPER_OFF in aircraft_client.cockpit_switch_writes,
+        )
+        # The feed still shows everything on (the fake never changes it), so once the
+        # retry gap after the entry table has passed, a correction presses again.
+        assert _advance_sim_until(
+            aircraft_client,
+            runner,
+            lambda: aircraft_client.cockpit_switch_writes.count(_HOLD_H_OFF_PRESS) >= 2,
+        )
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert _HOLD_STOPS_OFF in aircraft_client.cockpit_switch_writes
+
+
+def test_mode1_with_everything_off_is_not_corrected(tmp_path: Path) -> None:
+    aircraft_client, runner, console, stop_event, poll_thread = (
+        _start_effector_poll_loop(tmp_path, _shipped_mi24p_effector_config())
+    )
+    try:
+        aircraft_client.raw_args = {key: 0.0 for key in _HOLD_ALL_ON_ARGS}
+        aircraft_client.raw_args["289"] = 1.0  # covers open
+        aircraft_client.raw_args["666"] = 1.0
+        aircraft_client.flight_desired_state = _flight_desired_sample("m1", 1, "take")
+        assert _wait_for(lambda: console.flight_authority_state.mode_n == 1)
+        assert _wait_for(
+            lambda: _HOLD_H_OFF_PRESS in aircraft_client.cockpit_switch_writes
+        )
+        start = runner.last_t_sim
+        assert start is not None
+        assert _advance_sim_until(
+            aircraft_client,
+            runner,
+            lambda: runner.last_t_sim is not None and runner.last_t_sim > start + 8.0,
+        )
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert aircraft_client.cockpit_switch_writes.count(_HOLD_H_OFF_PRESS) == 1
+
+
+def test_handover_turns_everything_on_once_but_sau_b(tmp_path: Path) -> None:
+    aircraft_client, runner, console, stop_event, poll_thread = (
+        _start_effector_poll_loop(tmp_path, _shipped_mi24p_effector_config())
+    )
+    try:
+        aircraft_client.raw_args = {key: 0.0 for key in _HOLD_ALL_ON_ARGS}
+        aircraft_client.raw_args["289"] = 1.0
+        aircraft_client.raw_args["666"] = 1.0
+        aircraft_client.flight_desired_state = _flight_desired_sample("m1", 1, "take")
+        assert _wait_for(
+            lambda: _HOLD_H_OFF_PRESS in aircraft_client.cockpit_switch_writes
+        )
+        # Already off: the entry table's switch rows read so and write nothing.
+        assert _advance_sim_until(
+            aircraft_client,
+            runner,
+            lambda: not mode1_hold_table_queued(runner.effector_state),
+        )
+        aircraft_client.cockpit_switch_writes.clear()
+        aircraft_client.flight_desired_state = _flight_desired_sample(
+            "off", 2, "release"
+        )
+        assert _wait_for(lambda: console.flight_authority_state.fd_mode == "off")
+        assert _advance_sim_until(
+            aircraft_client,
+            runner,
+            lambda: _HOLD_OP_DAMPER_ON in aircraft_client.cockpit_switch_writes,
+        )
+        # Not monitored after the handover: nothing more, however long it runs.
+        writes = list(aircraft_client.cockpit_switch_writes)
+        start = runner.last_t_sim
+        assert start is not None
+        assert _advance_sim_until(
+            aircraft_client,
+            runner,
+            lambda: runner.last_t_sim is not None and runner.last_t_sim > start + 5.0,
+        )
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert aircraft_client.cockpit_switch_writes == writes
+    assert writes.count(_HOLD_H_ON_PRESS) == 1
+    assert all(write[1] != 3013 for write in writes), "SAU B stays off"
+
+
+def test_a_registry_without_the_hold_switches_gets_no_hold(tmp_path: Path) -> None:
+    aircraft_client, _runner, console, stop_event, poll_thread = (
+        _start_effector_poll_loop(tmp_path, _fixture_effector_config())
+    )
+    try:
+        aircraft_client.raw_args = dict(_HOLD_ALL_ON_ARGS)
+        aircraft_client.flight_desired_state = _flight_desired_sample("m1", 1, "take")
+        assert _wait_for(lambda: console.flight_authority_state.mode_n == 1)
+        time.sleep(0.1)
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert aircraft_client.cockpit_switch_writes == []

@@ -182,8 +182,8 @@ rather than from this dump).
 
 | Element | Label | Seat | Shape | Cmds | Args | Arg values | Values | Curated as |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `PEDAL-DAMPER-OP-COVER-PTR` | Pedal Damper Cover, UP/DOWN | operator (explicit) | default_blue_cover | [3010] | [666] |  | 0/1 |  |
-| `PEDAL-DAMPER-OP-PTR` | Pedal Damper, ON/OFF | operator (explicit) | default_2_position_tumb | [3009] | [667] |  | 0/1 |  |
+| `PEDAL-DAMPER-OP-COVER-PTR` | Pedal Damper Cover, UP/DOWN | operator (explicit) | default_blue_cover | [3010] | [666] |  | 0/1 | `p_pedal_damper_op_cover` |
+| `PEDAL-DAMPER-OP-PTR` | Pedal Damper, ON/OFF | operator (explicit) | default_2_position_tumb | [3009] | [667] |  | 0/1 | `p_pedal_damper_op` |
 
 ### Pilot seat
 

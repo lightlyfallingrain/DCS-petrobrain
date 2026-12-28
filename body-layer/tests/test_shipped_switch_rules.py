@@ -81,44 +81,14 @@ def _waits(table: EffectorTable) -> list[float]:
     return [r.wait_s for r in table.rows if isinstance(r, WaitRow)]
 
 
-@pytest.mark.parametrize("role", ["pilot", "copilot"])
-def test_controls_to_petrovich_turns_every_sau_channel_and_the_stops_off(
-    role: str,
+@pytest.mark.parametrize("trigger", ["controls-to-petrovich", "controls-to-player"])
+@pytest.mark.parametrize("fd_mode", ["off", "m1"])
+def test_no_shipped_rule_switches_at_a_change_of_controls(
+    trigger: str, fd_mode: str
 ) -> None:
-    # User's rule: H, K, T off and B "set off on take"; stops off.
-    # Momentary buttons are press / wait 0.5 s / release. Either seat.
-    (table,) = _run("controls-to-petrovich", role, fd_mode="m1")
-    assert _switches(table) == [
-        ("p_sau_h_channel_off", "on"),
-        ("p_sau_h_channel_off", "off"),
-        ("p_sau_k_channel_off", "on"),
-        ("p_sau_k_channel_off", "off"),
-        ("p_sau_t_channel_off", "on"),
-        ("p_sau_t_channel_off", "off"),
-        ("p_sau_b_channel_off", "on"),
-        ("p_sau_b_channel_off", "off"),
-        ("p_spuu_power", "off"),
-    ]
-    assert _waits(table) == [0.5] * 4
-    assert table.step_delay_s == 0.0
-    assert all(r.petrovich_says == "" for r in table.rows if isinstance(r, SwitchRow))
-
-
-@pytest.mark.parametrize("role", ["pilot", "copilot"])
-def test_controls_to_player_turns_hkt_and_the_stops_on(role: str) -> None:
-    # Was `controls-to-player.md`: B (altitude) is left off at hand-back.
-    (table,) = _run("controls-to-player", role)
-    assert _switches(table) == [
-        ("p_sau_h_channel_on", "on"),
-        ("p_sau_h_channel_on", "off"),
-        ("p_sau_k_channel_on", "on"),
-        ("p_sau_k_channel_on", "off"),
-        ("p_sau_t_channel_on", "on"),
-        ("p_sau_t_channel_on", "off"),
-        ("p_spuu_power", "on"),
-    ]
-    assert _waits(table) == [0.5] * 3
-    assert table.step_delay_s == 0.0
+    # BL-B183: body-layer itself holds the SAU, stops and dampers
+    # (`belief.mode1_switch_hold`); the triggers stay for other rules.
+    assert _run(trigger, "copilot", fd_mode=fd_mode) == []
 
 
 _DAMPER = [("p_pedal_damper", "on"), ("p_pedal_damper_cover", "closed")]
@@ -144,9 +114,7 @@ def test_the_three_tables_are_no_longer_md_files() -> None:
 
 
 @pytest.mark.parametrize("aircraft_type", ["UH-1H", None])
-@pytest.mark.parametrize(
-    "trigger", ["controls-to-petrovich", "controls-to-player", "seat-pilot"]
-)
+@pytest.mark.parametrize("trigger", ["seat-pilot"])
 def test_the_switch_rules_are_the_mi_24ps_own(
     trigger: str, aircraft_type: str | None
 ) -> None:
