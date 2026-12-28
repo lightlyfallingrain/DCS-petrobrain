@@ -589,6 +589,10 @@ class FakeConsoleAircraftClient:
         #: empty -- the ordinary pre-first-sample state (an empty map means
         #: "every arg unknown" to every consumer here).
         self.raw_args: dict[str, float] = {}
+        #: The fake mission clock (`get_firing_latest`); local noon, running.
+        self.mission_clock_abs_time_s = 43200.0
+        self.mission_clock_paused = False
+        self.mission_clock_missing = False
         #: Every `set_watch_args` call's `(watch_id, args)`, oldest first;
         #: `_watch_id_installed` is the latest one, which
         #: `get_watched_args_latest` echoes back as confirmation.
@@ -685,17 +689,25 @@ class FakeConsoleAircraftClient:
         # silently blind every naked-eye test driven through the real poll
         # loop in this file -- none of them are about light level, so they
         # always get a readable, bright mission clock.
-        return {
+        #
+        # The clock runs (0.1 s per read) unless `mission_clock_paused`:
+        # `MISSION_START` waits for a running clock (BL-B184).
+        if not self.mission_clock_paused:
+            self.mission_clock_abs_time_s += 0.1
+        firing: dict[str, Any] = {
             "dcs_model_time_s": self._world_objects.get("dcs_model_time_s", 0.0),
             "received_wall_clock_s": 0.0,
             "active": {},
             "mission_clock": {
-                "abs_time_s": 43200.0,
+                "abs_time_s": self.mission_clock_abs_time_s,
                 "year": 2020,
                 "month": 6,
                 "day": 1,
             },
         }
+        if self.mission_clock_missing:
+            del firing["mission_clock"]
+        return firing
 
     def post_look_direction(self, hour: int, fov_half_deg: int) -> None:
         pass
@@ -7718,11 +7730,9 @@ def test_baseline_collision_resolves_via_bounded_fallback(tmp_path: Path) -> Non
         # mission's aircraft, which only a fresh sample can latch (the stale
         # one is the previous mission's) -- late, never on the wrong aircraft.
         deadline = time.monotonic() + 5.0
-        while (
-            not runner.mission_start_awaiting_aircraft and time.monotonic() < deadline
-        ):
+        while not runner.mission_start_awaiting and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert runner.mission_start_awaiting_aircraft is True
+        assert runner.mission_start_awaiting is True
         assert _MISSION_START_WRITE not in aircraft_client.cockpit_switch_writes
         telemetry["dcs_model_time_s"] = telemetry["dcs_model_time_s"] + 0.5
         deadline = time.monotonic() + 5.0
@@ -7860,12 +7870,9 @@ def test_no_fresh_sample_fallback_fires_mission_start_only_then_real_takeoff(
             # mission's aircraft, which only a fresh sample can latch (the stale
             # one is the previous mission's) -- late, never on the wrong aircraft.
             deadline = time.monotonic() + 5.0
-            while (
-                not runner.mission_start_awaiting_aircraft
-                and time.monotonic() < deadline
-            ):
+            while not runner.mission_start_awaiting and time.monotonic() < deadline:
                 time.sleep(0.01)
-            assert runner.mission_start_awaiting_aircraft is True
+            assert runner.mission_start_awaiting is True
             assert _MISSION_START_WRITE not in aircraft_client.cockpit_switch_writes
             telemetry["dcs_model_time_s"] = telemetry["dcs_model_time_s"] + 0.5
             deadline = time.monotonic() + 5.0
@@ -7985,11 +7992,9 @@ def test_takeoff_suppression_ends_cleanly_after_no_fresh_sample_fallback(
         # mission's aircraft, which only a fresh sample can latch (the stale
         # one is the previous mission's) -- late, never on the wrong aircraft.
         deadline = time.monotonic() + 5.0
-        while (
-            not runner.mission_start_awaiting_aircraft and time.monotonic() < deadline
-        ):
+        while not runner.mission_start_awaiting and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert runner.mission_start_awaiting_aircraft is True
+        assert runner.mission_start_awaiting is True
         assert _MISSION_START_WRITE not in aircraft_client.cockpit_switch_writes
         telemetry["dcs_model_time_s"] = telemetry["dcs_model_time_s"] + 0.5
         deadline = time.monotonic() + 5.0
@@ -10035,6 +10040,29 @@ class TestResolveSunElevationDeg:
             is None
         )
 
+    def test_only_a_clock_reading_counts_as_from_clock(self) -> None:
+        """BL-B184: `param.light()` reads only an elevation computed from a
+        mission-clock reading, never the full-dark placeholder."""
+        runner = _light_level_runner("Syria")
+        _resolve_sun_elevation_deg(runner, _ownship_at(0.0), None)
+        assert runner.light_level_from_clock is False
+        _resolve_sun_elevation_deg(
+            runner, _ownship_at(0.0), {"mission_clock": _MISSION_CLOCK_NOON}
+        )
+        assert runner.light_level_from_clock is True
+        assert runner.light_level_clock_readings == 1
+
+    def test_the_previous_missions_reading_is_not_this_missions(self) -> None:
+        """BL-B184: after a restart the collector can still serve the old
+        reading; it is not counted, so it can never start the mission."""
+        runner = _light_level_runner("Syria")
+        runner.mission_start_clock_baseline = (43200.0, 2020, 6, 1)
+        _resolve_sun_elevation_deg(
+            runner, _ownship_at(0.0), {"mission_clock": _MISSION_CLOCK_NOON}
+        )
+        assert runner.light_level_clock_readings == 0
+        assert runner.light_level_from_clock is False
+
     def test_fresh_clock_matches_a_direct_sun_elevation_deg_call(self) -> None:
         """A fresh, readable `mission_clock` resolves to the *same* value
         `perception.light_level.sun_elevation_deg` would compute directly
@@ -10959,3 +10987,123 @@ def test_a_registry_without_the_hold_switches_gets_no_hold(tmp_path: Path) -> No
         poll_thread.join(timeout=5.0)
     assert not poll_thread.is_alive()
     assert aircraft_client.cockpit_switch_writes == []
+
+
+# -- BL-B184: MISSION_START waits for the mission clock to run. DCS starts a
+# mission paused on its briefing screen, possibly for minutes. ---------------
+
+
+def _start_mission_restart_loop(
+    tmp_path: Path,
+) -> tuple[
+    FakeConsoleAircraftClient,
+    ConsolePerceptionRunner,
+    dict[str, Any],
+    threading.Event,
+    threading.Thread,
+]:
+    """A settled grounded runner on `_effector_config_with_mission_start_
+    sequences`; the caller sets the clock up, then restarts the mission."""
+    db_path = tmp_path / "region.sqlite"
+    conn = open_for_build(db_path)
+    conn.close()
+    telemetry = _console_telemetry_dict()
+    telemetry["altitude_agl_m"] = 5.0
+    telemetry["dcs_model_time_s"] = 50.0
+    aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
+    aircraft_client.raw_args = _MISSION_START_RAW_ARGS
+    runner = _settled_mission_start_runner(aircraft_client)
+    crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
+    sequences, registry = _effector_config_with_mission_start_sequences()
+    stop_event = threading.Event()
+    poll_thread = threading.Thread(
+        target=_run_crew_text_poll_loop,
+        args=(
+            runner,
+            crew_console,
+            aircraft_client,
+            "Syria",
+            db_path,
+            0.01,
+            stop_event,
+        ),
+        kwargs={
+            "effector_sequences": sequences,
+            "effector_registry": {"mi-24p": registry},
+        },
+    )
+    poll_thread.start()
+    if not _wait_for(lambda: runner.last_t_sim is not None):
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert runner.last_t_sim is not None
+    return aircraft_client, runner, telemetry, stop_event, poll_thread
+
+
+def _restart_mission(
+    aircraft_client: FakeConsoleAircraftClient, telemetry: dict[str, Any]
+) -> None:
+    telemetry["dcs_model_time_s"] = 0.5
+    aircraft_client.mission_start_sequence = 2
+
+
+def test_mission_start_waits_while_the_mission_is_paused(tmp_path: Path) -> None:
+    aircraft_client, runner, telemetry, stop_event, poll_thread = (
+        _start_mission_restart_loop(tmp_path)
+    )
+    try:
+        # Paused on the briefing screen: the old mission's reading, then the
+        # new mission's first one, frozen. Sim time frozen too.
+        aircraft_client.mission_clock_paused = True
+        assert _wait_for(
+            lambda: (
+                runner.light_level_last_clock is not None
+                and runner.light_level_last_clock[0]
+                == aircraft_client.mission_clock_abs_time_s
+            )
+        )
+        _restart_mission(aircraft_client, telemetry)
+        assert _wait_for(lambda: runner.mission_start_awaiting)
+        time.sleep(0.1)
+        assert runner.light_level_clock_readings == 0
+        aircraft_client.mission_clock_abs_time_s = 30000.0
+        assert _wait_for(lambda: runner.light_level_clock_readings == 1)
+        time.sleep(0.1)
+        assert aircraft_client.cockpit_switch_writes == []
+        # The player starts the mission: the clock runs.
+        aircraft_client.mission_clock_paused = False
+        assert _wait_for(
+            lambda: _MISSION_START_WRITE in aircraft_client.cockpit_switch_writes
+        )
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert aircraft_client.cockpit_switch_writes == [_MISSION_START_WRITE]
+    assert runner.mission_start_awaiting is False
+
+
+def test_mission_start_without_a_clock_fires_after_sim_time(tmp_path: Path) -> None:
+    aircraft_client, runner, telemetry, stop_event, poll_thread = (
+        _start_mission_restart_loop(tmp_path)
+    )
+    try:
+        aircraft_client.mission_clock_missing = True
+        _restart_mission(aircraft_client, telemetry)
+        assert _wait_for(lambda: runner.mission_start_awaiting)
+        time.sleep(0.1)
+        assert aircraft_client.cockpit_switch_writes == [], "a pause does not count"
+        telemetry["dcs_model_time_s"] = (
+            0.5 + body_module.MISSION_START_CLOCK_WAIT_S - 1.0
+        )
+        time.sleep(0.1)
+        assert aircraft_client.cockpit_switch_writes == []
+        telemetry["dcs_model_time_s"] = 0.5 + body_module.MISSION_START_CLOCK_WAIT_S
+        assert _wait_for(
+            lambda: _MISSION_START_WRITE in aircraft_client.cockpit_switch_writes
+        )
+    finally:
+        stop_event.set()
+        poll_thread.join(timeout=5.0)
+    assert not poll_thread.is_alive()
+    assert aircraft_client.cockpit_switch_writes == [_MISSION_START_WRITE]

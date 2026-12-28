@@ -198,6 +198,18 @@ def _interp_scalar(xs: tuple[float, ...], ys: tuple[float, ...], x: float) -> fl
     return ys[-1]
 
 
+def light_period(sun_elevation_deg: float) -> str:
+    """`"day"`, `"dusk"` or `"night"` for a sun elevation (`[[BL-B184]]`, `param.light()`).
+    The same two thresholds the optics use: `"day"` at or above `EYE_FULL_DAYLIGHT_SUN_ELEV_DEG`
+    (the eye at full range), `"night"` at or below `SIGHT_FULL_DARK_SUN_ELEV_DEG` (every optic
+    blind), `"dusk"` between them, dawn included."""
+    if sun_elevation_deg >= EYE_FULL_DAYLIGHT_SUN_ELEV_DEG:
+        return "day"
+    if sun_elevation_deg <= SIGHT_FULL_DARK_SUN_ELEV_DEG:
+        return "night"
+    return "dusk"
+
+
 def light_factor(optic: Optic, sun_elevation_deg: float) -> tuple[float, float, float]:
     """The `(presence, class, type)` multiplier this `optic` achieves at
     `sun_elevation_deg`, meant to multiply `optic.presence_range_mult`/

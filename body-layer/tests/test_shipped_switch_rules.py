@@ -1,6 +1,6 @@
-"""The real shipped `config/rules/switches.lua` -- content checks against
-the tables the Lua handlers build, plus `seat-pilot` switching nothing
-while Petrovich flies."""
+"""The real shipped `config/rules/switches.lua` and `lights.lua` -- content
+checks against the tables the Lua handlers build, plus `seat-pilot`
+switching nothing while Petrovich flies."""
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ def _run(
     fd_mode: str = "off",
     seat: str = "pilot",
     aircraft_type: str | None = "Mi-24P",
+    sun_elevation_deg: float | None = None,
 ) -> list[EffectorTable]:
     _sequences, registries, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
@@ -61,7 +62,10 @@ def _run(
         return None
 
     ctx = ActionContext(
-        console=console, validate_effector_row=validate, request_effector_table=request
+        console=console,
+        validate_effector_row=validate,
+        request_effector_table=request,
+        sun_elevation_deg=lambda: sun_elevation_deg,
     )
     sandbox = RuleSandbox()
     rule_set = RuleSet.load(
@@ -120,3 +124,42 @@ def test_the_switch_rules_are_the_mi_24ps_own(
 ) -> None:
     """BL-18: another aircraft, or one not yet known, switches nothing."""
     assert _run(trigger, "copilot", aircraft_type=aircraft_type) == []
+
+
+# -- lights.lua (BL-B184): the copilot's cabin flood light --------------------
+
+_DAY, _DUSK, _NIGHT = 20.0, -3.0, -30.0
+
+
+@pytest.mark.parametrize(
+    ("trigger", "value"), [("mission-start", "white"), ("takeoff", "red")]
+)
+@pytest.mark.parametrize("elevation", [_DUSK, _NIGHT])
+def test_cabin_light_when_it_is_not_day(
+    trigger: str, value: str, elevation: float
+) -> None:
+    (table,) = _run(trigger, "copilot", sun_elevation_deg=elevation)
+    assert _switches(table) == [("o_cabin_light", value)]
+
+
+@pytest.mark.parametrize("trigger", ["mission-start", "takeoff"])
+@pytest.mark.parametrize("elevation", [_DAY, None])
+def test_no_cabin_light_by_day_or_without_a_clock(
+    trigger: str, elevation: float | None
+) -> None:
+    assert _run(trigger, "copilot", sun_elevation_deg=elevation) == []
+
+
+@pytest.mark.parametrize("trigger", ["mission-start", "takeoff"])
+def test_cabin_light_only_with_petrovich_in_the_copilot_seat(trigger: str) -> None:
+    assert _run(trigger, "pilot", sun_elevation_deg=_NIGHT) == []
+
+
+@pytest.mark.parametrize("aircraft_type", ["UH-1H", None])
+def test_cabin_light_is_the_mi_24ps_own(aircraft_type: str | None) -> None:
+    assert (
+        _run(
+            "takeoff", "copilot", aircraft_type=aircraft_type, sun_elevation_deg=_NIGHT
+        )
+        == []
+    )
