@@ -9,6 +9,7 @@
 - [[AC-B20]] — `arm_lease_s` 10 s ceiling is declared in three places with no parity test
 - [[AC-B21]] — `_FLIGHT_CONTROL_LIMITS_BOUNDS` silently drops unknown `limits` keys
 - [[AC-B24]] — A non-finite collective rate passes `law_clamp` into `u_c`
+- [[AC-B25]] — Export attributed DCS firing events
 
 ## Deferred
 
