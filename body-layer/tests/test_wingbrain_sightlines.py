@@ -10,6 +10,7 @@ from test_wingbrain_belief import THEATRE, CertainDetection
 from test_wingbrain_lifecycle import FakeFeeds, _roster
 
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
+from perception.cockpit_mask import COCKPIT_MASKS, OcclusionMask, cockpit_station
 from perception.wingman_source import WingmanPerception
 from wingbrain.manager import WingbrainManager
 
@@ -24,6 +25,7 @@ class _SightlineFlight(FakeFeeds):
         self.sightlines: dict[str, Any] | None = None
         self.requests: list[tuple[int, Sequence[_Ray]]] = []
         self.lead_altitude = 800.0
+        self.contact_altitude = 300.0
         self.received_wall_clock_s = 0.0
 
     def get_world_objects_latest(self) -> dict[str, Any]:
@@ -34,7 +36,9 @@ class _SightlineFlight(FakeFeeds):
         for obj in snapshot["objects"]:
             if obj["unit_name"] == "Contact":
                 obj["lat_deg"], obj["lon_deg"] = dcs_to_wgs84(THEATRE, x, z + 250)
-                obj.update(object_type="T-72B", category=2)
+                obj.update(
+                    object_type="T-72B", category=2, altitude_m=self.contact_altitude
+                )
             elif obj["unit_name"] == "Lead":
                 obj.update(is_ownship=True, altitude_m=self.lead_altitude)
         return snapshot
@@ -140,6 +144,42 @@ def test_statistical_miss_never_requests_los() -> None:
     manager.wingbrains[0].perception = WingmanPerception(_Miss())
     _tick(manager, feeds, 1)
     assert not feeds.requests
+
+
+@pytest.mark.parametrize(
+    ("aircraft_type", "contact_altitude", "visible"),
+    [
+        ("Mi-24P", 150.0, False),
+        ("unprofiled", 150.0, False),
+        ("unprofiled", 250.0, True),
+        ("profiled", 150.0, True),
+    ],
+)
+def test_wingman_cockpit_mask_gates_sightlines_by_aircraft_type(
+    monkeypatch: pytest.MonkeyPatch,
+    aircraft_type: str,
+    contact_altitude: float,
+    visible: bool,
+) -> None:
+    monkeypatch.setitem(
+        COCKPIT_MASKS,
+        cockpit_station("profiled", "copilot"),
+        OcclusionMask(breakpoints=((0.0, 45.0),), rear_cutoff_deg=100.0),
+    )
+    feeds = _SightlineFlight()
+    feeds.roster = _roster(1, ("Two", aircraft_type, False))
+    feeds.contact_altitude = contact_altitude
+    manager = _start(feeds)
+    _tick(manager, feeds, 1)
+    assert not manager.wingbrains[0].belief.observations
+    if visible:
+        [(request, rays)] = feeds.requests
+        assert len(rays) == 1
+        feeds.answer(result=(request, [True]), t_sim=102.0)
+        _tick(manager, feeds, 2)
+        assert manager.wingbrains[0].belief.observations
+    else:
+        assert not feeds.requests
 
 
 def test_mismatched_unknown_and_stale_answers_never_clear_a_draw() -> None:
