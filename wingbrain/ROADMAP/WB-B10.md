@@ -13,3 +13,8 @@ recipient, engage the shooter. Otherwise ask the player as flight lead,
 
 “Engage” or “approved” authorizes engagement of the requested target.
 “Denied” clears that target and keeps it watched.
+
+Resolve the case where the covered aircraft is also in the same flight.
+Flight classification takes precedence for the warning. Decide whether
+the Cover Me assignment also enables engagement independently of the
+warning classification, while retaining one radio warning.
