@@ -24,5 +24,5 @@
   Architecture reviewed 2026-12-28 (user). Delivered as [[WM-M12]]–[[WM-M16]]; design in the
   [plan](../../plans/wm-b21/plan.md).
 
-  Next action: fly the P1 probe (`docs/acceptance/2026-12-28-wm-b21-gather-probe.md`), then plan
-  [[WM-M12]].
+  Next action: fly the P1 probe (`docs/acceptance/2026-12-28-wm-b21-gather-probe.md`); [[WM-M12]]
+  proceeds in parallel.

@@ -1,7 +1,7 @@
 # WM-B21 — gather world data from DCS where the player flies
 
 Petrobrain is a single-player DCS World simulation add-on; nothing controls real hardware.
-Goal and the user's gathering scheme: [explore](explore.md). Status: P0 done; P1 written, not flown; P2 reviewed; WM-M12 staging in progress (U6).
+Goal and the user's gathering scheme: [explore](explore.md). Status: P0 done; P1 written, not flown; P2 reviewed; WM-M12 in progress before P1 ([M12 plan](../wm-m12/plan.md)).
 
 ## Architecture
 

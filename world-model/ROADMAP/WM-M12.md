@@ -12,7 +12,7 @@
   cells); ingest into the probe store at 100 m with per-cell coverage; `describe_position` answering
   from gathered data. Design: `plans/wm-b21/plan.md`.
 
-  Depends on: the P1 probe flight (`docs/acceptance/2026-12-28-wm-b21-gather-probe.md`) for call size
-  and rate, and whether 2 ms calls are felt.
+  Not blocked by the P1 probe flight (user, 2026-12-28): call size and rate start as provisional
+  tuning values; P1 (`docs/acceptance/2026-12-28-wm-b21-gather-probe.md`) retunes them.
 
-  Next action: fly the P1 probe, then plan the stages.
+  Next action: implement stages S1–S4 of `plans/wm-m12/plan.md`.
