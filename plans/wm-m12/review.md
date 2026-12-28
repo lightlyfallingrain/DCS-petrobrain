@@ -13,6 +13,13 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
 | R1 | One failed engine point leaves its cell uncovered; the cell stays at the head of the queue and stalls gathering. | Fixed: such a cell is skipped for the session; a later session asks again. Test `test_loop_moves_on_from_a_cell_with_a_failed_point`. |
 | R2 | `test_wingman_status_telemetry` failed locally (from main): it fell back to Lua 5.5 `lua`. | Fixed: Lua 5.1 or LuaJIT only, as DCS runs 5.1. |
 
+## Full suites (at `faab5bae`)
+
+dcs-coords 58, world-model 642, launcher 9, body-layer 5,202 passed. aircraft-layer 2,394 passed,
+1 failed: `test_flight_control_one_law_gate` differs at the 12th decimal (`-0.885458250475628` vs
+`-0.885458250476649`) under local LuaJIT. It reads only flight-law files this branch does not touch,
+so the failure is not from this branch and is left to its owner.
+
 ## Decisions met
 
 | ID | Evidence |
