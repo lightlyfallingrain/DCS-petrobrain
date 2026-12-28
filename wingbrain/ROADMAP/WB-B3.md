@@ -1,7 +1,14 @@
 # WB-B3 — Formation options and radio command
 
-- [ ] **WB-B3 — Formation options and radio command** #status/open
+- [x] **WB-B3 — Formation options and radio command** #status/done
 
-Investigate which formations and formation commands DCS exposes through Lua.
-Support the player radio command `<callsign> formation <formation type>` for the
-supported formation types.
+Say “Flight, formation wedge” on the radio when the whole AI flight is on
+frequency. Wingbrain sends one formation option to the current player group
+using `Controller:setOption`. The request preserves individual assignments.
+The [command map](../../docs/status/petrovich-commands.html) lists the supported
+helicopter and airplane names. Each uses its documented default spacing.
+
+The controller call and category values were verified offline. Live response
+in a player-led DCS flight remains unverified.
+[Formation option](https://wiki.hoggitworld.com/view/DCS_option_formation),
+[packed values](https://github.com/dharmab/dcs-docs/blob/main/docs/scripting/reference/ai/options.md#formation).
