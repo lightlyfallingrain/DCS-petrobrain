@@ -21,5 +21,8 @@
   Ridges/valleys from gathered heights: exact per cell with a 1.8 km margin, lines traced area-wide
   (`world-model/research/2026-12-28-wm-b21-ridge-window-check.md`).
 
-  Next action: P1 probe (written, flown later), P2 architecture; see the
+  Architecture reviewed 2026-12-28 (user). Delivered as [[WM-M12]]–[[WM-M16]]; design in the
   [plan](../../plans/wm-b21/plan.md).
+
+  Next action: fly the P1 probe (`docs/acceptance/2026-12-28-wm-b21-gather-probe.md`), then plan
+  [[WM-M12]].

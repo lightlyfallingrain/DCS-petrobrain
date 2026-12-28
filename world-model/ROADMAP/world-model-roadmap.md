@@ -10,6 +10,11 @@
 - [[WM-B14]] — A region-row-less store slips past body-layer's startup guard
 - [[WM-B18]] — a settlement polygon named "Ozurgeti" sits next to Kobuleti
 - [[WM-B21]] — Decide: reduce external data for setup and new theatres
+- [[WM-M12]] — Gather elevation and terrain type in flight, end to end
+- [[WM-M13]] — Ridges and valleys from gathered heights
+- [[WM-M14]] — Settlements from gathered buildings
+- [[WM-M15]] — Roads, airfields and beacons from DCS without a theatre build
+- [[WM-M16]] — Theatre build and SRTM become optional
 
 ## Deferred
 
