@@ -7,12 +7,11 @@ Probe, not pipeline code. Replaces the production Export.lua: Petrovich does not
 
 TWO PARTS. A hot start on the ground flies both in one mission; an air start flies only the second.
   GROUND, engines and rotor running (the controls do not move without hydraulic pressure): writes each
-    axis command at a few small levels and reads the cockpit argument, fits arg = k * command + b, saves
-    the fit beside the log. The collective stays in the lowest fifth of its travel. Any lift, tilt or
+    axis command at a few small levels and reads the cockpit argument, fits arg = k * command + b. The collective stays in the lowest fifth of its travel. Any lift, tilt or
     turn lowers it and stops the probe. Then the camera position in both seats.
   AIR, with the SAU pitch and roll channels ON as in normal flight: the player flies level at a speed;
-    the probe records, then nudges each control +-0.05, the stick for 3 s to show whether the SAU
-    settles the attitude. Then climb, slow flight and hover. Without a saved ground fit it only records.
+    the probe nudges each control +-0.05, the stick for 3 s to show whether the SAU settles the
+    attitude. An air start uses the control mapping measured on 2026-12-29.
 
 OUTCOMES   yes: every axis fits a line, and the nudges show a matching acceleration
            no: an axis does not follow its command (Mode 1 cannot fly that control)
@@ -27,7 +26,6 @@ LOG        Saved Games\DCS\Logs\petrobrain-probe-mi8-mode1.log
 
 local TOPIC = "mi8-mode1"
 local LOG_PATH = lfs.writedir() .. "Logs\\petrobrain-probe-" .. TOPIC .. ".log"
-local FIT_PATH = lfs.writedir() .. "Logs\\petrobrain-probe-" .. TOPIC .. "-axes.txt"
 local MESSAGE_PORT = 7809
 local PTT_ARGS = { 182, 225 }
 local HALF_PRESS, FULL_PRESS = 0.3, 0.75
@@ -40,6 +38,11 @@ local AXES = { "pitch", "roll", "pedals", "collective" }
 local CMD = { pitch = 2001, roll = 2002, pedals = 2003, collective = 2087 }
 -- mainpanel_init.lua gauges: stick and pedals -1..1, collective 0..1.
 local ARG = { pitch = 180, roll = 181, pedals = 266, collective = 191 }
+-- arg = k * command + b, from the ground part of 2026-12-29. An air start uses these.
+local MEASURED = {
+    pitch = { k = 1.0, b = 0.0 }, roll = { k = 1.0, b = 0.0 }, pedals = { k = -1.0, b = 0.0 },
+    collective = { k = -0.5, b = 0.5 },
+}
 local ARG_ROTOR, ARG_ENG_L, ARG_ENG_R = 42, 40, 41
 local ARG_BALL_L, ARG_BALL_R = 15, 94
 -- IN-4 needles: how much of its share of the travel the SAU is using.
@@ -76,7 +79,6 @@ local GUARD_BANK_DEG, GUARD_NOSE_DEG, GUARD_AGL_M, GUARD_IAS_KMH, GUARD_VS_MPS =
 -- "Settled" for a level step, held this long before anything is measured.
 local SETTLE_S = 3.0
 local SETTLE_IAS_KMH, SETTLE_VS_MPS, SETTLE_BANK_DEG = 10, 1.5, 8
-local RECORD_S = 8.0
 
 local logFile, messageSocket
 local finished, part, stages, index, stageAt, pressPeak
@@ -204,37 +206,6 @@ local function stopWriting()
         LoSetCommand(CMD.collective, collectiveBottom)
     end
     state.writeAxis, state.written, state.phase = nil, nil, nil
-end
-
--- ---- The saved ground fit: one "axis k b" line per axis
-
-local function saveFit()
-    local f = io.open(FIT_PATH, "w")
-    if not f then
-        logLine("FIT not saved")
-        return false
-    end
-    for _, axis in ipairs(AXES) do
-        if fit[axis] then
-            f:write(string.format("%s %.6f %.6f\n", axis, fit[axis].k, fit[axis].b))
-        end
-    end
-    f:close()
-    return true
-end
-
-local function loadFit()
-    local loaded = {}
-    pcall(function()
-        for line in io.lines(FIT_PATH) do
-            local axis, k, b = line:match("^(%a+) (%-?[%d%.]+) (%-?[%d%.]+)$")
-            k, b = tonumber(k), tonumber(b)
-            if axis and CMD[axis] and k and b and math.abs(k) >= FIT_MIN_SLOPE then
-                loaded[axis] = { k = k, b = b }
-            end
-        end
-    end)
-    return loaded
 end
 
 -- ---- Ground steps. A step's `run(now, t)` returns true when it is done; `t` is seconds in the step.
@@ -385,12 +356,6 @@ local function levelAt(f, ias, slack)
         and math.abs(f.vs) <= SETTLE_VS_MPS and math.abs(f.bank) <= SETTLE_BANK_DEG
 end
 
-local function trim(ias)
-    return function(now)
-        return heldFor(now, levelAt(flight(), ias), SETTLE_S + RECORD_S)
-    end
-end
-
 local function guardReason(f)
     if not (f.bank and f.nose and f.agl and f.ias and f.vs) then
         return "no flight data"
@@ -480,38 +445,16 @@ local AIR = {
         end },
 }
 local function addSpeed(ias)
-    AIR[#AIR + 1] = { name = "TRIM_" .. ias, limit = 120, run = trim(ias),
-        text = "fly level at " .. ias .. " km/h, ball centred, steady for 10 s" }
     for _, axis in ipairs(AXES) do
-        AIR[#AIR + 1] = { name = "NUDGE_" .. string.upper(axis) .. "_" .. ias, limit = 60, nudges = axis,
-            text = "stay level at " .. ias .. " km/h. Next: a small " .. axis .. " nudge",
+        AIR[#AIR + 1] = { name = "NUDGE_" .. string.upper(axis) .. "_" .. ias, limit = 120, nudges = axis,
+            text = "level at " .. ias .. " km/h, ball centred, hold steady. Next: a small " .. axis .. " nudge",
             run = nudge(axis, ias) }
     end
 end
 addSpeed(150)
 addSpeed(200)
-AIR[#AIR + 1] = { name = "TRIM_230", limit = 120, run = trim(230),
-    text = "fly level at 230 km/h, hold it steady for 10 s" }
 addSpeed(100)
--- Mode 1 will limit the rotor RPM (never below 88 %), not the collective: this measures the climb and the
--- collective that go with an RPM just above it.
-local CLIMB_ROTOR_LO, CLIMB_ROTOR_HI = 88.5, 92.0
-AIR[#AIR + 1] = { name = "CLIMB", limit = 120,
-    text = "climb at 120 km/h: raise the collective until the rotor is at 90 %, hold it there for 20 s",
-    run = function(now)
-        local f, rotor = flight(), (readArg(ARG_ROTOR) or 0) * 110
-        return heldFor(now, f.ias and f.vs and math.abs(f.ias - 120) <= 15 and f.vs > 3
-            and rotor > CLIMB_ROTOR_LO and rotor < CLIMB_ROTOR_HI, 20)
-    end }
-AIR[#AIR + 1] = { name = "SLOWING", limit = 150,
-    text = "level at 60 km/h, hold it steady for 10 s", run = trim(60) }
-AIR[#AIR + 1] = { name = "HOVER", limit = 180,
-    text = "climb above 800 m and hover there, steady for 10 s",
-    run = function(now)
-        local v, f = call("LoGetVectorVelocity") or {}, flight()
-        local ok = v.x and v.z and f.vs and math.sqrt(v.x * v.x + v.z * v.z) < 4 and math.abs(f.vs) < 1.5
-        return heldFor(now, ok, SETTLE_S + RECORD_S)
-    end }
+
 -- ---- The run
 
 function finish(text)
@@ -541,7 +484,6 @@ local function enter(newIndex, now)
                     missing[#missing + 1] = axis
                 end
             end
-            saveFit()
             show(#missing == 0 and "all four controls measured. Now the air part"
                 or "not measured: " .. table.concat(missing, ", ") .. ". Now the air part", 20)
             part, stages = "air", AIR
@@ -560,13 +502,10 @@ end
 local function begin(now)
     local f, rotor = flight(), readArg(ARG_ROTOR) or 0
     if f.agl and f.agl > 20 then
-        part, stages, fit = "air", AIR, loadFit()
+        part, stages, fit = "air", AIR, MEASURED
         for _, axis in ipairs(AXES) do
             logLine("USING " .. axis .. " k=" .. num(fit[axis] and fit[axis].k)
                 .. " b=" .. num(fit[axis] and fit[axis].b))
-        end
-        if next(fit) == nil then
-            show("no ground measurement found: recording only, no nudges", 20)
         end
     elseif rotor < GROUND_ROTOR_MIN then
         if not waitingForRotor then

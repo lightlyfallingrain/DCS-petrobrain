@@ -81,9 +81,27 @@ to the right. The lateral offset separates them; the forward offset cannot.
   Moving the stick moves the attitude it holds. The IN-4 needles (args 122 to 125) show what it uses.
 - It needs 36 V AC, so a generator trip also takes the SAU away.
 
+## Second flight: SAU pitch and roll on (same day, air start)
+
+The IN-4 roll and pitch needles moved, heading and altitude stayed at 0. No nudges: DCS did not load
+the saved ground fit and the probe skipped them. Means over 8 s:
+
+| Speed km/h | Pitch | Roll | Pedals | Collective | Nose ° | Bank ° | Sideslip ° | Ball | Rotor % |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Hover | 0.25 | 0.24 | -0.49 | 0.66 | 1.4 | 1.9 | - | -0.26 | 95.8 |
+| 63 | 0.04 | 0.26 | -0.18 | 0.47 | 3.5 | 0.4 | -15.1 | -0.04 | 96.7 |
+| 103 | 0.06 | 0.10 | 0.01 | 0.41 | 4.5 | 0.2 | -7.0 | -0.02 | 97.0 |
+| 153 | -0.03 | 0.10 | -0.01 | 0.44 | 1.5 | 0.5 | -5.8 | 0.00 | 96.8 |
+| 202 | -0.10 | 0.02 | -0.15 | 0.55 | -2.8 | -0.6 | -6.7 | 0.07 | 96.2 |
+| 233 | -0.23 | -0.02 | -0.25 | 0.71 | -4.6 | 1.1 | -2.9 | -0.04 | 95.3 |
+
+- The collective is 0.05 to 0.13 higher than in the first flight at every speed. A heavier aircraft
+  would explain it; neither weight is known.
+- **Sideslip with the ball centred (within 0.03):** about -8° at 100 km/h, -5 at 150 and 200, -3.5 at 230.
+- **Climb at the rotor limit:** collective 0.92 held the rotor steady at 90.7 % for 10 s, climbing
+  12 m/s at 120 km/h, pedals -0.87. So most of the collective is usable when raised slowly.
+
 ## Not settled
 
 - **Pitch and roll with the SAU on:** needs a second flight, `Export.probe-mi8-mode1.lua`.
-- **Sideslip at rest.** Level flight showed -3 to -13°, but the ball was not centred, and ball against
-  sideslip correlates weakly except at 230 km/h (centre near -4°).
 - Effects at other weights, at bank, and in the hover (no nudges there).
