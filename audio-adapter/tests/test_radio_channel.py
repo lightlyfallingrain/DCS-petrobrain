@@ -15,7 +15,7 @@ from collections.abc import Iterator
 import pytest
 from shipped_rules import RADIO, SHIPPED
 
-from command_matcher import match_radio_transcript
+from command_matcher import match_radio_transcript, match_transcript
 from rule_patterns import RoutingProbeResult, RuleRegistry, compile_rules
 from server import TTSAdapterServer
 from stt_engine import Transcript
@@ -178,6 +178,8 @@ def test_a_radio_clip_matches_the_radio_rule_with_the_radio_prompt(
         "fly",
         "heading",
         "flight",
+        "say",
+        "again",
         "dragonfly",
         *RADIO_CALLSIGNS,
     }
@@ -272,6 +274,8 @@ def test_the_radio_prompt_biases_rules_and_addresses() -> None:
         "radar",
         "barometric",
         "flight",
+        "say",
+        "again",
         "dragonfly",
         *RADIO_CALLSIGNS,
     ]
@@ -287,6 +291,14 @@ def test_the_radio_prompt_biases_rules_and_addresses() -> None:
         ("Sixteen, heading 320", "wingman_heading", 16),
         ("Flight, speed 100", "wingman_speed", "flight"),
         ("Flight", "radio_check_in", "flight"),
+        ("Say again.", "radio_say_again", None),
+        ("Flight, say again", None, None),
+        ("Three, say again", "radio_say_again", 3),
+        ("3 say again", "radio_say_again", 3),
+        ("Dragonfly 13, say again", "radio_say_again", 3),
+        ("Dragonfly 1, say again", None, None),
+        ("-3 say again", None, None),
+        ("repeat", None, None),
         ("Dragonfly one, speed 100", "wingman_speed", "flight"),
         ("Dragonfly one two heading 320", "wingman_heading", 2),
         ("Dragonfly won to heading 320", "wingman_heading", 2),
@@ -542,3 +554,7 @@ def test_channel_prompt_includes_the_two_canonical_radio_names_once() -> None:
 )
 def test_bingo_acknowledgement_is_literal(speech: str) -> None:
     assert match_radio_transcript(speech, RADIO).token != "wingman_bingo_ack"
+
+
+def test_radio_repeat_has_a_separate_token_from_intercom() -> None:
+    assert match_transcript("say again").token == "say_again"

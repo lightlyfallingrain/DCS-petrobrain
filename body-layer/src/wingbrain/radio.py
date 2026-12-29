@@ -102,6 +102,13 @@ def readback(numbers: list[int], lines: list[str]) -> list[str]:
     return out
 
 
+def _speech_data(number: int, text: str, kind: str) -> dict[str, object]:
+    data: dict[str, object] = {"kind": kind}
+    if text.strip().removesuffix(".") == callsign(number):
+        data["callsign_only"] = True
+    return data
+
+
 class WingmanSpeech:
     """Deliver queued wingman transmissions after the player releases PTT."""
 
@@ -153,14 +160,14 @@ class WingmanSpeech:
                     playback_queued = self._client.transmit(
                         member_id(number),
                         text,
-                        {"kind": kind},
+                        _speech_data(number, text, kind),
                         correlation_id=correlation_id if kind == "trigger" else None,
                     )
                 else:
                     sent = self._client.send(
                         member_id(number),
                         text,
-                        {"kind": kind},
+                        _speech_data(number, text, kind),
                         correlation_id=correlation_id,
                         require_epoch=True,
                     )
@@ -239,7 +246,7 @@ class WingmanSpeech:
                     result = self._client.transmit(
                         member_id(number),
                         text,
-                        {"kind": "readback"},
+                        _speech_data(number, text, "readback"),
                         correlation_id=correlation_id,
                         expected_frequency_hz=expected_frequency_hz,
                     )

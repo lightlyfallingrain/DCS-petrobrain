@@ -13,7 +13,7 @@ from test_wingbrain_radio import Radio, _manager
 from belief.briefing import BriefingState
 from rules.loader import DEFAULT_RULES_DIR
 from wingbrain.radio import WingmanRadio, WingmanSpeech
-from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient
+from wingbrain.radio_client import RADIO_CHECK_IN, RADIO_SAY_AGAIN, RadioClient
 from wingbrain.radio_exchange import ReplyScheduler
 from wingbrain.radio_replies import WingmanReplies
 from wingbrain.radio_worker import RadioWorker
@@ -179,6 +179,94 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
             )
         finally:
             release_registration.set()
+            speech.close()
+            worker.close()
+            server.shutdown()
+            serving.join()
+
+
+def test_say_again_repeats_latest_full_status_after_callsign_acknowledgements(
+    monkeypatch,
+) -> None:
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "radio" / "src")
+    )
+    radio_type = import_module("flight_radio.service").Radio
+    make_handler = import_module("flight_radio.__main__").make_handler
+    hz = 125_000_000
+    heard = []
+
+    def speak(text, _frequency, correlation):
+        heard.append(text)
+        if correlation is not None:
+            replies.playback_ended(correlation, monotonic())
+        return correlation is not None
+
+    radio = radio_type(lambda: hz, speak)
+    with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
+        serving = threading.Thread(target=server.serve_forever)
+        serving.start()
+        client = RadioClient(f"http://127.0.0.1:{server.server_port}")
+        worker = RadioWorker(client)
+        speech = WingmanSpeech(client)
+        replies = WingmanReplies(
+            speech,
+            scheduler=ReplyScheduler(
+                gap_s=0, reply_timeout_s=1, playback_timeout_s=2, exchange_timeout_s=6
+            ),
+        )
+        harness = Radio(DEFAULT_RULES_DIR, _manager(FakeFeeds(), "Two", "Three"))
+        wingmen = {wingman.number: wingman for wingman in harness.manager.wingbrains}
+        dispatcher = WingmanRadio(
+            lambda: harness.rule_set,
+            harness.sandbox,
+            harness.ctx.wingman_scope,
+            speech.say,
+            replies=replies,
+            status=lambda number: f"Status {number}.",
+        )
+        mission = 1
+
+        def tick() -> None:
+            replies.refresh(mission, wingmen)
+            for call in worker.poll(
+                mission, tuple(wingmen), initial_frequency_hz=hz, identities=wingmen
+            ):
+                assert call.token != RADIO_SAY_AGAIN
+                assert dispatcher.receive(call) is False
+            replies.poll()
+
+        worker.open()
+        speech.open()
+        try:
+            _until(tick, lambda: worker.epoch is not None)
+            worker.transmit("Flight, status", "wingman_status", None, "flight")
+            _until(tick, lambda: len(heard) == 2)
+            assert heard == ["Two, Status 2.", "Three, Status 3."]
+            worker.transmit("Flight", RADIO_CHECK_IN, None, "flight")
+            _until(tick, lambda: len(heard) == 4)
+            assert heard[-2:] == ["Two.", "Three."]
+            worker.transmit("Say again", RADIO_SAY_AGAIN, None)
+            _until(tick, lambda: len(heard) == 5)
+            assert heard[-1] == "Three, Status 3."
+
+            speech.say(2, "Two, later report.", "status")
+            _until(tick, lambda: len(heard) == 6)
+            worker.transmit("Three, say again", RADIO_SAY_AGAIN, None, 3)
+            _until(tick, lambda: len(heard) == 7)
+            assert heard[-1] == "Three, Status 3."
+            worker.transmit("Say again", RADIO_SAY_AGAIN, None)
+            _until(tick, lambda: len(heard) == 8)
+            assert heard[-1] == "Two, later report."
+
+            mission += 1
+            _until(tick, lambda: client._recall_floor == radio.state()["seq"])
+            assert (
+                client.transmit("player", "Say again", {"command": RADIO_SAY_AGAIN})
+                is None
+            )
+            assert len(heard) == 8
+        finally:
             speech.close()
             worker.close()
             server.shutdown()
