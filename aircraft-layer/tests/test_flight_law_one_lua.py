@@ -5877,7 +5877,7 @@ def test_the_trace_carries_the_lift_and_the_open_end() -> None:
     n = len(out)
     on = dict(t.split("=", 1) for t in out)
     # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
-    assert [t.split("=", 1)[0] for t in out[n - 17 : n - 14]] == [
+    assert [t.split("=", 1)[0] for t in out[n - 25 : n - 22]] == [
         "ol_lift_w",
         "ol_lift",
         "ol_open",
@@ -6293,9 +6293,9 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
     )
     n = len(out) // 2
     # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
-    assert out[n - 14] == "ol_goal_spd=nil"
-    assert out[2 * n - 14].split("=", 1)[0] == "ol_goal_spd"
-    assert float(out[2 * n - 14].split("=", 1)[1]) == pytest.approx(
+    assert out[n - 22] == "ol_goal_spd=nil"
+    assert out[2 * n - 22].split("=", 1)[0] == "ol_goal_spd"
+    assert float(out[2 * n - 22].split("=", 1)[1]) == pytest.approx(
         280.0 / 3.6, abs=1e-4
     )
 
@@ -7081,7 +7081,7 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
     )
     n = len(out)
     # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
-    names = [t.split("=", 1)[0] for t in out[n - 13 : n - 6]]
+    names = [t.split("=", 1)[0] for t in out[n - 21 : n - 14]]
     assert names == [
         "ol_lam",
         "ol_vm",
@@ -7091,7 +7091,7 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
         "ol_yaw_out",
         "ol_drift",
     ]
-    hover = dict(t.split("=", 1) for t in out[n - 13 : n - 6])
+    hover = dict(t.split("=", 1) for t in out[n - 21 : n - 14])
     assert float(hover["ol_lam"]) == 0.0
     assert float(hover["ol_vm"]) == pytest.approx(0.5)
     assert float(hover["ol_ped_left"]) == pytest.approx(0.228)
@@ -7587,10 +7587,10 @@ print(L.trace_fields(nx), show(nx.beta_rest))
     )
     n = (len(out) - 1) // 2
     # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
-    assert out[n - 6].split("=", 1)[0] == "ol_beta_use"
-    assert float(out[n - 6].split("=", 1)[1]) == 0.0
-    assert out[2 * n - 6].split("=", 1)[0] == "ol_beta_use"
-    assert float(out[2 * n - 6].split("=", 1)[1]) == pytest.approx(
+    assert out[n - 14].split("=", 1)[0] == "ol_beta_use"
+    assert float(out[n - 14].split("=", 1)[1]) == 0.0
+    assert out[2 * n - 14].split("=", 1)[0] == "ol_beta_use"
+    assert float(out[2 * n - 14].split("=", 1)[1]) == pytest.approx(
         float(out[-1]), abs=1e-4
     )
 

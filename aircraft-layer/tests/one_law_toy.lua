@@ -353,6 +353,15 @@ function T.new(opts)
         p.settle = opts.settle
         p.settle_theta0, p.settle_phi0 = p.theta, p.phi
     end
+    -- BL-21 stage 3, bench only: the still-stick flight's own slow,
+    -- uncorrected bank drift ("Bank drifted from -3 deg and settled at
+    -- -9.4 deg... nothing corrected it", about 6 deg in 20 s) -- an
+    -- unforced relaxation of `phi` toward the take's own bank plus
+    -- `drift.bank_deg`, time constant `drift.tau_s` (default 5.0, chosen
+    -- so 1-e^(-20/5) = 0.98 of 6 deg is in by 20 s). Off by default.
+    if opts.drift ~= nil then
+        p.drift = { bank_deg = opts.drift.bank_deg or 0.0, tau_s = opts.drift.tau_s or 5.0, phi0 = p.phi }
+    end
     -- The plant's own stick-to-rate gain, km/h -> deg/s^2, in place of the
     -- profile's (`true_scale` only reaches pitch, and only as a single
     -- scalar): a measured mismatch between what the aircraft actually does
@@ -537,6 +546,9 @@ function T.step(p, written)
         end
         local theta_dot = (p.q - psi_dot * costh * sinphi) / math.max(cosphi, 0.05)
         local phi_dot = p.p + psi_dot * sinth
+        if p.drift ~= nil then
+            phi_dot = phi_dot + (p.drift.phi0 + p.drift.bank_deg - p.phi) / p.drift.tau_s
+        end
         local a_u = G * (n * cosphi * costh - 1.0) - p.lift_per_vs * p.w
         local theta_lvl = interp(cfg.alpha_level_table, p.V * 3.6)
         local a_f = G * (math.sin(theta_lvl * RAD) - n * sinth)

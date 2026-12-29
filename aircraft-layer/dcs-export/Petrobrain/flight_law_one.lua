@@ -1152,6 +1152,116 @@ function M.direction(a_f_star, a_r_star, inp, n_hat, bank_limit, cfg)
     return theta_star, phi_star
 end
 
+-- BL-21 stage 3: the Mi-8 cyclic's own wanted attitude (plan "Cyclic"),
+-- read by the move-and-hold controller (`M.cyclic_hold_step`) INSTEAD of
+-- `theta_star`/`phi_star`: those mix the MEASURED attitude with the
+-- instantaneous acceleration error (`M.direction`), so they move with
+-- the aircraft while a stick move is still being answered -- a settle
+-- term or ordinary transient lag then reads as a second wanted-attitude
+-- change and provokes another move mid-answer. Bank comes from the
+-- heading still (the measured heading error, `inp.psi_s`, never the
+-- paced `ref_hdg`) with a lead on the PRESENT measured turn rate; nose
+-- from the speed still with a lead on the MEASURED acceleration (`inp.
+-- a_f`) around a slowly filtered level attitude (`cyc_lvl_tau`), never
+-- from `ref_spd`. `bank_hold_deg` (a literal held bank) and `turn_mode`
+-- (a held turn rate) take the same precedence `step_references` gives
+-- `ref_hdg` -- bank hold, then turn mode, then a heading goal -- rather
+-- than reading `heading_goal_deg`, which is stale while either is
+-- active. `turn_share`/the forward-accel share -- the fraction `step_
+-- wanted`'s own lift-sharing already left of the turn/forward accel this
+-- step (`nx.turn_share`, `nx.dbg_a_f`/`nx.dbg_a_f_want`, both current by
+-- the time this runs) -- carry the floor/terrain/climb protections and
+-- ground-slowing's own reductions through to the stick without
+-- re-deriving lift-sharing here; `speed_goal` is the same (ground-
+-- slowing/speed-lift-adjusted) value `step_wanted` itself uses, so those
+-- already reach the nose too. Below the measured speed range (`inp.lam`
+-- under 1, hover and drift hold) `M.update` does not call this at all --
+-- the continuous law flies there unchanged, "no SAU data there".
+function M.cyclic_goal(nx, inp, speed_goal, dt, bank_limit, cfg)
+    local phi, theta = nil, nil
+    if finite(inp.phi_bar) and finite(inp.v_t) and finite(inp.psi_s) then
+        local v = math.max(inp.v_t, 10.0)
+        local rate_goal = nil
+        if finite(nx.bank_hold_deg) then
+            phi = nx.bank_hold_deg
+        elseif nx.turn_mode then
+            rate_goal = nx.turn_goal_deg_s or 0.0
+        elseif finite(nx.heading_goal_deg) then
+            local rate = GRAVITY * math.tan(inp.phi_bar * RAD) / v * DEG
+            local e = wrap180(nx.heading_goal_deg - inp.psi_s)
+            rate_goal = cfg.cyc_k_hdg * (e - cfg.cyc_lead_hdg * rate)
+        end
+        if phi == nil and rate_goal ~= nil then
+            phi = math.atan(rate_goal * RAD * v / GRAVITY) * DEG
+            phi = clamp(phi, -bank_limit, bank_limit)
+        end
+        if phi ~= nil then
+            local share = clamp(finite(nx.turn_share) and nx.turn_share or 1.0, 0.0, 1.0)
+            phi = clamp(share * phi, -bank_limit, bank_limit)
+        end
+    end
+    if finite(inp.theta) and finite(inp.a_f) and finite(inp.v_m) and finite(speed_goal) then
+        local pitch_share = 1.0
+        if finite(nx.dbg_a_f) and finite(nx.dbg_a_f_want) and math.abs(nx.dbg_a_f_want) > 1e-6 then
+            pitch_share = clamp(nx.dbg_a_f / nx.dbg_a_f_want, 0.0, 1.0)
+        end
+        local lvl = inp.theta + inp.a_f / GRAVITY * DEG
+        nx.cyc_lvl = nx.cyc_lvl or lvl
+        nx.cyc_lvl = nx.cyc_lvl + (lvl - nx.cyc_lvl) * math.min(1.0, dt / cfg.cyc_lvl_tau)
+        local a = pitch_share * clamp(cfg.cyc_k_spd * (speed_goal - inp.v_m - cfg.cyc_lead_spd * inp.a_f),
+            -cfg.cyc_a_max, cfg.cyc_a_max)
+        theta = clamp(nx.cyc_lvl - a / GRAVITY * DEG, -cfg.cyc_nose, cfg.cyc_nose)
+    end
+    return theta, phi
+end
+
+-- BL-21 stage 3: one axis (pitch or roll) of the Mi-8 cyclic's move-and-
+-- hold controller (plan "Cyclic" -- user: "holding the cyclic still...
+-- if a correction is needed, then a movement and holding still"). `cyc`
+-- = {target_u, fin, t}; nil `want`/`meas`/`rate`/`prev_u`/`ias_kmh` means
+-- a signal this needs is missing this step, so nothing here decides a
+-- move (the caller treats the axis as missing for the step, same output-
+-- hold/hand-back as any other missing signal). `prev_u` is the law's own
+-- last written stick, never the measured cockpit position (the write-
+-- bias domain differs during the take's fast-pin, `M.update`). `t` is
+-- time since the last move was DECIDED, not whether the stick is still
+-- physically ramping toward it: at the real `stick_rate_max` a typical
+-- move (a few degrees / `K`) completes within one or two steps, so a
+-- "still ramping" test would read as "already still" almost every step
+-- and never gate anything. Once `t` passes `settle_` with the measured
+-- rate under 1 deg/s, `fin` -- the attitude this stick is believed to
+-- settle at -- is relearned at the MEASURED attitude, never the wanted
+-- one. A new move is issued once `want` and `fin` differ by more than
+-- `band_` for `still_`, or sooner by more than `cfg.cyclic_big_band_
+-- mult` x that band for 0.4 x `still_` (a much larger difference may
+-- interrupt earlier); a move aims straight at `want` (`fin` is set to
+-- it, to be relearned at the real settled attitude once the stick holds
+-- long enough). `want` is already bounded to a physically sane attitude
+-- by `M.cyclic_goal`'s own clamps (the bank limit, `cyc_nose`), so a
+-- move is itself bounded by construction -- no separate per-move size
+-- cap is needed. Returns the stick position for THIS step only, ramped
+-- at most `step_u` toward `target_u`: the one-step-ahead position `M.
+-- update`'s solve must pin `s`/`l` to, not the eventual `target_u`.
+function M.cyclic_hold_step(cyc, want, meas, rate, prev_u, k_table, ias_kmh, dt, step_u, cfg, band_, still_, settle_)
+    if cyc == nil or not (finite(want) and finite(meas) and finite(rate) and finite(prev_u) and finite(ias_kmh)) then
+        return nil, cyc
+    end
+    local nx_cyc = { target_u = cyc.target_u, fin = cyc.fin, t = cyc.t + dt }
+    if nx_cyc.t > settle_ and math.abs(rate) < 1.0 then
+        nx_cyc.fin = meas
+    end
+    local e = want - nx_cyc.fin
+    local big = cfg.cyclic_big_band_mult
+    if (math.abs(e) > band_ and nx_cyc.t > still_) or (math.abs(e) > big * band_ and nx_cyc.t > 0.4 * still_) then
+        local K = interp(k_table, ias_kmh)
+        nx_cyc.target_u = clamp(prev_u + e / K, -1.0, 1.0)
+        nx_cyc.fin = want
+        nx_cyc.t = 0.0
+    end
+    local ramped = clamp(nx_cyc.target_u, prev_u - step_u, prev_u + step_u)
+    return clamp(ramped, -1.0, 1.0), nx_cyc
+end
+
 -- The bank's lead out of a turn, deg/s: the roll rate that keeps the bank
 -- with the heading plan's own change of turn rate, `bank_lead_share` x
 -- (V_t / g) x cos^2(bank) x the plan's acceleration x its clock (`wait`) x
@@ -1985,6 +2095,18 @@ function M.init_at_take(measured, limits, command, seed, profile)
             l = command.roll or 0.0,
             c = command.collective or 0.0,
             d = -(command.pedals or 0.0),
+        },
+        -- BL-21 stage 3: the Mi-8 cyclic's move-and-hold state (per axis,
+        -- `M.cyclic_hold_step`), seeded at the take's own captured stick
+        -- (the same value `cmd.s`/`cmd.l` take, so the first "move" is
+        -- the existing fast write-bias pin holding the write there, not
+        -- a second one) and measured attitude; `t` already past every
+        -- settle time, so the first step may relearn `fin` or move at
+        -- once if the goal already differs. A no-op on any profile
+        -- without the Mi-8's hold tables (never read there).
+        cyc = {
+            s = { target_u = command.pitch or 0.0, fin = inp.theta or 0.0, t = 99.0 },
+            l = { target_u = command.roll or 0.0, fin = inp.phi_bar or 0.0, t = 99.0 },
         },
         -- The lagged collective of the expectation, at the measured
         -- collective, so nothing is expected at a take.
@@ -2923,10 +3045,64 @@ function M.update(state, dt, measured, limits, profile)
     local controls, rows = {}, {}
     local base, lo, hi = {}, {}, {}
     local step_s = cfg.stick_rate_max * dt_eff
-    if gp ~= nil and inp.s ~= nil and inp.q_dot ~= nil and turning.q_dot ~= nil then
+
+    -- BL-21 stage 3: the Mi-8 cyclic flies move-and-hold instead of the
+    -- continuous solve for `s`/`l` -- gated on the profile carrying both
+    -- hold tables (absent on the Mi-24P), the debug-API switch `cyclic_
+    -- hold` (1 default for the Mi-8, 0 falls back to this same continuous
+    -- law, for comparison in one flight) and the measured speed range
+    -- (`inp.lam` at 1: below it is hover/drift hold, "no SAU data
+    -- there" -- the continuous law flies unchanged). `s`/`l` lose only
+    -- their freedom as CONTROLS (`lo`/`hi` pinned to the one-step-ahead
+    -- ramped position, point 1 below); their ROWS stay exactly the free
+    -- solve's, so `M.solve`'s existing fixed-control pass folds the now-
+    -- known stick move into the lift row's own correction (collective
+    -- solved alone) with no new numerical code -- and, since a pinned
+    -- control's own row never decides its own delta, the collective
+    -- feedforward in `base.s` (`nx.exp_overlay`) and the pedal cross-term
+    -- in the roll row (`roll_from_pedal_left * dd_pre`) both already
+    -- have zero effect on the pinned result, needing no special case.
+    -- `cyc_prev` tracks the true stick/attitude EVERY step, hold active
+    -- or not (below, after `new_cmd`), so a switch in flight never jumps
+    -- the stick: the hold mechanism always starts from where the
+    -- continuous law just was.
+    local cyc_prev = nx.cyc or {
+        s = { target_u = prev.s, fin = inp.theta or 0.0, t = 0.0 },
+        l = { target_u = prev.l, fin = inp.phi_bar or 0.0, t = 0.0 },
+    }
+    -- Below the measured speed range (`inp.lam` under 1, today or where
+    -- the speed goal itself is heading) move-and-hold does not engage at
+    -- all, not only once hover is reached: the hold tables and `cyc_k_
+    -- spd`'s own lead are fit on sustained forward flight, never a
+    -- transition through it toward a hover/slow-flight goal, and a
+    -- large one-shot move aimed at that transition's own large, fast-
+    -- changing "want" has nothing in the measured range to answer for
+    -- it (found on the bench: a 100 -> 0 km/h deceleration this way
+    -- pitched up into a hand-back).
+    local goal_in_range = not finite(speed_goal) or speed_goal * 3.6 >= profile.lambda_forward_kmh
+    local use_hold = cfg.cyclic_hold_table_p ~= nil and cfg.cyclic_hold_table_r ~= nil
+        and (cfg.cyclic_hold or 0.0) >= 0.5 and (inp.lam == nil or inp.lam >= 1.0) and goal_in_range
+    local theta_want, phi_want = nil, nil
+    local ramped_s, ramped_l, new_cyc_s, new_cyc_l = nil, nil, nil, nil
+    if use_hold then
+        theta_want, phi_want = M.cyclic_goal(nx, inp, speed_goal, dt_eff, bank_limit_deg(nx, limits, profile), cfg)
+        ramped_s, new_cyc_s = M.cyclic_hold_step(cyc_prev.s, theta_want, inp.theta, inp.q, prev.s,
+            cfg.cyclic_hold_table_p, inp.ias_kmh, dt_eff, step_s, cfg, cfg.band_p, cfg.still_p, cfg.settle_p)
+        ramped_l, new_cyc_l = M.cyclic_hold_step(cyc_prev.l, phi_want, inp.phi_bar, inp.p, prev.l,
+            cfg.cyclic_hold_table_r, inp.ias_kmh, dt_eff, step_s, cfg, cfg.band_r, cfg.still_r, cfg.settle_r)
+    end
+    nx.dbg_theta_want, nx.dbg_phi_want = theta_want, phi_want
+
+    if gp ~= nil and inp.s ~= nil and inp.q_dot ~= nil and turning.q_dot ~= nil
+        and (not use_hold or ramped_s ~= nil)
+    then
         controls[#controls + 1] = "s"
         base.s = inp.s + nx.exp_overlay
-        lo.s, hi.s = math.max(-1.0, prev.s - step_s), math.min(1.0, prev.s + step_s)
+        if use_hold then
+            lo.s, hi.s = ramped_s, ramped_s
+        else
+            lo.s, hi.s = math.max(-1.0, prev.s - step_s), math.min(1.0, prev.s + step_s)
+        end
         rows[#rows + 1] = {
             g = { s = gp, l = cfg.pitch_from_roll_stick, c = 0.0 },
             e = cfg.w_pitch * (turning.q_dot - inp.q_dot),
@@ -2935,10 +3111,16 @@ function M.update(state, dt, measured, limits, profile)
     else
         nx.miss.s = true
     end
-    if gr ~= nil and inp.l ~= nil and inp.p_dot ~= nil and turning.p_dot ~= nil then
+    if gr ~= nil and inp.l ~= nil and inp.p_dot ~= nil and turning.p_dot ~= nil
+        and (not use_hold or ramped_l ~= nil)
+    then
         controls[#controls + 1] = "l"
         base.l = inp.l
-        lo.l, hi.l = math.max(-1.0, prev.l - step_s), math.min(1.0, prev.l + step_s)
+        if use_hold then
+            lo.l, hi.l = ramped_l, ramped_l
+        else
+            lo.l, hi.l = math.max(-1.0, prev.l - step_s), math.min(1.0, prev.l + step_s)
+        end
         rows[#rows + 1] = {
             g = { s = cfg.roll_from_stick, l = gr, c = 0.0 },
             e = cfg.w_roll * (turning.p_dot - inp.p_dot) - cfg.roll_from_pedal_left * dd_pre,
@@ -2989,6 +3171,16 @@ function M.update(state, dt, measured, limits, profile)
     new_cmd.d = clamp(prev.d + dd, d_lo, d_hi)
     nx.cmd = new_cmd
     nx.dbg_dd = dd
+
+    -- Resync the cyclic-hold state to the stick/attitude just written,
+    -- whether or not the hold decided this step's move: this is what
+    -- lets `cyclic_hold` flip on mid-flight with no jump (the next hold
+    -- step starts from `target_u`/`fin` that already equal the true
+    -- stick and attitude, not a stale take-time value).
+    nx.cyc = {
+        s = new_cyc_s or { target_u = new_cmd.s, fin = inp.theta or cyc_prev.s.fin, t = 0.0 },
+        l = new_cyc_l or { target_u = new_cmd.l, fin = inp.phi_bar or cyc_prev.l.fin, t = 0.0 },
+    }
 
     step_bands(nx, inp, limits, profile)
     return nx
@@ -3041,7 +3233,12 @@ end
 -- none), the wanted yaw rate (deg/s), the speed-up's clock (s) and the
 -- drift hold's ask (m/s^2; nil at λ 1); the sideslip at rest every reader
 -- holds (deg); height to spare in a break, 0 to 1 (`ol_spare`), and the
--- floor in force, m (`ol_floor_f`).
+-- floor in force, m (`ol_floor_f`). BL-21 stage 3, the Mi-8 cyclic (nil on
+-- any aircraft/step not using it): `M.cyclic_goal`'s own wanted nose and
+-- bank (deg, `ol_cyc_theta_w`/`ol_cyc_phi_w`), and per axis the believed
+-- (settled) attitude, the target stick and the time since the last move
+-- was decided (s, `ol_cyc_fin_*`/`ol_cyc_u_*`/`ol_cyc_t_*`, `p` pitch `r`
+-- roll).
 function M.trace_fields(state)
     local function n(v)
         return finite(v) and string.format("%.4f", v) or "nil"
@@ -3052,6 +3249,7 @@ function M.trace_fields(state)
     local r_hdg = state.ref_hdg or {}
     local r_spd = state.ref_spd or {}
     local r_h = state.ref_h or {}
+    local cyc = state.cyc or {}
     return string.format(
         "ol_left=%s ol_left_p=%s ol_left_r=%s ol_pace=%s ol_lim=%s ol_up=%s "
         .. "ol_line_left=%s ol_line_rpm=%s ol_line_stall=%s "
@@ -3067,7 +3265,9 @@ function M.trace_fields(state)
         .. "ol_perf_h=%s ol_climb_top=%s ol_perf_v=%s ol_slow_pace=%s ol_slip_p=%s ol_ball_deg=%s "
         .. "ol_lift_w=%s ol_lift=%s ol_open=%s ol_goal_spd=%s "
         .. "ol_lam=%s ol_vm=%s ol_ped_left=%s ol_line_ped=%s ol_yaw_star=%s ol_yaw_out=%s ol_drift=%s "
-        .. "ol_beta_use=%s ol_spare=%s ol_floor_f=%s ol_hover_f=%s ol_hover_r=%s ol_hover_v=%s",
+        .. "ol_beta_use=%s ol_spare=%s ol_floor_f=%s ol_hover_f=%s ol_hover_r=%s ol_hover_v=%s "
+        .. "ol_cyc_theta_w=%s ol_cyc_phi_w=%s ol_cyc_fin_p=%s ol_cyc_fin_r=%s "
+        .. "ol_cyc_u_p=%s ol_cyc_u_r=%s ol_cyc_t_p=%s ol_cyc_t_r=%s",
         n(state.left), n(state.left_p), n(state.left_r), n(state.pace),
         tostring(state.lim_reason), n(state.up_rate),
         n(lines.left), n(lines.rpm), n(lines.stall),
@@ -3092,7 +3292,11 @@ function M.trace_fields(state)
         n(state.dbg_yaw_star), n(state.yaw_out), n(state.dbg_drift),
         n(state.dbg_beta_use), n(state.dbg_spare), n(state.dbg_floor_f),
         n(state.dbg_hover_f), n(state.dbg_hover_r),
-        n(type(state.hover_v) == "table" and state.hover_v.rate or nil))
+        n(type(state.hover_v) == "table" and state.hover_v.rate or nil),
+        n(state.dbg_theta_want), n(state.dbg_phi_want),
+        n(cyc.s and cyc.s.fin), n(cyc.l and cyc.l.fin),
+        n(cyc.s and cyc.s.target_u), n(cyc.l and cyc.l.target_u),
+        n(cyc.s and cyc.s.t), n(cyc.l and cyc.l.t))
 end
 
 return M
