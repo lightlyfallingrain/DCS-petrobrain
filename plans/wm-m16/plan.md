@@ -18,6 +18,9 @@ fills as the player flies. No SRTM, no `.routes`, no OSM download and no 80 min 
   build rows and gathered rows (WM-M15 F3 closes as not applicable).
 - **U4 — Answered: plan approved as written**, including removing `run-world-build.sh`; agentic
   workflow (Implementer → Reviewer → Performance & Security → DoD).
+- **U5 — Answered: non-agentic workflow** (user, `/non-agentic-workflow`, 2026-12-29); supersedes
+  U4's agentic workflow. Verdicts are self-review; integration without independent DoD needs the
+  user's go-ahead.
 
 ## Scope
 
@@ -31,13 +34,17 @@ fills as the player flies. No SRTM, no `.routes`, no OSM download and no 80 min 
 ```
 
 1. **OSM import tool** `world-model/tools/import_osm.py <theatre> --osm-pbf <file>`.
-   - Runs the existing `build_region` with only `osm_pbf_path` into a temporary store beside the
-     theatre store, so the OSM parse, classifier and OSM cache are reused unchanged.
-   - Copies the OSM rows of kind `landcover`, `water`, `coastline`, `named_place` into
-     `<theatre>-full.sqlite` (created by `ensure_theatre_store` when missing) under one source row
-     per import, replacing the previous import's rows (`replace_features_by_ref_prefix`). Gathered
-     rows are untouched. OSM `settlement` rows are dropped: gathered outlines own settlements.
-   - Deletes the temporary store. Re-running replaces, never duplicates.
+   - `build_region` cannot run on OSM alone (it parses `towns.lua` and `beacons.lua`), so its
+     `.osm.pbf` stage moves unchanged into `build.pipeline.ingest_osm_pbf`, which hands each
+     classified batch to a callback. No temporary store.
+   - The OSM cache is the theatre store's sibling, `<theatre>-full-osm-cache.sqlite`; a full
+     build's cache copied there is reused.
+   - Streams the OSM rows of kind `landcover`, `water`, `coastline`, `named_place` into
+     `<theatre>-full.sqlite` (created by `ensure_theatre_store` when missing) under a new source
+     row, so memory stays bounded (Kola's forests may be ~10⁶ rows); then deletes the previous
+     import's rows and source in one transaction. A failed import deletes its own rows instead.
+     Gathered rows are untouched. OSM `settlement` rows are dropped: gathered outlines own
+     settlements. Re-running replaces, never duplicates.
 2. **Gather keeps `towns.lua` names after an OSM import.** `gather.towns.has_named_places` asks for
    named places of the gather's own `towns.lua` source, not of any source; otherwise an OSM import
    before the first flight suppresses `towns.lua` names.
@@ -46,6 +53,8 @@ fills as the player flies. No SRTM, no `.routes`, no OSM download and no 80 min 
    section. States what is lost without OSM: forest hides no area-check target
    (`plans/wm-m14/review.md` F5), no water/coastline, fewer names. Without the build: no road
    junctions (no consumer outside world-model), no elevation outside flown areas.
+   `tools/describe_position.py` reads the probe store beside its store, so the documented query
+   shows gathered heights (the API already did).
 4. **Run script.** `run-scripts/run-world-build.sh` (full build) replaced by
    `run-scripts/run-world-osm-import.sh <terrain>`.
 

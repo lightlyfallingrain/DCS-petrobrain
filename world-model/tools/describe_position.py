@@ -9,7 +9,8 @@ Run from `world-model/`:
     .venv/bin/python tools/describe_position.py <db> <theatre> \\
         --latlon <lat> <lon>
 
-Prints the `PositionDescription` as JSON.
+Prints the `PositionDescription` as JSON. Gathered heights and surface
+types come from `<db>`'s `-probe.sqlite` sibling when it exists.
 """
 
 import argparse
@@ -24,6 +25,7 @@ sys.path.insert(0, str(_WORLD_MODEL_ROOT / "src"))
 sys.path.insert(0, str(_WORLD_MODEL_ROOT.parent / "dcs-coords" / "src"))
 
 from dcs_coords import wgs84_to_dcs
+from probe_store.paths import probe_store_path
 from query import describe_position
 
 
@@ -53,7 +55,9 @@ def main() -> None:
 
     conn = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
     try:
-        description = describe_position(conn, args.theatre, x, z)
+        description = describe_position(
+            conn, args.theatre, x, z, probe_db_path=probe_store_path(args.db)
+        )
     finally:
         conn.close()
 

@@ -11,4 +11,5 @@
 
   Depends on: [[WM-M12]]–[[WM-M15]].
 
-  Next action: after WM-M15.
+  Next action: self-reviewed on `feature/wm-m16` (`plans/wm-m16/review.md`); user decides
+  integration without independent DoD.
