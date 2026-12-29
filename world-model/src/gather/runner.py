@@ -661,7 +661,7 @@ class Gatherer:
 
     def _ensure_towns(self, theatre: str) -> None:
         """Fetch and store the theatre's `towns.lua` places once, unless
-        the store has named places already (a theatre build)."""
+        the store has them already (`towns.has_named_places`)."""
         now = self._clock()
         if self._towns_done or now < self._towns_next_try:
             return
