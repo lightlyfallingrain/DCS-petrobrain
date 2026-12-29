@@ -26,3 +26,9 @@ Skip irrelevant roles for routine work. Retain necessary independent verificatio
 Save every verdict immediately in the assigned `plans/<task>/` role file (see `plans/README.md`). Give role, revision, verdict, evidence, decisions and next action. Run `git add -- <file>` and verify with `git show :<file>` before reporting or continuing. Include the path. On failure, stop and report.
 
 The orchestrator assigns paths and verifies verdicts before advancing. Commit verdicts before replacing them. On resumption, check the assigned worktree's staged and committed verdicts.
+
+## Roadmap and backlog authoring
+
+- Use plain IDs in prose and relative Markdown links in indexes, such as `[AA-1.6](AA-1.6.md)`.
+- Use the entry checkbox for status. Omit Obsidian wikilinks and inline tags in new or revised text. Use prose for any additional context.
+- Preserve existing links and tags outside the text being revised. This supersedes the Obsidian authoring rules in `docs/DOC_CONVENTIONS.md` and `docs/TAGS.md`.

@@ -155,33 +155,12 @@ luac5.1 not installed; needed to syntax-check staged DCS Lua before commit. Inst
 fi
 
 
-# Split entry documents (docs/DOC_CONVENTIONS.md): run the convention gates when the commit
-# touches a split directory or the tag vocabulary, so a dangling [[ID]], an orphaned entry or
-# an unlisted tag cannot commit clean. A stated mechanical guarantee that does not exist is
-# worse than no guarantee, because it is relied on.
-#
-# Each gate scans the whole tree rather than only the staged paths, which is deliberate: an
-# orphaned entry and a dangling link are both relational defects, so a staged-paths-only check
-# would miss the half of each pair that did not change. The whole-tree scan takes under two
-# seconds, so there is nothing to buy by narrowing it.
-#
-# The staged-path condition exists so a commit touching none of these paths is completely
-# unaffected -- this is a PreToolUse hook on every `git commit`, and a gate that fires on
-# unrelated commits is a gate that gets bypassed. A missing or non-executable gate script is
-# skipped rather than reported: this hook must stay fail-open on its own internal errors.
-#
-# **doc-provenance-gate.sh is deliberately NOT in this list.** Many documents' provenance
-# blocks are stale by regeneration, so it would refuse every commit that touches any ROADMAP/
-# path, repo-wide -- the "cries wolf, gets bypassed" failure. Regenerating them
-# (`.claude/scripts/doc-provenance-refresh.sh`) belongs to the paused document-graph work and
-# adds keyword-derived citations nobody has reviewed. Add it here once the blocks are
-# regenerated and reviewed; the gate is correct and runnable standalone.
-if printf '%s\n' "$STAGED" | grep -qE '(^|/)ROADMAP/|^todo/(backlog|todo)/|^docs/TAGS\.md$'; then
-    for gate in roadmap-entry-consistency-gate roadmap-tag-vocabulary-gate; do
-        gate_path=".claude/scripts/$gate.sh"
-        [ -x "$gate_path" ] || continue
-        run "$gate" "$gate_path"
-    done
+# Check split entry filenames and index coverage, including existing wikilinks.
+if printf '%s\n' "$STAGED" | grep -qE '(^|/)ROADMAP/|^todo/(backlog|todo)/'; then
+    gate_path=".claude/scripts/roadmap-entry-consistency-gate.sh"
+    if [ -x "$gate_path" ]; then
+        run roadmap-entry-consistency-gate "$gate_path"
+    fi
 fi
 
 # Reject agent-memory files written under a subproject-relative path instead of repo-root
