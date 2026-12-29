@@ -400,19 +400,15 @@ def test_same_key_restart_waits_for_inflight_start_and_discards_old_result() -> 
 
 def test_request_full_polls_until_done_and_deposits_each_state() -> None:
     with _FakeMiServer() as mi, _FakeCollectorServer() as collector:
+        # `drain_results` keeps only the latest status, so "done" is queued
+        # only after "running" was drained; otherwise both can land between
+        # two drains and "running" is never seen.
         mi.readings_queue[_KEY] = [
             {
                 "state": "running",
                 "start_kind": "cold",
                 "route": [],
                 "reading": None,
-                "reason": None,
-            },
-            {
-                "state": "done",
-                "start_kind": "cold",
-                "route": [],
-                "reading": {"theatre": {"value": "Syria"}},
                 "reason": None,
             },
         ]
@@ -427,14 +423,24 @@ def test_request_full_polls_until_done_and_deposits_each_state() -> None:
 
         seen_states: list[str] = []
 
-        def _collect_until_done() -> bool:
+        def _collect_until(state: str) -> bool:
             status = _drain_status(client)
             if status is not None:
                 seen_states.append(status.state)
-            return seen_states[-1:] == ["done"]
+            return seen_states[-1:] == [state]
 
-        _wait_for(_collect_until_done)
-        assert "running" in seen_states
+        _wait_for(lambda: _collect_until("running"))
+        mi.readings_queue[_KEY].append(
+            {
+                "state": "done",
+                "start_kind": "cold",
+                "route": [],
+                "reading": {"theatre": {"value": "Syria"}},
+                "reason": None,
+            }
+        )
+        _wait_for(lambda: _collect_until("done"))
+        assert seen_states[0] == "running"
         assert seen_states[-1] == "done"
 
 
