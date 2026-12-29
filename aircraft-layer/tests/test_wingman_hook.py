@@ -704,3 +704,70 @@ def test_follow_retry_installs_once_after_failed_bridge_or_script(
     calls = _calls(lines)
     assert len(calls) == 1
     assert calls[0].startswith("Two setTask Mission")
+
+
+def test_expired_follow_stops_steering_while_release_retries() -> None:
+    calls = _calls(
+        _run(
+            """
+            send({ kind = "follow", goal_id = 1, leader = 1,
+                formation = "wedge", forward_m = -300, right_m = 300 })
+            local fly = { kind = "fly", number = 4, goal_id = 2,
+                heading_deg = 0, speed_kmh = 250, altitude_m = 500, ref = "msl" }
+            send(fly)
+            frame(1)
+
+            local bridge = net.dostring_in
+            local fail = true
+            net.dostring_in = function(state, code)
+                if fail and code:find("local n = 2", 1, true)
+                    and code:find(":resetTask()", 1, true) then
+                    fail = false
+                    return "bridge unavailable", false
+                end
+                return bridge(state, code)
+            end
+            UNITS.Lead.ahead = { x = 0, z = 1 }
+            UNITS.Lead.velocity = { x = 0, z = 50 }
+            UNITS.Four.point.x = 2000
+            send(fly)
+            frame(11)
+            frame(1)
+            """
+        )
+    )
+    assert [call.split(" Mission")[0] for call in calls] == [
+        "Four setTask",
+        "Two setTask",
+        "Four setTask",
+        "Two resetTask",
+    ]
+
+
+def test_successful_replacement_cancels_pending_follow_release() -> None:
+    calls = _calls(
+        _run(
+            """
+            send({ kind = "follow", goal_id = 1, leader = 1,
+                formation = "wedge", forward_m = -300, right_m = 300 })
+            frame(1)
+            local bridge = net.dostring_in
+            net.dostring_in = function(state, code)
+                if code:find('return "OK|rejoin"', 1, true) then
+                    net.dostring_in = bridge
+                    return "bridge unavailable", false
+                end
+                return bridge(state, code)
+            end
+            frame(11)
+            send({ kind = "hold", goal_id = 2 })
+            frame(1)
+            frame(1)
+            """
+        )
+    )
+    assert [call.split(" Mission")[0].split(" Circle")[0] for call in calls] == [
+        "Two setTask",
+        "Two resetTask",
+        "Two pushTask Orbit",
+    ]

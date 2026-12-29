@@ -386,35 +386,49 @@ local function follow(f, u, s)
 end
 ]]
 
---: Moves each steering point 1.5 km ahead again once the wingman is
---: within 800 m of it (WB-1's continuous steering). No splice.
+--: Only leases confirmed active by the hook may move waypoints. The
+--: caller prefixes a list of the corresponding validated flight numbers.
 local STEER_CODE = MISSION_FN .. FOLLOW_FN .. [[
 local f = _G.PetrobrainFlight
 if f == nil then return "OK|0" end
 local moved = 0
-for n, s in pairs(f.steer) do
-    local u = Unit.getByName(f.units[n] or "")
-    if u == nil or not u:isExist() then
-        f.steer[n] = nil
-    elseif s.leader then
-        local ok, available = pcall(follow, f, u, s)
-        if (not ok or not available) and s.active then
-            local released = pcall(function() u:getController():resetTask() end)
-            if released then
-                s.active, s.x = false, nil
+for _, n in ipairs(active) do
+    local s = f.steer[n]
+    if s ~= nil then
+        local u = Unit.getByName(f.units[n] or "")
+        if u == nil or not u:isExist() then
+            f.steer[n] = nil
+        elseif s.leader then
+            local ok, available = pcall(follow, f, u, s)
+            if (not ok or not available) and s.active then
+                local released = pcall(function() u:getController():resetTask() end)
+                if released then
+                    s.active, s.x = false, nil
+                end
             end
-        end
-    else
-        local p = u:getPoint()
-        local dx, dz = s.x - p.x, s.z - p.z
-        if dx * dx + dz * dz < 800 * 800 then
-            s.x, s.z = p.x + 1500 * math.cos(s.h), p.z + 1500 * math.sin(s.h)
-            mission(u:getController(), s.x, s.z, s.speed, s.alt, s.agl)
-            moved = moved + 1
+        else
+            local p = u:getPoint()
+            local dx, dz = s.x - p.x, s.z - p.z
+            if dx * dx + dz * dz < 800 * 800 then
+                s.x, s.z = p.x + 1500 * math.cos(s.h), p.z + 1500 * math.sin(s.h)
+                mission(u:getController(), s.x, s.z, s.speed, s.alt, s.agl)
+                moved = moved + 1
+            end
         end
     end
 end
 return "OK|" .. moved
+]]
+
+--: A missing unit has no task to release. Clear its steering record too.
+local RELEASE_CODE = [[
+local f = _G.PetrobrainFlight
+if f == nil then return "OK|rejoin" end
+local n = %d
+local u = Unit.getByName(f.units[n] or "")
+if u and u:isExist() then u:getController():resetTask() end
+f.steer[n] = nil
+return "OK|rejoin"
 ]]
 
 local function goalChunk(number, body)
@@ -728,7 +742,7 @@ local function applyWingman(decoded, now)
         return
     end
     local current = goals[number]
-    if current ~= nil and current.goalId == goalId then
+    if current ~= nil and current.goalId == goalId and not current.releasing then
         current.lastSeen = now
         return
     end
@@ -741,6 +755,10 @@ local function applyWingman(decoded, now)
     logi("wingman " .. tostring(number) .. " goal " .. tostring(goalId) .. ": " .. tostring(ok) .. " " .. tostring(result))
     -- A follow heartbeat renews only a lease the scripting state installed.
     if decoded.kind == "follow" and (not ok or result ~= "OK|follow") then
+        return
+    end
+    -- A failed replacement leaves a pending release responsible for the old task.
+    if current and current.releasing and (not ok or type(result) ~= "string" or result:sub(1, 3) ~= "OK|") then
         return
     end
     goals[number] = { goalId = goalId, kind = decoded.kind, lastSeen = now }
@@ -809,18 +827,24 @@ local function steerAndRelease(modelNow, realNow)
         return
     end
     nextSteerAt = modelNow + STEER_INTERVAL_S
-    local steering = false
+    local active = {}
     for number, goal in pairs(goals) do
         if goal.kind ~= "rejoin" and realNow - goal.lastSeen >= GOAL_RELEASE_S then
-            local ok, result = dostring("scripting", goalChunk(number, REJOIN_BODY))
-            goals[number] = nil
-            logi("wingman " .. tostring(number) .. " released: " .. tostring(ok) .. " " .. tostring(result))
+            goal.releasing = true
+            local ok, result = dostring("scripting", string.format(RELEASE_CODE, number))
+            if ok and result == "OK|rejoin" then
+                goals[number] = nil
+                logi("wingman " .. tostring(number) .. " released")
+            else
+                logi("wingman " .. tostring(number) .. " release failed: " .. tostring(result))
+            end
         elseif goal.kind == "fly" or goal.kind == "follow" then
-            steering = true
+            active[#active + 1] = tostring(number)
         end
     end
-    if steering then
-        local ok, result = dostring("scripting", STEER_CODE)
+    if #active > 0 then
+        local chunk = "local active = {" .. table.concat(active, ",") .. "}\n" .. STEER_CODE
+        local ok, result = dostring("scripting", chunk)
         if not ok or type(result) ~= "string" or result:sub(1, 3) ~= "OK|" then
             logi("steer failed: " .. tostring(ok) .. " " .. tostring(result))
         end
