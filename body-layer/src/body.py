@@ -10327,6 +10327,7 @@ def main() -> None:
             else None
         ),
         wingman_command=wingbrain_manager.submit,
+        wingman_radio_command=wingbrain_manager.submit_radio,
         wingman_view=wingbrain_manager.rule_view,
         wingman_belief=wingbrain_manager.belief,
         wingman_has_target=wingbrain_manager.has_target,

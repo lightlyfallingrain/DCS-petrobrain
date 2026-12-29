@@ -357,7 +357,18 @@ class WingmanRadio:
             return False
         if token in _TARGET_RULES:
             return self._target_command(token, slots, recipients, received)
-        self._scope.begin(recipients=recipients)
+        # Disengage uses a rejoin goal to stop an individual attack.
+        four_heard = (
+            received.four_heard
+            if received is not None
+            and received.addressee == 3
+            and token != "wingman_disengage"
+            else None
+        )
+        self._scope.begin(
+            recipients=recipients,
+            four_heard_element_order=four_heard,
+        )
         try:
             outcome = run_rule(
                 self._rule_set(), token, slots, self._sandbox, self._aircraft_type()
@@ -371,7 +382,12 @@ class WingmanRadio:
             self._contacts.supersede(numbers)
         if not numbers:
             logger.info("radio: %s reached no wingman, nobody answers", token)
-        self._respond(numbers, outcome.lines, received)
+        replies = (
+            [number for number in numbers if number == 3]
+            if four_heard is not None
+            else numbers
+        )
+        self._respond(replies, outcome.lines, received)
         return False
 
     def _cover_me_command(

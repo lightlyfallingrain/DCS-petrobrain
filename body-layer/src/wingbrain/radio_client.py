@@ -43,6 +43,8 @@ class RadioCommand:
     addressee: RadioAddressee = None
     transmission: tuple[str, int] | None = None
     frequency_hz: int | None = None
+    # Four may receive element steering through an order addressed to Three.
+    four_heard: bool = False
 
 
 @dataclass(frozen=True)
@@ -271,12 +273,10 @@ class RadioClient:
                 )
             ):
                 continue
-            addressed = frozenset(
-                number
-                for number, _ in members
-                if member_id(number) in recipients
-                and (type(addressee) is not int or number == addressee)
+            heard = frozenset(
+                number for number, _ in members if member_id(number) in recipients
             )
+            addressed = heard & {addressee} if isinstance(addressee, int) else heard
             if addressed:
                 commands.append(
                     RadioCommand(
@@ -287,6 +287,7 @@ class RadioClient:
                         addressee,
                         (epoch, row_seq),
                         frequency_hz,
+                        four_heard=addressee == 3 and 4 in heard,
                     )
                 )
         return commands

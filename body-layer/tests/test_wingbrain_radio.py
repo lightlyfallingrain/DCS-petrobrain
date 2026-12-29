@@ -102,6 +102,7 @@ class Radio:
         self.ctx = ActionContext(
             console=CrewConsole(store=ContactStore()),
             wingman_command=manager.submit,
+            wingman_radio_command=manager.submit_radio,
             wingman_view=manager.rule_view,
             wingman_belief=manager.belief,
             wingman_has_target=manager.has_target,
@@ -123,7 +124,7 @@ class Radio:
         """The commands the manager hands its wingbrains next poll."""
         out = []
         while self.manager._commands:
-            command, _ = self.manager._commands.popleft()
+            command = self.manager._commands.popleft().command
             out.append({"kind": command.kind, "number": command.number})
         return out
 
@@ -141,6 +142,235 @@ def shipped(feeds: PlayerFeeds) -> Radio:
 def _rules(tmp_path: Path, lua: str) -> Path:
     (tmp_path / "wingman.lua").write_text(lua)
     return tmp_path
+
+
+class TestSecondElement:
+    @pytest.fixture
+    def flight(self, feeds: PlayerFeeds) -> Radio:
+        radio = Radio(DEFAULT_RULES_DIR, _manager(feeds, "Two", "Three", "Four"))
+        _poll(radio.manager, 0.0)
+        return radio
+
+    def _heading(self, radio: Radio, *, four_heard: bool = True) -> None:
+        radio.radio.receive(
+            RadioCommand(
+                "Three, heading 320",
+                "wingman_heading",
+                {"heading_deg": 320},
+                frozenset({3}),
+                addressee=3,
+                four_heard=four_heard,
+            )
+        )
+
+    def test_three_leads_shared_steering_and_both_rejoin(
+        self, flight: Radio, feeds: PlayerFeeds
+    ) -> None:
+        # Four has a different prior goal. The pair must fill gaps from Three.
+        flight.manager.submit(
+            {
+                "kind": "fly",
+                "number": 4,
+                "speed_kmh": 300,
+                "altitude_m": 800,
+                "ref": "msl",
+            }
+        )
+        _poll(flight.manager, WINGBRAIN_TICK_S)
+        feeds.sent.clear()
+
+        self._heading(flight)
+        assert flight.said == ["Three, Heading 3 2 0."]
+        now = _poll(flight.manager, 2 * WINGBRAIN_TICK_S)
+        two, three, four = flight.manager.wingbrains
+        assert two.goal is None
+        assert three.goal is four.goal
+        assert three.goal is not None
+        assert three.goal.heading_deg == 320
+        assert three.goal.speed_kmh == 180
+        assert three.goal.altitude_m == 300
+        assert {message["number"] for message in feeds.sent} == {3, 4}
+        assert len({message["goal_id"] for message in feeds.sent}) == 2
+
+        flight.radio.receive(
+            RadioCommand(
+                "Three, speed 200",
+                "wingman_speed",
+                {"speed_kmh": 200},
+                frozenset({3}),
+                addressee=3,
+                four_heard=True,
+            )
+        )
+        now = _poll(flight.manager, now)
+        assert three.goal is four.goal
+        assert three.goal is not None
+        assert three.goal.heading_deg == 320
+        assert three.goal.speed_kmh == 200
+        assert three.goal.altitude_m == 300
+
+        feeds.sent.clear()
+        flight.radio.receive(
+            RadioCommand(
+                "Three, rejoin formation",
+                "wingman_rejoin",
+                None,
+                frozenset({3}),
+                addressee=3,
+                four_heard=True,
+            )
+        )
+        _poll(flight.manager, now)
+        assert flight.said[-1] == "Three, Rejoin requested."
+        assert {(message["number"], message["kind"]) for message in feeds.sent} == {
+            (3, "rejoin"),
+            (4, "rejoin"),
+        }
+
+    def test_unheard_or_unready_four_refuses_whole_order(
+        self, flight: Radio, feeds: PlayerFeeds
+    ) -> None:
+        self._heading(flight, four_heard=False)
+        flight.manager.wingbrains[-1].state = None
+        self._heading(flight)
+        _poll(flight.manager, WINGBRAIN_TICK_S)
+        assert flight.said == []
+        assert feeds.sent == []
+
+    def test_stale_pair_state_drops_both_goals(
+        self, flight: Radio, feeds: PlayerFeeds
+    ) -> None:
+        self._heading(flight)
+        flight.manager.poll(1, 2 * WINGBRAIN_TICK_S, now_sim=120)
+        assert feeds.sent == []
+        assert all(brain.goal is None for brain in flight.manager.wingbrains)
+
+    def test_outside_four_ship_three_keeps_individual_address(
+        self, shipped: Radio, feeds: PlayerFeeds
+    ) -> None:
+        now = _poll(shipped.manager, 0.0)
+        self._heading(shipped, four_heard=False)
+        _poll(shipped.manager, now)
+        assert {message["number"] for message in feeds.sent} == {3}
+        assert shipped.said == ["Three, Heading 3 2 0."]
+
+    def test_player_in_two_keeps_threes_individual_address(
+        self, flight: Radio, feeds: PlayerFeeds
+    ) -> None:
+        assert feeds.roster is not None
+        feeds.roster["members"][0]["number"] = 1
+        now = _poll(flight.manager, WINGBRAIN_TICK_S)
+        self._heading(flight)
+        _poll(flight.manager, now)
+        assert {message["number"] for message in feeds.sent} == {3}
+
+    def test_abort_addressed_to_three_stays_an_individual_order(
+        self, flight: Radio, feeds: PlayerFeeds
+    ) -> None:
+        flight.radio.receive(
+            RadioCommand(
+                "Three, abort",
+                "wingman_disengage",
+                None,
+                frozenset({3}),
+                addressee=3,
+                four_heard=True,
+            )
+        )
+        _poll(flight.manager, WINGBRAIN_TICK_S)
+        assert {(message["number"], message["kind"]) for message in feeds.sent} == {
+            (3, "rejoin"),
+        }
+
+    def test_direct_four_order_releases_threes_paired_goal(
+        self, flight: Radio, feeds: PlayerFeeds
+    ) -> None:
+        self._heading(flight)
+        now = _poll(flight.manager, WINGBRAIN_TICK_S)
+        feeds.sent.clear()
+        flight.radio.receive(
+            RadioCommand(
+                "Four, heading 90",
+                "wingman_heading",
+                {"heading_deg": 90},
+                frozenset({4}),
+                addressee=4,
+            )
+        )
+        _poll(flight.manager, now)
+        assert {(message["number"], message["kind"]) for message in feeds.sent} == {
+            (3, "rejoin"),
+            (4, "fly"),
+        }
+        assert flight.said[-1] == "Four, Heading 9 0."
+
+    def test_flight_wide_order_replaces_both_without_old_goal_retry(
+        self, flight: Radio, feeds: PlayerFeeds
+    ) -> None:
+        self._heading(flight)
+        now = _poll(flight.manager, WINGBRAIN_TICK_S)
+        old_ids = {message["goal_id"] for message in feeds.sent}
+        feeds.sent.clear()
+        flight.radio.receive(
+            RadioCommand(
+                "Flight, heading 90",
+                "wingman_heading",
+                {"heading_deg": 90},
+                frozenset({2, 3, 4}),
+                addressee="flight",
+            )
+        )
+        _poll(flight.manager, now)
+        assert {message["number"] for message in feeds.sent} == {2, 3, 4}
+        assert all(message["kind"] == "fly" for message in feeds.sent)
+        assert not {message["goal_id"] for message in feeds.sent} & old_ids
+        # The recurring tick may resend, but each recipient has one new goal ID.
+        assert len({message["goal_id"] for message in feeds.sent}) == 3
+
+    def test_roster_loss_releases_survivor_and_drops_queued_update(
+        self, flight: Radio, feeds: PlayerFeeds
+    ) -> None:
+        self._heading(flight)
+        now = _poll(flight.manager, WINGBRAIN_TICK_S)
+        self._heading(flight)
+        feeds.sent.clear()
+        feeds.roster = _roster(1, ("Two", "Mi-24P", False), ("Three", "Mi-24P", False))
+        _poll(flight.manager, now)
+        assert {(message["number"], message["kind"]) for message in feeds.sent} == {
+            (3, "rejoin"),
+        }
+
+    def test_mission_change_drops_queued_pair_with_same_names(
+        self, flight: Radio, feeds: PlayerFeeds
+    ) -> None:
+        self._heading(flight)
+        assert feeds.roster is not None
+        feeds.roster = {**feeds.roster, "sequence": 2}
+        flight.manager.poll(2, 2 * WINGBRAIN_TICK_S)
+        assert feeds.sent == []
+        assert all(brain.goal is None for brain in flight.manager.wingbrains)
+
+    def test_partial_delivery_retries_committed_pair(
+        self, flight: Radio, feeds: PlayerFeeds, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        send = feeds.post_wingman_goal
+
+        def fail_four(message: dict[str, object]) -> None:
+            if message["number"] == 4:
+                raise AircraftLayerError("Four unavailable")
+            assert flight.manager.wingbrains[-1].goal is not None
+            send(message)
+
+        monkeypatch.setattr(feeds, "post_wingman_goal", fail_four)
+        self._heading(flight)
+        now = _poll(flight.manager, WINGBRAIN_TICK_S)
+        assert {message["number"] for message in feeds.sent} == {3}
+
+        monkeypatch.setattr(feeds, "post_wingman_goal", send)
+        feeds.sent.clear()
+        _poll(flight.manager, now)
+        assert {message["number"] for message in feeds.sent} == {3, 4}
+        assert all(message["kind"] == "fly" for message in feeds.sent)
 
 
 class TestFormation:
@@ -350,11 +580,13 @@ class TestRadioCommands:
             )
         )
         assert shipped.said == said
-        commands = [command for command, _ in shipped.manager._commands]
-        assert {command.number for command in commands} == numbers
+        entries = list(shipped.manager._commands)
+        assert {
+            brain.number for entry in entries for brain in entry.recipients
+        } == numbers
         assert all(
-            command.kind == "break_turn" and command.direction == direction
-            for command in commands
+            entry.command.kind == "break_turn" and entry.command.direction == direction
+            for entry in entries
         )
 
         _poll(shipped.manager, now)
@@ -393,7 +625,7 @@ class TestRadioCommands:
         radio.radio.command(
             "altitude 300", "wingman_altitude", False, {"altitude_m": 300}
         )
-        command, _ = manager._commands.popleft()
+        command = manager._commands.popleft().command
         assert (command.altitude_m, command.ref) == (300, "agl")
 
     def test_out_of_range_speed_reaches_nobody(self, shipped: Radio) -> None:

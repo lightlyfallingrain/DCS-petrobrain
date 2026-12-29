@@ -27,6 +27,7 @@ class _Service:
     release_receive: Event = field(default_factory=Event)
     removed: Event = field(default_factory=Event)
     registered: int = 0
+    audience: tuple[str, ...] = ("wingman-2", "wingman-3")
     epoch: str = "test-run"
     rows: list[dict[str, object]] = field(default_factory=list)
 
@@ -66,7 +67,7 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
                     "from": body["from"],
                     "speech": body["speech"],
                     "data": body["data"],
-                    "recipients": ["wingman-2", "wingman-3"],
+                    "recipients": state.audience,
                     "frequency_hz": 125_000_000,
                 }
             )
@@ -276,3 +277,30 @@ def test_service_restart_refreshes_membership_and_resets_receive_cursor(
 
     worker.transmit("After restart", "speed", None)
     assert [cmd.speech for cmd in _receive(worker, 1, 1)] == ["After restart"]
+
+
+@pytest.mark.parametrize(
+    ("heard", "retuned", "eligible"),
+    [
+        (True, False, True),
+        (False, False, False),
+        (True, True, False),
+    ],
+)
+def test_three_retains_fours_delivery_and_current_radio_eligibility(
+    service: tuple[RadioWorker, _Service], heard: bool, retuned: bool, eligible: bool
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    state.release_send.set()
+    if heard:
+        state.audience = (*state.audience, "wingman-4")
+    active = (2, 3, 4)
+    worker.poll(1, active)
+    if retuned:
+        worker.retune(4, 125_000_000, 126_000_000)
+    worker.transmit("Three, heading 320", "wingman_heading", {"heading_deg": 320}, 3)
+    calls = _receive(worker, 1, 1, active)
+    assert len(calls) == 1
+    assert calls[0].recipients == frozenset({3})
+    assert calls[0].four_heard is eligible

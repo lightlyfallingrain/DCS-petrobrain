@@ -304,6 +304,11 @@ the next one or `wingman.rejoin`. Values outside what the wingman's aircraft can
 the aircraft layer. `unable("NO_WINGMAN")` with no AI wingman flying, `unable("NO_SUCH_WINGMAN")` for
 a number that is not one.
 
+**Second element (WB-B9).** When the player leads four aircraft, radio heading, speed, altitude
+and rejoin calls to Three address Three and Four as a pair. Three reads back the order and supplies
+any omitted steering values. Both wingmen must be available and receive the transmission. Calls
+addressed to the flight, or directly to Four, keep their regular recipient selection.
+
 **Who answers (WB-4).** In a `wingman`-category rule, the wingmen the handler's `wingman.*` calls
 reached answer in the wingman voice: the first says the handler's lines with its number first
 ("Two, Heading 3 2 0."), each other its number ("Three."). A command that reached no wingman — none

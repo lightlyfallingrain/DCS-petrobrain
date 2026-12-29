@@ -278,10 +278,14 @@ class Wingbrain:
                 exc,
             )
             return False
+        self.adopt_flight_goal(goal)
+        return True
+
+    def adopt_flight_goal(self, goal: Goal) -> None:
+        """Apply a resolved replacement goal, ending any pending engagement."""
         self.engaging = False
         self._pick_pending = False
         self._adopt(goal)
-        return True
 
     def _break_goal(self, direction: Direction | None) -> Goal:
         state = self.state
