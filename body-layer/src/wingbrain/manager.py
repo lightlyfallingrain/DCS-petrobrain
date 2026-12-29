@@ -158,6 +158,7 @@ class WingbrainManager:
         self._link_down_since: float | None = None
         self._sequence: int | None = None
         self._unit_velocity: dict[str, Any] | None = None
+        self._unit_velocity_request_started_s: float | None = None
         self._commands: deque[_QueuedCommand] = deque()
         self._four_ship = False
         self._element: _Element | None = None
@@ -228,19 +229,38 @@ class WingbrainManager:
         """Latest usable own-aircraft telemetry for a current wingbrain."""
         snapshot = self._unit_velocity or {}
         sidecar = snapshot.get("wingman_status")
-        received = nonnegative_number(snapshot.get("received_wall_clock_s"))
         if (
             self._wingbrains.get(brain.unit_name) is not brain
             or self._sequence is None
             or not isinstance(sidecar, dict)
             or sidecar.get("sequence") != self._sequence
-            or received is None
-            or not 0 <= time.time() - received <= STATUS_MAX_AGE_S
+            or not self._status_snapshot_is_fresh(snapshot)
         ):
             return None
         wingmen = sidecar.get("wingmen")
         fields = wingmen.get(brain.unit_name) if isinstance(wingmen, dict) else None
         return fields if isinstance(fields, dict) else None
+
+    def _status_snapshot_is_fresh(self, snapshot: dict[str, Any]) -> bool:
+        if "observation_age_s" not in snapshot:
+            received = nonnegative_number(snapshot.get("received_wall_clock_s"))
+            return (
+                received is not None and 0 <= time.time() - received <= STATUS_MAX_AGE_S
+            )
+
+        age = snapshot["observation_age_s"]
+        started = self._unit_velocity_request_started_s
+        if (
+            isinstance(age, bool)
+            or not isinstance(age, int | float)
+            or not 0 <= age <= STATUS_MAX_AGE_S
+            or started is None
+        ):
+            return False
+        # The full request interval conservatively bounds elapsed time since
+        # the collector measured the age and includes any delay before use.
+        elapsed = time.monotonic() - started
+        return 0 <= elapsed <= STATUS_MAX_AGE_S - age
 
     def submit(
         self,
@@ -332,6 +352,7 @@ class WingbrainManager:
         mission-start sequence (`None` before any); `now` is
         `time.monotonic()`. `now_sim` is the current player telemetry clock."""
         self._unit_velocity = None
+        self._unit_velocity_request_started_s = None
         if mission_sequence != self._sequence:
             self.player_number = None
         try:
@@ -395,6 +416,7 @@ class WingbrainManager:
 
     def stop_all(self, reason: str) -> None:
         self._unit_velocity = None
+        self._unit_velocity_request_started_s = None
         self.player_number = None
         self._element = None
         self._four_ship = False
@@ -546,8 +568,12 @@ class WingbrainManager:
 
     def _tick(self, now: float, now_sim: float | None) -> None:
         world_objects = _degradable(self._feeds.get_world_objects_latest)
+        request_started_s = time.monotonic()
         unit_velocity = _degradable(self._feeds.get_unit_velocity_latest)
         self._unit_velocity = unit_velocity
+        self._unit_velocity_request_started_s = (
+            request_started_s if unit_velocity is not None else None
+        )
         theatre = self._theatre()
         world_payload = world_objects or {}
         world_time = nonnegative_number(world_payload.get("dcs_model_time_s"))

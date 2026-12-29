@@ -1048,8 +1048,7 @@ class ConsolePerceptionRunner:
     #: seem to run"* -- in the usual launch order, body-layer up, then the
     #: mission started, the first mission must fire too). An event already
     #: present at the first check -- body-layer started mid-mission -- still
-    #: baselines silently, so restarting body-layer in flight never throws
-    #: switches.
+    #: baselines silently, as does a first event marked as recovered.
     mission_start_absent_seen: bool = False
 
     #: Set together by `_check_for_new_mission` right after a genuine
@@ -5582,12 +5581,14 @@ def _check_for_new_mission(
     via `_maybe_switch_theatre` -- the event is the live mission's, and
     `--world-model-dir` alone has no other source for one.
 
-    **An event that appears after the collector reported none is a real
-    mission start, and fires** (`runner.mission_start_absent_seen`, user's
-    rule): in the usual launch order -- body-layer up, then the mission
-    started -- the first mission must fire `mission-start`/
+    **A start push that appears after the collector reported none fires**
+    (`runner.mission_start_absent_seen`). In the usual launch order,
+    body-layer starts first and the first mission must fire `mission-start`/
     `mission-start-in-air` too, not only a restart. That path resolves the
-    theatre like any other mission start.
+    theatre like any other mission start. A recovered first event adopts
+    the already-running mission even if the collector previously reported
+    none. With an established sequence, recovery follows the normal
+    sequence comparison.
 
     **`runner.last_mission_start_sequence` is re-assigned *after*
     `_reset_mission_state` returns, not before.** That field is not in
@@ -5638,9 +5639,8 @@ def _check_for_new_mission(
         logger.warning("mission-start event missing/invalid 'sequence': %r", event)
         return False
 
-    if (
-        runner.last_mission_start_sequence is None
-        and not runner.mission_start_absent_seen
+    if runner.last_mission_start_sequence is None and (
+        not runner.mission_start_absent_seen or event.get("recovered") is True
     ):
         runner.last_mission_start_sequence = sequence
         # No reset (the process has just started with clean state), but
