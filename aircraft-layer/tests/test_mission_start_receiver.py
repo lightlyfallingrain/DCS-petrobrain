@@ -67,6 +67,7 @@ def test_well_formed_event_is_pushed_to_cache() -> None:
     assert event is not None
     assert event.sequence == 1
     assert event.theatre == "Syria"
+    assert "recovered" not in event.to_dict()
 
 
 def test_null_theatre_is_accepted() -> None:
@@ -331,6 +332,8 @@ def test_recovery_requests_restore_same_active_mission_on_each_start(
                     assert cache.latest_roster() is None
                     event = cache.latest()
                     assert event is not None
+                    assert event.to_dict()["recovered"] is True
+                    assert "replay" not in event.to_dict()
                     assert event.mission_key == mission_key_from_bytes(
                         mission.read_bytes()
                     )

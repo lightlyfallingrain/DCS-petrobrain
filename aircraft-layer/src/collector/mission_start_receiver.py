@@ -201,7 +201,7 @@ class MissionStartReceiver:
             logger.debug("dropping malformed mission start datagram: %r", data)
             return
 
-        if payload.get("replay") is True:
+        if event.recovered:
             previous = self._cache.latest()
             roster = self._cache.latest_roster()
             if (previous is not None and previous.sequence >= event.sequence) or (

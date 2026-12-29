@@ -570,7 +570,10 @@ def test_check_for_new_mission_arms_qnh_sync_on_first_event_adopted() -> None:
     assert runner.altimeter_qnh_sync.target_mmhg == 750.0
 
 
-def test_check_for_new_mission_arms_qnh_sync_on_genuine_reset() -> None:
+@pytest.mark.parametrize("recovered", [False, True])
+def test_check_for_new_mission_arms_qnh_sync_on_genuine_reset(
+    recovered: bool,
+) -> None:
     client = _FakeMissionStartClient()
     runner = ConsolePerceptionRunner(
         aircraft_client=cast(AircraftLayerClient, object())
@@ -584,6 +587,8 @@ def test_check_for_new_mission_arms_qnh_sync_on_genuine_reset() -> None:
         "atmosphere_type": None,
         "received_wall_clock_s": 0.0,
     }
+    if recovered:
+        client.event["recovered"] = True
     reset_happened = _check_for_new_mission(
         runner, None, MissionMemory(), cast(AircraftLayerClient, client)
     )
@@ -671,7 +676,10 @@ class _FakeMissionReadingClient:
         return ClientResults(route=route, status=None, bingo=bingo)
 
 
-def test_adopted_first_event_cold_start_never_requests_a_full_run() -> None:
+@pytest.mark.parametrize("recovered", [False, True])
+def test_adopted_first_event_cold_start_never_requests_a_full_run(
+    recovered: bool,
+) -> None:
     """Wiring-level proof: `_check_for_new_mission`'s first-event-adopted
     call site must pass `adopted=True` all the way through to
     `belief.briefing._apply_route_result`, so that once the deferred route
@@ -682,16 +690,24 @@ def test_adopted_first_event_cold_start_never_requests_a_full_run() -> None:
     silently kick off a full MI run."""
     key = "a" * 64
     start_client = _FakeMissionStartClient()
+    reading_client = _FakeMissionReadingClient()
+    runner = ConsolePerceptionRunner(
+        aircraft_client=cast(AircraftLayerClient, object())
+    )
+    if recovered:
+        assert not _check_for_new_mission(
+            runner, None, MissionMemory(), cast(AircraftLayerClient, start_client)
+        )
+        assert runner.mission_start_absent_seen
+
     start_client.event = {
         "sequence": 1,
         "mission_key": key,
         "theatre": "Syria",
         "received_wall_clock_s": 0.0,
     }
-    reading_client = _FakeMissionReadingClient()
-    runner = ConsolePerceptionRunner(
-        aircraft_client=cast(AircraftLayerClient, object())
-    )
+    if recovered:
+        start_client.event["recovered"] = True
 
     reset_happened = _check_for_new_mission(
         runner,
