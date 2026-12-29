@@ -356,8 +356,7 @@ to open every entry to find out what is prioritised. Put them first, marked, abo
 An entry file can end up holding more than one checkbox block — an item plus its own superseded
 text (`BL-B34`, `WM-B7`, `X-B27`), or an item plus the live-acceptance-debt record that was about
 it (`WM-B1`, `WM-B6`, `WM-W1`). **The first checkbox line in the file is the entry's state**, for
-every reader and every tool: `roadmap-toc.sh` reports that block's tag, and `grep '#status/done'`
-finds the entry on it. So block order decides what the entry appears to be.
+every reader and every tool. `roadmap-toc.sh` displays that checkbox.
 
 - **An item and its own superseded text go in source order**, which puts the current form first
   because that is how these are written (`WM-B7`'s rejection above `WM-B7 (original text)`).
@@ -504,7 +503,7 @@ of defect that looks fine until someone clicks it or greps for it.
 `ls <subproject>/ROADMAP/` is a column of bare IDs, which costs a directory reader the ~200-token
 table of contents a single large file used to give for free. `.claude/scripts/roadmap-toc.sh
 <subproject>/ROADMAP/` restores it with standard bash tools (`awk` over each file's own H1 plus
-its tag line) — one line per entry: ID, title, status tags. No index read needed.
+its first checkbox) — one line per entry with the ID, title and checkbox. No index read needed.
 
 ## Obsidian
 
