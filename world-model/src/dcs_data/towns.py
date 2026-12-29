@@ -68,6 +68,12 @@ def parse_towns_lua(path: Path, theatre: str) -> list[TownEntry]:
     `KeyError`) naming `theatre` if it has no entry in
     `EXPECTED_TOWN_COUNT` yet.
     """
+    return parse_towns_text(path.read_text(encoding="utf-8"), theatre)
+
+
+def parse_towns_text(text: str, theatre: str) -> list[TownEntry]:
+    """`parse_towns_lua` on the file's text, for a caller that received it
+    rather than reading it (the gatherer, from the collector; WM-M14)."""
     if theatre not in EXPECTED_TOWN_COUNT:
         raise ValueError(
             f"No EXPECTED_TOWN_COUNT entry for theatre {theatre!r} -- add one "
@@ -75,7 +81,7 @@ def parse_towns_lua(path: Path, theatre: str) -> list[TownEntry]:
         )
     entries: list[TownEntry] = []
     in_table = False
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if not in_table:
             if line == _TABLE_START:

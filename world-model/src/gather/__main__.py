@@ -1,7 +1,8 @@
 """`python -m gather --collector http://<host>:<port> --world-model-dir <dir>`:
 gathers terrain height and surface type from the running DCS mission into
 `<dir>/<theatre>-full-probe.sqlite` (WM-M12), and derives ridge/valley lines
-from them into `<dir>/<theatre>-full.sqlite`, created when missing (WM-M13)."""
+from them into `<dir>/<theatre>-full.sqlite`, created when missing (WM-M13);
+searches scenery and derives settlements, named from `towns.lua` (WM-M14)."""
 
 import argparse
 import logging
@@ -42,6 +43,11 @@ def main() -> None:
         help="DCS time one request may take before requests shrink (P1 retunes)",
     )
     parser.add_argument(
+        "--no-scenery",
+        action="store_true",
+        help="gather heights only, no scenery search (WM-M14 settlements)",
+    )
+    parser.add_argument(
         "--gather-log",
         type=Path,
         default=None,
@@ -59,6 +65,7 @@ def main() -> None:
         planner=PlannerSettings(radius_m=args.radius_km * 1000.0),
         throttle=ThrottleSettings(budget_ms=args.frame_budget_ms),
         interval_s=args.interval_s,
+        scenery=not args.no_scenery,
     )
     try:
         trace = GatherTrace(args.gather_log)

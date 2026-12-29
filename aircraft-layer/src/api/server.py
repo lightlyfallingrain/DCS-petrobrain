@@ -76,6 +76,12 @@ swallow) -- except the audio paths, below.
 - `POST /command/gather` `{"seq", "runs"}` -- world-model's world data
   gathering request (`schema.gather`), another op on the LOS Hook
   listener; the answer is `GET /gather/latest`.
+- `POST /command/scenery` `{"seq", "x0", "y0", "z0", "x1", "y1", "z1"}` -- world-model's
+  scenery search in one box (`schema.scenery`, WM-M14); the answer is
+  `GET /scenery/latest`.
+- `GET /dcs_files/<theatre>/towns.lua` -- the theatre's named places, read
+  from the DCS install (`collector.dcs_files`, read-only); `404` when not
+  served or missing, `503` without `--dcs-install`.
 - `POST /command/wingman` -- one WB-3 wingman goal (`schema.wingman_command`)
   to the mission-start Hook's listener.
 - `POST /command/message` `{"text"}` -- one DCS on-screen text message
@@ -127,6 +133,7 @@ import math
 import re
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 from urllib.parse import parse_qs, urlparse
@@ -162,6 +169,7 @@ from collector.command_sender import (
     SearchMode,
     WingmanSender,
 )
+from collector.dcs_files import DcsFileUnavailable, read_terrain_file
 from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import EmitterTracker
 from collector.mission_file import MissionFileCache
@@ -175,6 +183,7 @@ from schema.line_of_sight import (
     WINGMAN_RAY_COORD_MAX,
     WINGMAN_RAY_MAX_ID,
 )
+from schema.scenery import SceneryRequestError, validate_scenery_request
 from schema.screen_message import ScreenMessageError, parse_screen_message
 from schema.wingman_command import WingmanCommandError, parse_wingman_command
 
@@ -189,6 +198,8 @@ _WORLD_OBJECTS_LATEST_PATH = "/world_objects/latest"
 _UNIT_VELOCITY_LATEST_PATH = "/unit_velocity/latest"
 _LINE_OF_SIGHT_LATEST_PATH = "/line_of_sight/latest"
 _GATHER_LATEST_PATH = "/gather/latest"
+_SCENERY_LATEST_PATH = "/scenery/latest"
+_DCS_FILES_PREFIX = "/dcs_files/"
 _MISSION_START_LATEST_PATH = "/mission_start/latest"
 _MISSION_START_MIZ_PATH = "/mission_start/miz"
 _FLIGHT_ROSTER_LATEST_PATH = "/flight_roster/latest"
@@ -212,6 +223,8 @@ _COMMAND_TERRAIN_POINTS_PATH = "/command/terrain_points"
 _COMMAND_GATHER_PATH = "/command/gather"
 #: 32 runs of three 6-digit integers fit in well under 2 KiB.
 _GATHER_MAX_BODY_BYTES = 4096
+_COMMAND_SCENERY_PATH = "/command/scenery"
+_SCENERY_MAX_BODY_BYTES = 1024
 _COMMAND_WINGMAN_SIGHTLINES_PATH = "/command/wingman_sightlines"
 _COMMAND_COVER_ME_PATH = "/command/cover_me"
 _COMMAND_COCKPIT_SWITCH_PATH = "/command/cockpit_switch"
@@ -698,6 +711,7 @@ def _make_handler(
     debug_buffer: DebugBuffer | None = None,
     wingman_sender: WingmanSender | None = None,
     radio_cache: RadioCache | None = None,
+    dcs_install: Path | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     radio_state = radio_cache if radio_cache is not None else RadioCache()
 
@@ -731,6 +745,13 @@ def _make_handler(
             if path == _GATHER_LATEST_PATH:
                 answer = line_of_sight_cache.latest_gather()
                 self._respond_json(200, None if answer is None else answer.to_dict())
+                return
+            if path == _SCENERY_LATEST_PATH:
+                scenery = line_of_sight_cache.latest_scenery()
+                self._respond_json(200, None if scenery is None else scenery.to_dict())
+                return
+            if path.startswith(_DCS_FILES_PREFIX):
+                self._handle_dcs_file(path[len(_DCS_FILES_PREFIX) :])
                 return
             if path == _MISSION_START_LATEST_PATH:
                 self._respond_json(
@@ -835,6 +856,9 @@ def _make_handler(
                 return
             if path == _COMMAND_GATHER_PATH:
                 self._handle_command_gather()
+                return
+            if path == _COMMAND_SCENERY_PATH:
+                self._handle_command_scenery()
                 return
             if path == _AUDIO_PLAY_PATH:
                 self._handle_audio_play()
@@ -1181,6 +1205,51 @@ def _make_handler(
                 self._respond_json(500, {"error": str(exc)})
                 return
             self._respond_json(200, {"ok": True})
+
+        def _handle_command_scenery(self) -> None:
+            """`POST /command/scenery` -- validated by `schema.scenery`,
+            relayed to the LOS Hook listener (WM-M14)."""
+            if look_direction_sender is None:
+                self._respond_json(503, {"error": "look direction not configured"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                length = -1
+            if not 0 <= length <= _SCENERY_MAX_BODY_BYTES:
+                self._respond_json(400, {"error": "bad Content-Length"})
+                return
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                request = validate_scenery_request(json.loads(raw_body.decode("utf-8")))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            except SceneryRequestError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+            try:
+                look_direction_sender.send_scenery(request)
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
+
+        def _handle_dcs_file(self, rest: str) -> None:
+            """`GET /dcs_files/<theatre>/<name>` -- see `collector.dcs_files`."""
+            if dcs_install is None:
+                self._respond_json(503, {"error": "DCS install not configured"})
+                return
+            theatre, sep, name = rest.partition("/")
+            if not sep:
+                self._respond_json(404, {"error": "not found"})
+                return
+            try:
+                body = read_terrain_file(dcs_install, theatre, name)
+            except DcsFileUnavailable as exc:
+                self._respond_json(404, {"error": str(exc)})
+                return
+            self._respond_bytes(200, "text/plain; charset=utf-8", body)
 
         def _handle_command_terrain_points(self) -> None:
             """`POST /command/terrain_points` -- a sibling op of
@@ -2260,6 +2329,7 @@ class TelemetryAPIServer:
         debug_buffer: DebugBuffer | None = None,
         wingman_sender: WingmanSender | None = None,
         radio_cache: RadioCache | None = None,
+        dcs_install: Path | None = None,
     ) -> None:
         # `world_objects_cache`/`petrovich_indication_cache`/
         # `petrovich_wheel_cache`/`unit_velocity_cache`/`spu8_cache`
@@ -2352,6 +2422,7 @@ class TelemetryAPIServer:
         self._radio_cache = radio_cache
         self._look_direction_sender = look_direction_sender
         self._wingman_sender = wingman_sender
+        self._dcs_install = dcs_install
         self._host = host
         self._port = port
         self._httpd: ThreadingHTTPServer | None = None
@@ -2404,6 +2475,7 @@ class TelemetryAPIServer:
                 self._debug_buffer,
                 self._wingman_sender,
                 self._radio_cache,
+                self._dcs_install,
             ),
         )
         logger.info("telemetry API listening on %s:%d", self._host, self.port)

@@ -259,7 +259,91 @@ def test_los_code_evaluates_probes_fail_closed() -> None:
     guessed `"1"`/`"0"` -- unlike `terrainClear`, which fails `true`."""
     text = _LUA_PATH.read_text(encoding="utf-8")
     assert 'local clearToken = ""' in text
-    assert 'clearToken = visible and "1" or "0"' in text
+    assert "buildingVerdict(observerPoint, probeTarget, true)" in text
+
+
+_PROBE_HARNESS = """
+local callbacks, envelope
+local dcs = {
+    setUserCallbacks = function(value) callbacks = value end,
+    getRealTime = function() return 0 end
+}
+package.preload.DCS = function() return dcs end
+package.preload.socket = function()
+    return { udp = function() return {
+        setsockname = function() return true end,
+        settimeout = function() end,
+        receivefrom = function() return nil end,
+        sendto = function(_, value) envelope = value; return true end
+    } end }
+end
+local load = loadfile
+loadfile = function(path)
+    return function() return {
+        decode = function() return nil end,
+        encode = function(_, value) return value end
+    } end
+end
+log = { write = function() end }
+net = { dostring_in = function(_, code) return assert(loadstring(code))(), true end }
+Object = { Category = { SCENERY = 1 } }
+world = {
+    getPlayer = function() return {
+        getID = function() return 1 end,
+        getName = function() return "player" end,
+        getPosition = function()
+            return { p = { x = 0, y = 100, z = 0 }, x = { x = 1, z = 0 } }
+        end
+    } end,
+    VolumeType = { SEGMENT = 0 },
+    searchObjects = function(_, volume, callback)
+        assert(volume.id == 0 and volume.params.to.y == 2)
+        if volume.params.to.x == 200 then callback({}) end
+        if volume.params.to.x == 400 then error("simulated scenery failure") end
+    end
+}
+land = {
+    getHeight = function() return 0 end,
+    isVisible = function(_, target) return target.x ~= 300 end
+}
+coalition = {
+    side = { NEUTRAL = 0, RED = 1, BLUE = 2 },
+    getGroups = function() return {} end,
+    getStaticObjects = function() return {} end
+}
+timer = { getTime = function() return 0 end }
+PB_PROBE_SEQ = 7
+PB_PROBE_N = 4
+for i = 1, 4 do
+    _G["PB_PROBE_X_" .. i] = i * 100
+    _G["PB_PROBE_Z_" .. i] = 50
+end
+assert(load(arg[1]))()
+callbacks.onSimulationStart()
+callbacks.onSimulationFrame()
+assert(envelope ~= nil, "no LOS poll sent")
+assert(envelope.probes == "7|0:1;1:0;2:0;3:", tostring(envelope.probes))
+"""
+
+
+@pytest.mark.skipif(
+    shutil.which("lua5.1") is None and shutil.which("luajit") is None,
+    reason="Lua 5.1 unavailable",
+)
+def test_probe_point_is_clear_only_past_terrain_and_buildings(tmp_path: Path) -> None:
+    """Open ground answers 1; a building on the sightline or terrain answers
+    0; a failed building search answers unknown, never 1."""
+    script = tmp_path / "probe_harness.lua"
+    script.write_text(_PROBE_HARNESS, encoding="utf-8")
+    lua = shutil.which("lua5.1") or shutil.which("luajit")
+    assert lua is not None
+    result = subprocess.run(
+        [lua, str(script), str(_LUA_PATH)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_pollinbound_coalesces_both_ops_to_one_setter_call_each() -> None:

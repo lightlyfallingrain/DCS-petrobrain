@@ -211,8 +211,11 @@ the look-direction op (`pollInbound` below drains every op off one socket,
 applying only the latest of each per frame).
 
 The LOS chunk evaluates up to `PB_PROBE_N` points per poll, **after** the
-ordinary candidate loop, and **fails closed, unlike `terrainVerdict`
-above**: a failed `land.getHeight` or `land.isVisible` pcall on a probe
+ordinary candidate loop. A point is clear only when both the terrain
+(`land.isVisible`) and the buildings (`SEGMENT`, as `buildingVerdict`)
+leave the sightline open, so a place behind a house is not "seen empty".
+Probes **fail closed, unlike `terrainVerdict`
+above**: a failed `land.getHeight`, `land.isVisible` or building search on a probe
 point emits an empty token ("unknown"), never a guessed `1`/`0` --
 `terrainVerdict`'s own `true`-on-error is correct for a unit gate (missing
 a real detection is the worse failure there) and wrong here (an
@@ -256,6 +259,12 @@ for world-model's store. It is served in its own bounded bridge call and
 answered as a separate `{"gather": ..., "bridge_call_ms": ...}` datagram to
 the same collector port, naming the mission's theatre; see `GATHER_CODE`
 below.
+
+**Scenery (WM-M14).** A fifth inbound op, `scenery`, asks for the scenery
+objects (DCS type name and x/z) inside one box, capped at
+`MAX_SCENERY_OBJECTS`; a capped answer says "truncated" and world-model asks
+smaller boxes. It shares the gather slot: one of the two bridge calls per
+`GATHER_MIN_INTERVAL_S`, never in an LOS poll frame; see `SCENERY_CODE`.
 --]]
 
 log.write("PetrobrainLineOfSight", log.INFO, "Loading - Petrobrain line of sight")
@@ -492,6 +501,76 @@ if okT and type(t) == "string" then
     theatre = string.sub((string.gsub(t, "[^%w_]", "")), 1, 64)
 end
 return tostring(seq) .. "|" .. theatre .. "|" .. table.concat(out, ";")
+]]
+
+--: Scenery search (WM-M14, `plans/wm-m14/plan.md`): a fifth inbound op,
+--: `{"op":"scenery","seq":n,"x0":m,"y0":m,"z0":m,"x1":m,"y1":m,"z1":m}`,
+--: integer metres: a `world.VolumeType.BOX` from its low to its high
+--: corner (D5; unflown until the first gather flight -- if BOX returns no
+--: scenery, go back to a sphere). Bounds match `schema.scenery` exactly.
+--: Served in the gather slot above.
+--: `MAX_SCENERY_OBJECTS` bounds one call's cost: P1 measured about 11 us per
+--: object kept (`world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`).
+local MAX_SCENERY_OBJECTS = 500
+local SCENERY_COORD_ABS_MAX = 2000000
+local SCENERY_Y_MIN = -1000
+local SCENERY_Y_MAX = 10000
+local SCENERY_SIZE_MAX = 6000
+local SCENERY_SEQ_MAX = 2147483647
+
+--: Runtime-value splice, same safety argument as `GATHER_PREFIX_TEMPLATE`:
+--: seven `%d` conversions, no other `%` specifier. `SCENERY_CODE` is
+--: concatenated after formatting, never passed through `string.format`.
+local SCENERY_PREFIX_TEMPLATE =
+    "local seq=%d\nlocal x0=%d\nlocal y0=%d\nlocal z0=%d\nlocal x1=%d\nlocal y1=%d\nlocal z1=%d\n"
+
+--: `"<seq>|<theatre>|<status>|<type>,...|<x>,<z>,<i>;..."`: status `0`
+--: complete, `1` truncated at the cap (the handler returning false stops
+--: the search, P1), `E` the search raised. Type names and theatre keep
+--: letters, digits and `_` only, at most 64.
+local SCENERY_CODE = string.format(
+    "local MAX = %d\nlocal COORD_MAX = %d\n", MAX_SCENERY_OBJECTS, SCENERY_COORD_ABS_MAX
+)
+    .. [[
+local function clean(value)
+    if type(value) ~= "string" then return "" end
+    return string.sub((string.gsub(value, "[^%w_]", "")), 1, 64)
+end
+local count, truncated = 0, false
+local out, types, typeIx = {}, {}, {}
+local vol = {
+    id = world.VolumeType.BOX,
+    params = { min = { x = x0, y = y0, z = z0 }, max = { x = x1, y = y1, z = z1 } },
+}
+local okS = pcall(world.searchObjects, Object.Category.SCENERY, vol, function(obj)
+    if count >= MAX then
+        truncated = true
+        return false
+    end
+    count = count + 1
+    local okP, p = pcall(function() return obj:getPoint() end)
+    if not okP or type(p) ~= "table" or type(p.x) ~= "number" or type(p.z) ~= "number"
+        or p.x ~= p.x or p.z ~= p.z or math.abs(p.x) > COORD_MAX or math.abs(p.z) > COORD_MAX then
+        return true
+    end
+    local okT, t = pcall(function() return obj:getTypeName() end)
+    local name = okT and clean(t) or ""
+    local ix = typeIx[name]
+    if ix == nil then
+        types[#types + 1] = name
+        ix = #types
+        typeIx[name] = ix
+    end
+    out[#out + 1] = string.format("%.0f,%.0f,%d", p.x, p.z, ix)
+    return true
+end)
+local okT, t = pcall(function() return env.mission.theatre end)
+local theatre = okT and clean(t) or ""
+if not okS then
+    return tostring(seq) .. "|" .. theatre .. "|E||"
+end
+return tostring(seq) .. "|" .. theatre .. "|" .. (truncated and "1" or "0") .. "|"
+    .. table.concat(types, ",") .. "|" .. table.concat(out, ";")
 ]]
 
 --: Enumerates every live unit **and every static object** across all
@@ -828,8 +907,13 @@ for i = 1, probeN do
             -- ("unknown") on any failure, never a guessed "1"/"0" --
             -- E11/E5, see file header's "Point probes" section.
             local okV, visible = pcall(land.isVisible, observerPoint, probeTarget)
-            if okV then
-                clearToken = visible and "1" or "0"
+            if okV and not visible then
+                clearToken = "0"
+            elseif okV then
+                local bClear = buildingVerdict(observerPoint, probeTarget, true)
+                if bClear ~= nil then
+                    clearToken = bClear and "1" or "0"
+                end
             end
         end
     end
@@ -943,6 +1027,7 @@ local nextPollAt = 0
 local sendSocket = nil
 local listenSocket = nil
 local pendingGather = nil
+local pendingScenery = nil
 local nextGatherAt = 0
 local lastSentHour = nil
 local lastSentFovHalfDeg = nil
@@ -1180,6 +1265,51 @@ local function sendGather(answer, bridgeCallMs)
     end
 end
 
+--: Validates one `scenery` request and keeps it as the pending one (a
+--: newer request replaces an unserved older one). Any bad field, or a box
+--: whose high corner is not above its low one or whose horizontal side
+--: exceeds `SCENERY_SIZE_MAX`, rejects the whole request.
+local function queueScenery(decoded)
+    local args = { decoded.seq, decoded.x0, decoded.y0, decoded.z0, decoded.x1, decoded.y1, decoded.z1 }
+    local coord = { -SCENERY_COORD_ABS_MAX, SCENERY_COORD_ABS_MAX }
+    local height = { SCENERY_Y_MIN, SCENERY_Y_MAX }
+    local bounds = { { 0, SCENERY_SEQ_MAX }, coord, height, coord, coord, height, coord }
+    for i = 1, 7 do
+        local value = args[i]
+        if type(value) ~= "number" or value ~= math.floor(value)
+            or not (value >= bounds[i][1] and value <= bounds[i][2]) then
+            return
+        end
+    end
+    local dx, dy, dz = args[5] - args[2], args[6] - args[3], args[7] - args[4]
+    if dx < 1 or dx > SCENERY_SIZE_MAX or dz < 1 or dz > SCENERY_SIZE_MAX or dy < 1 then
+        return
+    end
+    pendingScenery = args
+end
+
+local function runScenery()
+    local args = pendingScenery
+    pendingScenery = nil
+    local code = string.format(SCENERY_PREFIX_TEMPLATE, unpack(args)) .. SCENERY_CODE
+    local startClock = os.clock()
+    local ok, result = dostring("scripting", code)
+    local bridgeCallMs = (os.clock() - startClock) * 1000.0
+    if not ok or type(result) ~= "string" then
+        logi("scenery failed: seq=" .. tostring(args[1]) .. " result=" .. tostring(result))
+        return
+    end
+    logi("scenery: seq=" .. tostring(args[1]) .. " bridge_call_ms=" .. string.format("%.2f", bridgeCallMs))
+    if sendSocket == nil then
+        sendSocket = socket.udp()
+    end
+    local encoded = JSON:encode({ scenery = result, bridge_call_ms = bridgeCallMs })
+    local sendOk, err = sendSocket:sendto(encoded, LOS_SEND_HOST, LOS_SEND_PORT)
+    if not sendOk then
+        logi("scenery send failed: " .. tostring(err))
+    end
+end
+
 local function runGather()
     local args = pendingGather
     pendingGather = nil
@@ -1219,6 +1349,8 @@ local function pollInbound()
                 queueWingmanRays(decoded)
             elseif decoded.op == "gather" then
                 queueGather(decoded)
+            elseif decoded.op == "scenery" then
+                queueScenery(decoded)
             end
         end
     end
@@ -1341,6 +1473,7 @@ function petrobrainLineOfSight.onSimulationStart()
     pendingWingmanRays = nil
     lastWingmanRayId = nil
     pendingGather = nil
+    pendingScenery = nil
     nextGatherAt = 0
     -- Mission-scripting-state globals are cleared on a mission
     -- restart (the same reason `petrobrain-mission-telemetry-hook.lua`'s
@@ -1379,11 +1512,20 @@ function petrobrainLineOfSight.onSimulationFrame()
     if now < nextPollAt then
         -- Gathering only in frames without the LOS poll, so the two bridge
         -- calls never add up in one frame.
-        if pendingGather ~= nil and now >= nextGatherAt then
-            nextGatherAt = now + GATHER_MIN_INTERVAL_S
-            local gatherOk, gatherErr = pcall(runGather)
-            if not gatherOk then
-                logi("gather failed: " .. tostring(gatherErr))
+        -- Heights and scenery share one slot: one bridge call per interval.
+        if now >= nextGatherAt then
+            if pendingGather ~= nil then
+                nextGatherAt = now + GATHER_MIN_INTERVAL_S
+                local gatherOk, gatherErr = pcall(runGather)
+                if not gatherOk then
+                    logi("gather failed: " .. tostring(gatherErr))
+                end
+            elseif pendingScenery ~= nil then
+                nextGatherAt = now + GATHER_MIN_INTERVAL_S
+                local sceneryOk, sceneryErr = pcall(runScenery)
+                if not sceneryOk then
+                    logi("scenery failed: " .. tostring(sceneryErr))
+                end
             end
         end
         return
@@ -1399,6 +1541,7 @@ function petrobrainLineOfSight.onSimulationStop()
     logi("onSimulationStop")
     simulationRunning = false
     pendingGather = nil
+    pendingScenery = nil
     if listenSocket ~= nil then
         listenSocket:close()
         listenSocket = nil

@@ -668,16 +668,12 @@ class ConsolePerceptionRunner:
     #: connection/cache instead, see that function's own docstring for why).
     enrichment: EnrichmentContext | None = None
     #: `belief.expected_area.area_visibility`'s `occluded` clause (forest
-    #: *or* settlement at A's believed point), built lazily alongside
-    #: `enrichment` above from the same `world_model_conn`/`theatre` (same
+    #: at A's believed point), built lazily alongside `enrichment` above
+    #: from the same `world_model_conn`/`theatre` (same
     #: lazy-build/invalidate-on-theatre-switch lifecycle; see `run_once`'s
-    #: own build site and `_enter_refusal_mode`). Two instances of the one
-    #: parameterised `ForestOcclusion` class (`perception.forest`'s own
-    #: docstring: "one class, two instances") -- `layers=("landcover",)`
-    #: default for forest, `layers=("settlement",)`/`class_tag=None` for
-    #: settlement.
+    #: own build site and `_enter_refusal_mode`). Buildings are not here:
+    #: the probe answers already test them.
     area_forest_occlusion: ForestOcclusion | None = None
-    area_settlement_occlusion: ForestOcclusion | None = None
     #: The mission-phase tracker, rebuilt by `_advance_mission_briefing`
     #: whenever the per-mission route/reading changes (there is no
     #: startup-time build), and shared as the *same* instance across the
@@ -1459,12 +1455,6 @@ class ConsolePerceptionRunner:
                 # `conn` to this same connection).
                 self.area_forest_occlusion = ForestOcclusion(
                     conn=self.world_model_conn, theatre=self.theatre
-                )
-                self.area_settlement_occlusion = ForestOcclusion(
-                    conn=self.world_model_conn,
-                    theatre=self.theatre,
-                    layers=("settlement",),
-                    class_tag=None,
                 )
             else:
                 self.enrichment.ownship = ownship
@@ -2498,10 +2488,6 @@ def _resolve_expected_area_checks(
         occluded = False
         if runner.area_forest_occlusion is not None:
             occluded = runner.area_forest_occlusion.occluded(a.position.x, a.position.z)
-        if not occluded and runner.area_settlement_occlusion is not None:
-            occluded = runner.area_settlement_occlusion.occluded(
-                a.position.x, a.position.z
-            )
 
         base = index * PROBE_POINTS_PER_CHECK
         if probes is not None and isinstance(probes, dict) and report is not None:
@@ -4176,7 +4162,6 @@ def _enter_refusal_mode(
     # Same staleness `runner.enrichment` above is cleared for: both hold a
     # `conn` to the connection just closed.
     runner.area_forest_occlusion = None
-    runner.area_settlement_occlusion = None
     runner.sources = []
     if crew_console is not None:
         crew_console.refused = True

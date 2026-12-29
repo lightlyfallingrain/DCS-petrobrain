@@ -21,11 +21,8 @@ from probe_store.schema import PROBE_SPACING_M
 Run = tuple[int, int, int]
 
 
-def cell_index_bounds(
-    theatre: str, ref: str, step_m: float = PROBE_SPACING_M
-) -> tuple[int, int, int, int]:
-    """`(ix_min, ix_max, iz_min, iz_max)`: lattice indices enclosing cell
-    `ref`, one step of slack each side, since the cell's edges are not
+def cell_corners(theatre: str, ref: str) -> tuple[list[float], list[float]]:
+    """DCS `(xs, zs)` of cell `ref`'s four corners. Its edges are not
     straight lines in DCS x/z, only nearly so at these sizes."""
     cell = snail_cell_utm(ref)
     xs: list[float] = []
@@ -36,6 +33,15 @@ def cell_index_bounds(
             x, z = wgs84_to_dcs(theatre, lat, lon)
             xs.append(x)
             zs.append(z)
+    return xs, zs
+
+
+def cell_index_bounds(
+    theatre: str, ref: str, step_m: float = PROBE_SPACING_M
+) -> tuple[int, int, int, int]:
+    """`(ix_min, ix_max, iz_min, iz_max)`: lattice indices enclosing cell
+    `ref`, one step of slack each side for its slightly curved edges."""
+    xs, zs = cell_corners(theatre, ref)
     return (
         math.floor(min(xs) / step_m) - 1,
         math.ceil(max(xs) / step_m) + 1,

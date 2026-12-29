@@ -10,7 +10,6 @@
 - [[WM-B14]] — A region-row-less store slips past body-layer's startup guard
 - [[WM-B18]] — a settlement polygon named "Ozurgeti" sits next to Kobuleti
 - [[WM-B21]] — Decide: reduce external data for setup and new theatres
-- [[WM-M14]] — Settlements from gathered buildings
 - [[WM-M15]] — Roads, airfields and beacons from DCS without a theatre build
 - [[WM-M16]] — Theatre build and SRTM become optional
 
@@ -24,4 +23,4 @@
 
 [[WM-W1]], [[WM-W2]], [[WM-W3]], [[WM-W4]], [[WM-W5]], [[WM-M0]], [[WM-M1]], [[WM-M2]], [[WM-M3]], [[WM-M4]], [[WM-M5]], [[WM-M6]]
 [[WM-M7]], [[WM-M8]], [[WM-W6]], [[WM-M10]], [[WM-W7]], [[WM-W8]], [[WM-W9]], [[WM-M9]], [[WM-W10]], [[WM-W11]], [[WM-W12]], [[WM-B1]]
-[[WM-B3]], [[WM-B4]], [[WM-B6]], [[WM-B7]], [[WM-B8]], [[WM-B9]], [[WM-B16]], [[WM-B15]], [[WM-M11]], [[WM-B17]], [[WM-M12]], [[WM-M13]]
+[[WM-B3]], [[WM-B4]], [[WM-B6]], [[WM-B7]], [[WM-B8]], [[WM-B9]], [[WM-B16]], [[WM-B15]], [[WM-M11]], [[WM-B17]], [[WM-M12]], [[WM-M13]], [[WM-M14]]

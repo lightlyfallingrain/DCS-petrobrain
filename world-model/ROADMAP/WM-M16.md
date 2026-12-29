@@ -6,7 +6,8 @@
   Why: the goal of [[WM-B21]]: no external downloads and no 80 min build for core use.
 
   Scope: setup and run documentation without the build; the build pipeline kept as an optional import.
-  OSM stays opt-in for forest and extra names (no DCS call sees trees). Design: `plans/wm-b21/plan.md`.
+  OSM stays opt-in for forest and extra names (no DCS call sees trees). Without it, forest hides no
+  area-check target (`plans/wm-m14/review.md` F5); the docs say so. Design: `plans/wm-b21/plan.md`.
 
   Depends on: [[WM-M12]]–[[WM-M15]].
 

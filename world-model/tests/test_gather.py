@@ -266,7 +266,7 @@ def _gatherer(
     return Gatherer(
         collector,  # type: ignore[arg-type]
         tmp_path,
-        GatherSettings(planner=SETTINGS),
+        GatherSettings(planner=SETTINGS, scenery=False),
         clock=clock,
         sleep=clock.sleep,
         trace=trace,
