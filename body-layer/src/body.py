@@ -6836,7 +6836,7 @@ def _dispatch_transcripts(
                 continue
             logger.info('radio -> "%s", confidence %.2f', transcript, float(confidence))
             if crew_console.radio_rule_runner is None:
-                logger.info("radio: no wingmen wired, dropped")
+                logger.info("radio: simulated radio is disabled, dropped")
             elif crew_console.radio_rule_runner(
                 transcript, token, ambiguous, slots, addressee
             ):
@@ -7624,7 +7624,12 @@ def _run_crew_text_poll_loop(
                     if wingman_replies is not None:
                         wingman_replies.refresh(mission, members)
                     calls = radio_worker.poll(
-                        mission, tuple(sorted(members)), identities=members
+                        mission,
+                        tuple(sorted(members)),
+                        initial_frequency_hz=runner.briefing_state.radio_preset_hz(
+                            "R-863", 0
+                        ),
+                        identities=members,
                     )
                     if contact_radio is not None:
                         contact_radio.refresh(mission, members)
@@ -9936,14 +9941,7 @@ def main() -> None:
         help=f"audio-event listener port (default: {AUDIO_EVENTS_DEFAULT_PORT})",
     )
     parser.add_argument("--radio-url", help="simulated radio service URL")
-    parser.add_argument(
-        "--wingman-frequency-hz", type=int, help="fixed wingman radio frequency in Hz"
-    )
     args = parser.parse_args()
-    if args.radio_url and (
-        args.wingman_frequency_hz is None or args.wingman_frequency_hz <= 0
-    ):
-        parser.error("--radio-url requires a positive --wingman-frequency-hz")
 
     # Validate the override file against the full config/defaults.toml
     # registry (independent of import order) and render the result --
@@ -10401,11 +10399,7 @@ def main() -> None:
         return outcome.lines, outcome.error
 
     crew_console.trigger_rule_runner = _run_trigger_rules
-    radio_client = (
-        RadioClient(args.radio_url, args.wingman_frequency_hz)
-        if args.radio_url
-        else None
-    )
+    radio_client = RadioClient(args.radio_url) if args.radio_url else None
     radio_worker = RadioWorker(radio_client) if radio_client is not None else None
     if radio_worker is not None:
         radio_worker.open()

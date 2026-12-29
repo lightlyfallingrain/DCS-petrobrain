@@ -186,7 +186,7 @@ def test_grouped_rockets_report_only_after_both_types_are_gone() -> None:
 def test_speech_delivery_returns_radio_receipt_and_respects_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client = RadioClient("unused", 120_000_000)
+    client = RadioClient("unused")
     sent: list[str] = []
     receipt = RadioTransmission("radio", 4, 120_000_000, True)
 

@@ -14,14 +14,15 @@ PYTHONPATH=src .venv/bin/python -m flight_radio \
 ```
 
 The service defaults to loopback port 7808. Configure body-layer with
-`--radio-url http://localhost:7808 --wingman-frequency-hz <Hz>`. Choose an
-available cockpit preset with that frequency for the Mi-24. The run script
-and launcher use the aircraft-layer and audio-adapter addresses from the
-existing environment file.
+`--radio-url http://localhost:7808` and point `--mission-interpreter-url` at
+the running Mission Interpreter. Once Mission Interpreter reads the active
+mission, wingmen join its Mi-24 R-863 channel 0 frequency. Select R-863
+channel 0 in the cockpit and say “Flight” to check in.
 
-For launcher setup, set `OPT_BODY_LAYER_RADIO_URL` and
-`OPT_BODY_LAYER_WINGMAN_FREQUENCY_HZ` in `petrobrain.env`, then enable
-both body-layer options in the launcher.
+The run script and launcher use the aircraft-layer and audio-adapter
+addresses from the existing environment file. For launcher setup, set
+`OPT_BODY_LAYER_RADIO_URL` in `petrobrain.env`, then enable the body-layer
+radio URL option.
 
 On the current frequency, say “Flight, set radio channel three R eight six
 three” or address one wingman by number. Wingmen acknowledge on their old

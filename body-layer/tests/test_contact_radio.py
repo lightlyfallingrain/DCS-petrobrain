@@ -94,7 +94,7 @@ def test_report_round_trip_and_original_order(
     with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()
-        worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}", _HZ))
+        worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}"))
         worker.open()
         clock = _Clock(monotonic())
         speech = _Speech()
@@ -139,7 +139,9 @@ def test_report_round_trip_and_original_order(
         def poll_until(predicate):
             deadline = monotonic() + 2.0
             while monotonic() < deadline:
-                calls = worker.poll(1, tuple(members), identities=members)
+                calls = worker.poll(
+                    1, tuple(members), initial_frequency_hz=_HZ, identities=members
+                )
                 if predicate(calls):
                     return calls
                 sleep(0.01)

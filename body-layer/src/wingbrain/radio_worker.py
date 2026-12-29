@@ -53,6 +53,7 @@ class RadioWorker:
         self._condition = Condition()
         self._roster = _Roster(None, ())
         self._poll_due = False
+        self._waiting_for_preset = False
         self._outbound: deque[_PlayerTransmission | _PetrovichTransmission] = deque(
             maxlen=16
         )
@@ -69,6 +70,7 @@ class RadioWorker:
         mission: int | None,
         numbers: tuple[int, ...],
         *,
+        initial_frequency_hz: int | None,
         identities: Mapping[int, object] | None = None,
     ) -> list[RadioReception]:
         """Publish the current roster and take completed commands without waiting."""
@@ -76,6 +78,7 @@ class RadioWorker:
             if self._closed:
                 return []
             if mission != self._roster.mission:
+                self._waiting_for_preset = False
                 self._outbound.clear()
                 self._received.clear()
                 previous = {}
@@ -84,7 +87,6 @@ class RadioWorker:
                     number: (identity, hz)
                     for number, identity, hz in self._roster.members
                 }
-            initial = self._client.initial_frequency_hz
             members = []
             retained = {}
             for number in numbers:
@@ -93,8 +95,14 @@ class RadioWorker:
                 if old is not None and old[0] is identity:
                     members.append((number, identity, old[1]))
                     retained[number] = old[1]
-                else:
-                    members.append((number, identity, initial))
+                elif initial_frequency_hz is not None:
+                    members.append((number, identity, initial_frequency_hz))
+            waiting_for_preset = len(members) < len(numbers)
+            if waiting_for_preset and not self._waiting_for_preset:
+                logger.warning(
+                    "wingman radio waiting for mission R-863 channel 0 frequency"
+                )
+            self._waiting_for_preset = waiting_for_preset
             self._roster = _Roster(mission, tuple(members))
             self._poll_due = True
             results = list(self._received)
@@ -184,7 +192,10 @@ class RadioWorker:
 
     def _enqueue(self, call: _PlayerTransmission | _PetrovichTransmission) -> None:
         with self._condition:
-            if self._closed:
+            # A call made before any wingman joins must not reach a later roster.
+            if self._closed or (
+                isinstance(call, _PlayerTransmission) and not self._roster.members
+            ):
                 return
             full = len(self._outbound) == self._outbound.maxlen
             self._outbound.append(call)
