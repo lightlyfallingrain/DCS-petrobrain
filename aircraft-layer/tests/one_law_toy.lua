@@ -169,17 +169,31 @@ end
 
 local RPM_BY_C = { { -1.0, 96.5 }, { 0.1, 96.0 }, { 0.37, 95.3 }, { 0.61, 94.6 }, { 0.86, 89.3 }, { 1.0, 87.0 } }
 
--- BL-21 stage 2f, point 4: the Mi-8's own measured collective->rotor RPM
--- (steady state), the probe's own points (findings' "Flight data"/
--- "Power" sections): 0.03 descending -> 99.6 %, 0.30/0.60 level flight
--- -> 97.0/95.7 %, 0.75 fast level -> 94.0 %, 0.80 climbing -> 91 %
--- (the rotor was still falling through 94 to 91, so this is the low
--- end of that fall, not a fully steady read), 0.92 held 10 s -> 90.7 %,
--- 1.0 full collective -> 84.6 % (below the 88 % floor -- the whole
--- reason `rpm_zero_pct` is raised to 90 for this aircraft).
-local RPM_BY_C_MI8 = {
+-- BL-21 stage 2f review, point 3: two SEPARATE single-flight curves, not
+-- one merged table (the second flight's own collective ran 0.05 to 0.13
+-- higher than the first's at every speed, "a heavier aircraft would
+-- explain it" -- the two are not one aircraft's one curve).
+--
+-- Flight 1 (bare aircraft, "Level trim"/"Power"): 0.03 descending at 115
+-- km/h -> 99.6 %, 0.30 level at 103 km/h -> 97.0 %, 0.60 level at 232
+-- km/h -> 95.7 %, 0.75 fast level -> 94.0 %, 0.80 climbing -> 91 % (the
+-- rotor was still falling through 94 to 91, so this is the low end of
+-- that fall, not a fully steady read), 1.0 full collective -> 84.6 %
+-- (below the 88 % floor -- the whole reason `rpm_zero_pct` is raised to
+-- 90 for this aircraft).
+local RPM_BY_C_MI8_FLIGHT1 = {
     { 0.03, 99.6 }, { 0.30, 97.0 }, { 0.60, 95.7 }, { 0.75, 94.0 },
-    { 0.80, 91.0 }, { 0.92, 90.7 }, { 1.0, 84.6 },
+    { 0.80, 91.0 }, { 1.0, 84.6 },
+}
+
+-- Flight 2 (SAU pitch/roll on, "Second flight"): the level-trim table's
+-- own six points, by increasing collective -- 0.41 at 103 km/h -> 97.0 %,
+-- 0.44 at 153 -> 96.8 %, 0.47 at 63 -> 96.7 %, 0.55 at 202 -> 96.2 %, 0.66
+-- at the hover -> 95.8 %, 0.71 at 233 -> 95.3 % -- plus the climb point:
+-- 0.92 held steady for 10 s -> 90.7 %, climbing 12 m/s at 120 km/h.
+local RPM_BY_C_MI8_FLIGHT2 = {
+    { 0.41, 97.0 }, { 0.44, 96.8 }, { 0.47, 96.7 }, { 0.55, 96.2 },
+    { 0.66, 95.8 }, { 0.71, 95.3 }, { 0.92, 90.7 },
 }
 
 -- The pedal-moved nose fitted to card 1 (plan 1.15 (2)): n_r /s, n_b deg/s^2
@@ -221,7 +235,8 @@ T.CARD8B_ROW10 = {
 -- stick_accel, q_deg_s, cfg (the profile's `one_law`), law_dt, lift_per_vs, eng (%),
 -- ground, grid, lend (amendment 9; see the header), settle (BL-21 stage 2f
 -- point 1; see the header), rpm_by_c (BL-21 stage 2f point 4: the collective
--- -> RPM table, default `RPM_BY_C`; pass `T.RPM_BY_C_MI8` for the Mi-8)
+-- -> RPM table, default `RPM_BY_C`; pass `T.RPM_BY_C_MI8_FLIGHT1` or
+-- `T.RPM_BY_C_MI8_FLIGHT2` for the Mi-8, never one table for both)
 -- (m/s^2 per m/s), nose = {
 -- rest, t_beta, k_c, lag, beta_mode, drop_at } (off when nil), limits (the
 -- case's limits; default `T.LIMITS`).
@@ -849,8 +864,10 @@ function T.run_case(L, S, profile, plant_opts, goal, duration_s, on_step)
     return res
 end
 
--- BL-21 stage 2f, point 4: the Mi-8's own collective->RPM curve (see
--- `RPM_BY_C_MI8`'s own comment), for `T.new`'s `rpm_by_c` option.
-T.RPM_BY_C_MI8 = RPM_BY_C_MI8
+-- BL-21 stage 2f review, point 3: the Mi-8's own two single-flight
+-- collective->RPM curves (see their own comments above), for `T.new`'s
+-- `rpm_by_c` option.
+T.RPM_BY_C_MI8_FLIGHT1 = RPM_BY_C_MI8_FLIGHT1
+T.RPM_BY_C_MI8_FLIGHT2 = RPM_BY_C_MI8_FLIGHT2
 
 return T
