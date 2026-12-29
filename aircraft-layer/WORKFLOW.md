@@ -99,6 +99,11 @@ Same discipline as every other Hook script here: the repo copy is canonical, nev
 deployed copy in place. Loads once into the GUI Lua state at DCS **application** startup, not
 per-mission — restart DCS (not just the mission) after copying for a change to take effect.
 
+Deploy this hook with the matching collector for mid-mission recovery. A newly started
+collector asks the hook for its active mission and current survivors of the original flight
+roster. The hook handles requests on simulation frames, so recovery waits for those callbacks
+if DCS is paused. The current mission sequence is preserved.
+
 **Requires an `autoexec.cfg` opt-in**, without which registration silently fails (`net.dostring_in`
 returns `("Invalid state name", false)` for every state) -- this script uses `net.dostring_in(
 "scripting", ...)` at the same `onSimulationStart` callback the retired F10-commands Hook (removed

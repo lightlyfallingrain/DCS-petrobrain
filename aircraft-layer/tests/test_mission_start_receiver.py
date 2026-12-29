@@ -290,3 +290,92 @@ def test_a_shared_file_cache_can_be_passed_in(tmp_path: Path) -> None:
 
     assert shared_cache.latest() is not None
     assert shared_cache.latest().error is None  # type: ignore[union-attr]
+
+
+def test_recovery_requests_restore_same_active_mission_on_each_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("collector.mission_start_receiver._RECOVERY_INTERVAL_S", 0.05)
+    mission = _write_miz(tmp_path / "active.miz")
+    start = {
+        "sequence": 2,
+        "theatre": "Syria",
+        "mission_path": str(mission),
+        "temp_mission_path": str(mission),
+        "replay": True,
+    }
+    roster = {
+        "kind": "roster",
+        "sequence": 2,
+        "payload": "One\nTwo\tMi-24P\t0\t2",
+        "replay": True,
+    }
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as hook:
+        hook.bind(("127.0.0.1", 0))
+        hook.settimeout(1.0)
+        _, hook_port = hook.getsockname()
+        for _ in range(2):
+            cache = MissionStartCache()
+            receiver = MissionStartReceiver(
+                cache, port=0, recovery_address=("127.0.0.1", hook_port)
+            )
+            with receiver:
+                thread = threading.Thread(target=receiver.serve_forever)
+                thread.start()
+                try:
+                    first_request, address = hook.recvfrom(1024)
+                    assert json.loads(first_request) == {"op": "mission_state"}
+                    hook.sendto(json.dumps(start).encode(), address)
+                    second_request, address = hook.recvfrom(1024)
+                    assert second_request == first_request
+                    assert cache.latest_roster() is None
+                    event = cache.latest()
+                    assert event is not None
+                    assert event.mission_key == mission_key_from_bytes(
+                        mission.read_bytes()
+                    )
+                    hook.sendto(json.dumps(start).encode(), address)
+                    hook.sendto(json.dumps(roster).encode(), address)
+                    hook.settimeout(0.25)
+                    with pytest.raises(TimeoutError):
+                        hook.recvfrom(1024)
+                    hook.settimeout(1.0)
+                    assert cache.latest() is event
+                    recovered = cache.latest_roster()
+                    assert recovered is not None
+                    assert recovered.sequence == event.sequence
+                    assert [member.unit_name for member in recovered.members] == ["Two"]
+                finally:
+                    receiver.close()
+                    thread.join(timeout=1)
+                    assert not thread.is_alive()
+
+
+def test_replay_preserves_known_receipt_times_and_stop() -> None:
+    cache = MissionStartCache()
+    receiver = MissionStartReceiver(cache)
+    start = {"sequence": 2, "theatre": "Syria"}
+    roster = {"kind": "roster", "sequence": 2, "payload": "One"}
+    receiver._handle_datagram(json.dumps(start).encode())
+    receiver._handle_datagram(json.dumps(roster).encode())
+    event, state = cache.latest(), cache.latest_roster()
+    assert event is not None
+    assert state is not None
+    receiver._handle_datagram(json.dumps({**start, "replay": True}).encode())
+    receiver._handle_datagram(json.dumps({**roster, "replay": True}).encode())
+    assert cache.latest() is event
+    assert cache.latest_roster() is state
+
+    receiver._handle_datagram(b'{"kind":"stop","sequence":2}')
+    receiver._handle_datagram(json.dumps({**roster, "replay": True}).encode())
+    stopped = cache.latest_roster()
+    assert stopped is not None
+    assert stopped.phase == "stop"
+
+    receiver._handle_datagram(b'{"sequence":3}')
+    receiver._handle_datagram(json.dumps({**roster, "replay": True}).encode())
+    receiver._handle_datagram(json.dumps({**start, "replay": True}).encode())
+    assert cache.latest_roster() is stopped
+    newest = cache.latest()
+    assert newest is not None
+    assert newest.sequence == 3

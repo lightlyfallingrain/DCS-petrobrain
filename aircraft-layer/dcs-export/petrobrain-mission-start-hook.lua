@@ -11,10 +11,10 @@ to read the live mission's `theatre` string over the
 `net.dostring_in("scripting", ...)` bridge, and sends one UDP datagram to
 `collector.mission_start_receiver.MissionStartReceiver`, port 7799.
 
-**One-shot per mission start, not a per-frame poll.** There is nothing to
-drain -- `onSimulationStart` itself is the signal. `onSimulationFrame` only
-retries the WB-2 flight census (`CENSUS_CODE`) once a second until the
-player's unit exists, then sends it once as a `roster` message.
+The hook sends the start immediately and retries the WB-2 flight census
+once a second until the player's unit exists. A late collector can request
+both records with `{"op":"mission_state"}` on the existing loopback command
+listener. Replies carry `replay=true` and the original mission sequence.
 `onSimulationStop` sends a `stop` message. Both carry the mission start's
 `sequence`, so body-layer can tell which mission they belong to
 (`plans/wb-2-lifecycle/plan.md`).
@@ -123,17 +123,35 @@ if grp == nil then return "WAIT" end
 local playerName = player:getName()
 local lines = { playerName }
 local units = {}
+local roster = {}
 for number, u in ipairs(grp:getUnits() or {}) do
     if u and u:isExist() and u:getName() ~= playerName then
         local nameOk, pname = pcall(function() return u:getPlayerName() end)
         local human = (nameOk and pname ~= nil) and "1" or "0"
         if human == "0" then units[number] = u:getName() end
         lines[#lines + 1] = u:getName() .. "\t" .. tostring(u:getTypeName()) .. "\t" .. human .. "\t" .. tostring(number)
+        roster[#roster + 1] = { name = u:getName(), human = human == "1", line = lines[#lines] }
     end
 end
 _G.PetrobrainFlight = {
-    units = units, playerName = playerName, steer = {}, sequence = petrobrainSequence, groupId = grp:getID(),
+    units = units, playerName = playerName, steer = {}, sequence = petrobrainSequence,
+    groupId = grp:getID(), roster = roster,
 }
+return table.concat(lines, "\n")
+]]
+
+--: Read only. Original rows preserve the numbers used by the steering map.
+local LIVE_ROSTER_CODE = [[
+local flight = _G.PetrobrainFlight
+if not flight then return "" end
+local lines = { flight.playerName }
+for _, member in ipairs(flight.roster) do
+    local unit = Unit.getByName(member.name)
+    if unit and unit:isExist() and unit:getLife() > 0
+        and (member.human or unit:getPlayerName() == nil) then
+        lines[#lines + 1] = member.line
+    end
+end
 return table.concat(lines, "\n")
 ]]
 
@@ -441,6 +459,7 @@ end
 --: Census retry interval, wall clock: model time stands still in the
 --: briefing, where the census already answers.
 local CENSUS_RETRY_S = 1.0
+local RECOVERY_INTERVAL_S = 1.0
 
 --: Loopback UDP port `collector.mission_start_receiver.DEFAULT_PORT`
 --: listens on -- must match exactly.
@@ -485,6 +504,9 @@ local sendSocket = nil
 local censusPending = false
 local nextCensusAt = 0
 local censusWaitLogged = false
+local missionStart = nil
+local rosterCategory = nil
+local nextRecoveryAt = 0
 local listenSocket = nil
 --: Per flight number: `{ goalId, kind, lastSeen }` of the goal last applied;
 --: `lastSeen` is real time (`DCS.getRealTime`).
@@ -587,15 +609,20 @@ local function send(seq, message)
     end
 end
 
-local function sendMissionStart(seq, theatre, qnh, atmosphereType, missionPath, tempMissionPath)
-    send(seq, {
-        sequence = seq,
-        theatre = theatre,
-        qnh = qnh,
-        atmosphere_type = atmosphereType,
-        mission_path = missionPath,
-        temp_mission_path = tempMissionPath,
-    })
+local function replayMissionState(now)
+    if missionStart == nil or now < nextRecoveryAt then return end
+    nextRecoveryAt = now + RECOVERY_INTERVAL_S
+    local replay = { replay = true }
+    for key, value in pairs(missionStart) do replay[key] = value end
+    send(sequence, replay)
+    if censusPending then return end
+    local ok, roster = dostring("scripting", LIVE_ROSTER_CODE)
+    if ok and type(roster) == "string" and roster ~= "" then
+        send(sequence, {
+            kind = "roster", sequence = sequence, payload = roster,
+            category = rosterCategory, replay = true,
+        })
+    end
 end
 
 --: One census attempt. Sends the roster and returns true once the player
@@ -618,9 +645,10 @@ local function tryCensus()
         if category == Group.Category.AIRPLANE then return "airplane" end
         return ""
     ]])
+    rosterCategory = (category == "helicopter" or category == "airplane") and category or nil
     send(sequence, {
         kind = "roster", sequence = sequence, payload = result,
-        category = (category == "helicopter" or category == "airplane") and category or nil,
+        category = rosterCategory,
     })
     logi("census sent sequence=" .. tostring(sequence) .. " lines=" .. tostring(select(2, result:gsub("\n", "")) + 1))
     return true
@@ -786,6 +814,7 @@ local function pollWingmanCommands(now)
     local latest = {}
     local formation = nil
     local message = nil
+    local recoveryRequested = false
     for _ = 1, MAX_WINGMAN_DATAGRAMS_PER_FRAME do
         local data = listenSocket:receivefrom()
         if data == nil then
@@ -805,6 +834,8 @@ local function pollWingmanCommands(now)
             end
         elseif decodeOk and type(decoded) == "table" and decoded.op == "message" then
             message = decoded
+        elseif decodeOk and type(decoded) == "table" and decoded.op == "mission_state" then
+            recoveryRequested = true
         end
     end
     for _, decoded in pairs(latest) do
@@ -818,6 +849,7 @@ local function pollWingmanCommands(now)
     if message ~= nil then
         showMessage(message.text)
     end
+    if recoveryRequested then replayMissionState(now) end
 end
 
 --: Once a second of model time: release goals body-layer stopped resending
@@ -902,6 +934,8 @@ end
 
 function petrobrainMissionStart.onSimulationStop()
     censusPending = false
+    missionStart = nil
+    rosterCategory = nil
     goals = {}
     closeListener()
     logi("onSimulationStop sequence=" .. tostring(sequence))
@@ -931,15 +965,17 @@ function petrobrainMissionStart.onSimulationStart()
             .. " mission_path=" .. tostring(resolvedMissionPath)
             .. " temp_mission_path=" .. tostring(resolvedTempMissionPath)
     )
-    local ok, err = pcall(
-        sendMissionStart,
-        sequence,
-        resolvedTheatre,
-        resolvedQnh,
-        resolvedAtmosphereType,
-        resolvedMissionPath,
-        resolvedTempMissionPath
-    )
+    missionStart = {
+        sequence = sequence,
+        theatre = resolvedTheatre,
+        qnh = resolvedQnh,
+        atmosphere_type = resolvedAtmosphereType,
+        mission_path = resolvedMissionPath,
+        temp_mission_path = resolvedTempMissionPath,
+    }
+    rosterCategory = nil
+    nextRecoveryAt = 0
+    local ok, err = pcall(send, sequence, missionStart)
     if not ok then
         logi("sendMissionStart failed: " .. tostring(err))
     end
