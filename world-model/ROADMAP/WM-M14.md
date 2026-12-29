@@ -1,17 +1,23 @@
-# WM-M14 — Settlements from gathered buildings
+# WM-M14 — Settlements from gathered buildings — CLOSED
 
-- [ ] **WM-M14 — settlement outlines from DCS building positions, named from `towns.lua`.**
-  #status/open · raised 2026-12-28 (user, [[WM-B21]])
+**Closed 2026-12-29.** Merged from `feature/wm-m14`, integrated by user direction on self-review
+(non-agentic workflow). Verdict: `plans/wm-m14/review.md`.
+
+- [x] **WM-M14 — settlement outlines from DCS building positions, named from `towns.lua`.**
+  #status/done · raised 2026-12-28 (user, [[WM-B21]])
 
   Why: "near X" needs settlements without OSM.
 
-  Scope: `world.searchObjects(SCENERY)` per cell through the `gather` op, capped per call (a truncated
-  cell is split one level deeper); buildings clustered into outlines once a cluster's cells are all
-  covered; names from `towns.lua`, read once per theatre by the collector from the DCS install,
-  read-only. Design: `plans/wm-b21/plan.md`.
+  Scope: `world.searchObjects(SCENERY)` per cell in a box (D5), capped per call (a truncated cell is
+  split one level deeper); buildings clustered into outlines, provisional until a cluster's cells are
+  all covered; names from `towns.lua`, read once per theatre by the collector from the DCS install,
+  read-only; `towns.lua` places answer "near X" before outlines exist; area-check probe points test
+  buildings in DCS instead of settlement outlines. Design: `plans/wm-m14/plan.md`.
 
-  Depends on: [[WM-M12]]; P1 probe results for search cost per cell, dense and sparse, and whether a
-  handler returning false stops the search.
+  Depends on: [[WM-M12]].
 
-  Next action: built on `feature/wm-m14` (self-review `plans/wm-m14/review.md`); integrate after the
-  user's call on its findings.
+  Agreed live check (user, 2026-12-29): the first gather flight shows whether `world.VolumeType.BOX`
+  returns scenery (review F7); if not, go back to a sphere.
+
+  Known limitation (user, 2026-12-29): without OSM landcover, forest hides no area-check target
+  (review F5; [[WM-M16]], [[X-B32]]).
