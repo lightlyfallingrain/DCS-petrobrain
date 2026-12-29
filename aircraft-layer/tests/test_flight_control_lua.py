@@ -2509,6 +2509,128 @@ pilot_args.collective = 0.3
 """
 
 
+class TestFastWriteBiasTrim:
+    """BL-21 stage 3, point 3: a `write_bias_fast_axes` member (the
+    Mi-8's pitch/roll) snaps to the observed mechanical offset within
+    `write_bias_fast_window_s` of the take, rather than the slow learner's
+    `write_bias_tau_s`/`write_bias_settle_s`, and is re-learnt from the
+    seed (never carried over) at every take -- the player may have
+    re-trimmed in between. The Mi-24P's profile has no `write_bias_fast_
+    axes` table, so this is a no-op for it; these tests configure the
+    three new fields directly on the harness's own `flight_profile.
+    ACTIVE` (same technique `TestPedalWriteBias` already uses for `write_
+    bias_seed`), on the `pitch` axis (scale=1, offset=0 on the Mi-24P's
+    own axis mapping -- the mechanism under test here is `write_bias_
+    fast_axes`, not the affine mapping `TestAffineAxisMapping` already
+    covers)."""
+
+    #: A mutable mechanical-offset plant for pitch: `arg` relaxes toward
+    #: `written - mech_offset.value`, first order, fast enough (`PLANT_
+    #: TAU`) that the anchor/settle timing under test is the limiting
+    #: factor, not the plant's own lag. `mech_offset.value` is a table
+    #: field (not a plain local) so a driver can change the trim between
+    #: two takes, modelling a player who re-trims while parked.
+    _PLANT = """
+local mech_offset = { value = 0.1 }
+local PLANT_TAU = 0.05
+local function plant_step(dt)
+    local cmd = written[2001]
+    if cmd == nil then return end
+    local target = cmd - mech_offset.value
+    pilot_args.pitch = pilot_args.pitch
+        + (target - pilot_args.pitch) * (1.0 - math.exp(-dt / PLANT_TAU))
+end
+local function fly(t0, seconds, hz)
+    local dt = 1.0 / hz
+    local t = t0
+    while t < t0 + seconds do
+        t = t + dt
+        flight_control.run_flight_control(t)
+        plant_step(dt)
+    end
+    return t
+end
+flight_profile.ACTIVE.write_bias_fast_axes = { pitch = true }
+flight_profile.ACTIVE.write_bias_fast_window_s = 0.5
+flight_profile.ACTIVE.write_bias_fast_settle_s = 0.15
+ap_parked = false
+ap_seat = "pilot"
+"""
+
+    def test_converges_within_the_window_far_faster_than_the_slow_learner_could(
+        self,
+    ) -> None:
+        driver = (
+            self._PLANT
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+fly(0.0, 0.5, 140.0)
+print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
+"""
+        )
+        bias = float(_run(driver)[0])
+        # The slow learner alone needs `write_bias_settle_s` (1.0 s) of
+        # steadiness before it even starts, so at 0.5 s it would still
+        # read exactly the seed (0.0, pitch has no `write_bias_seed`
+        # entry) -- this value being near the true 0.1 offset instead
+        # proves the fast path, not the slow one, resolved it.
+        assert abs(bias - 0.1) <= 0.03
+
+    def test_a_retrim_between_takes_is_not_carried_into_the_next_one(self) -> None:
+        driver = (
+            self._PLANT
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local t = fly(0.0, 1.0, 140.0)
+local bias_after_first = flight_control.debug_get_write_bias("pitch")
+flight_control.request_release(2)
+written = {}
+-- The player re-trims the other way while parked, then holds the stick
+-- at a fresh position before the next take.
+mech_offset.value = -0.15
+pilot_args.pitch = 0.3
+t = t + 0.1
+flight_control.request_take(3, t)
+flight_control.run_flight_control(t + 0.1)
+print(string.format("%.6f", bias_after_first))
+print(string.format("%.6f", written[2001]))
+"""
+        )
+        bias_after_first, second_take_write = (float(x) for x in _run(driver))
+        # The first take's own bias really did converge away from 0 --
+        # otherwise the second check below would pass trivially.
+        assert abs(bias_after_first - 0.1) <= 0.03
+        # The second take's very first write is bit-exact to the fresh
+        # capture (0.3) -- the stale 0.1 bias from the first take was
+        # reset to the seed (0.0), never added on top and jolting the
+        # stick away from where the player just re-trimmed it.
+        assert abs(second_take_write - 0.3) <= 0.0011
+
+    def test_the_mi24p_profile_has_no_fast_axes_so_the_slow_learner_alone_applies(
+        self,
+    ) -> None:
+        """No `_PLANT`'s profile overrides here -- the Mi-24P's own
+        shipped `flight_profile.lua` entry, unmodified. Within the fast
+        window's own 0.5 s a pedal offset (its one seeded axis) must
+        still read exactly its seed, the same as before this mechanism
+        existed -- `write_bias_fast_axes` being absent is a true no-op,
+        not merely untested."""
+        driver = """
+pilot_args.pedals = 0.15
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+for i = 1, 70 do
+    flight_control.run_flight_control(i * (1.0 / 140.0))
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
+"""
+        lines = _run(driver)
+        assert abs(float(lines[0]) - _PEDAL_BIAS_SEED) <= 1e-6
+
+
 class TestPedalWriteBias:
     """Debug-2026-11-24c, finding 1: the in-flight pedal write lands 0.32
     left of the command. The output stage writes `intended + bias`,

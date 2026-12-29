@@ -900,17 +900,39 @@ local fc_capture_source = nil
 local fc_capture_seat = nil
 
 -- Per-axis write bias, command domain: `written = intended + bias`, so the
--- actual axis lands where the law means it to. Only axes listed in
--- `flight_profile`'s `write_bias_seed` take part -- the pedals, whose
--- write lands a near-constant 0.32 left of the command in flight (cause
--- in DCS unknown). Seeded from that table on first use, learnt online
--- while active, kept across takes; cleared only by `on_stop` (mission
--- stop/restart, and `reset(epoch)`, which reuses it).
+-- actual axis lands where the law means it to. An axis takes part once it
+-- is listed in `flight_profile`'s `write_bias_seed` OR `write_bias_fast_
+-- axes` -- the pedals, whose write lands a near-constant 0.32 left of the
+-- command in flight (cause in DCS unknown), take part on the Mi-24P via
+-- the former; the Mi-8's pitch/roll take part via the latter (BL-21 stage
+-- 3, point 3: a per-flight trim jolt, fast-learnt at every take -- see
+-- `write_bias_fast_axes` below). Seeded from `write_bias_seed` on first
+-- use (`0.0` for an axis with no seed entry), learnt online while active;
+-- kept across takes **except** for a `write_bias_fast_axes` member, reset
+-- to its seed at every take (the player may have re-trimmed between
+-- takes, so last take's learnt value is not assumed to still be right).
+-- Cleared entirely only by `on_stop` (mission stop/restart, and
+-- `reset(epoch)`, which reuses it).
 local fc_write_bias = {}
 -- Per-axis "written value steady since" anchor for the learner:
 -- `{value, t}`, re-anchored whenever the written value leaves
--- `write_bias_settle_band` of it. Cleared at every take.
+-- `write_bias_settle_band` of it. Cleared at every take. Shared by the
+-- ordinary slow learner and the fast-axis snap below -- the two are
+-- mutually exclusive per axis per frame (`write_bias_fast_pending`), the
+-- same reasoning `pedal_ceiling_gate` already uses to share this same
+-- table with the slow learner.
 local fc_write_bias_anchor = {}
+
+-- `write_bias_fast_axes` members only (BL-21 stage 3, point 3): the DCS
+-- model time of the take that is still being fast-learnt, and which of
+-- those axes have not yet resolved (snapped to the observed offset, or
+-- given up once `write_bias_fast_window_s` has passed with no clean
+-- settle) -- `true` while still pending, cleared (entry removed) once
+-- resolved either way. Reset at every take (`just_took`); nothing here
+-- for an axis outside `write_bias_fast_axes` (the Mi-24P's empty/absent
+-- table, so this stays an empty no-op there).
+local fc_write_bias_fast_take_t = nil
+local fc_write_bias_fast_pending = {}
 
 -- The live-corrected pedal ceiling, `{ positive, negative }`,
 -- physical/post-bias command domain (the same domain `p_meas = SIGN.pedals
@@ -2523,6 +2545,50 @@ local function learn_write_bias(axis, b, t, dt, profile)
     return law_clamp(b + k * (observed - b), -profile.write_bias_bound, profile.write_bias_bound)
 end
 
+-- BL-21 stage 3, point 3: the Mi-8's per-flight trim jolt. Unlike
+-- `learn_write_bias`'s slow EMA (`write_bias_tau_s`, seconds), this snaps
+-- `fc_write_bias[axis]` directly to the observed offset the first time the
+-- write settles within `write_bias_fast_window_s` of the take, so the
+-- player never feels the few-tenths-of-a-degree jolt a full slow-learn
+-- would leave standing for seconds. Shares `fc_write_bias_anchor`'s settle
+-- detection with `learn_write_bias` (same reasoning `pedal_ceiling_gate`
+-- already relies on: mutually exclusive per axis per frame), but with its
+-- own, shorter wait (`write_bias_fast_settle_s`) -- the whole point is to
+-- resolve well inside the window, not match the slow learner's longer
+-- `write_bias_settle_s`.
+--
+-- Returns `resolved_b, done`: `done` is `true` once this axis should stop
+-- being fast-tracked (either it snapped, or the window ran out with no
+-- clean settle -- the caller then removes it from `fc_write_bias_fast_
+-- pending` and falls through to the ordinary slow learner from the next
+-- frame on). `resolved_b` is the snapped value, or `b` unchanged (still
+-- pending, or gave up with nothing learnt).
+local function fast_write_bias(axis, b, t, profile)
+    if fc_write_bias_fast_take_t == nil then
+        return b, true
+    end
+    local elapsed = t - fc_write_bias_fast_take_t
+    local written = fc_last_command and fc_last_command[axis]
+    if written == nil then
+        return b, elapsed > profile.write_bias_fast_window_s
+    end
+    local anchor = fc_write_bias_anchor[axis]
+    if anchor == nil or math.abs(written - anchor.value) > profile.write_bias_settle_band then
+        fc_write_bias_anchor[axis] = { value = written, t = t }
+        return b, elapsed > profile.write_bias_fast_window_s
+    end
+    if (t - anchor.t) < profile.write_bias_fast_settle_s or math.abs(written) >= 0.999 then
+        return b, elapsed > profile.write_bias_fast_window_s
+    end
+    local seat = active_read_seat()
+    local arg = seat and read_axis(seat, axis)
+    if type(arg) ~= "number" or arg ~= arg or math.abs(arg) >= 0.999 then
+        return b, elapsed > profile.write_bias_fast_window_s
+    end
+    local observed = written - (AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis])
+    return law_clamp(observed, -profile.write_bias_bound, profile.write_bias_bound), true
+end
+
 -- The "at the real stop?" gate that decides whether this frame's pedal
 -- sample updates the live-corrected ceiling (`fc_pedal_ceiling`) rather
 -- than the ordinary write bias. `p_meas`, `intended` (the law's pedal,
@@ -2603,18 +2669,30 @@ end
 -- `pedal_ceiling_gate` above updates the live ceiling instead of the
 -- ordinary bias -- a non-saturated pin short of the physical stop must
 -- never be misread as a write-bias drift.
+--
+-- An axis takes part when it has a `write_bias_seed` entry (the Mi-24P's
+-- pedals) OR is a `write_bias_fast_axes` member (the Mi-8's pitch/roll,
+-- point 3) -- the union, over the fixed four-axis list, rather than
+-- `pairs(seeds)` alone, so a fast-only axis (no seed entry at all) is
+-- still visited. For the Mi-24P (no `write_bias_fast_axes` table) this
+-- is exactly the old `pairs(seeds)` iteration, in the same order no
+-- fewer axes.
 local function command_for(law_out, t, dt, learn)
     local profile = flight_profile.ACTIVE
     local command = law_domain(law_out)
     local seeds = profile.write_bias_seed
     if type(seeds) ~= "table" then
-        return command
+        seeds = {}
     end
-    for axis, seed in pairs(seeds) do
-        if command[axis] ~= nil then
+    local fast_axes = profile.write_bias_fast_axes
+    if type(fast_axes) ~= "table" then
+        fast_axes = {}
+    end
+    for _, axis in ipairs({ "pitch", "roll", "pedals", "collective" }) do
+        if command[axis] ~= nil and (seeds[axis] ~= nil or fast_axes[axis]) then
             local b = fc_write_bias[axis]
             if b == nil then
-                b = seed
+                b = seeds[axis] or 0.0
             end
             if learn and dt ~= nil and dt > 0.0 then
                 local claimed_by_ceiling = false
@@ -2630,7 +2708,15 @@ local function command_for(law_out, t, dt, learn)
                     end
                 end
                 if not claimed_by_ceiling then
-                    b = learn_write_bias(axis, b, t, dt, profile)
+                    if fast_axes[axis] and fc_write_bias_fast_pending[axis] then
+                        local resolved, done = fast_write_bias(axis, b, t, profile)
+                        b = resolved
+                        if done then
+                            fc_write_bias_fast_pending[axis] = nil
+                        end
+                    else
+                        b = learn_write_bias(axis, b, t, dt, profile)
+                    end
                 end
             end
             fc_write_bias[axis] = b
@@ -2803,6 +2889,22 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             safe_call(flight_step_aid.on_take)
         end
         fc_write_bias_anchor = {}
+        -- BL-21 stage 3, point 3: a `write_bias_fast_axes` member is
+        -- re-learnt afresh at every take, never carried from the last one
+        -- -- the player may have re-trimmed in between. Resetting its bias
+        -- to the seed (`0.0` with none) keeps this take's own first write
+        -- bit-exact-at-capture (the module header's own invariant) until
+        -- the fast snap below has something real to replace it with.
+        local fast_axes = flight_profile.ACTIVE.write_bias_fast_axes
+        fc_write_bias_fast_take_t = t
+        fc_write_bias_fast_pending = {}
+        if type(fast_axes) == "table" then
+            local fast_seeds = flight_profile.ACTIVE.write_bias_seed
+            for axis in pairs(fast_axes) do
+                fc_write_bias[axis] = (type(fast_seeds) == "table" and fast_seeds[axis]) or 0.0
+                fc_write_bias_fast_pending[axis] = true
+            end
+        end
         -- Testing aid: one line per take -- which seat the player is in,
         -- which capture branch ran, what it captured, the command written,
         -- and both seats' raw args on this frame. Same flag as the flight
@@ -3476,6 +3578,8 @@ local function on_stop()
     -- this -- starts again from `write_bias_seed`.
     fc_write_bias = {}
     fc_write_bias_anchor = {}
+    fc_write_bias_fast_take_t = nil
+    fc_write_bias_fast_pending = {}
     -- `fc_pedal_ceiling` is module state like `fc_write_bias` above, same
     -- reset edges.
     fc_pedal_ceiling = {}
@@ -3641,6 +3745,12 @@ M.est_sample = est_sample
 -- `lfs.writedir()` -- a real DCS-only global no test harness mocks.
 M.debug_get_write_bias_pedals = function()
     return fc_write_bias.pedals
+end
+
+-- Same posture, generalised to any axis -- BL-21 stage 3, point 3's
+-- `write_bias_fast_axes` test coverage needs pitch/roll, not only pedals.
+M.debug_get_write_bias = function(axis)
+    return fc_write_bias[axis]
 end
 
 return M
