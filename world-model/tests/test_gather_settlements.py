@@ -267,6 +267,8 @@ def test_pass_stores_a_named_outline_body_layer_can_read(tmp_path: Path) -> None
     near = describe_position(base, THEATRE, houses[4][0] + 600.0, houses[4][1])
     assert near.nearest_settlement is not None
     assert near.nearest_settlement.name == "Qaryat"
+    # The outline, not the place point inside it.
+    assert near.nearest_settlement.subtype == "built_up"
     assert [m.name for m in find_place_by_name(base, "qaryat")].count("Qaryat") == 2
     base.close()
 
@@ -353,6 +355,21 @@ def test_towns_are_stored_once_as_named_places(tmp_path: Path) -> None:
     )
     base = sqlite3.connect(path)
     assert [m.name for m in find_place_by_name(base, "aleppo")] == ["Aleppo"]
+
+
+def test_a_place_without_an_outline_is_the_nearest_settlement(
+    tmp_path: Path,
+) -> None:
+    ensure_theatre_store(tmp_path, THEATRE)
+    path = theatre_store_path(tmp_path, THEATRE)
+    store_towns(path, THEATRE, _towns_text([("Aleppo", 36.2195, 37.1421)]))
+    base = sqlite3.connect(path)
+    ax, az = wgs84_to_dcs(THEATRE, 36.2195, 37.1421)
+    near = describe_position(base, THEATRE, ax + 2000.0, az).nearest_settlement
+    assert near is not None and near.name == "Aleppo"
+    assert near.subtype is None and near.area_m2 is None
+    assert near.distance_m == pytest.approx(2000.0)
+    assert describe_position(base, THEATRE, ax, az).inside_settlement is None
 
 
 def test_a_foreign_towns_file_is_refused(tmp_path: Path) -> None:

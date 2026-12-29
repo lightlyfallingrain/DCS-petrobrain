@@ -60,6 +60,14 @@ before any building is gathered (U4).
 - **D2 — Answered (user, 2026-12-29): provisional early.** A cluster touching an ungathered cell is
   stored now, tagged `provisional`; every pass replaces all gathered-settlement rows, so it grows,
   shrinks or gains a name as gathering completes.
+- **D3 — Answered (user, 2026-12-29): towns.lua places are settlements before outlines.**
+  `nearest_settlement` answers from the nearer of an outline and a DCS `towns.lua` place point; an
+  outline wins a tie and always beats a place point inside it.
+- **D4 — Answered (user, 2026-12-29): an outline is no occluder; buildings are.** body-layer's
+  settlement-outline "cannot look" is removed; each area-check probe point is clear only when
+  `land.isVisible` and the Hook's `SEGMENT` building search (proven on buildings,
+  `aircraft-layer/research/2026-09-29-bridge-terrain-probe-results.md` Finding 16) both pass. A
+  failed building search answers unknown. Forest stays an outline test (trees are not scenery).
 
 ## Stages
 
@@ -69,6 +77,7 @@ before any building is gathered (U4).
 | S2 | world-model: scenery ingest, runner kind alternation, split on truncation | done | cell membership, water skip, waits for heights, split then parts, floor stored capped |
 | S3 | world-model: settlement processor + towns ingest | done | clusters, provisional while incomplete, outline holds its buildings, naming rules, rows replace |
 | S4 | readers end to end | done | `describe_position` inside/near and `find_place_by_name` on a gathered settlement; full suites |
+| S5 | D3 place points as nearest settlement; D4 building-aware probe points, outline occlusion removed | done | place point answers with no outline, outline beats its point; stubbed Hook run: open 1, building 0, terrain 0, failed search unknown (fails on the old Hook) |
 
 Self-review: [review.md](review.md). Unflown: the first gather flight's trace (`scenery_answer`
 `bridge_call_ms`, `settlements` `unclassified`) measures call cost and type-name coverage.

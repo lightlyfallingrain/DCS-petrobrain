@@ -211,8 +211,11 @@ the look-direction op (`pollInbound` below drains every op off one socket,
 applying only the latest of each per frame).
 
 The LOS chunk evaluates up to `PB_PROBE_N` points per poll, **after** the
-ordinary candidate loop, and **fails closed, unlike `terrainVerdict`
-above**: a failed `land.getHeight` or `land.isVisible` pcall on a probe
+ordinary candidate loop. A point is clear only when both the terrain
+(`land.isVisible`) and the buildings (`SEGMENT`, as `buildingVerdict`)
+leave the sightline open, so a place behind a house is not "seen empty".
+Probes **fail closed, unlike `terrainVerdict`
+above**: a failed `land.getHeight`, `land.isVisible` or building search on a probe
 point emits an empty token ("unknown"), never a guessed `1`/`0` --
 `terrainVerdict`'s own `true`-on-error is correct for a unit gate (missing
 a real detection is the worse failure there) and wrong here (an
@@ -897,8 +900,13 @@ for i = 1, probeN do
             -- ("unknown") on any failure, never a guessed "1"/"0" --
             -- E11/E5, see file header's "Point probes" section.
             local okV, visible = pcall(land.isVisible, observerPoint, probeTarget)
-            if okV then
-                clearToken = visible and "1" or "0"
+            if okV and not visible then
+                clearToken = "0"
+            elseif okV then
+                local bClear = buildingVerdict(observerPoint, probeTarget, true)
+                if bClear ~= nil then
+                    clearToken = bClear and "1" or "0"
+                end
             end
         end
     end

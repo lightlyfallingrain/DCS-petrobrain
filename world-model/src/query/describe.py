@@ -71,9 +71,12 @@ up to `describe_position`'s own caller.
 **OSM fields.** There is no OSM road field: OSM roads are not ingested
 (`build.ingest_osm`'s module docstring), and an always-`None` field would
 read under rule 3 as "no OSM road nearby" rather than the truth.
-`nearest_settlement`/`nearest_water` answer from the classifier's
-`settlement`/`water` kinds (built-up/place polygons; river/lake/reservoir
-geometry). `inside_settlement` (`store.reader.containing_polygons`, holes
+`nearest_water` answers from the `water` kind (river/lake/reservoir
+geometry). `nearest_settlement` answers from the nearer of a `settlement`
+outline and a DCS `towns.lua` place point (a `named_place` row with `dcs`
+geometry provenance): a place whose buildings are not gathered yet still
+answers, as a point with no subtype or area. An outline wins a tie, and
+always wins over a place point lying inside it. `inside_settlement` (`store.reader.containing_polygons`, holes
 honoured) picks among multiple containing polygons with an explicit
 tie-break (`_preferred_settlement`): prefer a named polygon, then the
 smallest `area_m2` -- e.g. a small named village nested inside a larger
@@ -191,7 +194,9 @@ class SettlementInfo:
     `_preferred_settlement` already reads for its tie-break, surfaced here
     so a caller without subtype-based size evidence (`"built_up"`, or an
     unrecognised/missing subtype) can still size the settlement; `None` if
-    the feature carries no `area_m2` tag at all."""
+    the feature carries no `area_m2` tag at all. A DCS `towns.lua` place
+    point (no outline gathered yet) has both `subtype` and `area_m2` `None`,
+    and `distance_m` is to its centre point."""
 
     name: str | None
     distance_m: float
@@ -424,6 +429,18 @@ def _settlement_info(
     )
 
 
+def _nearest_settlement(
+    conn: sqlite3.Connection, x: float, z: float
+) -> tuple[StoredFeature, float] | None:
+    """`nearest_settlement`'s candidate: the nearer of a `settlement` outline
+    and a DCS `towns.lua` place point (module docstring)."""
+    outline = nearest_feature(conn, ["settlement"], x, z)
+    place = nearest_feature(conn, ["named_place"], x, z, provenance_geometry="dcs")
+    if place is None or (outline is not None and outline[1] <= place[1]):
+        return outline
+    return place
+
+
 def _preferred_settlement(candidates: list[StoredFeature]) -> StoredFeature | None:
     """`inside_settlement`'s tie-break rule: among every
     `settlement` polygon containing the point, prefer a named one, then the
@@ -651,7 +668,7 @@ def describe_position(
         nearest_feature(conn, ["road"], x, z, provenance_geometry="dcs"), x, z
     )
 
-    settlement_match = nearest_feature(conn, ["settlement"], x, z)
+    settlement_match = _nearest_settlement(conn, x, z)
     nearest_settlement = (
         _settlement_info(
             settlement_match[0],

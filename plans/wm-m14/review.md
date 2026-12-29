@@ -3,14 +3,14 @@
 Petrobrain is a single-player DCS World video game add-on; nothing controls real hardware.
 
 - **Role / workflow:** self-review (non-agentic workflow); not an independent review or DoD.
-- **Revision:** `9631b811` (code); plan and this file are the only later changes.
-- **Verdict:** ready to integrate, pending the user's call on F1–F2 and on integrating without
-  independent review.
+- **Revision:** S5 commit on `feature/wm-m14` (code after `fd0c9c10`).
+- **Verdict:** ready to integrate, pending the user's call on integrating without independent
+  review.
 
 ## Evidence
 
-- world-model full suite: 699 passed, 3 skipped; ruff, format, mypy clean.
-- aircraft-layer full suite: 2441 passed, 1 failed; the failure
+- world-model full suite: 700 passed, 3 skipped; ruff, format, mypy clean.
+- aircraft-layer full suite: 2442 passed, 1 failed; the failure
   (`test_flight_control_one_law_gate.py`, frame-loop row 689 float drift) fails identically on clean
   `main` (F4). New tests incl. the stubbed LuaJIT Hook run pass; ruff, format, mypy clean.
 - body-layer full suite: 5218 passed, 4 xfailed.
@@ -22,14 +22,14 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
 
 ## Findings
 
-- **F1 (open, user): absent settlements read as no settlement.** Like WM-M13's F1: until a cell is
-  searched, "nearest settlement" can name a farther one ("near X, 3 km") where an unsearched village
-  is closer. Provisional outlines (D2) shrink the window; it remains at the swath edge.
-- **F2 (open, user): gathered outlines now occlude sightlines.** body-layer's settlement occlusion
-  reads any `settlement` polygon; with OSM stores moved aside (WM-M13 D1) it had none, so detection
-  through villages changes once outlines exist. Same mechanism and margin class as the OSM outlines
-  it had before.
+- **F1 (resolved, D3):** an ungathered village was read as no settlement; `towns.lua` place points
+  now answer `nearest_settlement` until an outline exists. A village absent from `towns.lua` stays
+  unknown until its cell is searched.
+- **F2 (resolved, D4):** outlines no longer make an area check "cannot look"; probe points test
+  buildings in DCS instead. Spotting (naked-eye) never used outlines.
 - **F3 (unflown):** scenery call cost (≈ 6 ms at the 500 cap, from P1's ≈ 11 µs per object kept),
   whether DCS's sphere tests object points or bounding boxes, `wslpath` in the Windows run script,
   and building words on theatres other than Syria. The trace measures all on the first flight.
+  Probe-point building search cost: one `SEGMENT` per point (≤ `MAX_PROBE_POINTS`), measured
+  ≈ 10 µs each on unit sightlines.
 - **F4 (pre-existing, not this branch):** the one-law gate fixture test fails on `main`.

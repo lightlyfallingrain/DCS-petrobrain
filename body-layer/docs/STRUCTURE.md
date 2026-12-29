@@ -128,19 +128,10 @@ The entries are in the order they were written, which is roughly perception → 
   `NakedEyePerceptionSource` only (`forest: ForestOcclusion | None = None`, Stage 2) via
   `body.py`'s `--forest-occlusion`/`--no-forest-occlusion` (`argparse.BooleanOptionalAction`,
   default off) — `None` is a true no-op, same posture as `trace_sink`/`live_los_coverage`.
-  **Pass 2 of `plans/expected-area-look/plan.md`** generalised the class past its original
-  forest-only shape: `layers: tuple[str, ...] = ("landcover",)`, `class_tag: str | None =
-  "landcover_class"`, `class_values: frozenset[str] = FOREST_LANDCOVER_CLASSES`, all defaulting
-  to the exact pre-Pass-2 behaviour. `occluded` checks `class_tag is None` (any polygon
-  `containing_polygons` returns from `layers` is a hit, no tag filter) before the tag-matching
-  test. `body.ConsolePerceptionRunner` now builds **two instances** of this one class —
-  `area_forest_occlusion` (the default above) and `area_settlement_occlusion`
-  (`layers=("settlement",)`, `class_tag=None`) — feeding `belief.expected_area.area_visibility`'s
-  `occluded` clause (a town is "cannot look", same as a wood). `class_tag=None` specifically for
-  the settlement instance: `store.models.StoredFeature`'s own docstring says `landcover_class` is
-  present only on `landcover` rows and built-up `settlement` rows, so filtering on it would
-  silently drop a named place-area settlement with no industrial landuse tag — the common case for
-  a village. One class, two instances, no second copy.
+  `body.ConsolePerceptionRunner` also builds one instance as `area_forest_occlusion`, feeding
+  `belief.expected_area.area_visibility`'s `occluded` clause (a wood is "cannot look"). Settlement
+  outlines are not occluders: the area-check probe answers test buildings on each sightline in
+  DCS (`SEGMENT` search in the LOS Hook).
 - `src/perception/optics.py` (`plans/detection-cones-slice1/plan.md` slice 1, per-tier multipliers
   by slice 2A `plans/detection-cones-slice2/plan.md` / `body-layer/research/2026-09-21-slice2-model-
   decisions.md` decision 1, the two sight optics by `BL-B64` `plans/9k113-sight/plan.md` §11) —

@@ -397,8 +397,8 @@ def _settlement_size_word(subtype: str | None, area_m2: float | None) -> str:
     town): the one size word speech ever says for a settlement,
     independent of whether it is named. `subtype` answers directly for the
     three place values OSM gives a name a `place=*` tag; everything else
-    (`"built_up"`, or an unrecognised/missing subtype -- the DCS
-    `towns.lua` case does not reach this function in practice) falls back to `area_m2` against
+    (`"built_up"`, or an unrecognised/missing subtype -- a DCS `towns.lua`
+    place point carries neither subtype nor area) falls back to `area_m2` against
     `BUILT_UP_VILLAGE_MAX_AREA_M2`, and with no area evidence at all
     defaults to "village" -- the smaller claim is the safer one to make,
     same posture as this module's other absent-data degradations
