@@ -46,6 +46,8 @@ _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petro
 _CORE_LUA = _PETROBRAIN_DIR / "core.lua"
 _FLIGHT_CONTROL_LUA = _PETROBRAIN_DIR / "flight_control.lua"
 _MI24P_PROFILE_LUA = _PETROBRAIN_DIR / "profiles" / "mi-24p.lua"
+_MI8MT_PROFILE_LUA = _PETROBRAIN_DIR / "profiles" / "mi-8mt.lua"
+_FLIGHT_PROFILE_LUA = _PETROBRAIN_DIR / "flight_profile.lua"
 
 _EXEC_TOOLS: tuple[str, ...] = ("luajit", "lua5.5", "lua5.1", "lua")
 
@@ -139,6 +141,12 @@ local SEAT_ARG_NUM = {
     [1102] = "pilot.collective", [1103] = "pilot.pedals",
     [1110] = "operator.pitch", [1111] = "operator.roll",
     [1112] = "operator.collective", [1113] = "operator.pedals",
+    -- BL-21 stage 2f: the Mi-8's own single measured set (180/181/191/
+    -- 266, `profiles/mi-8mt.lua`) -- one real sensor per control, reused
+    -- for both seats there, so routed to `pilot_args` only (every Mi-8
+    -- driver in this file takes as the pilot).
+    [180] = "pilot.pitch", [181] = "pilot.roll",
+    [191] = "pilot.collective", [266] = "pilot.pedals",
 }
 
 -- The rotor (42) and engine (40, 41) gauge args the one law's lines read
@@ -155,6 +163,10 @@ local sau_lamp_raw = nil
 local function arg_value(n)
     if n == 943 then return slip_ball_pilot_raw end
     if n == 784 then return slip_ball_operator_raw end
+    -- BL-21 stage 2f: the Mi-8's own slip-ball args (15 left/pilot, 94
+    -- right/operator, `profiles/mi-8mt.lua`).
+    if n == 15 then return slip_ball_pilot_raw end
+    if n == 94 then return slip_ball_operator_raw end
     if n == 42 then return rotor_arg end
     if n == 40 then return engine_arg_l end
     if n == 41 then return engine_arg_r end
@@ -3122,6 +3134,135 @@ print(string.format("%.6f", written[2001]))
 """
         written_pitch = float(_run(driver)[0])
         assert abs(written_pitch - 0.23) <= 0.0011
+
+
+class TestMi8DirectionChain:
+    """BL-21 stage 2f: the whole chain argument -> command (the affine
+    map, point 2) -> law -> command -> `LoSetCommand`, for the Mi-8's
+    own shipped files (`profiles/mi-8mt.lua`, `flight_profile.lua`'s
+    `PROFILES["Mi-8MT"]`) -- "a wrong sign here is the worst failure of
+    this feature." The capture/write mapping for all four axes (the
+    collective's affine scale/offset is the one place the Mi-8 truly
+    differs from a bare sign); the closed loop for collective and pitch
+    (same assertions `TestCollectiveLawDirection`/`TestPitchLawDirection`
+    make for the Mi-24P -- `LAW_DIR`/`SIGN` are carried unchanged,
+    "signs match the Mi-24P's")."""
+
+    _CMD: ClassVar[dict[str, int]] = {
+        "pitch": 2001,
+        "roll": 2002,
+        "pedals": 2003,
+        "collective": 2087,
+    }
+
+    def _configure_mi8(self) -> str:
+        return (
+            f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
+            '.PROFILES["Mi-8MT"]\n'
+            f'flight_control.configure(dofile("{_MI8MT_PROFILE_LUA.as_posix()}"))\n'
+        )
+
+    def test_capture_is_bit_exact_on_every_axis_with_the_real_profile(self) -> None:
+        """The shipped `mode1_axes` numbers themselves (not a synthetic
+        affine pair): pitch/roll/pedals a bare sign (argument ==
+        +-command), collective the affine `command = 1 - 2*argument`."""
+        cases = {
+            "pitch": (0.23, 0.23),
+            "roll": (-0.31, -0.31),
+            "pedals": (0.18, -0.18),
+            "collective": (0.4, 1.0 - 2.0 * 0.4),
+        }
+        for axis, (arg, expected) in cases.items():
+            driver = (
+                self._configure_mi8()
+                + f"pilot_args.{axis} = {arg}\n"
+                + "ap_parked = false\n"
+                + 'ap_seat = "pilot"\n'
+                + "flight_control.request_take(1, 0.0)\n"
+                + "flight_control.run_flight_control(0.1)\n"
+                + f'print(string.format("%.6f", written[{self._CMD[axis]}]))\n'
+            )
+            lines = _run(driver)
+            assert abs(float(lines[0]) - expected) <= 0.0011, (
+                f"axis={axis} arg={arg}: expected {expected}, wrote {lines[0]}"
+            )
+
+    def test_a_climb_raises_the_collective(self) -> None:
+        """Mirrors `TestCollectiveLawDirection` for the Mi-24P: the
+        law's collective is positive = up (`LAW_DIR`), command 2087
+        positive = down (the affine map's own sign, `scale.collective
+        = -2.0`). A height goal above him raises the collective, so the
+        written command falls."""
+        driver = (
+            self._configure_mi8()
+            + """
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = 0.1
+pilot_args.collective = 0.3
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.0)
+local c0 = written[2087]
+set_desired(2, { alt_m = 300.0, alt_ref = "agl" })
+local t = 0.0
+for _ = 1, 5 * 60 do
+    t = t + 1.0 / 60.0
+    flight_control.run_flight_control(t)
+end
+print(string.format("%.6f %.6f", c0, written[2087]))
+"""
+        )
+        c0, c1 = (float(x) for x in _run(driver)[0].split())
+        assert c1 < c0 - 0.05, (c0, c1)
+
+    def test_a_descent_lowers_the_collective(self) -> None:
+        driver = (
+            self._configure_mi8()
+            + """
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = 0.1
+pilot_args.collective = 0.3
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.0)
+local c0 = written[2087]
+set_desired(2, { alt_m = 100.0, alt_ref = "agl" })
+local t = 0.0
+for _ = 1, 5 * 60 do
+    t = t + 1.0 / 60.0
+    flight_control.run_flight_control(t)
+end
+print(string.format("%.6f %.6f", c0, written[2087]))
+"""
+        )
+        c0, c1 = (float(x) for x in _run(driver)[0].split())
+        assert c1 > c0 + 0.05, (c0, c1)
+
+    def test_slowing_down_raises_the_written_pitch(self) -> None:
+        """Mirrors `TestPitchLawDirection` for the Mi-24P: command 2001
+        positive is nose up. Slowing down raises the nose, so the
+        written command rises."""
+        driver = (
+            self._configure_mi8()
+            + """
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = 0.1
+pilot_args.collective = 0.3
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.0)
+local p0 = written[2001]
+set_desired(2, { ias_kmh = 100.0 })
+local t = 0.0
+for _ = 1, 5 * 60 do
+    t = t + 1.0 / 60.0
+    flight_control.run_flight_control(t)
+end
+print(string.format("%.6f %.6f", p0, written[2001]))
+"""
+        )
+        p0, p1 = (float(x) for x in _run(driver)[0].split())
+        assert p1 > p0 + 0.05, (p0, p1)
 
 
 class TestLawHzScheduling:

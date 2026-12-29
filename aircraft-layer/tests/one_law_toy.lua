@@ -59,6 +59,16 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   that moves with the collective by -`ball_c` / `k_ball` deg per 1.0 (card
   8 at 150 km/h: 0.058, so 7.1 deg per 1.0 with `k_ball` 0.0082; at 200
   km/h 2.2 deg per 1.0; at 250 km/h nothing).
+- BL-21 stage 2f, point 1, off by default: `settle = { d_p, h_p, d_r, h_r }`
+  (1/s, 1/s^2), the Mi-8's own measured settle-to-attitude on pitch/roll
+  rate (third flight, "A held stick settles at an attitude, not at a
+  rate", `rate' = a*stick + d*rate + h*attitude change`) -- an ADDITIONAL
+  term on `q_dot`/`p_dot`, `d*(the toy's own rate, deg/s) + h*(the
+  attitude's own change from the take, deg)`; `d`/`h` are unit-invariant
+  per radian-vs-degree (both linear in the angle), so no RAD/DEG factor
+  is needed to use them against the toy's degree-valued state. Sanity
+  only, same as the rest of this plant: never read by the law itself
+  (plan point 1, "`d`/`h` never enter the law").
 - The ground of card 8b row 10 as recorded (plan 1.20 (5), test (bg)),
   `T.CARD8B_ROW10`: DCS's own sea-level ground height under the flown track
   every 50 m from t 262 s to the crest (`m_alt - m_agl` against the distance
@@ -159,6 +169,19 @@ end
 
 local RPM_BY_C = { { -1.0, 96.5 }, { 0.1, 96.0 }, { 0.37, 95.3 }, { 0.61, 94.6 }, { 0.86, 89.3 }, { 1.0, 87.0 } }
 
+-- BL-21 stage 2f, point 4: the Mi-8's own measured collective->rotor RPM
+-- (steady state), the probe's own points (findings' "Flight data"/
+-- "Power" sections): 0.03 descending -> 99.6 %, 0.30/0.60 level flight
+-- -> 97.0/95.7 %, 0.75 fast level -> 94.0 %, 0.80 climbing -> 91 %
+-- (the rotor was still falling through 94 to 91, so this is the low
+-- end of that fall, not a fully steady read), 0.92 held 10 s -> 90.7 %,
+-- 1.0 full collective -> 84.6 % (below the 88 % floor -- the whole
+-- reason `rpm_zero_pct` is raised to 90 for this aircraft).
+local RPM_BY_C_MI8 = {
+    { 0.03, 99.6 }, { 0.30, 97.0 }, { 0.60, 95.7 }, { 0.75, 94.0 },
+    { 0.80, 91.0 }, { 0.92, 90.7 }, { 1.0, 84.6 },
+}
+
 -- The pedal-moved nose fitted to card 1 (plan 1.15 (2)): n_r /s, n_b deg/s^2
 -- per deg, n_d deg/s^2 per 1.0 of pedal, kap pedal per 1.0 of collective,
 -- rest deg (the sideslip at rest), k_ball ball per deg. 200 and 250 km/h
@@ -196,7 +219,9 @@ T.CARD8B_ROW10 = {
 -- collective the raise's nose-up is counted from; default `c`), growth
 -- = { rate = 1/s, at_c = collective }, true_scale, delay_s, act_tau_s,
 -- stick_accel, q_deg_s, cfg (the profile's `one_law`), law_dt, lift_per_vs, eng (%),
--- ground, grid, lend (amendment 9; see the header)
+-- ground, grid, lend (amendment 9; see the header), settle (BL-21 stage 2f
+-- point 1; see the header), rpm_by_c (BL-21 stage 2f point 4: the collective
+-- -> RPM table, default `RPM_BY_C`; pass `T.RPM_BY_C_MI8` for the Mi-8)
 -- (m/s^2 per m/s), nose = {
 -- rest, t_beta, k_c, lag, beta_mode, drop_at } (off when nil), limits (the
 -- case's limits; default `T.LIMITS`).
@@ -234,7 +259,8 @@ function T.new(opts)
     -- The angle of attack reads the level table's value in the start state.
     local gamma = math.atan2(p.w, p.V) * DEG
     p.alpha_off = interp(cfg.alpha_level_table, p.V * 3.6) - (p.theta - gamma)
-    p.rpm = interp(RPM_BY_C, c)
+    p.rpm_by_c = opts.rpm_by_c or RPM_BY_C
+    p.rpm = interp(p.rpm_by_c, c)
     p.rpm0 = p.rpm
     p.rpm_lift = opts.rpm_lift
     -- Engines 92 % unless `eng` holds them elsewhere (amendment 2a's 78.5 %).
@@ -298,6 +324,10 @@ function T.new(opts)
         p.grid_t = 0.0
     end
     p.lend = opts.lend
+    if opts.settle ~= nil then
+        p.settle = opts.settle
+        p.settle_theta0, p.settle_phi0 = p.theta, p.phi
+    end
     if opts.yaw ~= nil then
         local y = {}
         for k, v in pairs(opts.yaw) do y[k] = v end
@@ -457,6 +487,10 @@ function T.step(p, written)
         local p_kin = -psi_dot * sinth
         local p_dot = gr * (le - p.ref.l) + cfg.roll_from_stick * (se - p.ref.s)
             + cfg.roll_from_pedal_left * (de - p.ref.d) - 2.5 * (p.p - p_kin)
+        if p.settle ~= nil then
+            q_dot = q_dot + p.settle.d_p * p.q + p.settle.h_p * (p.theta - p.settle_theta0)
+            p_dot = p_dot + p.settle.d_r * p.p + p.settle.h_r * (p.phi - p.settle_phi0)
+        end
         local theta_dot = (p.q - psi_dot * costh * sinphi) / math.max(cosphi, 0.05)
         local phi_dot = p.p + psi_dot * sinth
         local a_u = G * (n * cosphi * costh - 1.0) - p.lift_per_vs * p.w
@@ -482,7 +516,7 @@ function T.step(p, written)
         p.psi_dot, p.theta_dot, p.phi_dot = psi_dot, theta_dot, phi_dot
         p.r = psi_dot * costh * cosphi - theta_dot * sinphi
         p.q_dot_true = q_dot
-        local rpm_target = interp(RPM_BY_C, ce)
+        local rpm_target = interp(p.rpm_by_c, ce)
         p.rpm = p.rpm + (rpm_target - p.rpm) * math.min(1.0, h / 1.0)
     end
     p.t = p.t + dt
@@ -597,7 +631,7 @@ step_slow = function(p, written)
         p.acc = { f = a_f, r = a_r, u = a_u }
         p.psi_dot, p.theta_dot, p.phi_dot = r, theta_dot, phi_dot
         p.q_dot_true = q_dot
-        local rpm_target = interp(RPM_BY_C, ce)
+        local rpm_target = interp(p.rpm_by_c, ce)
         p.rpm = p.rpm + (rpm_target - p.rpm) * math.min(1.0, h / 1.0)
     end
     local u = T.slow_air(p)
@@ -814,5 +848,9 @@ function T.run_case(L, S, profile, plant_opts, goal, duration_s, on_step)
     res.state = state
     return res
 end
+
+-- BL-21 stage 2f, point 4: the Mi-8's own collective->RPM curve (see
+-- `RPM_BY_C_MI8`'s own comment), for `T.new`'s `rpm_by_c` option.
+T.RPM_BY_C_MI8 = RPM_BY_C_MI8
 
 return T

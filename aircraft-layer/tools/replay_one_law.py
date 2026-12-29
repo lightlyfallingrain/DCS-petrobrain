@@ -541,20 +541,42 @@ _LAW_FIELDS = (
     "seat_y",
 )
 
-#: Seat cockpit args (pitch, roll, collective, pedals) and the command-domain sign of each
-#: (`flight_control.lua`'s `SEAT_ARGS` and `SIGN`).
-_SEAT_ARGS = {
-    "pilot": ("a1100", "a1101", "a1102", "a1103"),
-    "operator": ("a1110", "a1111", "a1112", "a1113"),
+#: Seat cockpit args (pitch, roll, collective, pedals), by aircraft, and the command-domain
+#: affine of each (`flight_control.lua`'s `SEAT_ARGS`/`SIGN`/`AXIS_SCALE`/`AXIS_OFFSET`):
+#: `command = scale * argument + offset`. The Mi-24P's four axes are a bare sign (offset 0); the
+#: Mi-8's collective is the affine `command = 1 - 2 * argument` (BL-21 stage 2f, point 2) -- one
+#: measured set only, reused for both seats there (`profiles/mi-8mt.lua`'s own comment).
+_SEAT_ARGS_BY_AIRCRAFT = {
+    "Mi-24P": {
+        "pilot": ("a1100", "a1101", "a1102", "a1103"),
+        "operator": ("a1110", "a1111", "a1112", "a1113"),
+    },
+    "Mi-8MT": {
+        "pilot": ("a180", "a181", "a191", "a266"),
+        "operator": ("a180", "a181", "a191", "a266"),
+    },
 }
-_SEAT_SIGN = (1.0, 1.0, -1.0, -1.0)
+_SEAT_SCALE_BY_AIRCRAFT = {
+    "Mi-24P": (1.0, 1.0, -1.0, -1.0),
+    "Mi-8MT": (1.0, 1.0, -2.0, -1.0),
+}
+_SEAT_OFFSET_BY_AIRCRAFT = {
+    "Mi-24P": (0.0, 0.0, 0.0, 0.0),
+    "Mi-8MT": (0.0, 0.0, 1.0, 0.0),
+}
 _OUT_LABELS = ("out_pitch", "out_roll", "out_collective", "out_pedals")
 
+
 #: What both Lua drivers start with: the profile, the law and `flight_control.lua`'s startup
-#: `fc_limits`, the values a take flies with.
-_LUA_HEAD = r"""
+#: `fc_limits`, the values a take flies with. `aircraft` keys `flight_profile.lua`'s
+#: `PROFILES` table (BL-21 stage 2f: `--aircraft`, default "Mi-24P").
+def _lua_head(aircraft: str) -> str:
+    return (
+        r"""
 local dir = arg[1]
-local P = dofile(dir .. "/flight_profile.lua").PROFILES["Mi-24P"]
+local P = dofile(dir .. "/flight_profile.lua").PROFILES["""
+        + repr(aircraft).replace("'", '"')
+        + r"""]
 local L = dofile(dir .. "/flight_law_one.lua")
 local LIMITS = {
     takeover_level_bank_deg = 5.0, floor_agl_m = 50.0, max_ias_kmh = 280.0,
@@ -564,10 +586,13 @@ local LIMITS = {
     vrs_max_descent_mps = 4.0, vrs_tight_max_descent_mps = 2.0,
 }
 """
+    )
 
-_LAW_DRIVER = (
-    _LUA_HEAD
-    + r"""
+
+def _law_driver(aircraft: str) -> str:
+    return (
+        _lua_head(aircraft)
+        + r"""
 local S = dofile(dir .. "/flight_signals.lua")
 local CFG = P.one_law
 local NAMES = {}
@@ -654,7 +679,7 @@ for line in io.lines() do
     end
 end
 """
-)
+    )
 
 
 def _lua_executable() -> str | None:
@@ -665,24 +690,29 @@ def _lua_executable() -> str | None:
     return None
 
 
-def _flown_seat(session: Sequence[Record]) -> str:
+def _flown_seat(session: Sequence[Record], aircraft: str = "Mi-24P") -> str:
     """The seat whose cockpit args match the written command best (`out_*`); the pilot's when
     nothing was written."""
+    seat_args = _SEAT_ARGS_BY_AIRCRAFT[aircraft]
+    scale = _SEAT_SCALE_BY_AIRCRAFT[aircraft]
+    offset = _SEAT_OFFSET_BY_AIRCRAFT[aircraft]
     best, best_err = "pilot", math.inf
-    for seat, labels in _SEAT_ARGS.items():
+    for seat, labels in seat_args.items():
         errs = []
         for record in session:
-            for label, sign, out in zip(labels, _SEAT_SIGN, _OUT_LABELS, strict=True):
+            for k, (label, out) in enumerate(zip(labels, _OUT_LABELS, strict=True)):
                 arg_v, out_v = num(record, label), num(record, out)
                 if arg_v is not None and out_v is not None:
-                    errs.append(abs(sign * arg_v - out_v))
+                    errs.append(abs(scale[k] * arg_v + offset[k] - out_v))
         if errs and statistics.fmean(errs) < best_err:
             best, best_err = seat, statistics.fmean(errs)
     return best
 
 
-def _law_rows(session: Sequence[Record]) -> list[str]:
-    seat = _SEAT_ARGS[_flown_seat(session)]
+def _law_rows(session: Sequence[Record], aircraft: str = "Mi-24P") -> list[str]:
+    seat = _SEAT_ARGS_BY_AIRCRAFT[aircraft][_flown_seat(session, aircraft)]
+    scale = _SEAT_SCALE_BY_AIRCRAFT[aircraft]
+    offset = _SEAT_OFFSET_BY_AIRCRAFT[aircraft]
     out = []
     for record in session:
         values: list[str] = []
@@ -690,7 +720,7 @@ def _law_rows(session: Sequence[Record]) -> list[str]:
             if name.startswith("seat_"):
                 k = ("seat_p", "seat_r", "seat_c", "seat_y").index(name)
                 v = num(record, seat[k])
-                v = None if v is None else _SEAT_SIGN[k] * v
+                v = None if v is None else scale[k] * v + offset[k]
             else:
                 v = num(record, name)
             values.append("n" if v is None else repr(v))
@@ -740,10 +770,13 @@ def _run_lua(driver: str, args: Sequence[str], rows: Sequence[str]) -> list[str]
     return proc.stdout.splitlines()
 
 
-def run_law(session: Sequence[Record]) -> list[LawStep]:
+def run_law(session: Sequence[Record], aircraft: str = "Mi-24P") -> list[LawStep]:
     """Steps `flight_law_one.update` over one session in a Lua interpreter (see the module
-    docstring); empty without one."""
-    out = _run_lua(_LAW_DRIVER, [",".join(_LAW_FIELDS)], _law_rows(session))
+    docstring); empty without one. `aircraft` keys `flight_profile.lua`'s `PROFILES`
+    (BL-21 stage 2f, default "Mi-24P")."""
+    out = _run_lua(
+        _law_driver(aircraft), [",".join(_LAW_FIELDS)], _law_rows(session, aircraft)
+    )
     steps = []
     for line in out:
         tok = line.split()
@@ -1458,9 +1491,10 @@ def _inside_for_good(rows: Sequence[tuple[float, float]], t0: float) -> float | 
 #: The plan's own generator from rest to a height change, its top rate set to a given rate
 #: ("the plan drawn for the rate held"): one line in per change, `change m, rate m/s, IAS
 #: km/h`; one line out, the time after which it stays within 2 m of the change.
-_PLAN_DRIVER = (
-    _LUA_HEAD
-    + r"""
+def _plan_driver(aircraft: str) -> str:
+    return (
+        _lua_head(aircraft)
+        + r"""
 local dt, inside = 0.038, 2.0
 for line in io.lines() do
     local change, rate, ias = line:match("(%S+) (%S+) (%S+)")
@@ -1481,16 +1515,20 @@ for line in io.lines() do
     print(string.format("%.3f", t_out))
 end
 """
-)
+    )
 
 
-def plan_times(changes: Sequence[tuple[float, float, float]]) -> list[float]:
+def plan_times(
+    changes: Sequence[tuple[float, float, float]], aircraft: str = "Mi-24P"
+) -> list[float]:
     """For each (change m, rate held m/s, IAS km/h), the time the height plan's own generator
     takes to stay within 2 m of the change with its top rate set to the rate held. Needs a Lua
-    interpreter."""
+    interpreter. `aircraft` keys `flight_profile.lua`'s `PROFILES` (BL-21 stage 2f)."""
     if not changes:
         return []
-    out = _run_lua(_PLAN_DRIVER, [], [f"{c!r} {r!r} {v!r}" for c, r, v in changes])
+    out = _run_lua(
+        _plan_driver(aircraft), [], [f"{c!r} {r!r} {v!r}" for c, r, v in changes]
+    )
     return [float(line) for line in out]
 
 
@@ -1659,9 +1697,11 @@ def change_report(session: Sequence[Record]) -> list[str]:
 _GROUND_STEP_M = 200.0
 _GROUND_ROWS = 5
 
-_GROUND_DRIVER = (
-    _LUA_HEAD
-    + r"""
+
+def _ground_driver(aircraft: str) -> str:
+    return (
+        _lua_head(aircraft)
+        + r"""
 local CFG = P.one_law
 local function finite(v) return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge end
 local function fmt(v) return finite(v) and string.format("%.5f", v) or "n" end
@@ -1708,7 +1748,7 @@ for line in io.lines() do
         allowed == false and "none" or fmt(allowed)))
 end
 """
-)
+    )
 
 
 @dataclass(frozen=True)
@@ -1732,7 +1772,7 @@ def _ground_under(record: Record) -> float | None:
 
 
 def ground_rows(session: Sequence[Record]) -> list[str]:
-    """One input line per row for `_GROUND_DRIVER`: time, the ground under him, the sea-level
+    """One input line per row for `_ground_driver`: time, the ground under him, the sea-level
     height, the vertical speed, the ground speed, the AGL goal, the engine RPM, then the recorded
     ground on the track every 200 m to 1000 m ahead (the leg itself, where the aircraft later
     was: the distance flown is the ground speed integrated), `n` past the recording's end."""
@@ -1774,11 +1814,12 @@ def ground_rows(session: Sequence[Record]) -> list[str]:
     return out
 
 
-def run_ground(session: Sequence[Record]) -> list[GroundStep]:
+def run_ground(session: Sequence[Record], aircraft: str = "Mi-24P") -> list[GroundStep]:
     """The recorded leg through the one law's ground functions (`ground_line`, `need_ahead`,
-    `speed_allowed`, `ground_mode`), row by row; raises without a Lua interpreter."""
+    `speed_allowed`, `ground_mode`), row by row; raises without a Lua interpreter. `aircraft`
+    keys `flight_profile.lua`'s `PROFILES` (BL-21 stage 2f, default "Mi-24P")."""
     rows = [r for r in session if num(r, "t") is not None]
-    out = _run_lua(_GROUND_DRIVER, [], ground_rows(rows))
+    out = _run_lua(_ground_driver(aircraft), [], ground_rows(rows))
     return [
         GroundStep(
             t=float(tok[0]),
@@ -1844,6 +1885,7 @@ def report(
     with_movements: bool,
     with_law: bool = False,
     with_ground: bool = False,
+    aircraft: str = "Mi-24P",
 ) -> list[str]:
     lines = []
     for k, session in enumerate(sessions(records), start=1):
@@ -1893,7 +1935,7 @@ def report(
                 lines.append(f"{name} ({label}): {len(moves)} movements")
                 lines.extend(movement_table(moves))
         if with_law:
-            steps = run_law(session)
+            steps = run_law(session, aircraft)
             lines.extend(law_report(steps))
             if with_movements:
                 for k, name in ((0, "stick"), (1, "roll stick"), (3, "pedals")):
@@ -1902,7 +1944,7 @@ def report(
                     lines.append(f"one law's {name}: {len(moves)} movements")
                     lines.extend(movement_table(moves))
         if with_ground:
-            lines.extend(ground_report(session, run_ground(session)))
+            lines.extend(ground_report(session, run_ground(session, aircraft)))
     return lines
 
 
@@ -1922,12 +1964,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="replay the recorded leg through the one law's ground functions (needs luajit or lua)",
     )
+    parser.add_argument(
+        "--aircraft",
+        choices=sorted(_SEAT_ARGS_BY_AIRCRAFT),
+        default="Mi-24P",
+        help="the flown aircraft, for the profile and seat args a trace is replayed against"
+        ' (BL-21 stage 2f; default "Mi-24P")',
+    )
     args = parser.parse_args(argv)
     for path in args.traces:
         with path.open(encoding="utf-8", errors="replace") as handle:
             records = parse_trace(handle)
         print(f"# {path} ({len(records)} trace lines)")
-        for line in report(records, args.movements, args.law, args.ground):
+        for line in report(
+            records, args.movements, args.law, args.ground, args.aircraft
+        ):
             print(line)
     return 0
 
