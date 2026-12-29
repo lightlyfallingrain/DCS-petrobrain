@@ -9406,6 +9406,7 @@ class TestBrainCatalogueFromShippedRules:
         """A new slot type in a rule file is noticed here, not guessed at."""
         catalogue = self._console().brain_catalogue
         assert catalogue.skipped == (
+            ("send_wingman_mark", "slot type 'mark_recipient' is not for the brain"),
             ("set_mark_snail", "slot type 'IRSA' is not for the brain"),
         )
 

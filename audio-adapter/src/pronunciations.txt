@@ -35,7 +35,7 @@
 # THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-# absent: boresight erm juliett observ waypoint xray
+# absent: boresight dragonfly erm juliett observ waypoint xray
 a AX
 aaa T R IH P AX L EY
 abort AX B AO R T

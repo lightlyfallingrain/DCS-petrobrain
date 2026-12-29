@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from perception.radio_report import TargetReport
+from wingbrain.radio_mark import MarkReport
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,16 @@ class RadioContactCall:
     correlation_id: str | None
 
 
-RadioReception = RadioCommand | RadioContactCall
+@dataclass(frozen=True)
+class RadioMarkCall:
+    report: MarkReport
+    recipients: frozenset[int]
+    transmission: tuple[str, int]
+    frequency_hz: int
+    correlation_id: str
+
+
+RadioReception = RadioCommand | RadioContactCall | RadioMarkCall
 
 
 @dataclass(frozen=True)
@@ -241,11 +251,31 @@ class RadioClient:
             ):
                 continue
             if row["from"] == "petrovich":
-                report = TargetReport.from_wire(data)
                 correlation = row.get("correlation_id")
                 addressed = frozenset(
                     n for n, _ in members if member_id(n) in recipients
                 )
+                if data.get("kind") == "mark":
+                    mark = MarkReport.from_wire(data)
+                    if (
+                        mark is not None
+                        and isinstance(correlation, str)
+                        and len(correlation) == 32
+                    ):
+                        if isinstance(mark.addressee, int):
+                            addressed &= {mark.addressee}
+                        if addressed:
+                            commands.append(
+                                RadioMarkCall(
+                                    mark,
+                                    addressed,
+                                    (epoch, row_seq),
+                                    frequency_hz,
+                                    correlation,
+                                )
+                            )
+                    continue
+                report = TargetReport.from_wire(data)
                 if report is not None and addressed:
                     commands.append(
                         RadioContactCall(

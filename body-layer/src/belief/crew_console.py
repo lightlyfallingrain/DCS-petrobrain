@@ -2506,6 +2506,9 @@ class CrewConsole:
             config_error_pending=self.config_error_pending,
             command_reset_slow_pending=self.command_reset_slow_pending,
             rule_runner=self.rule_runner,
+            # The playback sink is service wiring. Each radio exchange
+            # expires its own pending state against the mission roster.
+            wingman_playback_ended=self.wingman_playback_ended,
             _ever_enabled_rule_ids=self._ever_enabled_rule_ids,
         )
 
@@ -4075,6 +4078,14 @@ class CrewConsole:
             return [render_unable(outcome.reason or "NO_SUCH_COMMAND").text]
         return self._dispatch_rule(token, slots)
 
+    def stage_mark_send(self, send: Callable[[str | None], None]) -> bool:
+        """Bind the mark send to this speech dispatch's acknowledgement."""
+        state = self._dispatch_write_buffer_local
+        if not getattr(state, "mark_send_active", False):
+            return False
+        state.mark_send = send
+        return True
+
     def drain_pending_rule_dispatch(self, now_sim: float) -> list[str]:
         """The hold-and-retry. Called once per poll from `body.py`, beside
         `drain_ai_pilot_wheel_speech`, after `advance_parked_flight_state`
@@ -4290,12 +4301,20 @@ class CrewConsole:
         # `elif token in self.enabled_rule_ids` branch below) -- wait for
         # Lua.
         deferred_flight_readback = False
+        mark_send: Callable[[str | None], None] | None = None
         if token in self.enabled_rule_ids:
             self.rule_speech_context = (now_sim, correlation_id, token)
+            dispatch = self._dispatch_write_buffer_local
+            dispatch.mark_send_active = token == "send_wingman_mark"
+            dispatch.mark_send = None
             try:
                 lines = self._handle_rule(token, slots, now_sim)
+                if lines == ["Copy."]:
+                    mark_send = dispatch.mark_send
             finally:
                 self.rule_speech_context = None
+                dispatch.mark_send_active = False
+                dispatch.mark_send = None
             # A flight-category rule's own readback may cut off an
             # in-flight routine callout (`CalloutScheduler.note_urgent`,
             # `_print`'s `bypass_gate` path): steering by voice is the one
@@ -4363,6 +4382,10 @@ class CrewConsole:
             target_choice = (
                 asked if asked is not None and asked.asked_sim == now_sim else None
             )
+            spoken_mark_ack = mark_send is not None and self._voiced()
+            if mark_send is not None and spoken_mark_ack:
+                correlation_id = correlation_id or uuid.uuid4().hex
+                mark_send(correlation_id)
             self._print(
                 lines,
                 now_sim,
@@ -4372,6 +4395,8 @@ class CrewConsole:
                 confirm=confirm,
                 target_choice=target_choice,
             )
+            if mark_send is not None and not spoken_mark_ack:
+                mark_send(None)
             if target_choice is not None:
                 self._pending_target_choice = replace(
                     target_choice, expires_sim=self._repair_expiry()

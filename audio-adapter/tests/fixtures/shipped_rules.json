@@ -589,6 +589,14 @@
   "channel": "ics"
  },
  {
+  "id": "send_wingman_mark",
+  "patterns": [
+   "send mark <index:quantity> to <recipient:mark_recipient>"
+  ],
+  "category": "always",
+  "channel": "ics"
+ },
+ {
   "id": "set_altitude",
   "patterns": [
    "altitude <altitude_m:quantity> [<reference:radar|barometric>]"

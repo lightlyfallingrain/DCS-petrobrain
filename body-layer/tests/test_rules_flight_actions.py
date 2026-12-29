@@ -175,6 +175,7 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "briefing",
         "fence_in",
         "fence_out",
+        "send_wingman_mark",
         "mark_here",
         "mark_target",
         "set_mark_from",

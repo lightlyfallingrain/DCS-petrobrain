@@ -212,6 +212,7 @@ class Wingbrain:
             maxlen=2
         )
         self.radio_objects = RadioObjectIndex()
+        self.marks: dict[int, str] = {}
         self._belief_time: float | None = None
         #: The belief contact the player set as this wingman's target (WB-7).
         self.target_contact: str | None = None
