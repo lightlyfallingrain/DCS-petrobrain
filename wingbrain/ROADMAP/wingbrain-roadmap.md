@@ -12,10 +12,11 @@
 
 ## Deferred
 
-- [[WB-B1]] — Steering waypoints disturb the flight plan route
 - [[WB-B2]] — Take control of wingman flight right after takeoff
 
 ## Closed IDs
+
+- [WB-B1](WB-B1.md) — Steering waypoints disturb the flight plan route (rejected)
 
 - [[WB-B7]] — Incoming fire detection research
 
