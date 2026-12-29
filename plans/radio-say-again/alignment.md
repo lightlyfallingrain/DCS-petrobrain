@@ -17,3 +17,13 @@ The player can recover a missed radio call without identifying the speaker or re
 - E6. Repeating speech preserves the original information without issuing orders, sharing data again or triggering new acknowledgements. A second request can recover the same words.
 
 No blocking question. The user requested the bare phrase. Additional addressed recall behavior is unspecified. Next, the architect should trace the bare phrase through radio recognition and verify coverage of the different speakers and callsign formats.
+
+## Plan check
+
+Goal Aligner · bf26361eedafd0fd76f7b47326c85ee3e8ae1e4a · ALIGNED
+
+- E1–E3. Selecting by transmission sequence and retaining the original words and speaker gives one full repeat. The proposed callsign check also covers empty full turns and the custom mark acknowledgements in mark_radio.py.
+- E4–E5. Radio recognition, voice selection, mission boundary and sender checks support both radio voices on the selected frequency.
+- E6. Speech-only repeats omit the original report and playback identifier. The original order and report cannot run again through the repeat.
+
+The inferred defaults above remain assumptions. No blocking questions. Proceed with implementation and the planned offline checks.
