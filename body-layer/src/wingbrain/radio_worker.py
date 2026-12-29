@@ -16,6 +16,7 @@ from wingbrain.radio_client import (
     RadioCommand,
     RadioReception,
 )
+from wingbrain.radio_mark import MarkReport
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +36,11 @@ class _PlayerTransmission:
 
 
 @dataclass(frozen=True)
-class _ContactTransmission:
+class _PetrovichTransmission:
     speech: str
-    report: TargetReport
+    report: TargetReport | MarkReport
     correlation_id: str
+    expected_session: tuple[int, str] | None = None
 
 
 class RadioWorker:
@@ -51,7 +53,7 @@ class RadioWorker:
         self._condition = Condition()
         self._roster = _Roster(None, ())
         self._poll_due = False
-        self._outbound: deque[_PlayerTransmission | _ContactTransmission] = deque(
+        self._outbound: deque[_PlayerTransmission | _PetrovichTransmission] = deque(
             maxlen=16
         )
         self._received: deque[RadioReception] = deque(maxlen=128)
@@ -166,9 +168,21 @@ class RadioWorker:
     def transmit_contact(
         self, speech: str, report: TargetReport, correlation_id: str
     ) -> None:
-        self._enqueue(_ContactTransmission(speech, report, correlation_id))
+        self._enqueue(_PetrovichTransmission(speech, report, correlation_id))
 
-    def _enqueue(self, call: _PlayerTransmission | _ContactTransmission) -> None:
+    def transmit_mark(
+        self,
+        speech: str,
+        report: MarkReport,
+        correlation_id: str,
+        mission: int,
+        epoch: str,
+    ) -> None:
+        self._enqueue(
+            _PetrovichTransmission(speech, report, correlation_id, (mission, epoch))
+        )
+
+    def _enqueue(self, call: _PlayerTransmission | _PetrovichTransmission) -> None:
         with self._condition:
             if self._closed:
                 return
@@ -228,8 +242,13 @@ class RadioWorker:
                     # Establish the current mission and members before sending.
                     self._poll(roster)
                     last_polled_roster = roster
-                if isinstance(call, _ContactTransmission) and self._still_current(
-                    roster
+                if (
+                    isinstance(call, _PetrovichTransmission)
+                    and self._still_current(roster)
+                    and (
+                        call.expected_session is None
+                        or call.expected_session == (roster.mission, self._client.epoch)
+                    )
                 ):
                     self._client.transmit(
                         "petrovich",

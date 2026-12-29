@@ -111,6 +111,7 @@ class MarkActionOps:
     add: Callable[[int, int, str | None], dict[str, object]] | None = None
     get: Callable[[int], dict[str, object]] | None = None
     count: Callable[[], dict[str, object]] | None = None
+    send_to: Callable[[int, str], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -973,6 +974,17 @@ def _mark_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
     return ctx.mark_ops.count()
 
 
+def _mark_send_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    recipient = args["recipient"]
+    assert isinstance(recipient, str)
+    if ctx.mark_ops is None or ctx.mark_ops.send_to is None:
+        return {"ok": True, "text": "Unable, radio unavailable."}
+    return {
+        "ok": True,
+        "text": ctx.mark_ops.send_to(_int_arg(args, "index"), recipient),
+    }
+
+
 #: `mark.*` -- the pilot-pinned,
 #: numbered crew reference point ("mark N" / "unable, <why>"). Every
 #: action delegates to `ActionContext.mark_ops`'s closures (built in
@@ -991,6 +1003,14 @@ def _mark_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
 #: actual backstop regardless of this ceiling.
 MARK_ACTIONS: tuple[Action, ...] = (
     Action(name="here", params=(), invoke=_mark_here),
+    Action(
+        name="send_to",
+        params=(
+            ActionParam(name="index", lo=1, hi=9999),
+            ActionParam(name="recipient", kind="str"),
+        ),
+        invoke=_mark_send_to,
+    ),
     Action(
         name="add",
         params=(

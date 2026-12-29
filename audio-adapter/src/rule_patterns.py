@@ -155,6 +155,9 @@ class LiteralElement:
     word: str
 
 
+_CALLSIGN_SLOT_TYPES = frozenset({"callsign", "mark_recipient"})
+
+
 @dataclass(frozen=True)
 class SlotElement:
     name: str
@@ -164,8 +167,14 @@ class SlotElement:
     def consume(
         self, words: list[str], idx: int, stop: frozenset[str]
     ) -> tuple[object, int] | None:
-        if self.type_name == "callsign":
-            return _consume_callsign(words, idx, stop, self.callsign_flights)
+        if self.type_name in _CALLSIGN_SLOT_TYPES:
+            return _consume_callsign(
+                words,
+                idx,
+                stop,
+                self.callsign_flights,
+                allow_flight=self.type_name == "mark_recipient",
+            )
         return SLOT_TYPES[self.type_name].consume(words, idx, stop)
 
 
@@ -218,6 +227,8 @@ def _consume_callsign(
     idx: int,
     stop: frozenset[str],
     flights: frozenset[str] = frozenset(),
+    *,
+    allow_flight: bool = False,
 ) -> tuple[str, int] | None:
     if idx >= len(words) or words[idx] in stop:
         return None
@@ -225,6 +236,8 @@ def _consume_callsign(
     prefix = ""
     digits = ""
     first = words[idx]
+    if allow_flight and first == "flight":
+        return "flight", idx + 1
     if first in RADIO_CALLSIGNS and first not in _WORD_DIGITS:
         return str(RADIO_CALLSIGNS[first]), idx + 1
     named = _NAMED_CALLSIGN_TOKEN.fullmatch(first)
@@ -471,6 +484,10 @@ def _consume_quantity(
     composed natural-number word/phrase -- see `_consume_natural_number`.
     No range check of its own; a command using this slot (e.g. an
     altitude/speed amount) applies whatever range makes sense for it."""
+    if "to" in stop and "to" in words[idx:]:
+        # A required literal to separates the mark number from its addressee.
+        # Outside that grammar "to" can still be heard as the digit two.
+        words = words[: words.index("to", idx)]
     result = _consume_natural_number(words, idx, 1, 4, stop)
     if result is None:
         return None
@@ -918,6 +935,11 @@ SLOT_TYPES: dict[str, SlotType] = {
         "report_filters", _consume_filters, lambda: "armor north"
     ),
     "callsign": SlotType("callsign", _consume_callsign, lambda: "dragonfly one"),
+    "mark_recipient": SlotType(
+        "mark_recipient",
+        lambda words, i, stop: _consume_callsign(words, i, stop, allow_flight=True),
+        lambda: "flight",
+    ),
     "angle": SlotType("angle", _consume_angle, lambda: "two zero"),
     # This sample value, used only by the collision check's own probe
     # (never the accepted grammar, which takes any 0-359 value), must not
@@ -1097,7 +1119,9 @@ def _parse_element(token: str, callsign_flights: frozenset[str]) -> Element:
         if spec not in SLOT_TYPES:
             raise PatternError(f"unknown slot type {spec!r} in {token!r}")
         return SlotElement(
-            name, spec, callsign_flights if spec == "callsign" else frozenset()
+            name,
+            spec,
+            callsign_flights if spec in _CALLSIGN_SLOT_TYPES else frozenset(),
         )
     if not token:
         raise PatternError("empty literal in pattern")
@@ -1438,6 +1462,7 @@ TARGETING_RULE_IDS = frozenset(
         "disengage",
     }
 )
+_EXACT_RULE_IDS = TARGETING_RULE_IDS | {"send_wingman_mark"}
 
 
 def match_rule_with_ratio(
@@ -1454,7 +1479,7 @@ def match_rule_with_ratio(
     best: tuple[dict[str, object], float, bool] | None = None
     for pattern in rule.patterns:
         result = match_pattern_with_ratio(pattern.elements, words)
-        if result is None or (rule.id in TARGETING_RULE_IDS and result[1] != 1.0):
+        if result is None or (rule.id in _EXACT_RULE_IDS and result[1] != 1.0):
             continue
         if best is None or result[1] > best[1]:
             best = result
@@ -1569,9 +1594,11 @@ def _could_be_value(word: str, elements: tuple[Element, ...]) -> bool:
     callsign = _NAMED_CALLSIGN_TOKEN.fullmatch(word)
     if callsign is not None and any(
         isinstance(e, SlotElement)
-        and e.type_name == "callsign"
+        and e.type_name in _CALLSIGN_SLOT_TYPES
         and (
             callsign[1] == FIXED_CALLSIGN_NAME
+            or e.type_name == "mark_recipient"
+            and word == "flight"
             or any(flight[:-1] == callsign[1] for flight in e.callsign_flights)
         )
         for e in elements
@@ -1788,7 +1815,7 @@ def likely_match(rule: CompiledRule, words: list[str]) -> Alignment | None:
     heard; a short one needs one, and a ratio of at least
     `LIKELY_SHORT_FLOOR` (one miss in a two-word command is half of it,
     so the floor is what keeps noise out)."""
-    if rule.id in TARGETING_RULE_IDS:
+    if rule.id in _EXACT_RULE_IDS:
         return None
     holdable = is_holdable(rule)
     min_heard = LIKELY_MIN_LITERALS_HEARD if holdable else 1
@@ -1862,7 +1889,7 @@ def _lead_item(element: Element, slots: Mapping[str, object]) -> dict[str, str] 
                 return {"kind": "metres", "text": str(value)}
             return {"kind": "number", "text": str(value)}
         if isinstance(value, str):
-            if element.type_name == "callsign" and not value.isdecimal():
+            if element.type_name in _CALLSIGN_SLOT_TYPES and not value.isdecimal():
                 return {"kind": "word", "text": value}
             return {"kind": "digits", "text": value}
     return None
@@ -2440,13 +2467,18 @@ def _words_in(elements: tuple[Element, ...], letters: bool = True) -> list[str]:
         elif isinstance(element, SlotElement) and element.type_name == "formation":
             words.extend(word for name in _FORMATION_NAMES for word in name.split())
             words.extend(_FORMATION_SPACINGS)
-        elif isinstance(element, SlotElement) and element.type_name == "callsign":
+        elif (
+            isinstance(element, SlotElement)
+            and element.type_name in _CALLSIGN_SLOT_TYPES
+        ):
             words.extend(
                 sorted(
                     {flight[:-1] for flight in element.callsign_flights}
                     | {FIXED_CALLSIGN_NAME}
                 )
             )
+            if element.type_name == "mark_recipient":
+                words.append("flight")
         elif isinstance(element, OptionalElement):
             words.extend(_words_in(element.elements, letters))
     return words
@@ -2673,6 +2705,13 @@ def digit_hazards(rules: tuple[CompiledRule, ...] | list[CompiledRule]) -> list[
     hazards: list[str] = []
     for rule in rules:
         for pattern in rule.patterns:
+            # The required destination disambiguates the spoken mark
+            # number from the literal separator in these complete patterns.
+            if (
+                pattern.pattern
+                == "send mark <index:quantity> to <recipient:mark_recipient>"
+            ):
+                continue
             for slot_name, followers in _slot_followers(pattern.elements, frozenset()):
                 for word in sorted(followers):
                     digit = resolve_digit_word(word)

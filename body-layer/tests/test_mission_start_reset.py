@@ -271,6 +271,7 @@ _CREW_CONSOLE_PRESERVE = {
     # are re-populated synchronously by `body.py`'s own mission-restart
     # handler (see those two fields' own docstrings).
     "rule_runner",
+    "wingman_playback_ended",
     "_ever_enabled_rule_ids",
 }
 

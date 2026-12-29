@@ -109,6 +109,10 @@ _IRSA: dict[str, str] = {
 }
 
 
+def phonetic_letter(letter: str) -> str:
+    return _IRSA.get(letter.upper(), letter)
+
+
 @dataclass(frozen=True)
 class LeadItem:
     """One readback item from the adapter: a fixed word, or a held value
@@ -240,7 +244,7 @@ def _say_number(text: str) -> str:
 
 def _say_lead_item(item: LeadItem) -> str:
     if item.kind == "letter":
-        return _IRSA.get(item.text.upper(), item.text)
+        return phonetic_letter(item.text)
     if item.kind == "number":
         return _say_number(item.text)
     if item.kind == "digits":

@@ -30,6 +30,7 @@ from wingbrain.radio_client import (
     RadioClient,
     RadioCommand,
     RadioContactCall,
+    RadioMarkCall,
     RadioReception,
     member_id,
 )
@@ -269,6 +270,7 @@ class WingmanRadio:
         contacts: ContactRadio | None = None,
         request_formation: Callable[[str], bool] | None = None,
         request_cover_me: Callable[[], None] | None = None,
+        receive_mark: Callable[[RadioMarkCall], None] | None = None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -284,8 +286,13 @@ class WingmanRadio:
         self._contacts = contacts
         self._request_formation = request_formation
         self._request_cover_me = request_cover_me
+        self._receive_mark = receive_mark
 
     def receive(self, call: RadioReception) -> bool:
+        if isinstance(call, RadioMarkCall):
+            if self._receive_mark is not None:
+                self._receive_mark(call)
+            return False
         if isinstance(call, RadioContactCall):
             if self._contacts is not None:
                 self._contacts.receive(call)

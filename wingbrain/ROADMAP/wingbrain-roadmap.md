@@ -11,6 +11,8 @@
 - [WB-B12](WB-B12.md) — Visual contact and rejoin for Wingbrain formation flight
 - [WB-B13](WB-B13.md) — Select Wingbrain weapons by target type
 
+- [WB-B15](WB-B15.md) — Send a mark to Wingbrain
+
 ## Deferred
 
 - [[WB-B2]] — Take control of wingman flight right after takeoff

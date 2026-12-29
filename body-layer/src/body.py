@@ -309,6 +309,7 @@ from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
 from dcs_coords import dcs_to_wgs84
 from dcs_coords.projections import THEATRE_PROJECTIONS
+from dcs_coords.snail import dcs_to_snail
 from debug_api import DEFAULT_PORT as DEBUG_API_DEFAULT_PORT
 from debug_api import DebugStateServer, SaidLog
 from detection_trace_writer import DetectionTraceWriter
@@ -417,6 +418,7 @@ from waypoint_api import WaypointApiServer
 from wingbrain.auto_status import AutomaticStatus
 from wingbrain.contact_radio import ContactRadio
 from wingbrain.manager import WingbrainManager
+from wingbrain.mark_radio import MarkRadio
 from wingbrain.radio import WingmanRadio, WingmanSpeech, callsign
 from wingbrain.radio_client import (
     RADIO_CHECK_IN,
@@ -424,6 +426,7 @@ from wingbrain.radio_client import (
     RadioClient,
     valid_radio_addressee,
 )
+from wingbrain.radio_mark import SNAIL_DEPTH
 from wingbrain.radio_replies import WingmanReplies
 from wingbrain.radio_worker import RadioWorker
 
@@ -5965,7 +5968,10 @@ def _mark_position_xz(memory: MissionMemory, index: int) -> tuple[float, float] 
 
 
 def _mark_ops_fn(
-    memory: MissionMemory, runner: ConsolePerceptionRunner, console: CrewConsole
+    memory: MissionMemory,
+    runner: ConsolePerceptionRunner,
+    console: CrewConsole,
+    mark_radio: MarkRadio | None = None,
 ) -> MarkActionOps:
     """Builds `ActionContext.mark_ops` -- the closures
     `rules.actions.MARK_ACTIONS` calls, over the live
@@ -6218,6 +6224,35 @@ def _mark_ops_fn(
         }
         return {"ok": True, "count": len(indices)}
 
+    def send_to(index: int, recipient: str) -> str:
+        theatre = runner.theatre
+        if mark_radio is None:
+            return "Unable, radio unavailable."
+        position = _mark_position_xz(memory, index)
+        if position is None:
+            return f"Unable, no mark {index}."
+        if theatre is None:
+            return "Unable, no grid reference."
+        try:
+            snail = dcs_to_snail(theatre, *position, SNAIL_DEPTH)
+        except ValueError:
+            return "Unable, no grid reference."
+        reading = runner.mission_reading
+        artifact = reading.compact_artifact if reading is not None else None
+        tagged = artifact.get("briefing_facts") if artifact is not None else None
+        facts = tagged.get("value") if isinstance(tagged, Mapping) else None
+        own_name = facts.get("own_callsign") if isinstance(facts, Mapping) else None
+        send, reply = mark_radio.prepare(
+            runner.last_mission_start_sequence,
+            index,
+            snail,
+            recipient,
+            own_name if isinstance(own_name, str) else None,
+        )
+        if send is not None and not console.stage_mark_send(send):
+            return "Unable, radio unavailable."
+        return reply
+
     return MarkActionOps(
         here=here,
         target=target,
@@ -6231,6 +6266,7 @@ def _mark_ops_fn(
         add=add,
         get=get,
         count=count,
+        send_to=send_to,
     )
 
 
@@ -7262,6 +7298,7 @@ def _run_crew_text_poll_loop(
     wingman_replies: WingmanReplies | None = None,
     automatic_status: AutomaticStatus | None = None,
     contact_radio: ContactRadio | None = None,
+    mark_radio: MarkRadio | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -7387,7 +7424,9 @@ def _run_crew_text_poll_loop(
     # "<compass> of mark N" reads mark positions directly.
     crew_console.mark_position = functools.partial(_mark_position_xz, mission_memory)
     if rule_runtime is not None:
-        rule_runtime.ctx.mark_ops = _mark_ops_fn(mission_memory, runner, crew_console)
+        rule_runtime.ctx.mark_ops = _mark_ops_fn(
+            mission_memory, runner, crew_console, mark_radio
+        )
         rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner, crew_console)
     # Same seam, same reason: the brain's tool loop reaches `crew_console`
     # on the REPL/brain thread, and `belief.tool_api.ToolContext` needs a
@@ -7589,6 +7628,10 @@ def _run_crew_text_poll_loop(
                     )
                     if contact_radio is not None:
                         contact_radio.refresh(mission, members)
+                    if mark_radio is not None:
+                        mark_radio.refresh(
+                            mission, members, wingbrain_manager.player_number
+                        )
                     for call in calls:
                         if wingman_radio.receive(call):
                             crew_console.action_file_error_pending = True
@@ -7613,6 +7656,8 @@ def _run_crew_text_poll_loop(
                         crew_console.action_file_error_pending = True
                 if contact_radio is not None:
                     contact_radio.poll()
+                if mark_radio is not None:
+                    mark_radio.poll()
                 if wingman_replies is not None:
                     wingman_replies.poll()
                 if automatic_status is not None:
@@ -10390,6 +10435,12 @@ def main() -> None:
         else None
     )
 
+    mark_radio = (
+        MarkRadio(radio_worker, wingman_replies)
+        if radio_worker is not None and wingman_replies is not None
+        else None
+    )
+
     def _radio_playback(
         correlation_id: str, received_at: float, finished: bool
     ) -> None:
@@ -10397,6 +10448,8 @@ def main() -> None:
             wingman_replies.playback_ended(correlation_id, received_at, finished)
         if contact_radio is not None:
             contact_radio.playback_ended(correlation_id, received_at, finished)
+        if mark_radio is not None:
+            mark_radio.playback_ended(correlation_id, received_at, finished)
 
     if contact_radio is not None:
         crew_console.wingman_share_contact = contact_radio.share
@@ -10423,6 +10476,7 @@ def main() -> None:
         request_formation=wingbrain_manager.request_formation,
         flight_numbers=lambda: (brain.number for brain in wingbrain_manager.wingbrains),
         contacts=contact_radio,
+        receive_mark=mark_radio.receive if mark_radio is not None else None,
         acknowledge_bingo=automatic_status.acknowledge
         if automatic_status is not None
         else None,
@@ -10486,6 +10540,7 @@ def main() -> None:
             wingman_replies,
             automatic_status,
             contact_radio,
+            mark_radio,
         ),
         daemon=True,
     )

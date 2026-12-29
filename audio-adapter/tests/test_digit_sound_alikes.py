@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from command_matcher import match_transcript
 from rule_patterns import (
     CompiledPattern,
     CompiledRule,
@@ -226,3 +227,42 @@ def test_shipped_rule_files_have_no_digit_hazards() -> None:
                 continue
     assert rules, "no patterns found -- the extraction regex is wrong"
     assert digit_hazards(rules) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "slots"),
+    [
+        ("send mark two to flight", {"index": 2, "recipient": "flight"}),
+        ("send mark two to two", {"index": 2, "recipient": "2"}),
+        (
+            "send mark five to Dragonfly one two",
+            {"index": 5, "recipient": "dragonfly12"},
+        ),
+        ("send mark three to flight", {"index": 3, "recipient": "flight"}),
+    ],
+)
+def test_send_mark_destination_disambiguates_to(
+    text: str, slots: dict[str, int | str]
+) -> None:
+    from shipped_rules import SHIPPED
+
+    match = match_transcript(text, SHIPPED)
+    assert match.token == "send_wingman_mark"
+    assert match.slots == slots
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "send mark five to",
+        "send mark five to dragonfly",
+        "send mark five to dragonfly one two flight",
+        "send mark five to some flight",
+        "send mark five too flight",
+    ],
+)
+def test_send_mark_needs_an_explicit_destination(text: str) -> None:
+    from shipped_rules import SHIPPED
+
+    match = match_transcript(text, SHIPPED)
+    assert match.token != "send_wingman_mark"
