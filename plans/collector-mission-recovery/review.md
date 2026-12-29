@@ -1,10 +1,10 @@
 # Collector mission recovery review
 
-Reviewer assessed implementation `89572f31` at handoff `7b913c26`. **APPROVED.**
+Reviewer assessed combined revision `fe580830338fd86f2f3e564d16f17d2aa955e9b8`, including recovery amendment `095f6945`. **APPROVED.**
 
-- Collector starts with a bounded request to the existing loopback command listener. The receiver retries while either matching record is missing and retains receipt time, mission file access and stop state on replay. Normal packets retain their existing handling.
-- The Lua recovery query reads the original flight slots, filters unavailable members and preserves steering. The actual hook was exercised with stubbed DCS callbacks through delayed census, loss, empty flight, stop and the next mission. Mission identity and HTTP response shapes are unchanged.
-- Three recovery tests and 139 Lua syntax tests passed. Direct Lua 5.1 parsing, changed-file Ruff format and lint, aircraft-layer mypy and Git whitespace checks passed. In a separate real collector CLI smoke test, two fresh processes each requested active state and served sequence 2 and AI Two through both HTTP endpoints.
+- The collector requests missing state through the existing loopback listener. Replay retains mission identity, original slot numbers, live roster membership, stop precedence and DCS steering. Prior review exercised two fresh collector processes against the same active sequence using the HTTP endpoints.
+- The amendment preserves replay provenance from the UDP parser through the mission-start HTTP response. Body-layer now adopts a first recovered event after empty polls, loading the briefing route without resetting crew state or arming mission-start triggers. Ordinary launch events and established mission sequences retain existing handling. The prior DoD finding is resolved.
+- Independently ran all 44 body-layer mission-reset tests and both focused aircraft-layer replay and recovery tests on the combined revision. Changed-file Ruff lint and Git whitespace checks passed. The combined tree contains the current integration baseline and the reviewed status-freshness tip.
 - The hook processes requests on simulation frames. Live DCS behaviour remains unverified, including pause timing.
 
-Next action is performance and security review.
+Next action is performance and security review of the recovery amendment.
