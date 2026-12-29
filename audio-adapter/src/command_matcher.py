@@ -1288,6 +1288,10 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
         addressee = int(first)
     elif _radio_address_word(first):
         return miss
+    elif first.isalpha() and (digit := resolve_digit_word(first)) is not None:
+        if digit == "0":
+            return miss
+        addressee = int(digit)
     if (
         isinstance(addressee, int)
         and not first.startswith(FIXED_CALLSIGN_NAME)
