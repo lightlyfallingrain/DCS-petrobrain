@@ -289,6 +289,8 @@ def test_the_radio_prompt_biases_rules_and_addresses() -> None:
         ("Flight", "radio_check_in", "flight"),
         ("Dragonfly one, speed 100", "wingman_speed", "flight"),
         ("Dragonfly one two heading 320", "wingman_heading", 2),
+        ("Dragonfly won to heading 320", "wingman_heading", 2),
+        ("Dragonfly1 to heading 320", "wingman_heading", 2),
         ("Dragonfly 12, heading 320", "wingman_heading", 2),
         ("Dragonfly12, heading 320", "wingman_heading", 2),
         ("Dragonfly12,heading 320", "wingman_heading", 2),
@@ -332,6 +334,12 @@ def test_radio_status_resolves_a_callsign_by_sound() -> None:
     assert match.radio_addressee == 2
 
 
+def test_named_radio_status_resolves_digits_by_sound() -> None:
+    match = match_radio_transcript("Dragonfly one to status", RADIO)
+    assert match.token == "wingman_status"
+    assert match.radio_addressee == 2
+
+
 def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -> None:
     registry = _compiled(("wingman_speed", "speed <speed_kmh:quantity>"))
     assert match_radio_transcript("speed 250", registry.rules).token == "wingman_speed"
@@ -364,6 +372,11 @@ def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -
         ),
         (
             "Two, set radio channel 0 R-828",
+            "wingman_radio_channel",
+            {"channel": 0, "radio": "R-828"},
+        ),
+        (
+            "Two, set radio channel 0 R eight to eight",
             "wingman_radio_channel",
             {"channel": 0, "radio": "R-828"},
         ),

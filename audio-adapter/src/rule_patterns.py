@@ -242,18 +242,23 @@ def _consume_callsign(
         return str(RADIO_CALLSIGNS[first]), idx + 1
     named = _NAMED_CALLSIGN_TOKEN.fullmatch(first)
     if named is not None and first not in _WORD_DIGITS:
-        prefix, digits = named.groups()
-        idx += 1
+        name, attached_digits = named.groups()
+        # A configured flight name takes precedence over a digit homophone.
+        if resolve_digit_word(first, stop) is None or any(
+            flight[:-1] == name for flight in flights
+        ):
+            prefix, digits = name, attached_digits
+            idx += 1
 
     limit = 2 if prefix else 3
     if len(digits) > limit:
         return None
     while idx < len(words) and words[idx] not in stop:
         word = words[idx]
-        part = word if word.isascii() and word.isdecimal() else _WORD_DIGITS.get(word)
+        part = resolve_digit_word(word, stop)
         if part is None and prefix and not digits:
             part = _NORMALIZED_CALLSIGN_PAIRS.get(word)
-        if part is None:
+        if part is None or not part.isascii():
             break
         digits += part
         if len(digits) > limit:
@@ -461,6 +466,37 @@ def _consume_natural_number(
     return word_result
 
 
+def _consume_pattern_slot(
+    element: SlotElement,
+    elements: tuple[Element, ...],
+    position: int,
+    words: list[str],
+    idx: int,
+) -> tuple[object, int] | None:
+    stop = _lead_words(elements, position + 1)
+    if element.type_name == "quantity" and "to" in stop:
+        remainder = elements[position + 1 :]
+        if (
+            len(remainder) == 2
+            and remainder[0] == LiteralElement("to")
+            and isinstance(recipient := remainder[1], SlotElement)
+            and recipient.type_name == "mark_recipient"
+        ):
+            # Prefer the first separator that leaves a complete number and
+            # recipient. Earlier occurrences of "to" can be number digits.
+            # The quantity grammar consumes at most four number tokens.
+            for end in range(idx + 1, min(idx + 5, len(words) - 1)):
+                if words[end] != "to":
+                    continue
+                number = _consume_natural_number(words[:end], idx, 1, 4, stop)
+                if number is None or number[1] != end:
+                    continue
+                address = recipient.consume(words, end + 1, frozenset())
+                if address is not None and address[1] == len(words):
+                    return number
+    return element.consume(words, idx, stop)
+
+
 def _consume_angle(
     words: list[str], idx: int, stop: frozenset[str] = frozenset()
 ) -> tuple[object, int] | None:
@@ -484,10 +520,10 @@ def _consume_quantity(
     composed natural-number word/phrase -- see `_consume_natural_number`.
     No range check of its own; a command using this slot (e.g. an
     altitude/speed amount) applies whatever range makes sense for it."""
-    if "to" in stop and "to" in words[idx:]:
-        # A required literal to separates the mark number from its addressee.
-        # Outside that grammar "to" can still be heard as the digit two.
-        words = words[: words.index("to", idx)]
+    if "to" in stop and "to" in words[idx + 1 :]:
+        # The mark number needs a value before a literal to can separate
+        # it from its addressee. In the first position, to can be two.
+        words = words[: words.index("to", idx + 1)]
     result = _consume_natural_number(words, idx, 1, 4, stop)
     if result is None:
         return None
@@ -535,7 +571,7 @@ def _consume_formation(
 def _consume_radio_name(
     words: list[str], idx: int, stop: frozenset[str] = frozenset()
 ) -> tuple[object, int] | None:
-    """Read an exact Mi-24P radio name in written or spoken digit form."""
+    """Read a supported Mi-24P radio name in written or spoken digit form."""
     if idx >= len(words) or words[idx] in stop:
         return None
     heard = words[idx]
@@ -544,7 +580,11 @@ def _consume_radio_name(
         digits = ""
         while next_idx < len(words) and words[next_idx] not in stop:
             word = words[next_idx]
-            part = _WORD_DIGITS.get(word, word if word.isdecimal() else "")
+            part = (
+                resolve_digit_word(word, stop)
+                if word.isalpha() or word.isdecimal()
+                else None
+            )
             if not part or len(digits) + len(part) > 3:
                 break
             digits += part
@@ -1314,7 +1354,7 @@ def _match_elements(
             # just for being a `SlotElement` (E12, module docstring). A
             # slot type's own `consume` either succeeds exactly or returns
             # `None`; no ratio is computed.
-            result = element.consume(words, i, _lead_words(elements, position + 1))
+            result = _consume_pattern_slot(element, elements, position, words, i)
             if result is None:
                 return None
             value, i = result
@@ -1754,7 +1794,7 @@ def _align_flat(
             return
         if isinstance(element, SlotElement):
             local = list(ws)
-            result = element.consume(local, i, _lead_words(elements, e + 1))
+            result = _consume_pattern_slot(element, elements, e, local, i)
             if result is not None:
                 value, j = result
                 branch = path.fork()
