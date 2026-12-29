@@ -12,6 +12,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import re
 import socket
 import struct
 import threading
@@ -20,6 +21,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Iterator
+from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,7 @@ from fixtures.synthetic_mission import BRIEFING_IMAGE_FILENAME, write_synthetic_
 
 from miz.mission_key import mission_key
 from runtime.route_read import RouteRead
+from service.help_pages import HELP_PAGES
 from service.runs import RunManager
 from service.server import (
     _MAX_NAV_EDIT_WAYPOINTS,
@@ -94,6 +97,62 @@ def running_server(
     yield from _running_server(
         tmp_path, fake_world_model_server, "happy-model", fake_ollama_server
     )
+
+
+def test_help_references_are_available_without_a_mission(
+    running_server: tuple[str, ReadingStore, RunManager],
+) -> None:
+    base_url, _, _ = running_server
+    docs = Path(__file__).resolve().parents[2] / "docs"
+    with urllib.request.urlopen(base_url + "/help/command-map") as response:
+        assert response.headers["Content-Type"] == "text/html; charset=utf-8"
+        assert response.headers["Content-Security-Policy"] == "sandbox allow-scripts"
+        assert response.read() == (docs / "status/petrovich-commands.html").read_bytes()
+
+    with urllib.request.urlopen(base_url + "/help/formation") as response:
+        assert response.headers["Content-Type"] == "text/html; charset=utf-8"
+        body = response.read().decode()
+    assert "<h1>Wingbrain formations</h1>" in body
+    assert "<h2>Helicopters only</h2>" in body
+    assert "<strong>Tight, normal, and spread</strong>" in body
+    assert "/blob/main/body-layer/src/wingbrain/formation.py" in body
+    markdown = (docs / "help/formation.md").read_text(encoding="utf-8")
+    diagrams = re.findall(r"^```text\n(.*?)^```$", markdown, re.MULTILINE | re.DOTALL)
+    assert len(diagrams) == 3
+    assert [
+        unescape(block) for block in re.findall(r"<pre>(.*?)</pre>", body, re.DOTALL)
+    ] == diagrams
+
+    with pytest.raises(urllib.error.HTTPError) as missing:
+        urllib.request.urlopen(base_url + "/help/formation.md")
+    assert missing.value.code == 404
+
+
+def test_formation_help_escapes_markup_and_handles_a_missing_source(
+    running_server: tuple[str, ReadingStore, RunManager],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_url, _, _ = running_server
+    source = tmp_path / "formation.md"
+    source.write_text(
+        "**<script>** [other](javascript:bad)\n\n```text\n    <img>\n```\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(HELP_PAGES, "/help/formation", source)
+    with urllib.request.urlopen(base_url + "/help/formation") as response:
+        body = response.read().decode()
+    assert "<strong>&lt;script&gt;</strong>" in body
+    assert "[other](javascript:bad)" in body
+    assert "<pre>    &lt;img&gt;\n</pre>" in body
+    assert "<script>" not in body
+
+    source.unlink()
+    with pytest.raises(urllib.error.HTTPError) as missing:
+        urllib.request.urlopen(base_url + "/help/formation")
+    assert missing.value.code == 404
+    with urllib.request.urlopen(base_url + "/help/command-map") as response:
+        assert response.status == 200
 
 
 def _get(base_url: str, path: str) -> tuple[int, Any]:
