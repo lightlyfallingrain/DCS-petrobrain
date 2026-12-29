@@ -22,6 +22,9 @@ The existing radio matcher resolves numbered and Dragonfly addresses to flight m
 
 ## Plan check
 
-Goal Aligner · 99cd9e7652865d23c0b1d864fe103053a75a7992 · CONCERNS
+Goal Aligner · f6505162d588ed407f20e7bb069e4dc6231c272f · ALIGNED
 
-The prior plan covers E1–E6. Its bare-only recognition and single latest message per frequency cannot recover Three’s report after Four speaks. Revise the plan for E7–E8 and include interleaved status reports, callsign-only replies, and absent or invalid addresses in the checks.
+- E7–E8. Spoken numbers, digits and individual Dragonfly callsigns select the matching wingman in the player’s flight. Retaining each sender’s original words on each frequency lets Three repeat after Four speaks. The next bare request still recovers Four’s report. Invalid addresses and unavailable members yield no substitute reply.
+- E1–E6. The revised plan preserves bare recall, actual callsign-only exclusion, the mission boundary and speech-only repeats. Planned checks cover interleaved status reports and duplicate numbers across hosts.
+
+Proceed with implementation and offline checks. No unresolved questions.
