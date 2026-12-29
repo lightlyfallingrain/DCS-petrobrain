@@ -1379,6 +1379,20 @@ end
 -- added), `lo[u]`/`hi[u]` its bounds for the step. Returns the commands.
 function M.solve(rows, controls, base, lo, hi)
     local delta, fixed = {}, {}
+    -- A control already pinned to one value (`lo[u]==hi[u]`, the cyclic-hold
+    -- callers' way of planning a control exactly) is fixed before the first
+    -- pass, not left "free" until its own bound-violation check catches it:
+    -- otherwise a *different* control's bound binding in that same first
+    -- pass is checked against the pinned control's uninformed, free-roaming
+    -- joint-fit value, not its true pinned one (found on review: a
+    -- collective rate bound coinciding with a pinned cyclic axis solved to
+    -- the wrong end of the collective's own window).
+    for _, u in ipairs(controls) do
+        if lo[u] == hi[u] then
+            delta[u] = lo[u] - base[u]
+            fixed[u] = true
+        end
+    end
     for _ = 1, 3 do
         local free = {}
         for _, u in ipairs(controls) do

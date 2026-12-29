@@ -723,6 +723,84 @@ print(show(cmd.s), show(-20.0 * cmd.s + 152.0 * cmd.l))
     assert abs(roll_bound) < 0.1
 
 
+def test_a_pinned_cyclic_control_does_not_mislead_a_collective_bound_in_the_same_pass() -> (
+    None
+):
+    """Review finding 1: cyclic-hold pins a control by giving it `lo==hi` (planned exactly, not a
+    range); if the collective's own window *also* binds in the pass that first discovers the
+    pin, the old code checked the collective's bound against the pin's uninformed, free-roaming
+    joint-fit value, not its true pinned one -- a full-bound-width error (0.28 instead of the
+    correct 0.32, the realistic `lift_cell`/`lift_from_stick_per_kmh` weights from the Mi-8's own
+    profile, `w=1e-4`). Fixed by pre-fixing any `lo[u]==hi[u]` control before the first pass."""
+    out = _run(
+        """
+local rows = {
+    { g = { s = 10.0, l = 0.0, c = 0.0 }, e = 50.0, w = 1.0 },
+    { g = { s = 0.0, l = 10.0, c = 0.0 }, e = 1.0, w = 1.0 },
+    { g = { s = 1.8, l = 0.0, c = 7.7 }, e = 0.3, w = 1e-4 },
+}
+local controls = { "s", "l", "c" }
+local base = { s = 0.0, l = 0.0, c = 0.3 }
+local lo = { s = 0.01, l = 0.0, c = 0.28 }
+local hi = { s = 0.01, l = 0.0, c = 0.32 }
+local cmd = L.solve(rows, controls, base, lo, hi)
+print(show(cmd.s), show(cmd.l), show(cmd.c))
+"""
+    )
+    s, l, c = _nums(out)
+    assert (s, l) == pytest.approx((0.01, 0.0), abs=1e-9)
+    assert c == pytest.approx(0.32, abs=1e-9)
+
+
+def test_a_pinned_cyclic_control_leaves_the_collective_free_within_its_own_pace() -> (
+    None
+):
+    """The same pin, but the collective's own pace window does not bind (wide open): the
+    collective settles inside it, not pulled to either end by the cyclic's own pin."""
+    out = _run(
+        """
+local rows = {
+    { g = { s = 10.0, l = 0.0, c = 0.0 }, e = 50.0, w = 1.0 },
+    { g = { s = 0.0, l = 10.0, c = 0.0 }, e = 1.0, w = 1.0 },
+    { g = { s = 1.8, l = 0.0, c = 7.7 }, e = 0.3, w = 1e-4 },
+}
+local controls = { "s", "l", "c" }
+local base = { s = 0.0, l = 0.0, c = 0.3 }
+local lo = { s = 0.01, l = 0.0, c = -1.0 }
+local hi = { s = 0.01, l = 0.0, c = 1.0 }
+local cmd = L.solve(rows, controls, base, lo, hi)
+print(show(cmd.s), show(cmd.l), show(cmd.c > lo.c and cmd.c < hi.c))
+"""
+    )
+    s, l = _nums(out[:2])
+    assert (s, l) == pytest.approx((0.01, 0.0), abs=1e-9)
+    assert out[2] == "true"
+
+
+def test_a_pinned_cyclic_control_leaves_the_collective_at_its_own_ceiling() -> None:
+    """The same pin, with the collective's own window narrowed to sit entirely below what the
+    lift row alone would ask for: the collective settles at its own ceiling, not above it, and
+    the pin still reads back exactly."""
+    out = _run(
+        """
+local rows = {
+    { g = { s = 10.0, l = 0.0, c = 0.0 }, e = 50.0, w = 1.0 },
+    { g = { s = 0.0, l = 10.0, c = 0.0 }, e = 1.0, w = 1.0 },
+    { g = { s = 1.8, l = 0.0, c = 7.7 }, e = 50.0, w = 1e-4 },
+}
+local controls = { "s", "l", "c" }
+local base = { s = 0.0, l = 0.0, c = 0.3 }
+local lo = { s = 0.01, l = 0.0, c = -1.0 }
+local hi = { s = 0.01, l = 0.0, c = 0.31 }
+local cmd = L.solve(rows, controls, base, lo, hi)
+print(show(cmd.s), show(cmd.l), show(cmd.c))
+"""
+    )
+    s, l, c = _nums(out)
+    assert (s, l) == pytest.approx((0.01, 0.0), abs=1e-9)
+    assert c == pytest.approx(0.31, abs=1e-9)
+
+
 def test_a_control_on_its_stop_does_not_wind_up() -> None:
     """Section 2 ("gone": anti-windup, P17, H19, V46): the control position is measured, so a
     stick on its stop reads as on its stop. Asked for more aft at the stop for 2 s, then the
