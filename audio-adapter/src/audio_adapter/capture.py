@@ -54,6 +54,7 @@ from capture_loop import CaptureLoop
 from latency_log import LatencyLogWriter
 from ptt_source import (
     DEFAULT_DCS_POLL_HZ,
+    AnyJoystickPTT,
     DcsPTT,
     JoystickPTT,
     KeyTogglePTT,
@@ -72,6 +73,11 @@ DEFAULT_COLLECTOR_URL = "http://127.0.0.1:7791"
 #: constant's docstring for why 30 Hz was chosen there. An explicit
 #: `--poll-hz` from the user always overrides whichever default applies.
 DEFAULT_LOCAL_POLL_HZ = 60.0
+
+
+def _joystick_device(value: str) -> int | None:
+    """A device id; None for `all`."""
+    return None if value == "all" else int(value)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -95,7 +101,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_COLLECTOR_URL,
         help="collector to read GET /ptt/state from, for --ptt dcs",
     )
-    parser.add_argument("--joystick-device", type=int, default=0)
+    parser.add_argument(
+        "--joystick-device",
+        type=_joystick_device,
+        default=0,
+        help="device id, or 'all' for the same button on every connected joystick",
+    )
     parser.add_argument(
         "--joystick-button",
         type=int,
@@ -232,7 +243,15 @@ def main(argv: list[str] | None = None) -> int:
         )
     elif args.ptt == "joystick":
         try:
-            ptt = JoystickPTT(args.joystick_device, args.joystick_button)
+            if args.joystick_device is None:
+                any_ptt = AnyJoystickPTT(args.joystick_button)
+                ptt = any_ptt
+                for device in any_ptt.devices:
+                    print(f"  listening: {device.device_id} {device.name}")
+                for device in any_ptt.ignored:
+                    print(f"  ignored, button already down: {device.name}")
+            else:
+                ptt = JoystickPTT(args.joystick_device, args.joystick_button)
         except PTTError as exc:
             print(f"joystick PTT unavailable: {exc}", file=sys.stderr)
             print(
@@ -240,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
         print(
-            f"PTT: joystick {args.joystick_device} button {args.joystick_button} "
+            f"PTT: joystick {'all' if args.joystick_device is None else args.joystick_device} button {args.joystick_button} "
             "(hold to talk). Ctrl-C to stop."
         )
     else:
