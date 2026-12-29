@@ -1,9 +1,9 @@
 # WB-B14 review
 
-Reviewer · cef80b1c · NEEDS REVISION
+Reviewer · ebd99c41 · APPROVED
 
-- **Required** · `body-layer/src/wingbrain/wingbrain.py`, `Wingbrain.tick`. The sight stays eligible during abrupt attitude changes within the absolute bank and vertical-speed limits. An offline manager fixture added 45° heading in one simulation second at level bank and zero vertical speed. The sight queued a ray, then released a tier-3 observation after another 55° heading change with the target still in regard. Petrovich's existing sight stability policy checks observed pitch, bank and heading rates in `belief/optic_policy.py`. The wingman gate needs to account for available attitude-rate evidence on acquisition and deferred release, while allowing gentle changes and retaining the absolute bank and regard limits. Add a manager-path regression for abrupt manoeuvring and preserve the gentle-flight cases.
+The stability finding is resolved by 88ae7ed6. Both sight acquisition and deferred release now use the shared sight-specific attitude-rate check alongside the absolute bank, vertical-speed and body-frame regard limits. The wingman retains the last two distinct attitude timestamps, so a duplicate frame keeps the recorded rate when a late LOS answer arrives. Manager fixtures confirmed that a 45° turn in one simulation second blocks acquisition and deferred release, and that a 5° turn allows both.
 
-The scan selects focus before inspecting candidates and uses noisy prior observations for closer looks. The active optic supplies range tiers, field of view and uncertainty. All draws use the existing LOS gate on the manager path. Deferred sight draws check the current body-frame aim and target. No other required finding.
+Search still chooses focus before inspecting candidates. Closer looks use noisy prior observations. The active optic supplies range tiers, field of view and uncertainty. All draws use the WB-11 gate on the manager path. Deferred sight draws also check current aim and target regard.
 
-Verification at cef80b1c included 71 passing optics, wingman belief and sightline tests, a passing generated-defaults test, Ruff lint and format, and source mypy. No live DCS check was agreed. Next action is implementation and independent re-review of the stability gate.
+Independent checks passed at ebd99c41. All 77 focused tests passed, including generated defaults verification. Ruff lint and format and source mypy passed. Next are performance and security review and full offline verification. No live DCS check was agreed.
