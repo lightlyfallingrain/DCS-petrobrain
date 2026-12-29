@@ -138,6 +138,7 @@ from service.chart_route_sender import (
     rows_to_marks,
     shape_count,
 )
+from service.help_pages import HELP_PAGES, render_formation
 from service.nav_edit import (
     NavEditRow,
     NavEditWaypoint,
@@ -456,6 +457,9 @@ def _make_handler(
                 return
             if path == _PAGE_CONFIG_PATH:
                 self._respond_json(200, {"chart_viewer_url": chart_viewer_url})
+                return
+            if path in HELP_PAGES:
+                self._serve_help(path)
                 return
             image_match = _BRIEF_IMAGE_RE.match(path)
             if image_match is not None:
@@ -793,6 +797,32 @@ def _make_handler(
             data = candidate.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", _guess_static_content_type(candidate))
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _serve_help(self, path: str) -> None:
+            source = HELP_PAGES[path]
+            command_map = source.suffix == ".html"
+            try:
+                data = (
+                    source.read_bytes()
+                    if command_map
+                    else render_formation(source.read_text(encoding="utf-8"))
+                )
+            except FileNotFoundError:
+                self._respond_json(404, {"error": "Help topic unavailable"})
+                return
+            except (OSError, UnicodeError):
+                logger.exception("Could not read Help topic %s", path)
+                self._respond_json(500, {"error": "Help topic unavailable"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            if command_map:
+                # The command map imports a CDN module. Isolate its origin even
+                # when the document is opened directly instead of in the frame.
+                self.send_header("Content-Security-Policy", "sandbox allow-scripts")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
