@@ -1,8 +1,8 @@
 # Collector mission recovery completion
 
-DoD assessed `b0c2d8cdad512f807f169b5d2a36d59d31ca7c1d`. **FAILED.**
+DoD assessed `f309991348ce4047c2f789811b9c4cf78f804816`. **PASSED.**
 
-- The collector restores the original mission sequence and roster. The Lua recovery query preserves original slot identities and steering. The implementation and risk reviews were approved, and WB-2 documents collector recovery.
-- E3 remains open for body-layer running before the first replay. The collector consumes the wire replay marker without exposing it through the mission-start API. I passed a replay datagram through the receiver and confirmed its HTTP payload lacks the marker. With the actual body-layer mission check, an initial null followed by that payload reset mission state and armed both mission-start triggers. Same-sequence recovery after prior adoption remains covered and safe.
-- Ruff format and lint, aircraft-layer mypy, direct Lua 5.1 parse, Git whitespace and three body-layer first-event tests passed. The full aircraft-layer suite was still running when the functional failure was established. Live DCS was outside this verification.
-- Next action is to carry replay provenance through the mission-start API and adopt a first recovered event without triggering a mission launch. Recheck ordinary launch and known-sequence recovery, then repeat independent verification at the repaired revision.
+- The collector recovers matching mission metadata, mission file access and surviving roster slots through the bounded loopback request. Recovery preserves sequence and steering, retries partial delivery and respects mission stop.
+- The previous DoD finding is resolved. Body-layer adopts a first recovered event after empty polls without resetting crew state or arming mission-start triggers. Ordinary launches and established sequences retain their behavior.
+- Both full suites passed. Aircraft-layer had 2,491 passes, six skips and 12 expected failures. Body-layer had 5,289 passes and four expected failures. Ruff format and lint, mypy, Git whitespace and Lua 5.1 parsing passed. Focused recovery and status checks also passed.
+- Review and risk verdicts are approved. WB-2 documents recovery. Live DCS, including pause timing, was outside verification. Ready to integrate.
