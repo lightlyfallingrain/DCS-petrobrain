@@ -1,9 +1,9 @@
 # WB-B9 · Independent review
 
-Reviewer · f7480f80a70cd6168b1f8a77655df93c3aa12e25 · **NEEDS REVISION**
+Reviewer · 9379033b72deca4c6cb9263957460b9be1999ad2 · **APPROVED**
 
-- **Required** `audio-adapter/tests/test_phonetics.py` reproduces missing pronunciation coverage for “rejoin” in the shipped rule fixture. Add pronunciation coverage through the existing lexicon generation path and verify the resulting fixture and test. The focused run stopped after 13 passed and this failure.
-- The production speech path preserves physical reception through the radio client and worker, checks Four’s retained identity and frequency, and distinguishes calls to Three from flight-wide calls and individual Four calls. The body manager resolves shared values from Three and installs both goals before sending either. Verified mission and roster invalidation, Four’s unavailability, both rejoin goals, and release of the partner’s superseded goal through the branch tests.
-- The independent body-layer radio, radio-worker, contact-radio and rule-action run passed 178 tests. The DCS trajectory through a paired course change remains unverified. Cover Me and cover roles are deferred.
+- The pronunciation generator run against the shipped rule fixture and local CMUdict produced a byte-identical lexicon. The new “rejoin” entry resolves the prior finding. All 131 phonetics and radio channel tests passed independently.
+- The production radio path checks that Four heard the call and retains the correct identity and frequency. The manager resolves one steering goal from Three and installs it for both aircraft before sending. The prior review passed all 178 focused body-layer tests, covering recipient selection, both rejoin goals, mission and roster invalidation, Four’s unavailability, and release of the partner’s superseded goal. Body-layer code is identical at this revision.
+- Cover Me and cover roles are deferred. Four’s actual DCS trajectory through a paired course change remains unverified.
 
-Next action is implementation of the lexicon fix, then repeat independent review on the resulting revision.
+Next action is performance and security review, then Definition of Done verification.
