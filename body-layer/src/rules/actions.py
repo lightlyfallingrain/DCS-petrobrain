@@ -147,6 +147,8 @@ class WingmanScope:
     addressed: list[int] = field(default_factory=list)
 
     recipients: frozenset[int] | None = None
+    #: None for calls that do not carry the explicit address to the element lead.
+    four_heard_element_order: bool | None = None
     contact_matcher: Callable[[ContactStore, str, float], bool] | None = None
 
     def begin(
@@ -155,10 +157,12 @@ class WingmanScope:
         *,
         lost: bool = False,
         recipients: frozenset[int] | None = None,
+        four_heard_element_order: bool | None = None,
     ) -> None:
         self.number = number
         self.lost = lost
         self.recipients = recipients
+        self.four_heard_element_order = four_heard_element_order
         self.addressed = []
         self.contact_matcher = None
 
@@ -241,6 +245,10 @@ class ActionContext:
     #: checks the command and queues it for the poll thread. `None` (a bare
     #: context) answers `"NOT_READY"`.
     wingman_command: Callable[[dict[str, object]], dict[str, object]] | None = None
+    wingman_radio_command: (
+        Callable[[dict[str, object], frozenset[int], bool | None], dict[str, object]]
+        | None
+    ) = None
     #: `[[WB-4]]`: the wingman a dispatch runs for and the wingmen it reached.
     #: Rule view includes earlier queued selections in the current crew poll.
     wingman_view: Callable[[], tuple[dict[str, object], ...]] = tuple
@@ -1822,7 +1830,13 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                 data["contact"] = selected
                 if "weapon" in data:
                     data["weapon"] = SPOKEN_WEAPONS[str(data["weapon"])]
-        if scope.recipients is None:
+        if scope.recipients is not None and ctx.wingman_radio_command is not None:
+            result = dict(
+                ctx.wingman_radio_command(
+                    data, scope.recipients, scope.four_heard_element_order
+                )
+            )
+        elif scope.recipients is None:
             result = dict(ctx.wingman_command(data))
         else:
             result = {"ok": False, "reason": "NO_WINGMAN"}

@@ -195,7 +195,10 @@ def test_report_round_trip_and_original_order(
             assert isinstance(order, RadioCommand)
             assert order.recipients == {2, 3}
             assert not crew_radio.receive(order)
-            assert [(cmd.kind, cmd.number) for cmd, _ in manager._commands] == [
+            assert [
+                (entry.command.kind, entry.command.number)
+                for entry in manager._commands
+            ] == [
                 ("set_target", 3),
                 ("engage", 3),
             ]
@@ -262,7 +265,7 @@ def test_report_round_trip_and_original_order(
                 assert not crew_radio.receive(
                     RadioCommand("abort", "wingman_disengage", None, frozenset({2}))
                 )
-                assert manager._commands.popleft()[0].kind == "rejoin"
+                assert manager._commands.popleft().command.kind == "rejoin"
                 assert play_reply() == "Two."
             elif interruption == "binding":
                 members[2].radio_objects._bindings.clear()
@@ -289,8 +292,13 @@ def test_report_round_trip_and_original_order(
             )
             if resumes:
                 assert [
-                    (cmd.kind, cmd.number, cmd.contact, cmd.weapon)
-                    for cmd, _ in manager._commands
+                    (
+                        entry.command.kind,
+                        entry.command.number,
+                        entry.command.contact,
+                        entry.command.weapon,
+                    )
+                    for entry in manager._commands
                 ] == [
                     ("set_target", 2, contact.id, None),
                     ("engage", 2, contact.id, "cannon"),

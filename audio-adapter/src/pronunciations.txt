@@ -202,6 +202,7 @@ radar R EY D AA R
 radio R EY D IY OW
 radius R EY D IY AX S
 ready R EH D IY
+rejoin R IY JH OY N
 remember R IH M EH M B ER
 repeat R IH P IY T
 report R IY P AO R T

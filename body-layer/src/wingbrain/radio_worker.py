@@ -13,6 +13,7 @@ from wingbrain.radio_client import (
     RADIO_MATCH_HZ,
     RadioAddressee,
     RadioClient,
+    RadioCommand,
     RadioReception,
 )
 
@@ -98,17 +99,23 @@ class RadioWorker:
             epoch = self._epoch
             self._received.clear()
             self._condition.notify()
+
+        def eligible(number: int, frequency_hz: int | None) -> bool:
+            return (
+                number in retained
+                and frequency_hz is not None
+                and abs(retained[number] - frequency_hz) <= RADIO_MATCH_HZ
+            )
+
         return [
-            replace(command, recipients=recipients)
+            _retain_recipients(command, recipients, eligible(4, command.frequency_hz))
             for command in results
             if (command.transmission is None or command.transmission[0] == epoch)
             and (
                 recipients := frozenset(
                     number
                     for number in command.recipients
-                    if number in retained
-                    and command.frequency_hz is not None
-                    and abs(retained[number] - command.frequency_hz) <= RADIO_MATCH_HZ
+                    if eligible(number, command.frequency_hz)
                 )
             )
         ]
@@ -198,7 +205,7 @@ class RadioWorker:
                     if number in polled and polled[number] is identity
                 }
                 self._received.extend(
-                    replace(command, recipients=recipients)
+                    _retain_recipients(command, recipients, 4 in active)
                     for command in commands
                     if (recipients := command.recipients & active)
                 )
@@ -245,3 +252,15 @@ class RadioWorker:
                     last_polled_roster = roster
         finally:
             self._client.close()
+
+
+def _retain_recipients(
+    command: RadioReception, recipients: frozenset[int], four_eligible: bool
+) -> RadioReception:
+    if isinstance(command, RadioCommand):
+        return replace(
+            command,
+            recipients=recipients,
+            four_heard=command.four_heard and four_eligible,
+        )
+    return replace(command, recipients=recipients)

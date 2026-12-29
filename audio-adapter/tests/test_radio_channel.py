@@ -450,6 +450,14 @@ def test_shipped_break_rule_parses_address_and_direction(
     assert not match.ambiguous
 
 
+@pytest.mark.parametrize("phrase", ["Three, rejoin", "Three, rejoin formation"])
+def test_shipped_rejoin_rule_keeps_threes_radio_address(phrase: str) -> None:
+    match = match_radio_transcript(phrase, RADIO)
+    assert match.radio_addressee == 3
+    assert match.token == "wingman_rejoin"
+    assert not match.ambiguous
+
+
 def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
     assert {rule.id for rule in RADIO} == {
         "wingman_speed",
@@ -459,6 +467,7 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
         "wingman_set_target",
         "wingman_engage",
         "wingman_disengage",
+        "wingman_rejoin",
         "wingman_status",
         "wingman_formation",
         "wingman_cover_me",

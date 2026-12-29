@@ -823,6 +823,14 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_rejoin",
+  "patterns": [
+   "rejoin [formation]"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_set_target",
   "patterns": [
    "set target <filters:target_filters>",

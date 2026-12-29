@@ -126,6 +126,11 @@ when.speech("wingman_engage", {
   elseif r.reason == "TARGET_LOST" then say("Unable, target lost.") end
 end)
 
+when.speech("wingman_rejoin", "rejoin [formation]", "wingman",
+  function()
+    if wingman.rejoin().ok then say("Rejoin requested.") end
+  end)
+
 when.speech("wingman_disengage", {"disengage", "stop attack", "abort"}, "wingman",
   function() wingman.rejoin() end)
 
