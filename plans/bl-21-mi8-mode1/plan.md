@@ -131,3 +131,6 @@ real Mi-8 radio.
 - **U3. First version:** forward flight first (100 to 200 km/h), slow flight and hover as the step after.
 - **U4. Sink limit:** 1.5 m/s in the hover rising to 3 m/s at 50 km/h.
 - **U5. Rotor RPM never below 88 %;** no cap on the collective itself.
+- **U6. Slow flight in the first version:** he tries any speed, hover and slow take included, as in the
+  Mi-24P; no refusal. Values below 100 km/h are untuned until the later step, so U4 and U5 must hold there.
+- **U7. SAU loses power while he flies:** he hands back with a callout. How to read the loss is open.
