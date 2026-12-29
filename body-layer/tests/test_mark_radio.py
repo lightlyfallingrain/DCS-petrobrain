@@ -11,10 +11,12 @@ from typing import cast
 
 import pytest
 from test_radio_replies import _Clock, _Speech
+from test_wingbrain_lifecycle import FakeFeeds, _roster
 
 from aircraft_client import AircraftLayerClient
 from audio_events_api import AudioEventInbox, PlaybackEvent
 from belief.audio_client import AudioAdapterClient
+from belief.briefing import MissionReading
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from body import ConsolePerceptionRunner, _mark_ops_fn
@@ -25,6 +27,7 @@ from rules.actions import ACTION_NAMESPACES, ActionContext
 from rules.engine import RuleSet, run_rule
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
+from wingbrain.manager import WingbrainManager
 from wingbrain.mark_radio import MarkRadio
 from wingbrain.radio import WingmanRadio, WingmanSpeech
 from wingbrain.radio_client import RadioClient, RadioMarkCall, RadioReception
@@ -75,6 +78,7 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
         worker.open()
         try:
             members = {number: _member(number) for number in (2, 3, 4)}
+            player_number: int | None = 1
             clock = _Clock(monotonic())
             speech, ics = _Speech(), _ICS()
             replies = WingmanReplies(
@@ -139,7 +143,7 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
             def poll() -> list[RadioReception]:
                 replies.refresh(1, members)
                 calls = worker.poll(1, tuple(members), identities=members)
-                marks.refresh(1, members)
+                marks.refresh(1, members, player_number)
                 return calls
 
             def wait_for_call() -> RadioMarkCall:
@@ -297,10 +301,53 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
             ) == ["Copy."]
             _, pending_ics = ics.lines[-1]
             before = len(transmissions)
-            marks.refresh(2, {})
+            marks.refresh(2, {}, None)
             play(pending_ics)
             wait_for_probe()
             assert len(transmissions) == before
+
+            feeds = FakeFeeds()
+            non_leader_roster = _roster(
+                1, ("First", "Mi-24P", False), ("Third", "Mi-24P", False)
+            )
+            non_leader_roster["members"][0]["number"] = 1
+            feeds.roster = non_leader_roster
+            manager = WingbrainManager(feeds)
+            manager.poll(1, clock.now)
+            player_number = manager.player_number
+            members = {member.number: member for member in manager.wingbrains}
+            assert player_number == 2 and members.keys() == {1, 3}
+            poll()
+
+            complete(send(3))
+            assert (
+                transmissions[-1][0]
+                == "Flight, Two, set mark 3, snail Charlie Golf 5 3 1"
+            )
+            assert readback() == "One, mark 3, snail Charlie Golf 5 3 1"
+            assert readback() == "Three"
+            complete(send(5, "1"))
+            assert (
+                transmissions[-1][0] == "One, Two, set mark 5, snail Charlie Golf 1 1 3"
+            )
+            assert readback() == "One, mark 5, snail Charlie Golf 1 1 3"
+
+            runner.mission_reading = MissionReading(
+                key="test",
+                theatre="Caucasus",
+                source_path=None,
+                route=(),
+                compact_artifact={
+                    "briefing_facts": {"value": {"own_callsign": "Dragonfly12"}}
+                },
+            )
+            complete(send(6, "dragonfly11"))
+            assert transmissions[-1][0] == (
+                "Dragonfly one one, Dragonfly one two, set mark 6, snail Charlie Golf 1 1 3"
+            )
+            assert readback() == "Dragonfly one one, mark 6, snail Charlie Golf 1 1 3"
+            assert members[1].marks == {3: _GRID_A, 5: _GRID_B, 6: _GRID_B}
+            assert members[3].marks == {3: _GRID_A}
         finally:
             worker.close()
             server.shutdown()

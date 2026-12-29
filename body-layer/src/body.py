@@ -7629,7 +7629,9 @@ def _run_crew_text_poll_loop(
                     if contact_radio is not None:
                         contact_radio.refresh(mission, members)
                     if mark_radio is not None:
-                        mark_radio.refresh(mission, members)
+                        mark_radio.refresh(
+                            mission, members, wingbrain_manager.player_number
+                        )
                     for call in calls:
                         if wingman_radio.receive(call):
                             crew_console.action_file_error_pending = True

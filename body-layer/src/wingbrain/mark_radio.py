@@ -29,6 +29,7 @@ _PENDING_LIMIT = 16
 class _Prepared:
     mission: int
     epoch: str
+    player_number: int
     report: MarkReport
     members: dict[int, Wingbrain]
     name: str
@@ -44,19 +45,25 @@ class _OnRadio:
 
 
 def _address(
-    spoken: str, own_name: str | None
+    spoken: str, own_name: str | None, player_number: int
 ) -> tuple[MarkAddressee, str, str] | None:
     if spoken == "flight":
-        return "flight", "Flight", "One"
+        return "flight", "Flight", callsign(player_number)
     if re.fullmatch(r"[0-9]{1,3}", spoken):
         number = int(spoken)
-        return (number, callsign(number), "One") if 2 <= number <= 16 else None
+        return (
+            (number, callsign(number), callsign(player_number))
+            if 1 <= number <= 16
+            else None
+        )
     addressed = _NAMED.fullmatch(spoken)
-    if addressed is None or addressed[3] is None or addressed[3] in ("0", "1"):
+    if addressed is None or addressed[3] is None or addressed[3] == "0":
         return None
     own = _NAMED.fullmatch(own_name.strip()) if own_name is not None else None
     flight, flight_digit, member_digit = (
-        (own[1], own[2], own[3] or "1") if own is not None else ("Dragonfly", "1", "1")
+        (own[1], own[2], own[3] or str(player_number))
+        if own is not None
+        else ("Dragonfly", "1", str(player_number))
     )
     if (addressed[1].casefold(), addressed[2]) != (flight.casefold(), flight_digit):
         return None
@@ -91,18 +98,29 @@ class MarkRadio:
         self._lock = Lock()
         self._mission: int | None = None
         self._epoch: str | None = None
+        self._player_number: int | None = None
         self._members: dict[int, Wingbrain] = {}
         self._ics: dict[str, tuple[_Prepared, float]] = {}
         self._radio: dict[str, _OnRadio] = {}
 
-    def refresh(self, mission: int | None, members: Mapping[int, Wingbrain]) -> None:
+    def refresh(
+        self,
+        mission: int | None,
+        members: Mapping[int, Wingbrain],
+        player_number: int | None,
+    ) -> None:
         with self._lock:
             epoch = self._worker.epoch
-            if mission != self._mission or epoch != self._epoch:
+            if (
+                mission != self._mission
+                or epoch != self._epoch
+                or player_number != self._player_number
+            ):
                 self._ics.clear()
                 self._radio.clear()
             self._mission = mission
             self._epoch = epoch
+            self._player_number = player_number
             self._members = dict(members)
 
     def prepare(
@@ -116,12 +134,17 @@ class MarkRadio:
         with self._lock:
             if mission is None or mission != self._mission or self._epoch is None:
                 return None, "Unable, radio unavailable."
+            player_number = self._player_number
+            if player_number is None:
+                return None, "Unable, own callsign unavailable."
             if len(self._ics) >= _PENDING_LIMIT or len(self._radio) >= _PENDING_LIMIT:
                 return None, "Unable, radio busy."
-            address = _address(recipient, own_name)
+            address = _address(recipient, own_name, player_number)
             if address is None:
                 return None, "Unable, unknown recipient."
             addressee, name, sender = address
+            if addressee == player_number:
+                return None, "Unable, recipient unavailable."
             members = (
                 self._members.copy()
                 if addressee == "flight"
@@ -134,7 +157,9 @@ class MarkRadio:
             report = MarkReport(index, snail, addressee)
             if MarkReport.from_wire(report.wire()) is None:
                 return None, "Unable, no grid reference."
-            prepared = _Prepared(mission, self._epoch, report, members, name, sender)
+            prepared = _Prepared(
+                mission, self._epoch, player_number, report, members, name, sender
+            )
         return lambda ics_id: self._acknowledge(prepared, ics_id), "Copy."
 
     def _active(self, prepared: _Prepared) -> frozenset[int]:
@@ -142,6 +167,7 @@ class MarkRadio:
             prepared.mission != self._mission
             or prepared.epoch != self._epoch
             or prepared.epoch != self._worker.epoch
+            or prepared.player_number != self._player_number
         ):
             return frozenset()
         return frozenset(

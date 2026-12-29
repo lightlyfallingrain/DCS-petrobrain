@@ -168,6 +168,7 @@ class WingbrainManager:
         self._candidate_key: tuple[str, float] | None = None
         self._candidates: tuple[WorldObjectCandidate, ...] = ()
         self._roster_started_at: float | None = None
+        self.player_number: int | None = None
         self._warned_goal: dict[str, int] = {}
         self._triggers: list[tuple[str, int]] = []
 
@@ -331,6 +332,8 @@ class WingbrainManager:
         mission-start sequence (`None` before any); `now` is
         `time.monotonic()`. `now_sim` is the current player telemetry clock."""
         self._unit_velocity = None
+        if mission_sequence != self._sequence:
+            self.player_number = None
         try:
             roster = self._feeds.get_flight_roster_latest()
         except AircraftLayerError:
@@ -351,6 +354,7 @@ class WingbrainManager:
             self._finished_sequence = mission_sequence
         self._sequence = mission_sequence
         wanted, reason = _wanted_members(roster, mission_sequence)
+        self.player_number = _player_number(roster, mission_sequence)
         self._four_ship = bool(wanted) and _player_leads_four_ship(roster)
         category = (
             roster.get("category") if self._four_ship and roster is not None else None
@@ -391,6 +395,7 @@ class WingbrainManager:
 
     def stop_all(self, reason: str) -> None:
         self._unit_velocity = None
+        self.player_number = None
         self._element = None
         self._four_ship = False
         with self._command_lock:
@@ -727,6 +732,37 @@ class WingbrainManager:
         brain = self._wingbrains.pop(name)
         self._warned_goal.pop(name, None)
         logger.info("wingbrain stopped: %s (%s)", brain.unit_name, reason)
+
+
+def _player_number(
+    roster: dict[str, Any] | None, mission_sequence: int | None
+) -> int | None:
+    if (
+        roster is None
+        or mission_sequence is None
+        or roster.get("sequence") != mission_sequence
+        or roster.get("phase") != "roster"
+    ):
+        return None
+    player, members = roster.get("player_unit"), roster.get("members")
+    if not isinstance(player, str) or not player or not isinstance(members, list):
+        return None
+    slots = {
+        row["number"]
+        for row in members
+        if isinstance(row, dict)
+        and type(row.get("number")) is int
+        and isinstance(row.get("unit_name"), str)
+        and row["unit_name"]
+        and row["unit_name"] != player
+    }
+    if len(slots) != len(members) or len(members) >= 16:
+        return None
+    # The census keeps group slots for every other aircraft, including humans.
+    # A missing or duplicate slot beyond the player's one omission is ambiguous.
+    expected = set(range(1, len(members) + 2))
+    omitted = expected - slots
+    return omitted.pop() if len(omitted) == 1 else None
 
 
 def _player_leads_four_ship(roster: dict[str, Any] | None) -> bool:

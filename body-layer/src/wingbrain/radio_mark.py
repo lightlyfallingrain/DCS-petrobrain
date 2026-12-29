@@ -47,7 +47,7 @@ class MarkReport:
             return None
         if type(recipient) is str and recipient == "flight":
             return cls(index, snail, "flight")
-        if type(recipient) is int and 2 <= recipient <= 16:
+        if type(recipient) is int and 1 <= recipient <= 16:
             return cls(index, snail, recipient)
         return None
 
