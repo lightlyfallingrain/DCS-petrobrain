@@ -101,7 +101,25 @@ the saved ground fit and the probe skipped them. Means over 8 s:
 - **Climb at the rotor limit:** collective 0.92 held the rotor steady at 90.7 % for 10 s, climbing
   12 m/s at 120 km/h, pedals -0.87. So most of the collective is usable when raised slowly.
 
+## Third flight: nudges with SAU pitch and roll on (same day, air start)
+
+All 12 nudges ran. Weight not known.
+
+- **A held stick settles at an attitude, not at a rate.** Stick moved 0.05 and held 3 s: the rate peaked
+  after about 1 s (pitch 2 to 3 °/s, roll 2 °/s) and fell to about 1 °/s by 2.5 s, at every speed.
+- Fit `rate' = a * stick + d * rate + h * attitude change`, about 0.15 to 0.2 s delay, per 1.0 of argument:
+
+| Axis | Speed | a, rad/s² | d, 1/s | h, 1/s² | Attitude held per 0.05 stick | R² |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pitch | 100 / 150 / 200 | 2.6 / 2.6 / 2.2 | -2.5 / -3.0 / -2.8 | -1.6 / -2.1 / -1.8 | 4.7° / 3.6° / 3.5° | 0.93 to 0.98 |
+| Roll | 100 / 150 / 200 | 2.6 / 4.7 / 4.9 | -2.4 / -4.8 / -4.9 | -2.1 / -3.4 / -3.7 | 3.4° / 4.0° / 3.8° | 0.96 to 0.99 |
+
+  Without the `h` term the fit fails (R² 0.71 to 0.85, wrong sign). The held attitude is extrapolated:
+  after 3 s it was still moving slowly. The pitch row at 100 km/h slowed from 98 to 71 km/h meanwhile.
+- Pedals and collective are as in the first flight: collective 14.7 to 15.4 m/s² per 1.0 (R² 0.998+).
+- **Writes land off the command by the trim:** pitch 0.046, roll 0.008, the same at every speed; pedals
+  and collective 0. After the hot start on the ground all four were 0.
+
 ## Not settled
 
-- **Pitch and roll with the SAU on:** needs a second flight, `Export.probe-mi8-mode1.lua`.
 - Effects at other weights, at bank, and in the hover (no nudges there).

@@ -1,8 +1,8 @@
 # BL-21 stage 3: Mode 1 for the Mi-8 (plan)
 
 Measured 2026-12-29:
-`aircraft-layer/research/2026-12-29-bl21-mi8-mode1-probe-findings.md`; a second flight with the SAU on
-is next. DCS World video game add-on: the simulated Mi-8MTV2; no real hardware. Facts and gaps: `body-layer/ROADMAP/BL-21.md`.
+`aircraft-layer/research/2026-12-29-bl21-mi8-mode1-probe-findings.md`.
+DCS World video game add-on: the simulated Mi-8MTV2; no real hardware. Facts and gaps: `body-layer/ROADMAP/BL-21.md`.
 
 ## Goal
 
@@ -49,7 +49,7 @@ controls" for flight 3. Whichever comes first creates `profiles/mi-8mt.lua`.
 | `cmd` 2001, 2002, 2003, 2087 | Known: the generic DCS commands, as in the player's saved Mi-8 bindings |
 | Control args 180, 181, 266, 191 | Known. One set for both seats. The collective reads 0 to 1; the Mi-24P's reads −1 to 1 |
 | Rotor and engine args and scale | Known: 42, 40, 41, 0 to 110 %, as on the Mi-24P |
-| `sign`, `law_dir`, scale, write offset | Measured: signs as on the Mi-24P, collective `command = 1 - 2 * argument`, no write offset |
+| `sign`, `law_dir`, scale, write offset | Measured: signs as on the Mi-24P, collective `command = 1 - 2 * argument`, write offset 0 on pedals and collective, the trim on pitch and roll |
 | Effect of each control (`a_p`, `b_p`, `a_r`, `b_r`, `lift_cell`, cross cells) | Probe nudges; the load terms need a banked flight later |
 | Trim by speed, sideslip at rest, pedal per collective | Probe trims |
 | Rotor and engine RPM lines, power left in a climb | Probe climb |
@@ -89,9 +89,16 @@ The manual (`Mi-8MTV2/Doc`, sections 2.2, 3.1, 3.3, 10.9 and table 8.9) against 
 
 Unlike the Mi-24P ([[BL-B183]]), the Mi-8's SAU pitch and roll stay **on** while Petrovich flies: they
 are always on in normal flight and the panel has no OFF button (user, 2026-12-29). The SAU damps and
-holds attitude, and moving the stick moves the attitude it holds. So the law's pitch and roll cells must
-come from a flight with it on; the second flight also shows whether a held stick settles at an attitude
-rather than a steady rate, which the law does not expect. Heading and altitude channels stay off.
+holds attitude, and moving the stick moves the attitude it holds. Measured with it on: a held stick
+settles at about 4° per 0.05 instead of turning on at a steady rate, which the law does not expect.
+Heading and altitude channels stay off.
+
+**Open design question for the architect:** the law needs a term for this pull back to the held
+attitude, neutral (0) for the Mi-24P, or proof on the bench that its estimator absorbs it. The bench
+toy gets the measured `a`, `d`, `h` first, so the choice is tested and not argued.
+
+Pitch and roll writes also land off by the player's trim. `write_bias_seed` covers only the pedals
+today; the Mi-8 needs it for pitch and roll.
 
 ## Out of scope
 
