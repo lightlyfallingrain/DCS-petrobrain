@@ -486,7 +486,7 @@ def _gatherer(tmp_path: Path, collector: _FakeCollector) -> tuple[Gatherer, _Clo
     gatherer = Gatherer(
         collector,  # type: ignore[arg-type]
         tmp_path,
-        GatherSettings(planner=SETTINGS, roads=False),
+        GatherSettings(planner=SETTINGS, roads=False, airfields=False),
         clock=clock,
         sleep=clock.sleep,
     )

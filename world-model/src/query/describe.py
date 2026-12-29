@@ -556,7 +556,9 @@ def _runway_info(match: tuple[StoredFeature, float] | None) -> RunwayInfo | None
     return RunwayInfo(
         airfield_name=feature.name,
         distance_m=distance,
-        orientation_deg=feature.tags.get("beacon_direction_deg"),
+        orientation_deg=feature.tags.get(
+            "orientation_deg", feature.tags.get("beacon_direction_deg")
+        ),
         system=feature.subtype,
         provenance=_provenance_str(feature),
         confidence=_confidence_str(feature),
@@ -745,7 +747,9 @@ def describe_position(
         key=lambda info: info.distance_m,
     )
 
-    nearest_airfield = _airfield_info(nearest_feature(conn, ["airfield"], x, z))
+    nearest_airfield = _airfield_info(
+        nearest_feature(conn, ["airfield"], x, z, exclude_subtypes=("helipad",))
+    )
     nearest_runway = _runway_info(nearest_feature(conn, ["runway"], x, z))
 
     navaid_candidates = features_in_bbox(

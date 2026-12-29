@@ -229,6 +229,7 @@ def _gatherer(tmp_path: Path, collector: _FakeCollector) -> tuple[Gatherer, _Clo
         GatherSettings(
             planner=SETTINGS,
             scenery=False,
+            airfields=False,
             road_throttle=ThrottleSettings(slow_answers=1),
         ),
         clock=clock,

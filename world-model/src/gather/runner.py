@@ -22,6 +22,9 @@ Roads (WM-M15, `gather.roads`) are a third queue over leaves whose heights
 are in: each lattice point snapped to the nearest road. Snapping costs more
 per point than a height, so road requests have their own throttle
 (decision D1). All kinds with work take turns, one request per step.
+Airfields and runways are asked once per theatre session
+(`world.getAirbases()`), navaids read once from `beacons.lua`
+(`gather.airfields`).
 """
 
 import datetime
@@ -41,7 +44,7 @@ from probe_store.writer import insert_source, open_probe_store
 from store.models import Source
 from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
 
-from . import roads, scenery, towns
+from . import airfields, roads, scenery, towns
 from .client import CollectorClient, CollectorUnavailable, Ownship
 from .ingest import IngestOutcome, ingest_cell, mark_empty_cell
 from .landform import LandformSettings
@@ -91,9 +94,11 @@ class GatherSettings:
     #: Road requests' own size control: snapping costs about five heights
     #: a point (decision D1).
     road_throttle: ThrottleSettings = field(default_factory=ThrottleSettings)
-    #: Until the collector serves the theatre's `towns.lua`, ask again
-    #: this often.
+    #: Until the collector serves the theatre's `towns.lua` or
+    #: `beacons.lua`, or DCS answers the airbases, ask again this often.
     towns_retry_s: float = 60.0
+    #: Airfields, runways (getAirbases) and navaids (beacons.lua), WM-M15.
+    airfields: bool = True
 
 
 def theatre_probe_path(world_model_dir: Path, theatre: str) -> Path:
@@ -144,6 +149,10 @@ class Gatherer:
         self._settlements: SettlementProcessor | None = None
         self._towns_done = False
         self._towns_next_try = -math.inf
+        self._airbases_done = False
+        self._airbases_next_try = -math.inf
+        self._beacons_done = False
+        self._beacons_next_try = -math.inf
 
     def close(self) -> None:
         if self._conn is not None:
@@ -196,6 +205,10 @@ class Gatherer:
         self._roads_skipped = set()
         self._towns_done = False
         self._towns_next_try = -math.inf
+        self._airbases_done = False
+        self._airbases_next_try = -math.inf
+        self._beacons_done = False
+        self._beacons_next_try = -math.inf
         self._settlements = (
             SettlementProcessor(
                 theatre,
@@ -270,6 +283,11 @@ class Gatherer:
             self._settlements.maybe_pass()
         if self._road_network is not None:
             self._road_network.maybe_pass()
+        if self._settings.airfields:
+            self._ensure_beacons(theatre)
+            asked, outcome = self._ensure_airbases(theatre)
+            if asked:
+                return outcome
         kinds = [self._step_elevation]
         if self._settings.scenery:
             kinds.append(self._step_scenery)
@@ -674,6 +692,114 @@ class Gatherer:
         self._trace.write("towns", outcome="stored", theatre=theatre, places=count)
         if self._settlements is not None:
             self._settlements.mark_stored()
+
+    def _ensure_airbases(self, theatre: str) -> tuple[bool, IngestOutcome | None]:
+        """Ask DCS for its airbases once per theatre session and store the
+        theatre's own (`gather.airfields`); `(asked, outcome)`."""
+        now = self._clock()
+        if self._airbases_done or now < self._airbases_next_try:
+            return False, None
+        self._airbases_next_try = now + self._settings.towns_retry_s
+        self._seq += 1
+        seq = self._seq
+        self._client.send_airbases(seq)
+        sent_at = now
+        deadline = sent_at + self._settings.answer_timeout_s
+        while self._clock() < deadline:
+            self._sleep(self._settings.answer_poll_s)
+            answer = self._client.latest_airbases()
+            if answer is None or answer.seq != seq:
+                continue
+            fields = {
+                "seq": seq,
+                "status": answer.status,
+                "listed": len(answer.airbases),
+                "bridge_call_ms": round(answer.bridge_call_ms, 3),
+            }
+            if answer.theatre != theatre:
+                self._trace.write("airbases", outcome="theatre_mismatch", **fields)
+                return True, None
+            if answer.status == "failed":
+                self._trace.write("airbases", outcome="failed", **fields)
+                return True, None
+            path = theatre_store_path(self._dir, theatre)
+            try:
+                counts = airfields.store_airbases(
+                    path,
+                    [
+                        airfields.Airbase(n, c, float(x), float(z))
+                        for n, c, x, z in answer.airbases
+                    ],
+                    [
+                        airfields.Runway(
+                            b, n, course, length, width, float(x), float(z)
+                        )
+                        for b, n, course, length, width, x, z in answer.runways
+                    ],
+                )
+            except (sqlite3.Error, ValueError) as exc:
+                logger.error("airbases: %s not stored: %s", theatre, exc)
+                self._trace.write(
+                    "airbases", outcome="not_stored", error=str(exc)[:200], **fields
+                )
+                return True, None
+            self._airbases_done = True
+            logger.info(
+                "airbases: %d airfields, %d helipads, %d runways stored for %s",
+                counts.airfields,
+                counts.helipads,
+                counts.runways,
+                theatre,
+            )
+            self._trace.write(
+                "airbases",
+                outcome="stored",
+                airfields=counts.airfields,
+                helipads=counts.helipads,
+                runways=counts.runways,
+                dropped={str(k): v for k, v in sorted(counts.dropped.items())},
+                **fields,
+            )
+            return True, IngestOutcome.STORED
+        self._trace.write(
+            "timeout",
+            seq=seq,
+            kind="airbases",
+            wait_s=round(self._clock() - sent_at, 3),
+        )
+        return True, None
+
+    def _ensure_beacons(self, theatre: str) -> None:
+        """Fetch and store the theatre's `beacons.lua` navaids once, unless
+        the store has navaids already (a theatre build)."""
+        now = self._clock()
+        if self._beacons_done or now < self._beacons_next_try:
+            return
+        self._beacons_next_try = now + self._settings.towns_retry_s
+        path = theatre_store_path(self._dir, theatre)
+        try:
+            if airfields.has_navaids(path):
+                self._beacons_done = True
+                return
+        except sqlite3.Error as exc:
+            logger.warning("beacons: store %s unreadable: %s", path, exc)
+            return
+        text = self._client.beacons_lua(theatre)
+        if text is None:
+            self._trace.write("beacons", outcome="unavailable", theatre=theatre)
+            return
+        self._beacons_done = True
+        try:
+            count = airfields.store_navaids(path, theatre, text)
+        except (ValueError, sqlite3.Error) as exc:
+            # A changed or foreign file: say so once, gather on without it.
+            logger.error("beacons: %s beacons.lua not stored: %s", theatre, exc)
+            self._trace.write(
+                "beacons", outcome="not_stored", theatre=theatre, error=str(exc)[:200]
+            )
+            return
+        logger.info("beacons: %d navaids stored for %s", count, theatre)
+        self._trace.write("beacons", outcome="stored", theatre=theatre, navaids=count)
 
     def _mark_empty(self, conn: sqlite3.Connection, ref: str, leaf: str) -> None:
         mark_empty_cell(conn, ref)

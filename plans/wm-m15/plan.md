@@ -12,17 +12,11 @@ Workflow: non-agentic, self-review.
 data DCS gives in flight and from `beacons.lua` via the collector, with no `.routes` walk and no
 theatre build. Callers unchanged.
 
-## Evidence: snapping is enough (offline check, 2026-12-29)
+## Evidence: snapping is enough
 
-P1's 144 snapped road points at Stamo (12 × 12 lattice, 100 m) against stored roads:
-
-| Compared with | Snapped points within 50 m | Notes |
-|---|---|---|
-| `.routes` roads (syria-full backup) | 80 of 142 unique, median 2 m | the other 62 lie on no `.routes` road |
-| `.routes` + OSM roads (latakia-20km) | 142 of 142, p90 9 m, max 26 m | the 62 lie on OSM roads |
-
-DCS snapping sees roads the `.routes` decode lacks. 88 % of `.routes` road length and 49 % of OSM
-road length in the square lie within 60 m of a snapped point. The `.routes` fallback is not needed.
+P1's snapped points lie on DCS roads (median 2 m from `.routes`) and on roads the `.routes` decode lacks;
+the `.routes` fallback is not needed. Offline check: P1 research note, "Road snapping against stored
+roads".
 
 ## Design
 
@@ -92,7 +86,7 @@ once per theatre (as towns.lua)
 | S1 | aircraft-layer: Hook `roads` and `airbases` ops in the gather slot, schemas, receiver, `/command/roads`, `/roads/latest`, `/command/airbases`, `/airbases/latest`, `beacons.lua` served | done | `%d` template, stubbed LuaJIT run, wire bounds, path confinement |
 | S2 | world-model: road ingest, third gather kind, void skip, D1 call size | done | cell membership, waits for heights, dedupe, coverage |
 | S3 | world-model: road processor | done | chains a straight and an L road, junction splits, provisional, rows replace |
-| S4 | world-model: airbases and beacons ingest | open | category 0 only, helipads skipped by `nearest_airfield`, runway geometry and heading, navaids only, retry until answered |
+| S4 | world-model: airbases and beacons ingest | done | category 0 only, helipads skipped by `nearest_airfield`, runway geometry and heading, navaids only, retry until answered |
 | S5 | readers end to end, docs | open | `describe_position` road/airfield/runway/navaid from gathered rows; full suites |
 
 ## Out of scope

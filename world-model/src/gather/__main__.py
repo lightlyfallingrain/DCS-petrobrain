@@ -2,7 +2,9 @@
 gathers terrain height and surface type from the running DCS mission into
 `<dir>/<theatre>-full-probe.sqlite` (WM-M12), and derives ridge/valley lines
 from them into `<dir>/<theatre>-full.sqlite`, created when missing (WM-M13);
-searches scenery and derives settlements, named from `towns.lua` (WM-M14)."""
+searches scenery and derives settlements, named from `towns.lua` (WM-M14);
+snaps lattice points to roads and chains them into lines, and stores
+airfields, runways and navaids from DCS (WM-M15)."""
 
 import argparse
 import logging
@@ -48,6 +50,11 @@ def main() -> None:
         help="gather heights only, no scenery search (WM-M14 settlements)",
     )
     parser.add_argument(
+        "--no-roads",
+        action="store_true",
+        help="no road snapping (WM-M15 roads)",
+    )
+    parser.add_argument(
         "--gather-log",
         type=Path,
         default=None,
@@ -64,8 +71,10 @@ def main() -> None:
     settings = GatherSettings(
         planner=PlannerSettings(radius_m=args.radius_km * 1000.0),
         throttle=ThrottleSettings(budget_ms=args.frame_budget_ms),
+        road_throttle=ThrottleSettings(budget_ms=args.frame_budget_ms),
         interval_s=args.interval_s,
         scenery=not args.no_scenery,
+        roads=not args.no_roads,
     )
     try:
         trace = GatherTrace(args.gather_log)

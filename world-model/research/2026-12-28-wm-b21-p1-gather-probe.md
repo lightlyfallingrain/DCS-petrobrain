@@ -46,7 +46,21 @@ over a large city, not the probe. No difference between quiet, 1 call/s and 4 ca
 - The quiet phases ran twice their nominal length (60 s, 40 s): a probe timing slip, no effect on the
   numbers.
 
+## Road snapping against stored roads (offline, 2026-12-29)
+
+The 144 snapped points at Stamo (12 × 12 lattice, 100 m; 142 distinct), measured against the moved-aside
+stores (`syria-full` backup: `.routes` only; `latakia-20km`: `.routes` plus OSM roads):
+
+| Compared with | Snapped points within 50 m | Distance |
+|---|---|---|
+| `.routes` roads | 80 of 142 | median 2 m; the other 62 lie on no `.routes` road |
+| `.routes` + OSM roads | 142 of 142 | p90 9 m, max 26 m: the 62 lie on OSM roads |
+
+- Snapped points sit on DCS's road geometry, and DCS snaps to roads the `.routes` decode lacks.
+- Within the lattice square, 88 % of `.routes` road length and 49 % of OSM road length lie within 60 m
+  of a snapped point: a 100 m lattice misses short village streets between lattice points.
+- Consequence (WM-M15): snapping is the road source; reading `.routes` on Windows is not needed.
+
 ## Not checked
 
-Road snapping against the existing roadnet (store moved aside, D1 of WM-M13); the Stamo village point
-found no scenery and may sit off the houses.
+The Stamo village point found no scenery and may sit off the houses.
