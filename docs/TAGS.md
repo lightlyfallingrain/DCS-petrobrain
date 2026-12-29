@@ -30,13 +30,13 @@ fails the gate rather than silently expanding the vocabulary.
 
 ## Status tags
 
-One of these per entry, matching its checkbox marker (root `CLAUDE.md`, "Backlog Management":
-`[ ]` open, `[~]` in progress, `[x]` done, `[?]` decision needed, `[>]` deferred):
+Use one status tag per roadmap or backlog entry, matching its checkbox marker.
+Use `[~]` for work in progress, including a shipped workaround or partial solution when work toward the specified outcome remains.
 
 | Tag | Checkbox | Meaning |
 |---|---|---|
 | `#status/open` | `[ ]` | Not started. |
-| `#status/in-progress` | `[~]` | Underway; some sub-items done, others not. |
+| `#status/in-progress` | `[~]` | Work has started and the specified outcome is still incomplete. |
 | `#status/done` | `[x]` | Complete as specified. |
 
 `#status/decision-needed` (`[?]`) and `#status/deferred` (`[>]`) are reserved for when an entry in

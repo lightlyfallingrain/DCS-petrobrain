@@ -1,6 +1,6 @@
 # WB-B4 — Cover me
 
-- [ ] **WB-B4 — Cover me** #status/open
+- [~] **WB-B4 — Cover me** #status/in-progress
 
 **Temporary workaround.** Say “Two, cover me” on the wingman radio. With an
 eligible radio recipient, Petrobrain requests the stock DCS Cover Me keyboard

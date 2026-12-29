@@ -1,6 +1,6 @@
 # WB-B9 — Second element in a four-ship flight
 
-- [ ] **WB-B9 — Second element in a four-ship flight** #status/open
+- [~] **WB-B9 — Second element in a four-ship flight** #status/in-progress
 
 Three leads the second element and Four follows Three. The first steering
 slice routes heading, speed, altitude and rejoin calls addressed to Three
