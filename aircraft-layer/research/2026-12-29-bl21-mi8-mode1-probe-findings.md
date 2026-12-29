@@ -80,6 +80,10 @@ to the right. The lateral offset separates them; the forward offset cannot.
 - The manual (7.11): the SAU adds its own movement, up to 20 % of travel, without moving the stick.
   Moving the stick moves the attitude it holds. The IN-4 needles (args 122 to 125) show what it uses.
 - It needs 36 V AC, so a generator trip also takes the SAU away.
+- **Argument 783 (`lamp_AP_pitch_roll_on`) is the pitch/roll ON lamp, confirmed power-loss signal**
+  (user from the cockpit, cross-checked against ED's `Devices_specs/MainPanel/lamps.lua`): lit
+  when the SAU pitch and bank channels are on, dark when they are off. Its brightness knob
+  (argument 870) is probably a float scale; a dimmed-but-nonzero reading still counts as lit.
 
 ## Second flight: SAU pitch and roll on (same day, air start)
 

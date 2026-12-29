@@ -57,14 +57,14 @@ Evidence: the code, plus two throwaway bench scripts (extended toy plant, unmodi
    `height_row`/`handback_check` key on `inp.ias_kmh`; `v_g_f`/`v_g_r` (ground speed along/across
    the nose) are already resolved there — add a Mi-8-only branch on the lower of horizontal
    ground speed and horizontal airspeed (a tailwind must not loosen it). Mi-24P untouched.
-6. **SAU power loss — lamp arg 783, existing cause/callout path.** Best candidate:
-   `lamp_AP_pitch_roll_on` (783), a per-channel ON lamp — cleaner than the IN-4 needles (122–125,
-   ambiguous at zero). Native controller logic isn't readable from Lua, so **before Stage 3
-   closes**, `Export.probe-mi8-sau-loss.lua` compares every argument before and after the player
-   trips the inverters; 783 dropping to 0 and staying settles it. No new Python: `derive_cause`/`flight_authority` already speak for any cause
-   outside `{release, stop, reset}`; the Mi-8 needs one new cause string (`sau_lost`) inside the
-   existing, aircraft-agnostic Lua frame. Debug flights may go first; Stage 3
-   closes only with the handback working (U7).
+6. **SAU power loss — lamp arg 783, existing cause/callout path.** Settled (user from the cockpit,
+   ED's `lamps.lua`): `lamp_AP_pitch_roll_on` (783, 0..1) is lit exactly when SAU pitch and bank
+   are on; the brightness knob (870) is probably a float scale, so above-zero (epsilon 0.01, for
+   float noise) counts as lit, not only a full reading. A short dark debounce (about 0.5 s) before
+   handback covers a flicker; a missing reading is not a loss. No new Python: `derive_cause`/
+   `flight_authority` already speak for any cause outside `{release, stop, reset}`; one new cause
+   string (`sau_lost`), inside the existing, aircraft-agnostic Lua frame. Set only for the Mi-8
+   (unset is a no-op for the Mi-24P); a take refuses the same way if the SAU is already off (P6).
 7. **Mode 1 without a switch hold.** `mode1_switch_hold.py` self-gates on effector presence; the
    Mi-8's registry has no SAU-off buttons, so it's a no-op. Take/handback is already flag-driven
    (`flight_mode1`), not Mi-24P-named; `debug_api.lua` needs no new code. A new aircraft needs
@@ -81,8 +81,7 @@ Evidence: the code, plus two throwaway bench scripts (extended toy plant, unmodi
      trims, `rpm_zero_pct=90`, VRS 1.5→3 m/s by horizontal speed, top speed/stall bounds, seat
      lateral offset.
    - *Unknowable before flight:* pedal near its stop at high power/hover, banked load terms,
-     behaviour at 13 t (U1), whether arg 783 truly reads power loss (point-6 probe), paces/jerks/
-     bandwidths beyond the Mi-24P's starting values.
+     behaviour at 13 t (U1), paces/jerks/bandwidths beyond the Mi-24P's starting values.
 
 **Mi-24P identity:** every change above defaults to the Mi-24P's current values (`d=h=0`,
 `scale=sign`/`offset=0`, `rpm_zero_pct=88`, each table's default entry, no lateral seat field, no
@@ -114,7 +113,7 @@ Mechanism and calibration are separate commits; `flight_mode1` is enabled only i
 | 2d mech. | SAU-loss cause string (point 6) |
 | 2e mech. | Lateral seat discrimination, optional field (point 7) |
 | 2f calib. | `profiles/mi-8mt.lua`, `PROFILES["Mi-8MT"]`, `aircraft.toml` (no `flight_mode1` yet), limit values, `rpm_zero_pct=90`, toy (`d`, `h`, RPM curve)/`replay_one_law.py` Mi-8 option, bench tests of point 1 and 4. Refused (`no_law`) until `one_law` exists |
-| 3 | Point-6 probe; flip `flight_mode1` in both equipment lists; first debug-API flight 100-200 km/h |
+| 3 | Flip `flight_mode1` in both equipment lists; first debug-API flight 100-200 km/h |
 | 4 | Tune from flight 3; slow flight and hover, each its own flight (U3/U6) |
 
 ## Out of scope
@@ -136,7 +135,6 @@ Mi-8 radio.
   Stage-3 take at 500 m or higher.
 - **Values belong to one weight** (11–11.4 t, U1); heavier may need retuning, deferred.
 - **Pedals near their stop** in hover/high power may bind before the RPM line acts.
-- **Arg 783 unconfirmed** until its probe runs.
 
 ## Decisions Requiring User Input
 

@@ -145,12 +145,20 @@ local SEAT_ARG_NUM = {
 -- (BL-B154 Stage 8): a spooled rotor and engines by default, set per-test.
 local rotor_arg, engine_arg_l, engine_arg_r = 0.86, 0.85, 0.87
 
+-- BL-21 stage 3, point 6: the SAU pitch/roll ON lamp's own draw
+-- argument (783 on the Mi-8) -- `nil` by default (a missing reading,
+-- not "dark"), set per-test. Only read at all once a test's profile
+-- sets `mode1_axes.sau_loss_arg`; the shipped Mi-24P profile does not,
+-- so `arg_value(783)` is never consulted by its own tests.
+local sau_lamp_raw = nil
+
 local function arg_value(n)
     if n == 943 then return slip_ball_pilot_raw end
     if n == 784 then return slip_ball_operator_raw end
     if n == 42 then return rotor_arg end
     if n == 40 then return engine_arg_l end
     if n == 41 then return engine_arg_r end
+    if n == 783 then return sau_lamp_raw end
     local key = SEAT_ARG_NUM[n]
     if key == nil then return nil end
     local seat, axis = key:match("(%a+)%.(%a+)")
@@ -760,6 +768,216 @@ print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
         )
         lines = _run(driver)
         assert abs(float(lines[0]) - 0.2) <= 0.03
+
+
+class TestSauLossLamp:
+    """BL-21 stage 3, point 6: argument 783 (`lamp_AP_pitch_roll_on`,
+    ED's `Devices_specs/MainPanel/lamps.lua`), lit exactly when the SAU
+    pitch and bank channels are on -- settled from the cockpit, not a
+    probe. Optional (`mode1_axes.sau_loss_arg`); the Mi-24P's shipped
+    profile never sets it, so every test here configures a synthetic
+    profile that does, through the same pattern `TestAffineAxisMapping`
+    uses."""
+
+    def _configure_with_sau_loss_arg(self) -> str:
+        return (
+            f'local base = dofile("{_MI24P_PROFILE_LUA.as_posix()}")\n'
+            "base.mode1_axes.sau_loss_arg = 783\n"
+            "flight_control.configure(base)\n"
+        )
+
+    def _fly_dark_for(self, seconds: float, *, step: float = 0.1) -> str:
+        steps = round(seconds / step)
+        return (
+            f"for i = 1, {steps} do\n"
+            f"    flight_control.run_flight_control(0.1 + i * {step})\n"
+            "end\n"
+        )
+
+    def test_a_lit_lamp_never_hands_back(self) -> None:
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 1.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + self._fly_dark_for(2.0)
+            + "flight_control.push_flight_control_state(2.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
+
+    def test_a_sustained_dark_lamp_hands_back_after_the_debounce(self) -> None:
+        """0.5 s continuously dark, not instant -- the debounce."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 1.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + "sau_lamp_raw = 0.0\n"
+            + self._fly_dark_for(1.0)
+            + "flight_control.push_flight_control_state(1.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "off"
+        assert _field(line, "fc_release_reason") == "sau_lost"
+
+    def test_dark_under_the_debounce_does_not_yet_hand_back(self) -> None:
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 1.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + "sau_lamp_raw = 0.0\n"
+            + self._fly_dark_for(0.3)
+            + "flight_control.push_flight_control_state(0.4)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
+
+    def test_a_brief_flicker_does_not_hand_back(self) -> None:
+        """Dark for less than the debounce, then lit again -- the timer
+        starts over, it does not carry across the lit frame."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 1.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + "sau_lamp_raw = 0.0\n"
+            + self._fly_dark_for(0.3)
+            + "sau_lamp_raw = 1.0\n"
+            + self._fly_dark_for(0.5)
+            + "flight_control.push_flight_control_state(0.9)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
+
+    def test_a_missing_reading_throughout_is_not_a_loss(self) -> None:
+        """`sau_lamp_raw` stays `nil` (never set) -- a missing reading,
+        not dark -- the whole flight through, well past the debounce."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + self._fly_dark_for(2.0)
+            + "flight_control.push_flight_control_state(2.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
+
+    def test_a_dimmed_lamp_still_reads_lit(self) -> None:
+        """0.02 to 0.1 -- a float brightness scale, dimmed but
+        above the floating-point epsilon -- still lit."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 0.05\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + self._fly_dark_for(2.0)
+            + "flight_control.push_flight_control_state(2.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
+
+    def test_floating_point_noise_around_zero_still_reads_dark(self) -> None:
+        """0.000001 -- within the epsilon of exactly 0 -- reads dark,
+        same as a true 0.0, and hands back once sustained."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 1.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + "sau_lamp_raw = 0.000001\n"
+            + self._fly_dark_for(1.0)
+            + "flight_control.push_flight_control_state(1.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "off"
+        assert _field(line, "fc_release_reason") == "sau_lost"
+
+    def test_a_take_already_off_is_refused_p6(self) -> None:
+        """The SAU already off (lamp dark) at the moment of a take
+        attempt: refused through the existing path, stays off -- never
+        takes then immediately hands back."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 0.0\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.push_flight_control_state(0.0)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "off"
+        assert _field(line, "fc_refuse_cause") == "sau_off"
+
+    def test_a_take_with_a_missing_reading_is_not_refused(self) -> None:
+        """A missing reading at the moment of take is never a loss --
+        it must not refuse the take either."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "ias_mps = 150.0 / 3.6\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.push_flight_control_state(0.0)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "taking"
+        assert _field(line, "fc_refuse_cause") is None
+
+    def test_the_mi24p_profile_has_no_lamp_to_monitor(self) -> None:
+        """No `sau_loss_arg` at all (the real, shipped Mi-24P profile,
+        never reconfigured here): a dark reading changes nothing --
+        there is no off switch for its SAU to lose."""
+        driver = (
+            "sau_lamp_raw = 0.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + self._fly_dark_for(2.0)
+            + "flight_control.push_flight_control_state(2.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
 
 
 class TestReleaseClearsHeldGoalsAcrossRetake:

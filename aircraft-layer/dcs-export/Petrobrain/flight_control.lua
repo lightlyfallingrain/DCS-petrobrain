@@ -297,6 +297,40 @@ local ENGINE_RPM_ARG_PILOT_R = nil
 local ENGINE_RPM_DUMMY_PCT = 100.0
 local ENGINE_RPM_ARG_SCALE_MAX_PCT = nil -- calibrated, same scale as rotor's
 
+-- BL-21 stage 3, point 6: the SAU pitch/roll ON lamp's own draw
+-- argument (`lamp_AP_pitch_roll_on`, ED's `Devices_specs/MainPanel/
+-- lamps.lua`; 783 on the Mi-8, confirmed from the cockpit -- lit
+-- exactly when the SAU pitch and bank channels are on). Optional:
+-- `nil` for every aircraft that does not set `mode1_axes.sau_loss_arg`
+-- (the Mi-24P -- SAU pitch and bank there have no off switch to lose,
+-- so there is nothing to monitor), in which case `check_sau_loss`
+-- below is always a no-op and `check_unpark_preconditions` never
+-- refuses on it.
+local SAU_LOSS_ARG = nil
+-- The lamp's brightness knob (argument 870) is probably a float scale,
+-- so above-zero (allowing for floating-point noise) counts as lit, not
+-- only a full reading.
+local SAU_LAMP_LIT_EPSILON = 0.01
+-- How long the lamp must read continuously dark before it is trusted as
+-- a genuine SAU power loss rather than a flicker.
+local SAU_LAMP_DARK_HANDBACK_S = 0.5
+
+-- The lamp's raw reading, or `nil` for "no lamp on this aircraft" and
+-- for a failed/NaN `get_argument_value` alike -- the one read both
+-- `check_unpark_preconditions` (the take-time refusal, P6) and
+-- `check_sau_loss` (the live debounce) share, defined this early so
+-- the take-time check below can call it.
+local function read_sau_lamp_raw()
+    if SAU_LOSS_ARG == nil then
+        return nil
+    end
+    local raw = safe_call(function() return GetDevice(0):get_argument_value(SAU_LOSS_ARG) end)
+    if type(raw) ~= "number" or raw ~= raw then
+        return nil
+    end
+    return raw
+end
+
 -- Binds this aircraft's Mode 1 axis mapping from its profile
 -- (`profiles/<type>.lua` `mode1_axes`), called by `aircraft.lua` on
 -- resolve and reset (BL-18). Without one every axis-mapping local is
@@ -331,6 +365,7 @@ local function configure(profile)
         AXIS_SCALE, AXIS_OFFSET = nil, nil
         ROTOR_RPM_ARG_PILOT, ROTOR_RPM_ARG_SCALE_MAX_PCT = nil, nil
         ENGINE_RPM_ARG_PILOT_L, ENGINE_RPM_ARG_PILOT_R, ENGINE_RPM_ARG_SCALE_MAX_PCT = nil, nil, nil
+        SAU_LOSS_ARG = nil
         return
     end
     -- `AXIS_SCALE`/`AXIS_OFFSET` (point 2): per axis, the profile's own
@@ -344,6 +379,10 @@ local function configure(profile)
         AXIS_SCALE[axis] = scale_tbl[axis] or s
         AXIS_OFFSET[axis] = offset_tbl[axis] or 0.0
     end
+    -- BL-21 stage 3, point 6: optional, so unset (the Mi-24P's profile)
+    -- is simply `nil` -- never required alongside the axis-mapping
+    -- fields above.
+    SAU_LOSS_ARG = ax.sau_loss_arg
 end
 
 local function read_engine_rpm_pct()
@@ -1171,6 +1210,15 @@ local function check_unpark_preconditions()
     then
         return false, "no_law"
     end
+    -- BL-21 stage 3, point 6 (P6): if the SAU is already off (the lamp
+    -- reads dark) at the moment of a take attempt, refuse through this
+    -- same path rather than take and immediately hand back. A missing
+    -- reading is not a loss -- it never refuses a take, same posture as
+    -- the live debounce below.
+    local sau_raw = read_sau_lamp_raw()
+    if sau_raw ~= nil and sau_raw <= SAU_LAMP_LIT_EPSILON then
+        return false, "sau_off"
+    end
     return true, nil
 end
 
@@ -1202,6 +1250,33 @@ local function check_envelope(t, measured)
         return false, "nan"
     end
     return true, nil
+end
+
+-- BL-21 stage 3, point 6: `nil` while the SAU pitch/roll lamp reads lit
+-- or has not yet been seen dark; the model time it was first seen dark,
+-- continuously, otherwise. A missing reading (no lamp to monitor on
+-- this aircraft, or a failed/NaN `get_argument_value`) leaves this
+-- unchanged either way -- "a missing reading is not a loss", never
+-- counted as evidence for or against.
+local fc_sau_dark_since_t = nil
+
+-- `true` once the lamp has read continuously dark for
+-- `SAU_LAMP_DARK_HANDBACK_S`; `false` otherwise, including "no lamp to
+-- monitor on this aircraft" and "the reading is missing this frame" (a
+-- brief flicker never reaches the debounce and so never hands back).
+local function check_sau_loss(t)
+    local raw = read_sau_lamp_raw()
+    if raw == nil then
+        return false
+    end
+    if raw > SAU_LAMP_LIT_EPSILON then
+        fc_sau_dark_since_t = nil
+        return false
+    end
+    if fc_sau_dark_since_t == nil then
+        fc_sau_dark_since_t = t
+    end
+    return (t - fc_sau_dark_since_t) >= SAU_LAMP_DARK_HANDBACK_S
 end
 
 -- Per-axis value-change (always on, from the first write), clamped to the
@@ -2857,6 +2932,14 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         release_take(reason)
         return
     end
+    -- BL-21 stage 3, point 6: a no-op for every aircraft without
+    -- `SAU_LOSS_ARG` (the Mi-24P). The existing release/handback
+    -- callout path speaks for "sau_lost" with no Python change --
+    -- `_SILENT_OFF_CAUSES` does not list it.
+    if check_sau_loss(t) then
+        release_take("sau_lost")
+        return
+    end
     if just_took then
         fc_output_hold_s = {}
         local command = {
@@ -3593,6 +3676,9 @@ local function on_stop()
     fc_applied_stamp_spd = nil
     fc_applied_stamp_hover = { h = nil, v = nil }
     fc_break_stamp_alt = nil
+    -- BL-21 stage 3, point 6: live detector state only, same reset
+    -- edge as every other per-session local above.
+    fc_sau_dark_since_t = nil
     -- The estimator lives outside `fc_law` and is never reset by an
     -- ordinary mode change (it runs in every mode), but a mission
     -- stop/restart is a genuine discontinuity the same way a model-time
