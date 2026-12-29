@@ -326,6 +326,12 @@ def test_radio_addresses_survive_transcript_delivery(
     assert row.get("radio_addressee") == addressee
 
 
+def test_radio_status_resolves_a_callsign_by_sound() -> None:
+    match = match_radio_transcript("to status", RADIO)
+    assert match.token == "wingman_status"
+    assert match.radio_addressee == 2
+
+
 def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -> None:
     registry = _compiled(("wingman_speed", "speed <speed_kmh:quantity>"))
     assert match_radio_transcript("speed 250", registry.rules).token == "wingman_speed"
