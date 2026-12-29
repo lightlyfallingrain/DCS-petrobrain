@@ -4,14 +4,14 @@ Read CLAUDE.md and .codex/workflow.md first. Ignore recursive @AGENTS.md imports
 
 ## Responsibilities
 
-Behavioural work follows Explore (orchestrator and user) → Goal Aligner → Architect (Investigator as needed) → Implementer ↔ Reviewer → Performance & Security → DoD.
+Full behavioural work follows Explore (orchestrator and user) → Goal Aligner → Architect (Investigator as needed) → Implementer ↔ Reviewer → Performance & Security → DoD.
 
 - Explore establishes purpose and outcomes. Goal Aligner challenges goals and reassesses consequential or changed designs.
 - Architect chooses the simplest sufficient design. Investigator resolves factual uncertainty.
 - Implementer verifies integration. Reviewer independently checks correctness, scope and tests. Performance & Security assesses each completed batch.
-- DoD independently verifies accepted decisions, resolved findings, full checks and readiness at the tested revision. Debugger reproduces and isolates defects.
+- DoD independently verifies accepted decisions, resolved findings, required checks and readiness at the tested revision. Debugger reproduces and isolates defects.
 
-Skip irrelevant roles for routine work. Retain necessary independent verification. Implement testing-only aids directly with checks and no report ceremony.
+In Codex, use the light workflow in .codex/workflow.md for eligible routine work. Skip irrelevant roles for other routine work. Retain necessary independent verification. Implement testing-only aids directly with checks and no report ceremony.
 
 ## Execution
 
