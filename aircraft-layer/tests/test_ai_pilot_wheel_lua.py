@@ -119,6 +119,7 @@ _AI_PILOT_WHEEL_CONSTANTS = (
     "SEAT_CAMERA_MIN_FWD_M",
     "SEAT_CAMERA_MAX_FWD_M",
     "SEAT_CAMERA_MAX_OFFAXIS_M",
+    "SEAT_BOUNDARY_LATERAL_M",
     "AI_PILOT_ALT_TOLERANCE_M",
     "AI_PILOT_GOAL_ALT_EXACT_TOLERANCE_M",
     "AI_PILOT_PARK_THRESHOLD",
@@ -1379,6 +1380,95 @@ class TestSeatFromCamera:
         own = "{x = 0, y = 0, z = 0}"
         assert self._seat("nil", own, "0.0") == "nil|nil"
         assert self._seat("{x = 4.65, y = 0, z = 0}", own, "nil") == "nil|nil"
+
+
+class TestSeatFromCameraLateral:
+    """BL-21 stage 3, point 7: `SEAT_BOUNDARY_LATERAL_M` -- the Mi-8's
+    own discriminator, since both its seats sit the same 4.0 m ahead of
+    the reference point and differ only left/right. `nil` (every
+    profile but the Mi-8's, including the real, unmodified Mi-24P --
+    `TestSeatFromCamera` above) leaves the forward boundary as the only
+    discriminator, unchanged."""
+
+    def _seat(
+        self,
+        cam: str,
+        own: str,
+        heading: str,
+        *,
+        lateral_m: float = 0.0,
+        fwd_m: float = 4.0,
+        min_fwd_m: float = 2.0,
+        max_fwd_m: float = 6.0,
+        max_offaxis_m: float = 1.5,
+    ) -> str:
+        tail = f"""
+        SEAT_BOUNDARY_LATERAL_M = {lateral_m}
+        SEAT_BOUNDARY_FWD_M = {fwd_m}
+        SEAT_CAMERA_MIN_FWD_M = {min_fwd_m}
+        SEAT_CAMERA_MAX_FWD_M = {max_fwd_m}
+        SEAT_CAMERA_MAX_OFFAXIS_M = {max_offaxis_m}
+        local seat, fwd = ai_pilot_seat_from_camera({cam}, {own}, {heading}, 0.0)
+        print(tostring(seat) .. "|" .. (fwd and string.format("%.2f", fwd) or "nil"))
+        """
+        return _run_lua(["ai_pilot_seat_from_camera"], tail).strip()
+
+    def test_same_forward_offset_different_lateral_discriminates_heading_north(
+        self,
+    ) -> None:
+        """Both seats 4.0 m ahead (identical `fwd` -- the forward
+        boundary alone could never tell them apart); 0.6 m either side
+        of the nose, boundary at 0.0. Heading north (+x): left/right is
+        along z."""
+        own = "{x = 0, y = 0, z = 0}"
+        assert (
+            self._seat("{x = 4.0, y = 0, z = -0.6}", own, "0.0", lateral_m=0.0)
+            == "pilot|4.00"
+        )
+        assert (
+            self._seat("{x = 4.0, y = 0, z = 0.6}", own, "0.0", lateral_m=0.0)
+            == "operator|4.00"
+        )
+
+    def test_follows_heading_east(self) -> None:
+        """Heading pi/2 (east, +z nose): left/right is now along x, not z."""
+        own = "{x = 0, y = 0, z = 0}"
+        assert self._seat(
+            "{x = 0.6, y = 0, z = 4.0}", own, "math.pi / 2", lateral_m=0.0
+        ).startswith("pilot")
+        assert self._seat(
+            "{x = -0.6, y = 0, z = 4.0}", own, "math.pi / 2", lateral_m=0.0
+        ).startswith("operator")
+
+    def test_the_forward_window_still_gates_a_seat_reading(self) -> None:
+        """The forward/off-axis sanity window is unchanged by the
+        lateral discriminator -- a camera far outside it is still no
+        reading at all, regardless of its lateral offset."""
+        own = "{x = 0, y = 0, z = 0}"
+        assert self._seat(
+            "{x = 20.0, y = 0, z = -0.6}", own, "0.0", lateral_m=0.0
+        ).startswith("nil|")
+
+    def test_nil_boundary_leaves_the_forward_discriminator_in_charge(self) -> None:
+        """The default (`SEAT_BOUNDARY_LATERAL_M` left `nil`, this
+        class's own default) behaves exactly like `TestSeatFromCamera`
+        above -- the forward boundary alone, lateral offset ignored."""
+        own = "{x = 0, y = 0, z = 0}"
+        tail = (
+            """
+        SEAT_BOUNDARY_LATERAL_M = nil
+        SEAT_BOUNDARY_FWD_M = 4.1
+        SEAT_CAMERA_MIN_FWD_M = 3.0
+        SEAT_CAMERA_MAX_FWD_M = 5.2
+        SEAT_CAMERA_MAX_OFFAXIS_M = 1.0
+        local seat, fwd = ai_pilot_seat_from_camera(
+            { x = 3.15, y = 0, z = 0 }, """
+            + own
+            + """, 0.0, 0.0)
+        print(tostring(seat) .. "|" .. (fwd and string.format("%.2f", fwd) or "nil"))
+        """
+        )
+        assert _run_lua(["ai_pilot_seat_from_camera"], tail).strip() == "pilot|3.15"
 
 
 class TestSeatGate:

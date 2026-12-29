@@ -74,6 +74,15 @@ local SEAT_BOUNDARY_FWD_M = nil
 local SEAT_CAMERA_MIN_FWD_M = nil
 local SEAT_CAMERA_MAX_FWD_M = nil
 local SEAT_CAMERA_MAX_OFFAXIS_M = nil
+-- BL-21 stage 3, point 7: optional (`seats.boundary_lateral_m`) --
+-- `nil` for every aircraft whose seats are forward-only separated (the
+-- Mi-24P's tandem cockpit, `SEAT_BOUNDARY_FWD_M` alone). The Mi-8's two
+-- seats sit the SAME 4.0 m ahead of the reference point ("the forward
+-- offset cannot" separate them, research findings) and differ only
+-- laterally (left 0.6 m, right 0.6 m); set, it replaces the forward
+-- boundary as the discriminator -- the forward/off-axis window above
+-- still gates "is this even a seat", unchanged.
+local SEAT_BOUNDARY_LATERAL_M = nil
 
 -- "Good enough" tolerance for the **takeover correction** loop only: how
 -- close the AI's held altitude (`alt_text`) must read to the *flown*
@@ -785,6 +794,18 @@ local function ai_pilot_seat_from_camera(cam_p, own_p, heading_rad, pitch_rad)
     if fwd < SEAT_CAMERA_MIN_FWD_M or fwd > SEAT_CAMERA_MAX_FWD_M
         or offaxis_sq > SEAT_CAMERA_MAX_OFFAXIS_M * SEAT_CAMERA_MAX_OFFAXIS_M then
         return nil, fwd
+    end
+    -- BL-21 stage 3, point 7: the Mi-8's own discriminator -- same
+    -- "right of nose, horizontal" convention `flight_control.lua`'s
+    -- terrain projection already uses (`nose_x, nose_z = cos, sin`,
+    -- `lateral = dz*nose_x - dx*nose_z`). Heading only (no pitch tilt):
+    -- left/right does not change with nose-up/down the way fwd does.
+    if SEAT_BOUNDARY_LATERAL_M ~= nil then
+        local lateral = dz * math.cos(heading_rad) - dx * math.sin(heading_rad)
+        if lateral >= SEAT_BOUNDARY_LATERAL_M then
+            return "operator", fwd
+        end
+        return "pilot", fwd
     end
     if fwd >= SEAT_BOUNDARY_FWD_M then
         return "operator", fwd
@@ -2154,6 +2175,9 @@ local function configure(profile)
     SEAT_CAMERA_MIN_FWD_M = seats.camera_min_fwd_m
     SEAT_CAMERA_MAX_FWD_M = seats.camera_max_fwd_m
     SEAT_CAMERA_MAX_OFFAXIS_M = seats.camera_max_offaxis_m
+    -- BL-21 stage 3, point 7: optional, so unset (every profile but
+    -- the Mi-8's, including the Mi-24P's) is simply `nil`.
+    SEAT_BOUNDARY_LATERAL_M = seats.boundary_lateral_m
 end
 
 M.configure = configure
