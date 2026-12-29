@@ -11,6 +11,8 @@
 - [[WM-B18]] — a settlement polygon named "Ozurgeti" sits next to Kobuleti
 - [[WM-B21]] — Decide: reduce external data for setup and new theatres
 - [[WM-M16]] — Theatre build and SRTM become optional
+- [WM-M17](WM-M17.md) — A world model for any DCS terrain, refreshed when DCS files change
+- [WM-M18](WM-M18.md) — Road lines follow DCS's road network
 
 ## Deferred
 
