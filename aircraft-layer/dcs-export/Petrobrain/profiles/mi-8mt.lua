@@ -12,15 +12,13 @@ plan's. A module that reads one of those tables from this profile reads
 `nil` and (same nil-safe posture every `configure` here already has)
 self-disables for this aircraft rather than erring.
 
-**`equipment` has no `flight_mode1`** -- BL-21 stage 3 ends before
-enabling it (`body-layer/config/sequences/mi-8mt/aircraft.toml` must
-match, and does not list it either). Must equal `equipment` there
-(`body-layer/tests/test_aircraft_config.py`).
+`equipment` must equal the list in `body-layer/config/sequences/mi-8mt/
+aircraft.toml` (`body-layer/tests/test_aircraft_config.py`).
 --]]
 
 return {
     type = "Mi-8MT",
-    equipment = {},
+    equipment = { "flight_mode1" },
 
     -- Seat from the camera's offset (`ai_pilot_wheel.lua`). Settled,
     -- research findings "Seats": both seats sit the same 4.0 m ahead of

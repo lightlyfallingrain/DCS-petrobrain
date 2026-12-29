@@ -8,9 +8,7 @@
 # `equipment` must equal the Lua profile's list in
 # aircraft-layer/dcs-export/Petrobrain/profiles/mi-8mt.lua (parity test:
 # body-layer/tests/test_aircraft_config.py).
-#
-# No "flight_mode1" yet -- BL-21 stage 3 ends before enabling it; flipping
-# this list (and the Lua profile's) is the stage that comes after.
+#   flight_mode1   -- Petrovich may take the controls (Mode 1)
 
 type = "Mi-8MT"
-equipment = []
+equipment = ["flight_mode1"]
