@@ -1123,6 +1123,19 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
     -- settle (tau approx 0.1 s) -- the giving-up ceiling, not the
     -- typical wait.
     write_bias_fast_hold_max_s = 0.3,
+    -- Review (BL-21 stage 3, "a still stick"): the slow learner's own
+    -- `write_bias_settle_s` (1.0 s, fitted to the pedal's ~0.25 s lag)
+    -- is overridden for pitch/roll -- the argument's own anchor
+    -- (`fc_write_bias_fast_arg_anchor`) must hold this long too, after
+    -- the actuator/attitude lag the bench found (~0.1 s), before a
+    -- reading is trusted.
+    write_bias_fast_settle_s = 0.5,
+    -- A learnt trim change on pitch/roll is folded into the write only
+    -- together with a real stick movement, UNLESS it has drifted from
+    -- what is already written by more than this on its own -- then it
+    -- gets a (small) movement of its own rather than waiting
+    -- indefinitely for one that may not come.
+    write_bias_fast_commit_eps = 0.01,
     -- BL-21 stage 3 (cyclic move-and-hold, point 4): the TOP-LEVEL cap
     -- (the hover-side blend in `speed_row`), raised with its one-law
     -- namesake below for the user's own pace (8 s nominal for a +-50

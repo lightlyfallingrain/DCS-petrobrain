@@ -200,9 +200,11 @@ function mi8_opts(v_kmh, response, extra)
     for k, v in pairs(extra or {{}}) do opts[k] = v end
     return opts
 end
--- Counts a "move" as a step where either axis's `cyc.target_u` changed from the previous step
--- (the controller DECIDED a new stick target) -- point 8's real-stillness measure, matching the
--- prototype's own tracker: "still" there counts decisions only, this counts the written stick.
+-- Counts a "move" as a step where either axis's `cyc.target_u` changed from the previous step --
+-- the move-and-hold LAW's own decision to move the stick, not the real written output further
+-- down the output stage (write-bias commits, rate limiting, `FLIGHT_WOBBLE`): see
+-- `test_flight_control_mi8_cyclic_stillness_lua.py` for the real written stick, through the
+-- full stage.
 function make_tracker()
     local prev_s, prev_l = nil, nil
     local moves, still_steps, total_steps = 0, 0, 0
@@ -978,10 +980,13 @@ print(tostring(r.handback), show(max_step_s), show(max_step_l), show(CFG.stick_r
 def test_real_stillness_moves_per_minute_in_steady_flight_a_turn_and_disturbance() -> (
     None
 ):
-    """Point 8: "still" in the user's bench counts decisions only -- this measures the real
-    written stick: the fraction of steps it is literally unchanged, and moves per axis per
-    minute, in steady flight, during a 30 deg turn, and after a light disturbance. Reported, not
-    just asserted, so the flight can be judged (see the implementation notes for the numbers)."""
+    """Point 8: measures the move-and-hold LAW's own stick-target decisions only (`cyc.target_u`,
+    via `make_tracker`) -- the fraction of steps with no new decision, and decisions per axis per
+    minute, in steady flight, during a 30 deg turn, and after a light disturbance. This is not
+    the real written stick (write-bias commits, rate limiting, `FLIGHT_WOBBLE` sit downstream of
+    the law's decision and are NOT counted here -- see `test_flight_control_mi8_cyclic_stillness_lua.py`
+    for that, through the full output stage). Reported, not just asserted, so the flight can be
+    judged (see the implementation notes for the numbers)."""
     out = _run(
         """
 local function per_minute(moves, total)

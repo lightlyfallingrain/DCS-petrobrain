@@ -3111,7 +3111,16 @@ function M.update(state, dt, measured, limits, profile)
         and (not use_hold or ramped_s ~= nil)
     then
         controls[#controls + 1] = "s"
-        base.s = inp.s + nx.exp_overlay
+        -- Review (BL-21 stage 3, point c): under the hold, the base the
+        -- lift row's own `delta.s` is measured from is the law's own
+        -- held command (`prev.s`, `nx.cmd` from last step), not `inp.s`
+        -- -- the measured stick argument, which lags a real move (the
+        -- bench's own ~0.1 s) and would hand the lift row a wrong
+        -- `delta.s` for exactly as long as the argument is still
+        -- catching up. The continuous law (not `use_hold`) is
+        -- unaffected -- it never pins `s`, so `inp.s` there is still
+        -- the right starting point for its own free solve.
+        base.s = (use_hold and prev.s or inp.s) + nx.exp_overlay
         if use_hold then
             lo.s, hi.s = ramped_s, ramped_s
         else
@@ -3129,7 +3138,7 @@ function M.update(state, dt, measured, limits, profile)
         and (not use_hold or ramped_l ~= nil)
     then
         controls[#controls + 1] = "l"
-        base.l = inp.l
+        base.l = use_hold and prev.l or inp.l
         if use_hold then
             lo.l, hi.l = ramped_l, ramped_l
         else

@@ -985,6 +985,29 @@ local fc_write_bias = {}
 -- every take. Not used by the fast-axis fit below, which pins the write
 -- instead of waiting for it to settle.
 local fc_write_bias_anchor = {}
+-- `write_bias_fast_axes` members only (review BL-21 stage 3, "a still
+-- stick"): a second anchor on the live ARGUMENT itself (same `{value,
+-- t}` shape), since the ordinary anchor above only sees the write go
+-- steady -- the argument can still be following a just-moved write (or
+-- the aircraft's own attitude still settling) for a while after, and
+-- `learn_write_bias` must not read it as a bias until both have held.
+-- Cleared at every take, same as `fc_write_bias_anchor`.
+local fc_write_bias_fast_arg_anchor = {}
+-- `write_bias_fast_axes` members only: the bias value actually baked
+-- into the write (`command_for` below adds this, not the latest `fc_
+-- write_bias[axis]`, to its output) -- committed only together with a
+-- real stick movement, or on its own once the learnt value has drifted
+-- from it by more than `write_bias_fast_commit_eps`. Between
+-- movements the write is therefore exactly as still as the law's own
+-- output, the learner's continuous small updates notwithstanding.
+-- Seeded together with `fc_write_bias` at every take; cleared entirely
+-- only where that is.
+local fc_write_bias_fast_committed = {}
+-- `write_bias_fast_axes` members only: the law's own raw (pre-bias)
+-- output last frame, to detect a real movement (`command_for` below) --
+-- the law's intent changing, not the bias commit itself moving the
+-- write.
+local fc_write_bias_fast_last_raw = {}
 
 -- `write_bias_fast_axes` members only: the DCS model time of the take
 -- still being fast-fitted, and which of those axes have not yet
@@ -2661,17 +2684,38 @@ end
 -- moving command's lag is never mistaken for an offset; never at a saturated write or arg, where the offset
 -- relation cannot show. Slow (`write_bias_tau_s`, seconds) and bounded
 -- (`write_bias_bound`).
+--
+-- Review (BL-21 stage 3, "a still stick"): a `write_bias_fast_axes`
+-- member (the Mi-8's pitch/roll) ALSO requires the argument itself to
+-- have held steady for `write_bias_fast_settle_s` (`fc_write_bias_fast_
+-- arg_anchor`, same shape as the write's own anchor) before trusting a
+-- reading -- the write going steady is not enough on its own: the
+-- argument (and, through it, the attitude it is still catching up to)
+-- can keep moving well inside the write's own settle band, and reading
+-- that catch-up as an offset is exactly the self-feeding cycle found on
+-- the bench (a learnt "offset" with no real trim behind it at all).
+-- Untouched for any other axis (the Mi-24P's pedals): `is_fast` is
+-- false there, so this is the original function, unchanged.
 local function learn_write_bias(axis, b, t, dt, profile)
     local written = fc_last_command and fc_last_command[axis]
     if written == nil then
         return b
     end
+    local fast_axes = profile.write_bias_fast_axes
+    local is_fast = type(fast_axes) == "table" and fast_axes[axis] or false
     local anchor = fc_write_bias_anchor[axis]
     if anchor == nil or math.abs(written - anchor.value) > profile.write_bias_settle_band then
         fc_write_bias_anchor[axis] = { value = written, t = t }
+        if is_fast then
+            fc_write_bias_fast_arg_anchor[axis] = nil
+        end
         return b
     end
-    if (t - anchor.t) < profile.write_bias_settle_s or math.abs(written) >= 0.999 then
+    local settle_s = profile.write_bias_settle_s
+    if is_fast and profile.write_bias_fast_settle_s ~= nil then
+        settle_s = profile.write_bias_fast_settle_s
+    end
+    if (t - anchor.t) < settle_s or math.abs(written) >= 0.999 then
         return b
     end
     local seat = active_read_seat()
@@ -2681,6 +2725,16 @@ local function learn_write_bias(axis, b, t, dt, profile)
     local arg = read_axis(seat, axis)
     if type(arg) ~= "number" or arg ~= arg or math.abs(arg) >= 0.999 then
         return b
+    end
+    if is_fast then
+        local arg_anchor = fc_write_bias_fast_arg_anchor[axis]
+        if arg_anchor == nil or math.abs(arg - arg_anchor.value) > profile.write_bias_settle_band then
+            fc_write_bias_fast_arg_anchor[axis] = { value = arg, t = t }
+            return b
+        end
+        if (t - arg_anchor.t) < settle_s then
+            return b
+        end
     end
     local observed = written - (AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis])
     local k = math.min(1.0, dt / profile.write_bias_tau_s)
@@ -2866,6 +2920,19 @@ end
 -- alone, so a fast-only axis (no seed entry at all) is still visited.
 -- For the Mi-24P (no `write_bias_fast_axes` table) this is exactly the
 -- old `pairs(seeds)` iteration.
+--
+-- Review (BL-21 stage 3, "a still stick"): a `write_bias_fast_axes`
+-- member does NOT add the latest learnt `b` to the write every frame --
+-- `fc_write_bias_fast_committed` holds the value actually baked in,
+-- updated only when the law's own raw output (pre-bias) actually moves
+-- this frame, or the learnt value has drifted from what is committed by
+-- more than `write_bias_fast_commit_eps` (a trim change worth a
+-- movement of its own even with nothing else to carry it). Between
+-- movements the write is therefore exactly as still as the law's own
+-- held output -- the learner may keep refining `b` underneath, but
+-- nothing of that reaches the write until it is committed. Any other
+-- axis (the Mi-24P's pedals) is untouched: `fast_axes[axis]` is false,
+-- so it falls straight to the original `command[axis] + b` every frame.
 local function command_for(law_out, t, dt, learn)
     local profile = flight_profile.ACTIVE
     local command = law_domain(law_out)
@@ -2877,6 +2944,7 @@ local function command_for(law_out, t, dt, learn)
     if type(fast_axes) ~= "table" then
         fast_axes = {}
     end
+    local commit_eps = profile.write_bias_fast_commit_eps or 0.01
     for _, axis in ipairs({ "pitch", "roll", "pedals", "collective" }) do
         if command[axis] ~= nil and (seeds[axis] ~= nil or fast_axes[axis]) then
             local b = fc_write_bias[axis]
@@ -2912,6 +2980,26 @@ local function command_for(law_out, t, dt, learn)
             fc_write_bias[axis] = b
             if pinned then
                 command[axis] = fc_write_bias_fast_pin[axis]
+                -- The pin's own written value already carries whatever
+                -- `fast_write_bias` has resolved so far (`fc_write_bias_
+                -- fast_pin` is fixed at the take, never this `b`) -- hold
+                -- `committed` at `b` and drop `last_raw` so the first
+                -- frame after unpinning always counts as a "movement"
+                -- (the pin resolving IS the first real write of `law
+                -- output + bias`, same posture as the comment above).
+                fc_write_bias_fast_committed[axis] = b
+                fc_write_bias_fast_last_raw[axis] = nil
+            elseif fast_axes[axis] then
+                local raw = command[axis]
+                local last_raw = fc_write_bias_fast_last_raw[axis]
+                local committed = fc_write_bias_fast_committed[axis]
+                local moved = last_raw == nil or math.abs(raw - last_raw) > 1e-9
+                if committed == nil or moved or math.abs(b - committed) > commit_eps then
+                    committed = b
+                end
+                fc_write_bias_fast_committed[axis] = committed
+                fc_write_bias_fast_last_raw[axis] = raw
+                command[axis] = raw + committed
             else
                 command[axis] = command[axis] + b
             end
@@ -3094,6 +3182,9 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             safe_call(flight_step_aid.on_take)
         end
         fc_write_bias_anchor = {}
+        fc_write_bias_fast_arg_anchor = {}
+        fc_write_bias_fast_committed = {}
+        fc_write_bias_fast_last_raw = {}
         -- A `write_bias_fast_axes` member is re-fitted afresh at every
         -- take, never carried from the last one -- the player may have
         -- re-trimmed in between. Resetting its bias to the seed keeps
@@ -3788,6 +3879,9 @@ local function on_stop()
     -- this -- starts again from `write_bias_seed`.
     fc_write_bias = {}
     fc_write_bias_anchor = {}
+    fc_write_bias_fast_arg_anchor = {}
+    fc_write_bias_fast_committed = {}
+    fc_write_bias_fast_last_raw = {}
     fc_write_bias_fast_take_t = nil
     fc_write_bias_fast_pending = {}
     fc_write_bias_fast_pin = {}
