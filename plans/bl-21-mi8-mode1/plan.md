@@ -33,18 +33,16 @@ the probe's measured response, run against the unmodified law, kept in `/tmp`, n
    `d,h` (settle-to-attitude), flown through heading hold, a 60° turn and speed/height changes at
    100/150/200 km/h: within ~1° bank overshoot of a `d=h=0` run — no hunting, no hand-backs. The
    Mi-8 profile needs only first-cut `a_p`/`a_r` cells; `d`/`h` never enter the law.
-2. **Axis mapping — affine scale+offset, capture/write layer only.** `sign`/`law_dir`
-   (`flight_control.lua`) are pure ±1 multipliers, no offset, so the Mi-8 collective's
-   `argument = -0.5*command + 0.5` can't be expressed. Add an `offset` field (default 0); default
-   `scale = sign` keeps every Mi-24P axis identical. The law already reads collective in argument-
-   equivalent units (`SIGN`/`LAW_DIR` cancel), untouched; the conversion lives in
-   `flight_control.lua` alone.
-3. **Trim jolt — take-time capture, not a fixed seed.** `write_bias_seed` plus the online learner
-   assumes one fixed, mission-long offset (pedals). The Mi-8's pitch/roll offset is the player's
-   trim: constant within a flight, different flight to flight (0.046/0.008 measured; 0/0 after a
-   fresh hot start) — unpredictable as a constant. Add a per-axis "capture at take" option: a
-   flagged axis seeds `fc_write_bias` from the live raw argument at the take frame; the learner
-   refines it as today. Default off elsewhere.
+2. **Axis mapping — affine, capture/write layer only.** `sign` is a ±1 multiplier without offset, so
+   the Mi-8 collective's `command = 1 - 2 * argument` can't be expressed. Add per-axis scale and
+   offset (default `sign`, 0) at every place that applies `SIGN` to an argument, the bias learner and
+   trace included. The law keeps working in command units, -1..1: **collective cells are per command,
+   so half the per-argument findings (`lift_cell` about 7.5, not 15)**; RPM and trim tables too.
+3. **Trim jolt — learn the offset from the first writes.** The offset is the player's trim: constant
+   within a flight, different between flights (0.046/0.008; 0/0). It shows only as written minus
+   landed, so it cannot be read from the argument before a write. Pitch and roll: write the captured
+   position, take `fc_write_bias` from where it lands within the first 0.5 s, then the existing slow
+   learner. Off by default. Acceptance: with a 0.05 offset, no attitude change over 1° at the take.
 4. **Rotor RPM floor — `rpm_zero_pct = 90` for the Mi-8.** `M.line_rpm` balances collective-rate
    at `rpm_zero_pct` (a set point, not a floor), never capping collective position — matching U5.
    Bench, on the probe's collective→RPM curve (0.75→94%, 0.80→91%, 0.92→90.7% held 10 s,
@@ -63,9 +61,8 @@ the probe's measured response, run against the unmodified law, kept in `/tmp`, n
 6. **SAU power loss — lamp arg 783, existing cause/callout path.** Best candidate:
    `lamp_AP_pitch_roll_on` (783), a per-channel ON lamp — cleaner than the IN-4 needles (122–125,
    ambiguous at zero). Native controller logic isn't readable from Lua, so **before Stage 3
-   closes**, a short probe logs 783/138/122-125 for 2 s, kills the 36V inverter (542) or pulls CB
-   Autopilot: Main (620) as in the lab test, logging 5 s after — 783 dropping to 0 and staying
-   settles it. No new Python: `derive_cause`/`flight_authority` already speak for any cause
+   closes**, `Export.probe-mi8-sau-loss.lua` compares every argument before and after the player
+   trips the inverters; 783 dropping to 0 and staying settles it. No new Python: `derive_cause`/`flight_authority` already speak for any cause
    outside `{release, stop, reset}`; the Mi-8 needs one new cause string (`sau_lost`) inside the
    existing, aircraft-agnostic Lua frame. If unconfirmed in time, only the handback waits — Mode 1
    itself does not.
@@ -90,12 +87,12 @@ the probe's measured response, run against the unmodified law, kept in `/tmp`, n
 
 **Mi-24P identity:** every change above defaults to the Mi-24P's current values (`d=h=0`,
 `scale=sign`/`offset=0`, `rpm_zero_pct=88`, each table's default entry, no lateral seat field, no
-take-time capture). Proof: its fixtures pass unchanged at every mechanism commit; no Mi-24P file's
+first-write learning). Proof: its fixtures pass unchanged at every mechanism commit; no Mi-24P file's
 values change, only `flight_control.lua`/`ai_pilot_seat_from_camera` gain optional parameters.
 
 ## Limits
 
-Mechanisms: point 5 (`tuning.table`/VRS branch) and point 4 (`rpm_zero_pct`) above.
+Mechanisms: points 4 and 5.
 
 | Limit | Mi-8 manual | Mi-24P keeps | Mi-8 value |
 | --- | --- | --- | --- |
@@ -113,11 +110,11 @@ Mechanism and calibration are separate commits; `flight_mode1` is enabled only i
 | --- | --- |
 | 1 — done | Measure |
 | 2a mech. | Affine scale+offset in `flight_control.lua` (point 2) |
-| 2b mech. | Take-time write-bias capture option (point 3) |
+| 2b mech. | First-write bias learning option (point 3) |
 | 2c mech. | `tuning.table`-keyed limits; horizontal-speed VRS branch (point 5) |
 | 2d mech. | SAU-loss cause string (point 6) |
 | 2e mech. | Lateral seat discrimination, optional field (point 7) |
-| 2f calib. | `profiles/mi-8mt.lua`, `PROFILES["Mi-8MT"]`, `aircraft.toml` (no `flight_mode1` yet), limit values, `rpm_zero_pct=90`, toy/`replay_one_law.py` Mi-8 option. Refused (`no_law`) until `one_law` exists |
+| 2f calib. | `profiles/mi-8mt.lua`, `PROFILES["Mi-8MT"]`, `aircraft.toml` (no `flight_mode1` yet), limit values, `rpm_zero_pct=90`, toy (`d`, `h`, RPM curve)/`replay_one_law.py` Mi-8 option, bench tests of point 1 and 4. Refused (`no_law`) until `one_law` exists |
 | 3 | Point-6 probe; flip `flight_mode1` in both equipment lists; first debug-API flight 100-200 km/h |
 | 4 | Tune from flight 3; slow flight and hover, each its own flight (U3/U6) |
 
