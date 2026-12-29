@@ -424,16 +424,24 @@ class WingmanRadio:
         if not addressed:
             return
         formation = (slots or {}).get("formation")
+        name, _, spacing = (
+            formation.partition(":") if isinstance(formation, str) else ("", "", "")
+        )
         if addressed != flight or (
             received is not None and received.addressee not in (None, "flight")
         ):
             line = "Call the whole flight for formation."
-        elif not isinstance(formation, str) or formation not in _FORMATIONS:
+        elif (
+            not isinstance(formation, str)
+            or name not in _FORMATIONS
+            or spacing not in ("", "tight", "normal", "spread")
+        ):
             line = "Say again formation."
         elif self._request_formation is None or not self._request_formation(formation):
             line = "Unable to send formation request."
         else:
-            line = f"Requested {formation} formation."
+            suffix = f", {spacing} spacing" if spacing else ""
+            line = f"Requested {name} formation{suffix}."
         self._respond(sorted(addressed), [line], received)
 
     def _target_command(

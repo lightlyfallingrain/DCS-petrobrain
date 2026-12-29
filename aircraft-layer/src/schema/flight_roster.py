@@ -3,7 +3,8 @@
 `petrobrain-mission-start-hook.lua` sends two more message kinds on the
 mission-start channel, each carrying the mission start's own `sequence`:
 
-    {"kind": "roster", "sequence": <int>, "payload": "<census string>"}
+    {"kind": "roster", "sequence": <int>, "payload": "<census string>",
+     "category": "helicopter"|"airplane" (optional)}
     {"kind": "stop", "sequence": <int>}
 
 `roster` is sent once per mission start, as soon as the player's unit
@@ -66,6 +67,7 @@ class FlightRosterState:
     received_wall_clock_s: float
     player_unit: str | None = None
     members: tuple[FlightRosterMember, ...] = ()
+    category: Literal["helicopter", "airplane"] | None = None
 
     @staticmethod
     def from_dict(
@@ -93,12 +95,16 @@ class FlightRosterState:
                 f"field 'payload' must be a string, got {payload!r}"
             )
         player_unit, members = _parse_census(payload)
+        category = data.get("category")
+        if category not in (None, "helicopter", "airplane"):
+            raise FlightRosterParseError(f"unknown flight category {category!r}")
         return FlightRosterState(
             sequence=sequence,
             phase="roster",
             received_wall_clock_s=received_wall_clock_s,
             player_unit=player_unit,
             members=members,
+            category=category,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -108,6 +114,7 @@ class FlightRosterState:
             "received_wall_clock_s": self.received_wall_clock_s,
             "player_unit": self.player_unit,
             "members": [member.to_dict() for member in self.members],
+            **({"category": self.category} if self.category is not None else {}),
         }
 
 

@@ -241,7 +241,12 @@ def test_endpoint_serves_latest_roster() -> None:
             assert json.loads(response.read()) is None
         mission_start_cache.push_roster(
             FlightRosterState.from_dict(
-                {"kind": "roster", "sequence": 2, "payload": "Lead\nTwo\tMi-24P\t0\t2"},
+                {
+                    "kind": "roster",
+                    "sequence": 2,
+                    "payload": "Lead\nTwo\tMi-24P\t0\t2",
+                    "category": "helicopter",
+                },
                 received_wall_clock_s=7.0,
             )
         )
@@ -254,6 +259,7 @@ def test_endpoint_serves_latest_roster() -> None:
         "phase": "roster",
         "received_wall_clock_s": 7.0,
         "player_unit": "Lead",
+        "category": "helicopter",
         "members": [
             {"unit_name": "Two", "unit_type": "Mi-24P", "human": False, "number": 2}
         ],

@@ -38,10 +38,12 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 if TYPE_CHECKING:
     from wingbrain.wingbrain import WingmanState
 
-Kind = Literal["fly", "fly_to", "hold", "rejoin", "attack"]
+Kind = Literal["fly", "fly_to", "hold", "rejoin", "attack", "follow"]
 #: `set_target` and `engage` change what a wingbrain is after, not a goal
 #: directly: the wingbrain turns an engage into `attack` goals (WB-7).
-CommandKind = Literal[Kind, "set_target", "engage", "break_turn"]
+CommandKind = Literal[
+    "fly", "fly_to", "hold", "rejoin", "attack", "set_target", "engage", "break_turn"
+]
 Direction = Literal["left", "right"]
 Ref = Literal["agl", "msl"]
 Then = Literal["hold", "rejoin"]
@@ -134,6 +136,10 @@ class Goal:
     then: Then = "rejoin"
     target: str | None = None
     weapons: tuple[Weapon, ...] = ()
+    leader: int | None = None
+    forward_m: int | None = None
+    right_m: int | None = None
+    formation: str | None = None
 
     def describe(self) -> dict[str, object]:
         return {
@@ -148,6 +154,10 @@ class Goal:
                 ("z", self.z),
                 ("then", self.then if self.kind == "fly_to" else None),
                 ("target", self.target),
+                ("leader", self.leader),
+                ("forward_m", self.forward_m),
+                ("right_m", self.right_m),
+                ("formation", self.formation),
                 ("weapons", list(self.weapons) if self.weapons else None),
             )
             if value is not None

@@ -179,6 +179,7 @@ nine N AY N
 niner N AY N ER
 nineteen N AY N T IY N
 ninety N AY N T IY
+normal N AO R M AX L
 north N AO R TH
 northeast N AO R TH IY S T
 northwest N AO R TH W EH S T
@@ -253,6 +254,7 @@ thirty TH ER D IY
 this DH IH S
 thousand TH AW Z AX N D
 three TH R IY
+tight T AY T
 to T UW
 trail T R EY L
 transmit T R AE N Z M IH T

@@ -408,6 +408,13 @@ class Wingbrain:
             message.update(x=goal.x, z=goal.z)
         if goal.kind == "attack":
             message.update(target=goal.target, weapons=list(goal.weapons))
+        if goal.kind == "follow":
+            message.update(
+                leader=goal.leader,
+                forward_m=goal.forward_m,
+                right_m=goal.right_m,
+                formation=goal.formation,
+            )
         return message
 
     def tick(

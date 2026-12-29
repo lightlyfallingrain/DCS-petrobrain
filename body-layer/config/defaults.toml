@@ -848,6 +848,17 @@ BINGO_REPEAT_S = 20.0
 # source: wingbrain/auto_status.py:RETRY_S
 RETRY_S = 2.0
 
+[wingbrain.formation]
+# Controller to use.
+# status: judgement | range: 0.0 .. 2.0
+# source: wingbrain/formation.py:CONTROLLER
+CONTROLLER = 0
+
+# Normal nominal separation, before applying the formation geometry.
+# status: judgement | range: 150.0 .. 500.0
+# source: wingbrain/formation.py:SEPARATION_M
+SEPARATION_M = 300
+
 [wingbrain.manager]
 # How long the aircraft layer may be unreachable before every wingbrain stops.
 # status: judgement | range: 1.0 .. 60.0
