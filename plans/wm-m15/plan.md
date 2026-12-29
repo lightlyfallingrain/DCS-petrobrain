@@ -87,7 +87,10 @@ once per theatre (as towns.lua)
 | S2 | world-model: road ingest, third gather kind, void skip, D1 call size | done | cell membership, waits for heights, dedupe, coverage |
 | S3 | world-model: road processor | done | chains a straight and an L road, junction splits, provisional, rows replace |
 | S4 | world-model: airbases and beacons ingest | done | category 0 only, helipads skipped by `nearest_airfield`, runway geometry and heading, navaids only, retry until answered |
-| S5 | readers end to end, docs | open | `describe_position` road/airfield/runway/navaid from gathered rows; full suites |
+| S5 | readers end to end, docs | done | `describe_position` road/airfield/runway/navaid from gathered rows; full suites |
+
+Self-review: [review.md](review.md). Unflown: the first gather flight's trace (`roads_answer`
+`bridge_call_ms`, `airbases` `dropped`) measures snapping cost and the bases dropped.
 
 ## Out of scope
 

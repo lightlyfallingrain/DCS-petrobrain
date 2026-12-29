@@ -291,3 +291,16 @@ def test_loop_marks_water_void_without_a_call(tmp_path: Path) -> None:
     gatherer.close()
     assert collector.road_requests == []
     assert _leaf(X0, Z0) in _road_cells(tmp_path)
+
+
+def test_a_lonely_road_point_still_answers_near_a_road(tmp_path: Path) -> None:
+    conn = _probe(tmp_path)
+    x, z = round(X0), round(Z0)
+    roads.ingest_roads(conn, THEATRE, _leaf(X0, Z0), 1, [(x, z)], None)
+    _processor(tmp_path, conn).process()
+    base = sqlite3.connect(theatre_store_path(tmp_path, THEATRE))
+    nearest = describe_position(base, THEATRE, x + 400.0, z).nearest_road
+    assert nearest is not None
+    assert abs(nearest.distance_m - 400.0) < 1.0
+    assert nearest.orientation_deg is None
+    assert nearest.bearing_deg is not None and abs(nearest.bearing_deg) < 1.0
