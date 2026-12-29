@@ -20,10 +20,9 @@ No blocking question. The user requested the bare phrase. Additional addressed r
 
 ## Plan check
 
-Goal Aligner · bf26361eedafd0fd76f7b47326c85ee3e8ae1e4a · ALIGNED
+Goal Aligner · bf26361eedafd0fd76f7b47326c85ee3e8ae1e4a · CONCERNS
 
-- E1–E3. Selecting by transmission sequence and retaining the original words and speaker gives one full repeat. The proposed callsign check also covers empty full turns and the custom mark acknowledgements in mark_radio.py.
-- E4–E5. Radio recognition, voice selection, mission boundary and sender checks support both radio voices on the selected frequency.
-- E6. Speech-only repeats omit the original report and playback identifier. The original order and report cannot run again through the repeat.
+- E1, E2, E4. Correct step 3 before implementation. WingmanRadio.command formats substantive status reports for every recipient regardless of Reply.full. After a flight status request, the proposed generic flag would discard later reports and repeat the first speaker. Exclude only actual callsign-only speech. Verify that Three's status supersedes Two's even when Three's scheduler turn has full set to false, while a later bare callsign leaves Three's report eligible.
+- E3, E5, E6. Transmission order, mission and frequency checks, sender validation and speech-only repeats align with the inferred defaults.
 
-The inferred defaults above remain assumptions. No blocking questions. Proceed with implementation and the planned offline checks.
+No user decision needed. Apply the correction to the plan and regression checks.
