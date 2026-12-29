@@ -2506,8 +2506,11 @@ class CrewConsole:
             config_error_pending=self.config_error_pending,
             command_reset_slow_pending=self.command_reset_slow_pending,
             rule_runner=self.rule_runner,
-            # The playback sink is service wiring. Each radio exchange
-            # expires its own pending state against the mission roster.
+            # Radio callbacks are process wiring. Their owners expire
+            # mission state against the new roster.
+            radio_rule_runner=self.radio_rule_runner,
+            wingman_trigger_runner=self.wingman_trigger_runner,
+            wingman_share_contact=self.wingman_share_contact,
             wingman_playback_ended=self.wingman_playback_ended,
             _ever_enabled_rule_ids=self._ever_enabled_rule_ids,
         )

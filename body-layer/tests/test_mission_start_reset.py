@@ -271,6 +271,9 @@ _CREW_CONSOLE_PRESERVE = {
     # are re-populated synchronously by `body.py`'s own mission-restart
     # handler (see those two fields' own docstrings).
     "rule_runner",
+    "radio_rule_runner",
+    "wingman_trigger_runner",
+    "wingman_share_contact",
     "wingman_playback_ended",
     "_ever_enabled_rule_ids",
 }
@@ -278,7 +281,14 @@ _CREW_CONSOLE_PRESERVE = {
 
 def test_crew_console_reset_preserves_declared_fields_and_resets_rest() -> None:
     store = ContactStore()
-    crew_console = CrewConsole(store=store, silenced=True)
+    crew_console = CrewConsole(
+        store=store,
+        silenced=True,
+        radio_rule_runner=lambda *_: False,
+        wingman_trigger_runner=lambda *_: ([], False),
+        wingman_share_contact=lambda *_: False,
+        wingman_playback_ended=lambda *_: None,
+    )
     field_names = {f.name for f in dataclasses.fields(crew_console)}
     assert _CREW_CONSOLE_PRESERVE <= field_names, (
         "the preserve-set names a field CrewConsole no longer has"
