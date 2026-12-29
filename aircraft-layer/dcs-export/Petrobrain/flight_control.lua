@@ -96,6 +96,21 @@ local CMD = nil
 -- is unmeasured.
 local SIGN = nil
 
+-- command = AXIS_SCALE[axis] * captured-arg + AXIS_OFFSET[axis] -- the
+-- affine form every `SIGN`-mapped arg->command conversion actually uses
+-- (BL-21 stage 3, point 2): `SIGN` alone is a ±1 multiplier with no
+-- offset, which cannot express the Mi-8 collective's `argument = -0.5 *
+-- command + 0.5` (so `command = -2 * argument + 1`). `configure` below
+-- defaults `AXIS_SCALE[axis]` to `SIGN[axis]` and `AXIS_OFFSET[axis]` to
+-- `0.0` per axis when a profile has no `mode1_axes.scale`/`.offset`
+-- entry for it -- the Mi-24P's profile has neither, so every axis here
+-- reduces to the old `SIGN[axis] * arg` exactly, bit-for-bit. Every site
+-- that used to read `SIGN[axis] * arg` (capture, the estimator's
+-- measured-control read, the write-bias learner, the pedal-ceiling
+-- gate) reads `AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis]` instead.
+local AXIS_SCALE = nil
+local AXIS_OFFSET = nil
+
 -- The law's own axis directions, against the command domain above:
 -- `law value = LAW_DIR[axis] * command`, and back again on output
 -- (`LAW_DIR` is +-1, its own inverse). The law reasons in physical terms
@@ -313,8 +328,21 @@ local function configure(profile)
                 .. tostring(profile.type) .. " profile; Mode 1 off")
         end
         SEAT_ARGS, SLIP_BALL_ARGS, CMD, SIGN, LAW_DIR, FC_AXES_ENABLED = nil, nil, nil, nil, nil, nil
+        AXIS_SCALE, AXIS_OFFSET = nil, nil
         ROTOR_RPM_ARG_PILOT, ROTOR_RPM_ARG_SCALE_MAX_PCT = nil, nil
         ENGINE_RPM_ARG_PILOT_L, ENGINE_RPM_ARG_PILOT_R, ENGINE_RPM_ARG_SCALE_MAX_PCT = nil, nil, nil
+        return
+    end
+    -- `AXIS_SCALE`/`AXIS_OFFSET` (point 2): per axis, the profile's own
+    -- `mode1_axes.scale`/`.offset` entry when present, else `SIGN[axis]`/
+    -- `0.0` -- the Mi-24P's profile has neither table, so every axis here
+    -- is exactly `SIGN[axis]`/`0.0`, unchanged.
+    local scale_tbl = type(ax.scale) == "table" and ax.scale or {}
+    local offset_tbl = type(ax.offset) == "table" and ax.offset or {}
+    AXIS_SCALE, AXIS_OFFSET = {}, {}
+    for axis, s in pairs(SIGN) do
+        AXIS_SCALE[axis] = scale_tbl[axis] or s
+        AXIS_OFFSET[axis] = offset_tbl[axis] or 0.0
     end
 end
 
@@ -779,9 +807,9 @@ local function law_due(t, last_t, profile)
 end
 
 
--- `SIGN`-mapped command value for one axis of a raw captured-arg table
--- (`fc_captured`-shaped); `0.0` when that axis was never captured (any
--- axis with its `FC_AXES_ENABLED` flag off) -- internal law state
+-- The affine-mapped command value for one axis of a raw captured-arg
+-- table (`fc_captured`-shaped); `0.0` when that axis was never captured
+-- (any axis with its `FC_AXES_ENABLED` flag off) -- internal law state
 -- still needs a number for every axis even when nothing will ever be
 -- written for it.
 local function axis_command(values, axis)
@@ -789,7 +817,7 @@ local function axis_command(values, axis)
     if v == nil then
         return 0.0
     end
-    return SIGN[axis] * v
+    return AXIS_SCALE[axis] * v + AXIS_OFFSET[axis]
 end
 
 -- Command domain <-> law domain (`LAW_DIR`, its own comment). The same
@@ -1774,7 +1802,7 @@ local function read_estimator_raw(t, velocity_source)
         if ctl_seat ~= nil then
             local arg = read_axis(ctl_seat, axis)
             if law_is_finite(arg) then
-                raw["ctl_" .. axis] = SIGN[axis] * arg
+                raw["ctl_" .. axis] = AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis]
             end
         else
             local written = fc_last_command and fc_last_command[axis]
@@ -2490,7 +2518,7 @@ local function learn_write_bias(axis, b, t, dt, profile)
     if type(arg) ~= "number" or arg ~= arg or math.abs(arg) >= 0.999 then
         return b
     end
-    local observed = written - SIGN[axis] * arg
+    local observed = written - (AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis])
     local k = math.min(1.0, dt / profile.write_bias_tau_s)
     return law_clamp(b + k * (observed - b), -profile.write_bias_bound, profile.write_bias_bound)
 end
@@ -2594,7 +2622,7 @@ local function command_for(law_out, t, dt, learn)
                     local seat = active_read_seat()
                     local arg = seat and read_axis(seat, "pedals")
                     if type(arg) == "number" and arg == arg and math.abs(arg) < 0.999 then
-                        local p_meas = SIGN.pedals * arg
+                        local p_meas = AXIS_SCALE.pedals * arg + AXIS_OFFSET.pedals
                         if pedal_ceiling_gate(p_meas, command.pedals, t, profile) then
                             learn_pedal_ceiling(p_meas, dt, profile)
                             claimed_by_ceiling = true

@@ -36,6 +36,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -630,6 +631,135 @@ print(string.format("%.6f", written[2001]))
         # Captured the pilot set (0.42), never the operator set (-0.9)
         # the camera happened to be in.
         assert abs(float(pitch_written) - 0.42) <= 0.0011
+
+
+class TestAffineAxisMapping:
+    """BL-21 stage 2a (point 2): `sign` alone cannot express the Mi-8
+    collective's `argument = -0.5 * command + 0.5`. `AXIS_SCALE`/
+    `AXIS_OFFSET` (configured from an optional `mode1_axes.scale`/
+    `.offset` table, defaulting per axis to `SIGN[axis]`/`0.0`) replace
+    every `SIGN[axis] * arg` read. `TestCaptureIsBitExact` above already
+    proves the Mi-24P's own (scale=sign, offset=0) axes are bit-exact at
+    take; these tests drive the same take-frame bit-exact design (module
+    header: "the output is continuous at take") with a synthetic non-
+    trivial affine mapping on every axis in turn, to check the whole
+    chain argument -> command (`axis_command`, at capture/take) -> law
+    (seeded bit-exact) -> command (`law_domain`/`law_outputs`) ->
+    `LoSetCommand` never drops or mis-signs the offset."""
+
+    _CMD: ClassVar[dict[str, int]] = {
+        "pitch": 2001,
+        "roll": 2002,
+        "pedals": 2003,
+        "collective": 2087,
+    }
+
+    def _configure_with_affine(self, axis: str, scale: float, offset: float) -> str:
+        return (
+            f'local base = dofile("{_MI24P_PROFILE_LUA.as_posix()}")\n'
+            f"base.mode1_axes.scale = {{ {axis} = {scale} }}\n"
+            f"base.mode1_axes.offset = {{ {axis} = {offset} }}\n"
+            "flight_control.configure(base)\n"
+        )
+
+    def test_each_axis_honours_its_own_scale_and_offset_at_take(self) -> None:
+        # Deliberately not the Mi-24P's own (sign, 0) or the Mi-8's real
+        # collective (-2, 1) -- an arbitrary affine pair per axis, so a
+        # mechanism bug (e.g. offset applied with the wrong sign, or
+        # scale/offset swapped) cannot hide behind a value that happens
+        # to coincide with either real profile.
+        cases = {
+            "pitch": (3.0, 0.2, 0.10),
+            "roll": (-2.0, -0.3, 0.15),
+            "pedals": (0.5, 0.4, -0.20),
+            "collective": (-2.0, 1.0, 0.30),
+        }
+        for axis, (scale, offset, arg) in cases.items():
+            driver = (
+                self._configure_with_affine(axis, scale, offset)
+                + f"pilot_args.{axis} = {arg}\n"
+                + "ap_parked = false\n"
+                + 'ap_seat = "pilot"\n'
+                + "flight_control.request_take(1, 0.0)\n"
+                + "flight_control.run_flight_control(0.1)\n"
+                + f'print(string.format("%.6f", written[{self._CMD[axis]}]))\n'
+            )
+            lines = _run(driver)
+            expected = scale * arg + offset
+            # Pedals alone carries a non-zero `write_bias_seed` on the
+            # Mi-24P's own shipped profile (0.32) -- since debug-
+            # 2026-11-24c the take frame writes `captured + seed` for
+            # exactly that axis (`test_pedal_capture_writes_with_the_
+            # measured_sign` above); every other axis has no seed, so
+            # its take-frame write is the bare affine-mapped command.
+            if axis == "pedals":
+                expected += _PEDAL_BIAS_SEED
+            assert abs(float(lines[0]) - expected) <= 0.0011, (
+                f"axis={axis} scale={scale} offset={offset} arg={arg}: "
+                f"expected {expected}, wrote {lines[0]}"
+            )
+
+    def test_an_unset_scale_and_offset_fall_back_to_sign_unchanged(self) -> None:
+        """No `mode1_axes.scale`/`.offset` table at all (the Mi-24P's own
+        shipped profile) must behave exactly as `SIGN[axis] * arg` did --
+        the regression `TestCaptureIsBitExact` already covers per-axis;
+        this just confirms `configure` tolerates the fields' total
+        absence (not merely present-but-empty) without error."""
+        driver = """
+pilot_args.collective = 0.3
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.1)
+print(string.format("%.6f", written[2087]))
+"""
+        lines = _run(driver)
+        assert abs(float(lines[0]) - (-0.3)) <= 0.0011
+
+    def test_the_write_bias_learner_observes_through_the_affine_map(self) -> None:
+        """`learn_write_bias`'s `observed = written - (AXIS_SCALE*arg +
+        AXIS_OFFSET)` must use the affine map, not the bare sign. Same
+        toy plant and `fly` driver as `TestPedalWriteBias.test_a_wrong_
+        seed_kicks_then_the_bias_is_learnt` (a first-order relaxation
+        toward the arg that makes `written - (scale*arg+offset)` settle
+        at a fixed mechanical offset), but with pedals given a
+        non-trivial affine pair (2.0, 0.1) instead of its real (-1.0,
+        0.0) and a different mechanical offset (0.2) -- if the learner
+        still used the bare-sign relation (`written - (-1.0)*arg`) it
+        would chase a wrong, never-settling target instead of recovering
+        this one."""
+        driver = (
+            self._configure_with_affine("pedals", 2.0, 0.1)
+            + """
+local AXIS_OFFSET_TEST, MECH_BIAS = 0.1, 0.2
+local PLANT_TAU = 0.25
+local function plant_step(dt)
+    local cmd = written[2003]
+    if cmd == nil then return end
+    local target = (cmd - AXIS_OFFSET_TEST - MECH_BIAS) / 2.0
+    pilot_args.pedals = pilot_args.pedals
+        + (target - pilot_args.pedals) * (1.0 - math.exp(-dt / PLANT_TAU))
+end
+local function fly(seconds, hz)
+    local dt = 1.0 / hz
+    local t = 0.0
+    while t < seconds do
+        t = t + dt
+        flight_control.run_flight_control(t)
+        plant_step(dt)
+    end
+end
+flight_profile.ACTIVE.write_bias_seed = { pedals = 0.0 }
+pilot_args.pedals = 0.15
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+fly(25.0, 60.0)
+print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
+"""
+        )
+        lines = _run(driver)
+        assert abs(float(lines[0]) - 0.2) <= 0.03
 
 
 class TestReleaseClearsHeldGoalsAcrossRetake:
