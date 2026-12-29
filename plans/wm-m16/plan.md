@@ -16,6 +16,8 @@ fills as the player flies. No SRTM, no `.routes`, no OSM download and no 80 min 
   would rather not need it.
 - **U3 — Answered: no coexistence.** The user deletes the full-build stores; no deduplication between
   build rows and gathered rows (WM-M15 F3 closes as not applicable).
+- **U4 — Answered: plan approved as written**, including removing `run-world-build.sh`; agentic
+  workflow (Implementer → Reviewer → Performance & Security → DoD).
 
 ## Scope
 
