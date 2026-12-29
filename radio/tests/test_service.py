@@ -4,6 +4,8 @@ from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.request import Request, urlopen
 
+from pytest import CaptureFixture
+
 from flight_radio.__main__ import make_handler
 from flight_radio.service import Radio
 
@@ -64,13 +66,16 @@ def test_stale_origin_does_not_transmit_on_retuned_frequency() -> None:
     assert spoken == [126_000_000]
 
 
-def test_unknown_player_radio_is_logged_without_routing() -> None:
+def test_unknown_player_radio_is_logged_without_routing(
+    capsys: CaptureFixture[str],
+) -> None:
     audit = io.StringIO()
     radio = Radio(lambda: None, lambda _text, _hz, _correlation: False, audit)
     radio.register("a", {"wingman-2": 125_000_000})
     assert radio.transmit("player", "Speed 200", {}, None)["recipients"] == []
     assert radio.receive("a", 0, None)["transmissions"] == []
     assert json.loads(audit.getvalue())["frequency_hz"] is None
+    assert capsys.readouterr().out == "Radio #1 'player': 'Speed 200'\n"
 
 
 def test_membership_replaced_and_new_epoch_resets_cursor() -> None:
@@ -83,7 +88,7 @@ def test_membership_replaced_and_new_epoch_resets_cursor() -> None:
     assert not radio.receive("a", 50, result["epoch"])["transmissions"]
 
 
-def test_http_member_transmit_and_receive() -> None:
+def test_http_member_transmit_and_receive(capsys: CaptureFixture[str]) -> None:
     radio = Radio(
         lambda: 125_000_000, lambda _text, _hz, correlation: correlation == "line-2"
     )
@@ -133,6 +138,11 @@ def test_http_member_transmit_and_receive() -> None:
         finally:
             server.shutdown()
             thread.join()
+
+    assert capsys.readouterr().out.splitlines() == [
+        "Radio #1 'player': 'Speed 200'",
+        "Radio #2 'wingman-2': 'Two'",
+    ]
 
 
 def test_petrovich_speaks_on_the_cockpit_frequency() -> None:
