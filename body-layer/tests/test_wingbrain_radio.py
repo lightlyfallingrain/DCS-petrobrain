@@ -936,7 +936,7 @@ def adapter() -> Iterator[str]:
 
 class TestAudioAdapterSeam:
     def test_wingman_speech_uses_the_radio_service(self, adapter: str) -> None:
-        speech = WingmanSpeech(RadioClient(adapter, 125_000_000))
+        speech = WingmanSpeech(RadioClient(adapter))
         speech.open()
         try:
             speech.say(2, "Two, Heading three two zero.", "readback")

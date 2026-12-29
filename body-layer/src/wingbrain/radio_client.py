@@ -78,9 +78,8 @@ class RadioTransmission:
 
 
 class RadioClient:
-    def __init__(self, base_url: str, frequency_hz: int) -> None:
+    def __init__(self, base_url: str) -> None:
         self._url = base_url.rstrip("/")
-        self._frequency_hz = frequency_hz
         self._host = uuid4().hex
         self._registered: tuple[tuple[int, int], ...] | None = None
         self._register_at = 0.0
@@ -88,10 +87,6 @@ class RadioClient:
         self._after = 0
         self._mission: int | None = None
         self._skip_pending = False
-
-    @property
-    def initial_frequency_hz(self) -> int:
-        return self._frequency_hz
 
     @property
     def epoch(self) -> str | None:

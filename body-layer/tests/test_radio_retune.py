@@ -69,7 +69,7 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
     with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
         serving = threading.Thread(target=server.serve_forever)
         serving.start()
-        client = RadioClient(f"http://127.0.0.1:{server.server_port}", old_hz)
+        client = RadioClient(f"http://127.0.0.1:{server.server_port}")
         worker = RadioWorker(client)
         speech = WingmanSpeech(client)
         replies = WingmanReplies(
@@ -97,7 +97,12 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
 
         def tick() -> None:
             replies.refresh(1, wingmen)
-            for call in worker.poll(1, tuple(sorted(wingmen)), identities=wingmen):
+            for call in worker.poll(
+                1,
+                tuple(sorted(wingmen)),
+                initial_frequency_hz=old_hz,
+                identities=wingmen,
+            ):
                 commands.append((call.token, call.recipients))
                 assert dispatcher.receive(call) is False
             replies.poll()

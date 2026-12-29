@@ -72,9 +72,7 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
     with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()
-        worker = RadioWorker(
-            RadioClient(f"http://127.0.0.1:{server.server_port}", _FREQUENCY)
-        )
+        worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}"))
         worker.open()
         try:
             members = {number: _member(number) for number in (2, 3, 4)}
@@ -142,7 +140,12 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
 
             def poll() -> list[RadioReception]:
                 replies.refresh(1, members)
-                calls = worker.poll(1, tuple(members), identities=members)
+                calls = worker.poll(
+                    1,
+                    tuple(members),
+                    initial_frequency_hz=_FREQUENCY,
+                    identities=members,
+                )
                 marks.refresh(1, members, player_number)
                 return calls
 
