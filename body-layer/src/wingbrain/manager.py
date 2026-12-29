@@ -248,9 +248,14 @@ class WingbrainManager:
                 received is not None and 0 <= time.time() - received <= STATUS_MAX_AGE_S
             )
 
-        age = nonnegative_number(snapshot["observation_age_s"])
+        age = snapshot["observation_age_s"]
         started = self._unit_velocity_request_started_s
-        if age is None or started is None:
+        if (
+            isinstance(age, bool)
+            or not isinstance(age, int | float)
+            or not 0 <= age <= STATUS_MAX_AGE_S
+            or started is None
+        ):
             return False
         # The full request interval conservatively bounds elapsed time since
         # the collector measured the age and includes any delay before use.

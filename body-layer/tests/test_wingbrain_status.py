@@ -179,7 +179,9 @@ def test_status_age_includes_request_delay(monkeypatch: pytest.MonkeyPatch) -> N
     assert manager.status(2) == _UNKNOWN
 
 
-@pytest.mark.parametrize("age", [None, -1.0, True, "0.5", float("inf"), float("nan")])
+@pytest.mark.parametrize(
+    "age", [None, -1.0, True, "0.5", float("inf"), float("nan"), 10**400]
+)
 def test_invalid_collector_age_does_not_fall_back_to_wall_clock(age: object) -> None:
     feeds = CollectorAgeFeeds()
     feeds.observation_age = age
