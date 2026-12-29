@@ -265,6 +265,12 @@ objects (DCS type name and x/z) inside one box, capped at
 `MAX_SCENERY_OBJECTS`; a capped answer says "truncated" and world-model asks
 smaller boxes. It shares the gather slot: one of the two bridge calls per
 `GATHER_MIN_INTERVAL_S`, never in an LOS poll frame; see `SCENERY_CODE`.
+
+**Roads and airbases (WM-M15).** A sixth op, `roads`, takes `gather`'s
+lattice runs and answers `land.getClosestPointOnRoads` per point; a seventh,
+`airbases`, answers `world.getAirbases()` raw (name, category, position,
+runways), capped. Both share the gather slot; see `ROADS_CODE` and
+`AIRBASES_CODE`.
 --]]
 
 log.write("PetrobrainLineOfSight", log.INFO, "Loading - Petrobrain line of sight")
@@ -571,6 +577,129 @@ if not okS then
 end
 return tostring(seq) .. "|" .. theatre .. "|" .. (truncated and "1" or "0") .. "|"
     .. table.concat(types, ",") .. "|" .. table.concat(out, ";")
+]]
+
+--: Road snapping (WM-M15, `plans/wm-m15/plan.md`): a sixth inbound op,
+--: `{"op":"roads","seq":n,"runs":[[ix,iz0,n],...]}`, the same lattice runs
+--: and bounds as `gather` (`GATHER_PREFIX_TEMPLATE` splices it). Served in
+--: the gather slot. P1 measured about 50 us a point
+--: (`world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`); world-model
+--: sizes the runs to its 2 ms budget.
+local ROADS_COORD_ABS_MAX = 2000000
+
+--: `land.getClosestPointOnRoads('roads', x, z)` per lattice point, in
+--: request order: `"<seq>|<theatre>|<x>,<z>;..."`, whole metres; `-` for a
+--: failed or out-of-bounds answer, never a guess.
+local ROADS_CODE = string.format(
+    "local STEP = %d\nlocal COORD_MAX = %d\n", GATHER_LATTICE_STEP_M, ROADS_COORD_ABS_MAX
+)
+    .. [[
+local out = {}
+for r = 1, nRuns do
+    local run = runs[r]
+    local x = run[1] * STEP
+    for k = 0, run[3] - 1 do
+        local ok, rx, rz = pcall(land.getClosestPointOnRoads, "roads", x, (run[2] + k) * STEP)
+        if ok and type(rx) == "table" then rx, rz = rx.x, rx.y end
+        local token = "-"
+        if ok and type(rx) == "number" and type(rz) == "number" and rx == rx and rz == rz
+            and math.abs(rx) <= COORD_MAX and math.abs(rz) <= COORD_MAX then
+            token = string.format("%.0f,%.0f", rx, rz)
+        end
+        out[#out + 1] = token
+    end
+end
+local theatre = ""
+local okT, t = pcall(function() return env.mission.theatre end)
+if okT and type(t) == "string" then
+    theatre = string.sub((string.gsub(t, "[^%w_]", "")), 1, 64)
+end
+return tostring(seq) .. "|" .. theatre .. "|" .. table.concat(out, ";")
+]]
+
+--: Airbases (WM-M15): a seventh inbound op, `{"op":"airbases","seq":n}`,
+--: served in the gather slot. Raw: every airbase DCS lists, whatever its
+--: category; world-model decides which are theatre data. The caps bound one
+--: answer under one UDP datagram (P1: 225 bases on Syria, one 9 ms call).
+local MAX_AIRBASES = 400
+local MAX_RUNWAYS = 400
+local AIRBASE_NAME_MAX = 48
+local RUNWAY_NAME_MAX = 16
+local AIRBASES_COORD_ABS_MAX = 2000000
+local AIRBASES_SEQ_MAX = 2147483647
+
+--: Runtime-value splice: one `%d` conversion (seq), no other `%` specifier.
+local AIRBASES_PREFIX_TEMPLATE = "local seq=%d\n"
+
+--: `"<seq>|<theatre>|<status>|<name>,<category>,<x>,<z>;...|<base>,<name>,
+--: <course>,<length>,<width>,<x>,<z>;..."`: status `0` complete, `1` capped,
+--: `E` `getAirbases` raised. `<base>` is the 1-based index of the runway's
+--: airbase in the list; `<course>` is `getRunways`' own value in radians.
+--: Names keep printable ASCII without `|;,"\`; category `-1` when unreadable.
+local AIRBASES_CODE = string.format(
+    "local MAX_BASES = %d\nlocal MAX_RUNWAYS = %d\nlocal NAME_MAX = %d\nlocal RW_NAME_MAX = %d\nlocal COORD_MAX = %d\n",
+    MAX_AIRBASES, MAX_RUNWAYS, AIRBASE_NAME_MAX, RUNWAY_NAME_MAX, AIRBASES_COORD_ABS_MAX
+)
+    .. [[
+local function label(value, max)
+    if type(value) == "number" then value = tostring(value) end
+    if type(value) ~= "string" then return "" end
+    value = string.gsub(value, "[^ -~]", "")
+    value = string.gsub(value, '[|;,"\\]', "")
+    return string.sub(value, 1, max)
+end
+local function coord(v)
+    return type(v) == "number" and v == v and math.abs(v) <= COORD_MAX
+end
+local function within(v, lo, hi)
+    return type(v) == "number" and v == v and v >= lo and v <= hi
+end
+local okT, t = pcall(function() return env.mission.theatre end)
+local theatre = ""
+if okT and type(t) == "string" then
+    theatre = string.sub((string.gsub(t, "[^%w_]", "")), 1, 64)
+end
+local ok, list = pcall(world.getAirbases)
+if not ok or type(list) ~= "table" then
+    return tostring(seq) .. "|" .. theatre .. "|E||"
+end
+local bases, runways, capped = {}, {}, false
+for _, ab in ipairs(list) do
+    if #bases >= MAX_BASES then
+        capped = true
+        break
+    end
+    local okP, p = pcall(function() return ab:getPoint() end)
+    if okP and type(p) == "table" and coord(p.x) and coord(p.z) then
+        local okN, name = pcall(function() return ab:getName() end)
+        local okD, d = pcall(function() return ab:getDesc() end)
+        local cat = -1
+        if okD and type(d) == "table" and within(d.category, 0, 9) and d.category == math.floor(d.category) then
+            cat = d.category
+        end
+        bases[#bases + 1] = string.format("%s,%d,%.0f,%.0f", label(okN and name, NAME_MAX), cat, p.x, p.z)
+        local okR, rws = pcall(function() return ab:getRunways() end)
+        if okR and type(rws) == "table" then
+            for _, rw in ipairs(rws) do
+                if #runways >= MAX_RUNWAYS then
+                    capped = true
+                    break
+                end
+                if type(rw) == "table" and type(rw.position) == "table"
+                    and coord(rw.position.x) and coord(rw.position.z)
+                    and within(rw.course, -7, 7) and within(rw.length, 0, 10000)
+                    and within(rw.width, 0, 1000) then
+                    runways[#runways + 1] = string.format(
+                        "%d,%s,%.4f,%.0f,%.0f,%.0f,%.0f", #bases, label(rw.Name, RW_NAME_MAX),
+                        rw.course, rw.length, rw.width, rw.position.x, rw.position.z
+                    )
+                end
+            end
+        end
+    end
+end
+return tostring(seq) .. "|" .. theatre .. "|" .. (capped and "1" or "0") .. "|"
+    .. table.concat(bases, ";") .. "|" .. table.concat(runways, ";")
 ]]
 
 --: Enumerates every live unit **and every static object** across all
@@ -1028,6 +1157,8 @@ local sendSocket = nil
 local listenSocket = nil
 local pendingGather = nil
 local pendingScenery = nil
+local pendingRoads = nil
+local pendingAirbases = nil
 local nextGatherAt = 0
 local lastSentHour = nil
 local lastSentFovHalfDeg = nil
@@ -1216,11 +1347,12 @@ local function queueWingmanRays(decoded)
     }
 end
 
---: Validates one `gather` request and keeps it as the pending one (a newer
---: request replaces an unserved older one). Any bad field rejects the
---: whole request, never a clamped partial: a partial answer would be
---: stored as data for points nobody asked about.
-local function queueGather(decoded)
+--: Validates one `gather` (or `roads`) request: its splice arguments, or
+--: nil. The caller keeps it as the pending one (a newer request replaces an
+--: unserved older one). Any bad field rejects the whole request, never a
+--: clamped partial: a partial answer would be stored as data for points
+--: nobody asked about.
+local function gatherArgs(decoded)
     local seq = decoded.seq
     local runs = decoded.runs
     if type(seq) ~= "number" or not (seq >= 0 and seq <= GATHER_SEQ_MAX)
@@ -1251,7 +1383,25 @@ local function queueGather(decoded)
         args[#args + 1] = iz0
         args[#args + 1] = n
     end
-    pendingGather = args
+    return args
+end
+
+local function queueGather(decoded)
+    pendingGather = gatherArgs(decoded) or pendingGather
+end
+
+--: `roads` takes the same runs as `gather`, so the same checks (WM-M15).
+local function queueRoads(decoded)
+    pendingRoads = gatherArgs(decoded) or pendingRoads
+end
+
+local function queueAirbases(decoded)
+    local seq = decoded.seq
+    if type(seq) ~= "number" or not (seq >= 0 and seq <= AIRBASES_SEQ_MAX)
+        or seq ~= math.floor(seq) then
+        return
+    end
+    pendingAirbases = { seq }
 end
 
 local function sendGather(answer, bridgeCallMs)
@@ -1310,6 +1460,39 @@ local function runScenery()
     end
 end
 
+--: One bridge call for `roads` or `airbases` (WM-M15), answered as its own
+--: `{<key>: answer, "bridge_call_ms": ms}` datagram.
+local function runAnswered(key, code, seq)
+    local startClock = os.clock()
+    local ok, result = dostring("scripting", code)
+    local bridgeCallMs = (os.clock() - startClock) * 1000.0
+    if not ok or type(result) ~= "string" then
+        logi(key .. " failed: seq=" .. tostring(seq) .. " result=" .. tostring(result))
+        return
+    end
+    logi(key .. ": seq=" .. tostring(seq) .. " bridge_call_ms=" .. string.format("%.2f", bridgeCallMs))
+    if sendSocket == nil then
+        sendSocket = socket.udp()
+    end
+    local encoded = JSON:encode({ [key] = result, bridge_call_ms = bridgeCallMs })
+    local sendOk, err = sendSocket:sendto(encoded, LOS_SEND_HOST, LOS_SEND_PORT)
+    if not sendOk then
+        logi(key .. " send failed: " .. tostring(err))
+    end
+end
+
+local function runRoads()
+    local args = pendingRoads
+    pendingRoads = nil
+    runAnswered("roads", string.format(GATHER_PREFIX_TEMPLATE, unpack(args)) .. ROADS_CODE, args[1])
+end
+
+local function runAirbases()
+    local args = pendingAirbases
+    pendingAirbases = nil
+    runAnswered("airbases", string.format(AIRBASES_PREFIX_TEMPLATE, args[1]) .. AIRBASES_CODE, args[1])
+end
+
 local function runGather()
     local args = pendingGather
     pendingGather = nil
@@ -1351,6 +1534,10 @@ local function pollInbound()
                 queueGather(decoded)
             elseif decoded.op == "scenery" then
                 queueScenery(decoded)
+            elseif decoded.op == "roads" then
+                queueRoads(decoded)
+            elseif decoded.op == "airbases" then
+                queueAirbases(decoded)
             end
         end
     end
@@ -1474,6 +1661,8 @@ function petrobrainLineOfSight.onSimulationStart()
     lastWingmanRayId = nil
     pendingGather = nil
     pendingScenery = nil
+    pendingRoads = nil
+    pendingAirbases = nil
     nextGatherAt = 0
     -- Mission-scripting-state globals are cleared on a mission
     -- restart (the same reason `petrobrain-mission-telemetry-hook.lua`'s
@@ -1512,9 +1701,15 @@ function petrobrainLineOfSight.onSimulationFrame()
     if now < nextPollAt then
         -- Gathering only in frames without the LOS poll, so the two bridge
         -- calls never add up in one frame.
-        -- Heights and scenery share one slot: one bridge call per interval.
+        -- Every gathering op shares one slot: one bridge call per interval.
         if now >= nextGatherAt then
-            if pendingGather ~= nil then
+            if pendingAirbases ~= nil then
+                nextGatherAt = now + GATHER_MIN_INTERVAL_S
+                local airbasesOk, airbasesErr = pcall(runAirbases)
+                if not airbasesOk then
+                    logi("airbases failed: " .. tostring(airbasesErr))
+                end
+            elseif pendingGather ~= nil then
                 nextGatherAt = now + GATHER_MIN_INTERVAL_S
                 local gatherOk, gatherErr = pcall(runGather)
                 if not gatherOk then
@@ -1525,6 +1720,12 @@ function petrobrainLineOfSight.onSimulationFrame()
                 local sceneryOk, sceneryErr = pcall(runScenery)
                 if not sceneryOk then
                     logi("scenery failed: " .. tostring(sceneryErr))
+                end
+            elseif pendingRoads ~= nil then
+                nextGatherAt = now + GATHER_MIN_INTERVAL_S
+                local roadsOk, roadsErr = pcall(runRoads)
+                if not roadsOk then
+                    logi("roads failed: " .. tostring(roadsErr))
                 end
             end
         end
@@ -1542,6 +1743,8 @@ function petrobrainLineOfSight.onSimulationStop()
     simulationRunning = false
     pendingGather = nil
     pendingScenery = nil
+    pendingRoads = nil
+    pendingAirbases = nil
     if listenSocket ~= nil then
         listenSocket:close()
         listenSocket = nil
