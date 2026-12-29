@@ -161,12 +161,28 @@ function interp_table(table_, x)
         end
     end
 end
--- BL-21 stage 3's own bench shape: the measured settle term, the third flight's true gain
--- tables (optionally scaled by `response`, the user's own +-30 % mismatch axis between the
--- real aircraft and the law's fitted model), and the combined delay (0.09 s) plus argument lag
--- (0.1 s) the bench spec asks every new case to carry. `extra` overrides/adds fields (a plant
--- disturbance, `true_scale`, etc). Speeds outside `SETTLE_BY_V`'s three points are not this
--- bench's business (point 1's "no SAU data there" below 100 km/h; untuned above 200, U3/U6).
+-- `SETTLE_BY_V` only has the three measured points (100/150/200); a bench run started or
+-- commanded outside them (review finding 2's "take at 235 km/h") must still get a real,
+-- stabilising settle term, held flat past the ends same as `TRUE_GP`/`TRUE_GR` below (U3/U6's
+-- "untuned there" -- this is only the toy's own stand-in for the real SAU, not a claim that
+-- values above 200 are measured) -- not `nil`, which leaves pitch/roll entirely undamped and
+-- open-loop unstable regardless of what the stick does.
+function settle_for(v_kmh)
+    local d_p, h_p, d_r, h_r = {{}}, {{}}, {{}}, {{}}
+    for v, s in pairs(SETTLE_BY_V) do
+        d_p[#d_p + 1] = {{ v, s.d_p }}
+        h_p[#h_p + 1] = {{ v, s.h_p }}
+        d_r[#d_r + 1] = {{ v, s.d_r }}
+        h_r[#h_r + 1] = {{ v, s.h_r }}
+    end
+    local function by_v(t) table.sort(t, function(a, b) return a[1] < b[1] end) return t end
+    d_p, h_p, d_r, h_r = by_v(d_p), by_v(h_p), by_v(d_r), by_v(h_r)
+    return {{
+        d_p = interp_table(d_p, v_kmh), h_p = interp_table(h_p, v_kmh),
+        d_r = interp_table(d_r, v_kmh), h_r = interp_table(h_r, v_kmh),
+    }}
+end
+
 function mi8_opts(v_kmh, response, extra)
     local function scaled(table_, r)
         local out = {{}}
@@ -176,7 +192,7 @@ function mi8_opts(v_kmh, response, extra)
     local r = response or 1.0
     local opts = {{
         v_kmh = v_kmh, c = 0.3, h_m = 1000.0, limits = MI8_LIMITS,
-        settle = SETTLE_BY_V[v_kmh],
+        settle = settle_for(v_kmh),
         true_gp_table = scaled(TRUE_GP, r),
         true_gr_table = scaled(TRUE_GR, r),
         delay_s = 0.09, act_tau_s = 0.1,
@@ -234,13 +250,18 @@ end
 -- A commanded speed change (`dv_kmh`). Returns the hand-back reason, the time the IAS error
 -- last stood outside `tol_kmh`, the peak nose (deg), the lowest rotor RPM (%) and the move
 -- count.
-function speed_case(opts, v_kmh, dv_kmh, tol_kmh, duration_s)
+-- `command_kmh` (default `v_kmh + dv_kmh`): the goal actually commanded, when it differs from
+-- the value the tolerance check targets -- review finding 2's "maximum" case commands above the
+-- Mi-8's own ceiling and must be checked against what `speed_goal_bounded` clamps it to, not
+-- the unreached raw command.
+function speed_case(opts, v_kmh, dv_kmh, tol_kmh, duration_s, command_kmh)
+    local target = v_kmh + dv_kmh
     local last_outside, nose_max, rpm_min = 0.0, -90.0, math.huge
     local track = make_tracker()
     local moves = 0
-    local r = T.run_case(L, S, P, opts, goal_of({{ ias_kmh = v_kmh + dv_kmh }}), duration_s,
+    local r = T.run_case(L, S, P, opts, goal_of({{ ias_kmh = command_kmh or target }}), duration_s,
         function(p, state)
-            if math.abs((v_kmh + dv_kmh) - p.V * 3.6) > tol_kmh then last_outside = p.t end
+            if math.abs(target - p.V * 3.6) > tol_kmh then last_outside = p.t end
             nose_max = math.max(nose_max, p.theta)
             rpm_min = math.min(rpm_min, p.rpm)
             moves = track(p, state)
@@ -346,11 +367,12 @@ def _num(token: str) -> float | None:
 
 
 def test_mi8_limits_are_the_mi8s_own_not_the_mi24ps() -> None:
-    """Pins today's known numbers (plan's Limits table, U4) so an unnoticed change on either
-    side -- this file or body-layer's defaults -- shows up as a failing assertion, not a silent
-    divergence."""
+    """Pins today's known numbers (plan's Limits table, U4; `max_ias_kmh` review finding 2's own
+    flown ceiling, below the manual's 250 top speed/`retreating_blade_stall_ias_kmh`) so an
+    unnoticed change on either side -- this file or body-layer's defaults -- shows up as a
+    failing assertion, not a silent divergence."""
     assert _MI8 == {
-        "max_ias_kmh": 250.0,
+        "max_ias_kmh": 220.0,
         "retreating_blade_stall_ias_kmh": 250.0,
         "vrs_max_descent_mps": 3.0,
         "vrs_tight_max_descent_mps": 1.5,
@@ -721,7 +743,6 @@ end
         (150.0, -50.0),
         (200.0, 20.0),
         (200.0, -20.0),
-        (200.0, 50.0),
         (200.0, -50.0),
     ],
 )
@@ -732,14 +753,13 @@ def test_speed_change_settles_without_handback_or_rotor_droop(
     hand-back, rotor at or above 88 %, settles within a wire-band (5 km/h) in a plausible time
     for the user's own pace (~8 s per 50 km/h, normal flying).
 
-    100 - 50 = 50 (the slow-flight blend boundary, `lambda_forward_kmh` = 80) and 200 + 50 = 250
-    (the Mi-8's own `max_ias_kmh` ceiling) push the goal itself onto a limit rather than through
-    open forward flight. There (point 9's own finding, confirmed here under the continuous law
-    too, `CFG.cyclic_hold = 0`: 223-237.7 vs 222-241.4 under the hold -- not something this work
-    caused) the real aircraft's own speed loop rings in a slow, bounded, undamped drift that
-    never settles inside the wire-band within a plausible bench duration; only a bounded, safe
-    outcome is asserted for those two, not a settle time."""
-    edge = (v_kmh, dv_kmh) in {(100.0, -50.0), (200.0, 50.0)}
+    100 - 50 = 50 (the slow-flight blend boundary, `lambda_forward_kmh` = 80) pushes the goal
+    itself onto a limit rather than through open forward flight: no SAU-settle data there (point
+    1), so only a bounded, safe outcome is asserted, not a settle time. 200 + 50 = 250 is no
+    longer in this list -- review finding 2 lowered the Mi-8's own flown ceiling
+    (`max_ias_kmh_by_type`) to 220, below the retreating-blade-stall line (230); that case is
+    covered on its own terms below, not as an unreachable 250 km/h target."""
+    edge = (v_kmh, dv_kmh) == (100.0, -50.0)
     duration_s = 25.0 if abs(dv_kmh) <= 20.0 else (90.0 if edge else 35.0)
     out = _run(
         f"""
@@ -750,10 +770,10 @@ print(tostring(hb), show(t_last), show(nose_max), show(rpm_min))
     handback, t_last, nose_max, rpm_min = out
     t_last, nose_max, rpm_min = _num(t_last), _num(nose_max), _num(rpm_min)
     assert handback == "nil", (v_kmh, dv_kmh, t_last, nose_max)
-    # The two edge cases fall back to the continuous law for most of the run (point 1's own
-    # `goal_in_range` gate, the goal itself being below `lambda_forward_kmh`/at `max_ias_kmh`),
-    # which does not share the hold's own `cyc_nose` = 15 deg ceiling -- a slightly wider bound
-    # applies there (observed 15.70 at 100 -> 50).
+    # The remaining edge case falls back to the continuous law for most of the run (point 1's
+    # own `goal_in_range` gate, the goal itself being below `lambda_forward_kmh`), which does not
+    # share the hold's own `cyc_nose` = 15 deg ceiling -- a slightly wider bound applies there
+    # (observed 15.70 at 100 -> 50).
     nose_bound = 20.0 if edge else 15.5
     assert nose_max is not None and abs(nose_max) <= nose_bound, (
         v_kmh,
@@ -764,6 +784,75 @@ print(tostring(hb), show(t_last), show(nose_max), show(rpm_min))
     if not edge:
         bound_s = 10.0 if abs(dv_kmh) <= 20.0 else 16.0
         assert t_last is not None and t_last <= bound_s, (v_kmh, dv_kmh, t_last)
+
+
+@pytest.mark.parametrize("goal_kmh", [200.0, 210.0, 220.0, 240.0])
+def test_speed_goal_up_to_the_mi8s_own_ceiling_settles_without_a_lasting_descent(
+    goal_kmh: float,
+) -> None:
+    """Review finding 2's own required case list: goals 200/210/220/"maximum" km/h from 200.
+    220 is the Mi-8's own flown ceiling (`max_ias_kmh_by_type`, 10 km/h clear of the 230 km/h
+    retreating-blade-stall line that forced the collective down without end above it on the
+    bench, at every response variant and under either cyclic law -- 229 still ran away, 226 held
+    height to within 0.3 m). 240 stands in for "maximum": `speed_goal_bounded` clamps it to 220
+    before it ever reaches the law, so it must behave exactly like 220, not like an unreached
+    240. Checked against the clamped value (220), not the raw commanded one, for that case --
+    `speed_case` itself ties its tolerance check to the commanded delta, which would otherwise
+    never be reached by design."""
+    checked_kmh = min(goal_kmh, 220.0)
+    out = _run(
+        f"""
+local hb, t_last, nose_max, rpm_min = speed_case(mi8_opts(200.0, 1.0), 200.0, {checked_kmh - 200.0}, 5.0, 35.0,
+    {goal_kmh})
+print(tostring(hb), show(t_last), show(nose_max), show(rpm_min))
+"""
+    )
+    handback, t_last, nose_max, rpm_min = out
+    t_last, nose_max, rpm_min = _num(t_last), _num(nose_max), _num(rpm_min)
+    assert handback == "nil", (goal_kmh, t_last, nose_max)
+    assert t_last is not None and t_last <= 16.0, (goal_kmh, t_last)
+    assert nose_max is not None and abs(nose_max) <= 15.5, (goal_kmh, nose_max)
+    assert rpm_min is not None and rpm_min >= 88.0, (goal_kmh, rpm_min)
+
+
+@pytest.mark.parametrize("response", [0.7, 1.0, 1.3])
+@pytest.mark.parametrize("hold", [1.0, 0.0])
+def test_a_take_above_the_stall_line_recovers_without_a_lasting_descent(
+    hold: float, response: float
+) -> None:
+    """Review finding 2's own required case: a take at 235 km/h (above the 230 km/h stall line
+    itself, not just a commanded goal above it -- the line reacts to measured IAS regardless of
+    what is asked). `speed_goal_bounded` drops the stored goal to 220 at the take itself
+    (`M.init_at_take`'s own comment: "a take at 290 km/h stores 280"), so the nose is already
+    asking to slow down from the first step, under either cyclic law. 90 s, height error
+    bounded (recovers, not a lasting descent) and no hand-back -- not a settle-time bound, since
+    this starts 15 km/h outside the measured table and the toy's own settle term is held flat
+    past its ends to cover it (`settle_for`)."""
+    out = _run(
+        f"""
+CFG.cyclic_hold = {hold}
+local h0, h_min, h_end = nil, math.huge, nil
+local r = T.run_case(L, S, P, mi8_opts(235.0, {response}), goal_of({{ ias_kmh = 220.0 }}), 90.0,
+    function(p, state)
+        h0 = h0 or p.h
+        h_min = math.min(h_min, p.h)
+        h_end = p.h
+    end)
+print(tostring(r.handback), show(h0 - h_min), show(h0 - h_end))
+"""
+    )
+    handback, worst_loss, end_loss = out
+    worst_loss, end_loss = _num(worst_loss), _num(end_loss)
+    assert handback == "nil", (hold, response, worst_loss)
+    assert worst_loss is not None and worst_loss <= 450.0, (hold, response, worst_loss)
+    # Recovering, not lasting: height 90 s later is well inside the worst excursion, not still
+    # sitting at or past it.
+    assert end_loss is not None and end_loss <= 0.6 * worst_loss, (
+        hold,
+        response,
+        worst_loss,
+        end_loss,
+    )
 
 
 @pytest.mark.parametrize("v_kmh,dh_m", [(150.0, 50.0), (150.0, -50.0)])

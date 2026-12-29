@@ -104,10 +104,19 @@ MAX_IAS_KMH: Final[float] = tuning.real(
 #: per-type limit table in this module resolves that fallback.
 MAX_IAS_KMH_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.MAX_IAS_KMH_BY_TYPE",
-    # "Mi-8MT": the manual's top speed under 1 000 m (plan.md's own
-    # Limits table, stage 2f review point 5 -- missing before this,
-    # which silently flew the Mi-8 to the Mi-24P's 280 instead).
-    {"Mi-24P": 280.0, "Mi-8MT": 250.0},
+    # "Mi-8MT": the flown ceiling, not the manual's own top speed (250,
+    # plan.md's Limits table) -- lowered by review (BL-21 stage 3, point
+    # 2) once the bench showed a goal at or above the retreating-blade-
+    # stall line (`RETREATING_BLADE_STALL_IAS_KMH_BY_TYPE` 250 minus its
+    # 20 km/h margin, 230) pulls the collective down without end, with
+    # no recovery, at every response variant and under either cyclic
+    # law; 229 still ran away, 226 held height to within 0.3 m. 220
+    # keeps a 10 km/h margin below the line -- this is the one bound
+    # `speed_goal_bounded` applies to every goal source every step
+    # (`step_references`, `init_at_take`), so a goal commanded above it,
+    # or a speed already flown above it at the take, is pulled back the
+    # same way.
+    {"Mi-24P": 280.0, "Mi-8MT": 220.0},
     lo=100.0,
     hi=500.0,
     status="judgement",
