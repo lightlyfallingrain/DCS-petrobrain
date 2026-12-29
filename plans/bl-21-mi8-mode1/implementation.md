@@ -2,6 +2,45 @@
 
 Stage 3 (`flight_mode1` in either equipment list) is **not done** -- out of scope here, by design.
 
+## Stage 3 sortie (2026-12-29): two defects fixed
+
+First Mode 1 flight found two bugs (`docs/acceptance/2026-12-29-sortie-feedback.md`); flying
+technique and tuning stay out of scope.
+
+- **Seat/cross-fade:** Mi-8 `seat_args` are byte-identical pilot/operator, so both magnitudes
+  were always equal and `update_live_seat_tracking` read it as a permanent cross-fade --
+  `active_read_seat()` always `nil`, measured control fell back to the law's last write, write-
+  bias learner never ran. Fixed with `SAME_SEAT_ARGS` (`configure`), read only by `update_live_
+  seat_tracking`; no-op on the Mi-24P (distinct args). `resolve_capture_values` needed no change
+  -- its tie-break fallback already resolves once `fc_last_steady_values` is populated.
+  **Decision: Mode 1's flight axes need no player seat** (identical args make it moot);
+  `ai_pilot_wheel.player_seat()` stays unused. **Out of scope, found:** the slip-ball read is
+  genuinely per-seat but hardcoded to `.pilot`, feeding `beta_rest`/`k_ball_pedal` -- pre-existing,
+  shared with the Mi-24P, not a Mi-8 regression.
+- **Trim jolt:** DCS adds the player's trim to every write (pitch -0.097, roll -0.272, settling
+  first order, k approx 0.69/~0.037 s). The old fast learner waited for a *steady write*, but the
+  law anchors its output on the *measured* stick (`base.l = inp.l`) -- with the bias wrong the
+  write never settles, so it could not engage. Replaced: write pinned at the take's capture
+  (`fc_write_bias_fast_pin`) while two distinct post-take readings fit `k=(x2-x1)/(x1-x0)`,
+  `landed=x0+(x1-x0)/(1-k)`, `bias = pin - landed`; bounded by `write_bias_fast_hold_max_s`
+  (0.3 s, replacing `write_bias_fast_window_s`/`_settle_s`); a bad fit (`k` outside `[0,0.995)`)
+  falls back to the slow learner, now able to run. Dedup epsilon fixed `1e-6`, not `write_bias_
+  settle_band` (too coarse for the smallest flown offset, 0.008).
+
+## Stage 3 sortie: tests / checks
+
+`test_flight_control_lua.py`: 2 new classes (seat/cross-fade; trim jolt on the real Mi-8
+profile, offsets 0/+-0.05/+-0.1/+-0.27 plus a re-trim) plus `TestFastWriteBiasTrim` rewritten
+against a discrete first-order plant (the flight's own evidence). All fail pre-fix, pass after.
+Full suite: 2468 passed, 1 failed (`test_mission_start_receiver.py`, confirmed pre-existing/
+flaky by repeat runs, unrelated), 6 skipped, 12 xfailed. `ruff`/`mypy` green. Jolt, offset ->
+largest transient departure from the take's capture (roll, Mi-8): 0.05->0.021, 0.10->0.046,
+0.27->0.159, -0.27->0.169.
+
+## Commits (this round)
+
+Seat/cross-fade `4584970af`; trim-jolt handover `def0d6cc5`.
+
 ## U-ID coverage
 
 - **U1 (weight):** not weight-validated; today's values are first-cut at the instant-action
