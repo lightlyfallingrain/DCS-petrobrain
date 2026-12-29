@@ -13,10 +13,9 @@ from rules.loader import DEFAULT_RULES_DIR
 from wingbrain.manager import STATUS_MAX_AGE_S
 from wingbrain.radio import WingmanRadio
 from wingbrain.radio_client import RadioCommand
+from wingbrain.status import status_report
 
-_UNKNOWN = (
-    "Weapons status unavailable. Total fuel unavailable. Damage status unavailable."
-)
+_UNKNOWN = "Weapons status unavailable. Fuel unavailable."
 
 
 class StatusFeeds(FakeFeeds):
@@ -31,7 +30,10 @@ class StatusFeeds(FakeFeeds):
         snapshot["wingman_status"] = {
             "sequence": self.sequence,
             "wingmen": {
-                "Two": {"ammo": {"Shells": 28, "Rockets": 2}, "fuel_kg": self.fuel},
+                "Two": {
+                    "ammo": {"GSh-30-2K HE": 28, "S-8KOM HEAT/Frag": 2},
+                    "fuel_kg": self.fuel,
+                },
                 "Three": {"ammo": {}, "fuel_kg": 0.0},
             },
         }
@@ -82,7 +84,7 @@ def test_flight_status_queues_a_full_snapshot_for_each_wingman() -> None:
     (first,) = speech.queued
     assert (
         first.text
-        == "Two, Weapons remaining, 2 Rockets, 28 Shells. Total fuel 1340 kilograms. Overall damage 20 percent."
+        == "Two, weapons: rockets 2 S 8, gun 28 rounds. Fuel 1300. Damage: overall 20 percent."
     )
     assert first.claim()
     first.done(True)
@@ -92,7 +94,7 @@ def test_flight_status_queues_a_full_snapshot_for_each_wingman() -> None:
     replies.poll()
     assert (
         speech.queued[-1].text
-        == "Three, No weapons remaining. Total fuel 0 kilograms. Overall damage 20 percent."
+        == "Three, No weapons remaining. Fuel 0. Damage: overall 20 percent."
     )
     assert harness.queued() == []
     assert feeds.sent == []
@@ -118,7 +120,7 @@ def test_status_is_current_and_mission_matched() -> None:
     manager.poll(1, 1.0)
     assert (
         manager.status(2)
-        == "Weapons remaining, 2 Rockets, 28 Shells. Total fuel unavailable. Overall damage 20 percent."
+        == "weapons: rockets 2 S 8, gun 28 rounds. Fuel unavailable. Damage: overall 20 percent."
     )
     feeds.sequence = 2
     manager.poll(1, 2.0)
@@ -209,3 +211,34 @@ def test_automatic_bingo_uses_fresh_collector_age() -> None:
         1, members, {2: manager.status_fields(two)}, bingo_fuel_kg=200
     )
     assert automatic.next().line == "Two, bingo fuel."
+
+
+def test_status_combines_spoken_families_and_omits_undamaged_suffix() -> None:
+    assert (
+        status_report(
+            {
+                "ammo": {
+                    "9M120 Ataka (AT-9 Spiral-2)": 4,
+                    "9M120F Ataka (AT-9 Spiral-2)": 4,
+                    "GSh-30-2K HE": 250,
+                    "S-8KOM HEAT/Frag": 40,
+                },
+                "fuel_kg": 1599,
+            },
+            {"life": 100, "life0": 100},
+        )
+        == "weapons: missiles 8 Ataka, rockets 40 S 8, gun 250 rounds. Fuel 1600."
+    )
+
+
+def test_status_reports_pods_bombs_and_unclassified_stores() -> None:
+    assert (
+        status_report(
+            {
+                "ammo": {"Unknown Store": 1, "FAB-250 HE bomb": 2, "GSh-23L HE": 160},
+                "fuel_kg": 1450,
+            },
+            None,
+        )
+        == "weapons: gun pods 160 rounds, bombs 2 FAB-250, 1 Unknown Store. Fuel 1500."
+    )
