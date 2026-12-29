@@ -1181,11 +1181,12 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
         -- distinct from the wire's own planned sink ceiling, `tuning.
         -- table`-keyed in `flight_control.py`): the vortex-ring
         -- finding's own measured onset -- "to about 6 m/s the build-up
-        -- was gradual", then a runaway to 36 m/s in about 6 s. 6.0
-        -- hands back right at that onset, before the runaway; the
-        -- same number as the Mi-24P's, now measured rather than
-        -- carried.
-        handback_vrs_sink_mps = 6.0,
+        -- was gradual", then a runaway to 36 m/s in about 6 s. 4.5
+        -- sits between the wire's own planned 3 m/s ceiling and that
+        -- 6 m/s onset -- a margin before the build-up starts, not a
+        -- hand-back already inside it; 6.0 would hand the player the
+        -- aircraft only as the runaway itself begins.
+        handback_vrs_sink_mps = 4.5,
         -- This aircraft's VRS bound (the sink schedule and the hand-
         -- back above) keys on the lower of horizontal ground speed
         -- and horizontal airspeed, never plain IAS (`vrs_speed_kmh`,
@@ -1194,13 +1195,12 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
         -- read near zero, not 116.
         vrs_speed_source = "horizontal",
         -- Raised from the Mi-24P's 88 to 90 -- never a position cap on
-        -- the collective itself (U5). Point 4 bench (below, `test_mi8_
-        -- bench_lua.py`): with the 1 s rotor lag and the line's own
-        -- look-ahead in the loop, a hardest-climb pull on the real
-        -- collective -> RPM curve holds the rotor within margin of 90
-        -- with no undershoot past it; 91-92 refuse collective the
-        -- rotor can carry. `k_rpm`/`t_rpm_s`/the engine factor stay at
-        -- the Mi-24P's values (unmeasured on the Mi-8).
+        -- the collective itself (U5). `test_mi8_bench_lua.py` drives a
+        -- hardest-climb pull on the real collective -> RPM curve, 1 s
+        -- rotor lag and the line's own look-ahead in the loop, and
+        -- reports the transient minimum actually reached.
+        -- `k_rpm`/`t_rpm_s`/the engine factor stay at the Mi-24P's
+        -- values (unmeasured on the Mi-8).
         rpm_zero_pct = 90.0,
         -- The Mi-8's own manual figure and the probe's climb ("Climb
         -- at about 120 km/h", findings "Power").

@@ -452,9 +452,9 @@ class TestPerAircraftLimits:
     def test_an_unrecognised_type_falls_back_to_the_mi24p_s_values(self) -> None:
         """A type nobody has ever given this table an entry for is never a
         guessed-at number, only the Mi-24P's own."""
-        assert flight_control_limits(
-            12.5, "nonexistent-type"
-        ) == flight_control_limits(12.5, None)
+        assert flight_control_limits(12.5, "nonexistent-type") == flight_control_limits(
+            12.5, None
+        )
 
     def test_mi8mt_gets_its_own_measured_limits(self) -> None:
         """Stage 2f review point 5: plan.md's own Limits table -- 250 km/h

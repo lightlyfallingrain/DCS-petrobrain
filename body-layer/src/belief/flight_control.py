@@ -94,16 +94,14 @@ MAX_IAS_KMH: Final[float] = tuning.real(
 )
 
 #: BL-21 stage 3, point 5: the wire's own `max_ias_kmh` field (consumed
-#: by `Export.lua`'s law, `flight_control_limits` below), keyed by the
-#: DCS type name (`belief.aircraft_config.AircraftConfig.type_name`) --
-#: `tuning.table`, "keyed by aircraft type", unused elsewhere until this.
-#: An aircraft with no entry (including one not yet latched) gets the
-#: "Mi-24P" entry, today's value, never a guessed-at number -- `_by_type`
-#: below is the one place every per-type limit table in this module
-#: resolves that fallback. The "Mi-24P" default mirrors `MAX_IAS_KMH`
-#: (kept separate, bare, for `clamp_speed`'s own aircraft-agnostic
-#: Python-side pre-clamp) deliberately, not by import, so the two can
-#: never silently diverge without both being visible in one diff.
+#: by `Export.lua`'s law, `flight_control_limits` below), keyed by DCS
+#: type name, its "Mi-24P" default deliberately mirroring `MAX_IAS_KMH`
+#: above (kept separate, bare, for `clamp_speed`'s own type-agnostic
+#: Python-side pre-clamp) rather than importing it, so the two can
+#: never silently diverge unseen. An aircraft with no entry (including
+#: one not yet latched) gets that same "Mi-24P" value, never a
+#: guessed-at number -- `_by_type` below is the one place every
+#: per-type limit table in this module resolves that fallback.
 MAX_IAS_KMH_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.MAX_IAS_KMH_BY_TYPE",
     # "Mi-8MT": the manual's top speed under 1 000 m (plan.md's own

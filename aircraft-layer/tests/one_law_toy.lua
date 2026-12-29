@@ -156,6 +156,14 @@ function T.slow_level(cfg, u_kmh)
     if u_kmh >= first[1] then
         return interp(cfg.alpha_level_table, u_kmh)
     end
+    -- A table starting at 0 km/h (the Mi-8's own) has no lower speed to
+    -- extrapolate a line through the origin toward -- hold the first point
+    -- flat instead of dividing by `first[1] == 0.0` (nan/inf, reached only
+    -- when the air itself runs backward, which a deceleration-to-hover
+    -- case can transiently do).
+    if first[1] == 0.0 then
+        return first[2]
+    end
     return first[2] * u_kmh / first[1]
 end
 
@@ -233,10 +241,12 @@ T.CARD8B_ROW10 = {
 -- collective the raise's nose-up is counted from; default `c`), growth
 -- = { rate = 1/s, at_c = collective }, true_scale, delay_s, act_tau_s,
 -- stick_accel, q_deg_s, cfg (the profile's `one_law`), law_dt, lift_per_vs, eng (%),
--- ground, grid, lend (amendment 9; see the header), settle (BL-21 stage 2f
--- point 1; see the header), rpm_by_c (BL-21 stage 2f point 4: the collective
--- -> RPM table, default `RPM_BY_C`; pass `T.RPM_BY_C_MI8_FLIGHT1` or
--- `T.RPM_BY_C_MI8_FLIGHT2` for the Mi-8, never one table for both)
+-- ground, grid, lend (amendment 9; see the header), settle (see the
+-- header), true_gp_table/true_gr_table (the plant's own measured stick-gain
+-- by speed, km/h -> deg/s^2, in place of the profile's own cells), rpm_by_c
+-- (the collective -> RPM table, default `RPM_BY_C`; pass
+-- `T.RPM_BY_C_MI8_FLIGHT1` or `T.RPM_BY_C_MI8_FLIGHT2` for the Mi-8, never
+-- one table for both)
 -- (m/s^2 per m/s), nose = {
 -- rest, t_beta, k_c, lag, beta_mode, drop_at } (off when nil), limits (the
 -- case's limits; default `T.LIMITS`).
@@ -343,6 +353,12 @@ function T.new(opts)
         p.settle = opts.settle
         p.settle_theta0, p.settle_phi0 = p.theta, p.phi
     end
+    -- The plant's own stick-to-rate gain, km/h -> deg/s^2, in place of the
+    -- profile's (`true_scale` only reaches pitch, and only as a single
+    -- scalar): a measured mismatch between what the aircraft actually does
+    -- and what the law's profile models it as.
+    p.true_gp_table = opts.true_gp_table
+    p.true_gr_table = opts.true_gr_table
     if opts.yaw ~= nil then
         local y = {}
         for k, v in pairs(opts.yaw) do y[k] = v end
@@ -429,13 +445,26 @@ local function sigma(p, c)
     return p.growth.rate * (c - 0.6) / (p.growth.at_c - 0.6)
 end
 
--- The law's own cells, at the true load, times `true_scale` for the stick.
+-- The law's own cells, at the true load, times `true_scale` for the stick --
+-- or, when `true_gp_table`/`true_gr_table` are set, the plant's own measured
+-- gain by speed instead, bypassing the profile entirely (a per-speed
+-- mismatch, not a single scalar).
 local function cells(p, n)
     local cfg = p.cfg
     local nb = math.max(cfg.load_min_g, math.min(cfg.load_max_g, n))
     local v_kmh = p.V * 3.6
-    local gp = interp(cfg.k_v_table, v_kmh) * (cfg.a_p + cfg.b_p * nb) * p.true_scale
-    local gr = cfg.a_r + cfg.b_r * nb
+    local gp
+    if p.true_gp_table ~= nil then
+        gp = interp(p.true_gp_table, v_kmh)
+    else
+        gp = interp(cfg.k_v_table, v_kmh) * (cfg.a_p + cfg.b_p * nb) * p.true_scale
+    end
+    local gr
+    if p.true_gr_table ~= nil then
+        gr = interp(p.true_gr_table, v_kmh)
+    else
+        gr = cfg.a_r + cfg.b_r * nb
+    end
     return gp, gr
 end
 
