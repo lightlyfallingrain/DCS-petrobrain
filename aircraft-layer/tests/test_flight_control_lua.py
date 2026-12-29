@@ -2767,35 +2767,46 @@ pilot_args.collective = 0.3
 
 
 class TestFastWriteBiasTrim:
-    """BL-21 stage 3, point 3: a `write_bias_fast_axes` member (the
-    Mi-8's pitch/roll) snaps to the observed mechanical offset within
-    `write_bias_fast_window_s` of the take, rather than the slow learner's
-    `write_bias_tau_s`/`write_bias_settle_s`, and is re-learnt from the
-    seed (never carried over) at every take -- the player may have
-    re-trimmed in between. The Mi-24P's profile has no `write_bias_fast_
-    axes` table, so this is a no-op for it; these tests configure the
-    three new fields directly on the harness's own `flight_profile.
-    ACTIVE` (same technique `TestPedalWriteBias` already uses for `write_
-    bias_seed`), on the `pitch` axis (scale=1, offset=0 on the Mi-24P's
-    own axis mapping -- the mechanism under test here is `write_bias_
-    fast_axes`, not the affine mapping `TestAffineAxisMapping` already
-    covers)."""
+    """BL-21 stage 3, point 3/defect 2 (2026-12-29 sortie feedback): a
+    `write_bias_fast_axes` member (the Mi-8's pitch/roll) has its write
+    held at the captured take position while DCS's own trim-add settles
+    the argument -- never the ordinary slow learner's `write_bias_tau_s`/
+    `write_bias_settle_s` -- and is re-learnt from the seed (never
+    carried over) at every take -- the player may have re-trimmed in
+    between. The Mi-24P's profile has no `write_bias_fast_axes` table, so
+    this is a no-op for it; these tests configure the fields directly on
+    the harness's own `flight_profile.ACTIVE` (same technique `TestPedal
+    WriteBias` already uses for `write_bias_seed`), on the `pitch` axis
+    (scale=1, offset=0 on the Mi-24P's own axis mapping -- the mechanism
+    under test here is `write_bias_fast_axes`, not the affine mapping
+    `TestAffineAxisMapping` already covers)."""
 
-    #: A mutable mechanical-offset plant for pitch: `arg` relaxes toward
-    #: `written - mech_offset.value`, first order, fast enough (`PLANT_
-    #: TAU`) that the anchor/settle timing under test is the limiting
-    #: factor, not the plant's own lag. `mech_offset.value` is a table
-    #: field (not a plain local) so a driver can change the trim between
-    #: two takes, modelling a player who re-trims while parked.
+    #: A mutable mechanical-offset plant for pitch, matching the sortie's
+    #: own evidence: the argument does not track the write continuously --
+    #: it jumps toward `written - mech_offset.value` in discrete steps
+    #: (`STEP_S` apart, DCS's own update rate for the readback, slower
+    #: than the ~140 Hz export frame), each step covering a fixed `K`
+    #: share of what is left (`k approx 0.69` per ~0.037 s step, the
+    #: flight's own fit). `mech_offset.value` is a table field (not a
+    #: plain local) so a driver can change the trim between two takes,
+    #: modelling a player who re-trims while parked.
     _PLANT = """
 local mech_offset = { value = 0.1 }
-local PLANT_TAU = 0.05
-local function plant_step(dt)
-    local cmd = written[2001]
-    if cmd == nil then return end
-    local target = cmd - mech_offset.value
-    pilot_args.pitch = pilot_args.pitch
-        + (target - pilot_args.pitch) * (1.0 - math.exp(-dt / PLANT_TAU))
+local STEP_S = 0.037
+local K = 0.69
+local plant_t = nil
+local function plant_step(t)
+    if plant_t == nil then
+        plant_t = t
+        return
+    end
+    while t - plant_t >= STEP_S do
+        plant_t = plant_t + STEP_S
+        local cmd = written[2001]
+        if cmd == nil then break end
+        local landed = cmd - mech_offset.value
+        pilot_args.pitch = landed + K * (pilot_args.pitch - landed)
+    end
 end
 local function fly(t0, seconds, hz)
     local dt = 1.0 / hz
@@ -2803,13 +2814,12 @@ local function fly(t0, seconds, hz)
     while t < t0 + seconds do
         t = t + dt
         flight_control.run_flight_control(t)
-        plant_step(dt)
+        plant_step(t)
     end
     return t
 end
 flight_profile.ACTIVE.write_bias_fast_axes = { pitch = true }
-flight_profile.ACTIVE.write_bias_fast_window_s = 0.5
-flight_profile.ACTIVE.write_bias_fast_settle_s = 0.15
+flight_profile.ACTIVE.write_bias_fast_hold_max_s = 0.3
 ap_parked = false
 ap_seat = "pilot"
 """
@@ -2831,8 +2841,72 @@ print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
         # steadiness before it even starts, so at 0.5 s it would still
         # read exactly the seed (0.0, pitch has no `write_bias_seed`
         # entry) -- this value being near the true 0.1 offset instead
-        # proves the fast path, not the slow one, resolved it.
-        assert abs(bias - 0.1) <= 0.03
+        # proves the fast path, not the slow one, resolved it. The
+        # synthetic plant is a pure geometric decay, so the fit is exact
+        # up to floating point.
+        assert abs(bias - 0.1) <= 0.01
+
+    def test_the_write_stays_pinned_while_the_fit_is_still_pending(self) -> None:
+        """The handover itself (point 3's own "as small a jolt as
+        possible"): the write must not chase the drifting argument while
+        the fit is still pending -- it is held at the take's own capture
+        until the two post-take samples resolve it (here, well under
+        `write_bias_fast_hold_max_s`)."""
+        driver = (
+            self._PLANT
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local worst = 0.0
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 12 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+    worst = math.max(worst, math.abs(written[2001] - 0.2))
+end
+print(string.format("%.6f", worst))
+"""
+        )
+        worst = float(_run(driver)[0])
+        # 12 frames (~0.086 s) is still inside the two-sample fit window
+        # (resolves by the second distinct argument reading, well before
+        # the hold ceiling) -- the write never leaves the captured
+        # position by more than the ordinary output wobble.
+        assert worst <= 0.002, worst
+
+    def test_the_jolt_once_the_fit_releases_stays_well_under_the_offset(
+        self,
+    ) -> None:
+        """Once the fit resolves, the law starts from the measured stick
+        where it then is (still mid-settle) plus the fitted bias -- a
+        bounded, smoothly-shrinking tracking error as the argument
+        finishes settling, never the full offset sustained indefinitely
+        the way an unresolved bias would drive it (`command_for`'s own
+        `base.l = inp.l`/`base.s = inp.s` feedback)."""
+        driver = (
+            self._PLANT
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local worst = 0.0
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 140 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+    worst = math.max(worst, math.abs(written[2001] - 0.2))
+end
+print(string.format("%.6f", worst))
+"""
+        )
+        worst = float(_run(driver)[0])
+        # The true offset is 0.1 -- comfortably below it, not approaching
+        # or exceeding it (an unresolved/overshooting bias could do
+        # either).
+        assert worst <= 0.07, worst
 
     def test_a_retrim_between_takes_is_not_carried_into_the_next_one(self) -> None:
         driver = (
@@ -2858,7 +2932,7 @@ print(string.format("%.6f", written[2001]))
         bias_after_first, second_take_write = (float(x) for x in _run(driver))
         # The first take's own bias really did converge away from 0 --
         # otherwise the second check below would pass trivially.
-        assert abs(bias_after_first - 0.1) <= 0.03
+        assert abs(bias_after_first - 0.1) <= 0.01
         # The second take's very first write is bit-exact to the fresh
         # capture (0.3) -- the stale 0.1 bias from the first take was
         # reset to the seed (0.0), never added on top and jolting the
@@ -3806,3 +3880,167 @@ end
         # never the frozen take-frame write (0.2) the defect reads
         # forever once both "live" states look identical.
         assert abs(ck_r - (-0.07)) <= 1e-3, trace[-1]
+
+
+class TestMi8TrimHandover:
+    """BL-21 stage 3 defect 2 (2026-12-29 sortie feedback), end to end on
+    the real Mi-8 profile (both defects together, as flown): a stand-in
+    cockpit that adds a constant trim to every write, settling first
+    order the way the flight's own data fit it (k approx 0.69 per
+    ~0.037 s step -- `TestFastWriteBiasTrim._PLANT`'s own evidence),
+    both seats reading the identical argument (defect 1; `profiles/
+    mi-8mt.lua`'s own pilot/operator identity needs no special-casing
+    here, `_configure_mi8` loads it as shipped). Offsets spanning the
+    flown range (0, +-0.05, +-0.1, +-0.27) and a re-trim between takes."""
+
+    def _configure_mi8(self) -> str:
+        return (
+            f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
+            '.PROFILES["Mi-8MT"]\n'
+            f'flight_control.configure(dofile("{_MI8MT_PROFILE_LUA.as_posix()}"))\n'
+        )
+
+    _TRACE_PATCHES: ClassVar[dict[str, str]] = {
+        "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+            "local FLIGHT_TRACE_ENABLED = true"
+        ),
+        "flight_trace_log(format_trace_line(": "print(format_trace_line(",
+    }
+
+    #: The roll plant (CMD 2002, SIGN.roll/scale/offset all identity on
+    #: the Mi-8), parametrized by `offset` (a mutable table field,
+    #: `mech_offset.value`, so a driver can re-trim between takes) and
+    #: `start` (the take's own captured stick position).
+    @staticmethod
+    def _plant(offset: float, start: float) -> str:
+        return f"""
+local mech_offset = {{ value = {offset!r} }}
+local STEP_S = 0.037
+local K = 0.69
+local plant_t = nil
+local function plant_step(t)
+    if plant_t == nil then
+        plant_t = t
+        return
+    end
+    while t - plant_t >= STEP_S do
+        plant_t = plant_t + STEP_S
+        local cmd = written[2002]
+        if cmd == nil then break end
+        local landed = cmd - mech_offset.value
+        pilot_args.roll = landed + K * (pilot_args.roll - landed)
+    end
+end
+local function fly(t0, seconds, hz)
+    local dt = 1.0 / hz
+    local t = t0
+    while t < t0 + seconds do
+        t = t + dt
+        flight_control.run_flight_control(t)
+        plant_step(t)
+    end
+    return t
+end
+pilot_args.roll = {start!r}
+"""
+
+    #: The handover window this class checks against -- `write_bias_
+    #: fast_hold_max_s` (0.3 s on the shipped Mi-8 profile) at 140 Hz,
+    #: rounded up. Past this, the real one_law's own bank/heading hold
+    #: (not this mechanism) is free to move the roll command for reasons
+    #: that have nothing to do with the trim jolt -- out of scope here.
+    _HANDOVER_FRAMES = 42
+
+    @pytest.mark.parametrize("offset", [0.0, 0.05, -0.05, 0.1, -0.1, 0.27, -0.27])
+    def test_offsets(self, offset: float) -> None:
+        driver = (
+            self._configure_mi8()
+            + self._plant(offset, 0.2)
+            + f"""
+flight_control.request_take(1, 0.0)
+local worst = 0.0
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, {self._HANDOVER_FRAMES} do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+    worst = math.max(worst, math.abs(written[2002] - 0.2))
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias("roll")))
+print(string.format("%.6f", worst))
+"""
+        )
+        bias, worst = (float(x) for x in _run(driver))
+        # The learnt bias lands on the real offset within the handover
+        # window.
+        assert abs(bias - offset) <= 0.02, (offset, bias)
+        # The largest departure from the captured take position, inside
+        # that same window, never reaches the offset itself -- bounded,
+        # not sustained or amplified by the handover (an unresolved
+        # bias, by contrast, drives the write to chase the argument
+        # without limit -- `command_for`'s own `base.l = inp.l`
+        # feedback).
+        assert worst <= abs(offset) + 0.02, (offset, worst, bias)
+
+    def test_measured_control_matches_the_real_argument_through_the_handover(
+        self,
+    ) -> None:
+        driver = (
+            self._configure_mi8()
+            + self._plant(0.27, 0.2)
+            + f"""
+flight_control.request_take(1, 0.0)
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, {self._HANDOVER_FRAMES} do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+end
+"""
+        )
+        lines = _run(driver, patches=self._TRACE_PATCHES)
+        trace = [line for line in lines if line.startswith("t=")]
+        assert trace, lines[:5]
+        match = re.search(r" ck_r=(\S+)", trace[-1])
+        assert match is not None, trace[-1]
+        ck_r = float(match.group(1))
+        # Re-derive the argument the trace line itself was generated
+        # from, the same way (a180/a181/.../.-named raw-arg fields are
+        # trace-only diagnostics, not a stable read for a test, so the
+        # bare roll arg is re-read via `debug_get_write_bias`'s sibling
+        # accessor instead): `ck_r` is the measured control, `AXIS_SCALE.
+        # roll`/`AXIS_OFFSET.roll` are identity on the Mi-8, so `ck_r`
+        # must equal the real argument, never a frozen write.
+        match_a181 = re.search(r" a181=(\S+)", trace[-1])
+        assert match_a181 is not None, trace[-1]
+        assert abs(ck_r - float(match_a181.group(1))) <= 1e-3, trace[-1]
+
+    def test_a_retrim_between_takes_is_not_carried_into_the_next_one(self) -> None:
+        driver = (
+            self._configure_mi8()
+            + self._plant(0.1, 0.2)
+            + """
+flight_control.request_take(1, 0.0)
+local t = fly(0.0, 1.0, 140.0)
+local bias_after_first = flight_control.debug_get_write_bias("roll")
+flight_control.request_release(2)
+written = {}
+-- The player re-trims the other way while parked, then holds the stick
+-- at a fresh position before the next take.
+mech_offset.value = -0.15
+pilot_args.roll = 0.3
+t = t + 0.1
+flight_control.request_take(3, t)
+flight_control.run_flight_control(t + 0.1)
+print(string.format("%.6f", bias_after_first))
+print(string.format("%.6f", written[2002]))
+"""
+        )
+        bias_after_first, second_take_write = (float(x) for x in _run(driver))
+        assert abs(bias_after_first - 0.1) <= 0.02
+        # The second take's very first write is bit-exact to the fresh
+        # capture (0.3) -- the stale bias from the first take, and the
+        # samples it was fitted from, do not survive the retake.
+        assert abs(second_take_write - 0.3) <= 0.0011

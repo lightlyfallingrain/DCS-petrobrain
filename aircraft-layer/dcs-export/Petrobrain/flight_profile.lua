@@ -1118,10 +1118,12 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
     -- flight and cannot be read from the argument before a write.
     write_bias_seed = {},
     write_bias_fast_axes = { pitch = true, roll = true },
-    -- First cuts, not bench-measured against this aircraft's own
-    -- write noise: 0.5 s to resolve, 0.15 s of steadiness to trust it.
-    write_bias_fast_window_s = 0.5,
-    write_bias_fast_settle_s = 0.15,
+    -- The take's own write is held at the captured stick position for at
+    -- most this long while the trim is fit from the argument's own
+    -- first-order settle (2026-12-29 sortie feedback: ~0.69 per ~0.037 s
+    -- frame) -- two clean, distinct samples past the take are normally
+    -- enough; this is only the giving-up ceiling, not the typical wait.
+    write_bias_fast_hold_max_s = 0.3,
 
     one_law = {
         -- `rate' = a_p*stick + d*rate + h*attitude` (third flight, SAU
