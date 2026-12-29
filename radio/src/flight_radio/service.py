@@ -123,10 +123,13 @@ class Radio:
             ]
             if audiences:
                 self._ring.append((row, audiences))
-            audit = json.dumps({**row, "recipients": audiences}, ensure_ascii=True)
-            if self._transmission_log is None:
-                logger.info("%s", audit)
-            else:
+            try:
+                print(f"Radio #{self._seq} {sender!a}: {speech!a}", flush=True)
+            except OSError:
+                logger.exception("radio stdout write failed")
+
+            if self._transmission_log is not None:
+                audit = json.dumps({**row, "recipients": audiences}, ensure_ascii=True)
                 try:
                     self._transmission_log.write(audit + "\n")
                     self._transmission_log.flush()

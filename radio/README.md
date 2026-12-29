@@ -37,5 +37,6 @@ use a gap measured from the end of the previous line. Without events,
 the gap begins after the bounded playback timeout.
 
 Use `GET /state` to see registered wingmen. Set `--transmission-log` to append
-frequencies, speech, data and recipients to a JSONL file. The service logs
-transmissions to its normal output when no log file is supplied.
+frequencies, speech, data and recipients to a JSONL file. Each transmission
+also appears on stdout with its sequence number, sender and speech text,
+including transmissions without recipients.
