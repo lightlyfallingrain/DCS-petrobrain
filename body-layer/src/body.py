@@ -4687,10 +4687,16 @@ def _resolve_command_reset(
     the clock from process start instead of first-sample would fire this
     on every ordinary slow DCS launch."""
     now_wall = time.monotonic()
+    # An aircraft without ED's AI pilot has no wheel feed to echo from; until
+    # the aircraft is latched, both echoes are required.
+    wheel_echoes = runner.aircraft_config is None or runner.equipped(
+        EQUIPMENT_AI_PILOT_WHEEL
+    )
     if (
-        runner.parked_flight_state.lua_reset_epoch == runner.command_reset_epoch
-        and crew_console.flight_control_state.lua_reset_epoch
-        == runner.command_reset_epoch
+        not wheel_echoes
+        or runner.parked_flight_state.lua_reset_epoch == runner.command_reset_epoch
+    ) and (
+        crew_console.flight_control_state.lua_reset_epoch == runner.command_reset_epoch
     ):
         runner.command_reset_confirmed = True
         crew_console.command_reset_slow_pending = False
