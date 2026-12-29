@@ -1877,7 +1877,9 @@ local function read_estimator_raw(t, velocity_source)
     -- wrong guess shows up as a missing signal, never a crash. The RPM
     -- reads carry their validity, so a stand-in value is never a sample.
     -- The control positions are the live set (`active_read_seat`), in
-    -- the command domain (`SIGN * arg`), comparable with what is written.
+    -- the command domain (`AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis]`,
+    -- `SIGN[axis]`/`0.0` on every axis with no affine override),
+    -- comparable with what is written.
     raw.ang_ok = type(ang) == "table"
     local accel_units = safe_call(LoGetAccelerationUnits)
     if type(accel_units) == "table" then
@@ -1890,7 +1892,8 @@ local function read_estimator_raw(t, velocity_source)
     raw.engine_rpm_pct, raw.engine_rpm_valid = read_engine_rpm_pct()
     -- While active the seat follows the live set; during a cross-fade
     -- the axis is where it was last written (pre-wobble, minus the write
-    -- bias: the same `SIGN * arg` domain), since neither set shows it.
+    -- bias: the same command domain as the affine read above), since
+    -- neither set shows it.
     local ctl_seat = fc_last_steady_seat or "pilot"
     if fc_mode == "active" then
         ctl_seat = active_read_seat()
@@ -2586,9 +2589,10 @@ end
 
 -- One learning step of the write bias for `axis` (`fc_write_bias`'s own
 -- comment). Observes `written - p_meas`, where `written` is last frame's
--- pre-wobble command (`fc_last_command`) and `p_meas = SIGN * arg` is
--- where the axis actually is, in the command domain, on the live set
--- (`active_read_seat`; never during a cross-fade). Learns only once the
+-- pre-wobble command (`fc_last_command`) and `p_meas = AXIS_SCALE[axis]
+-- * arg + AXIS_OFFSET[axis]` is where the axis actually is, in the
+-- command domain, on the live set (`active_read_seat`; never during a
+-- cross-fade). Learns only once the
 -- written value has stayed within `write_bias_settle_band` for
 -- `write_bias_settle_s` (longer than the pedal's own ~0.25 s lag), so a
 -- moving command's lag is never mistaken for an offset; never at a saturated write or arg, where the offset
@@ -2933,9 +2937,12 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         return
     end
     -- BL-21 stage 3, point 6: a no-op for every aircraft without
-    -- `SAU_LOSS_ARG` (the Mi-24P). The existing release/handback
-    -- callout path speaks for "sau_lost" with no Python change --
-    -- `_SILENT_OFF_CAUSES` does not list it.
+    -- `SAU_LOSS_ARG` (the Mi-24P). `flight_desired.lua`'s own
+    -- `HANDBACK_REASONS` must list `sau_lost` (stage 2f review, item 8
+    -- fixed a miss here: it fell through to the silent `release` until
+    -- then) for the existing callout path to speak it; no Python
+    -- change either way, since `decide_flight_speech` is cause-name
+    -- agnostic.
     if check_sau_loss(t) then
         release_take("sau_lost")
         return

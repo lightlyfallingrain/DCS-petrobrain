@@ -244,7 +244,21 @@ class TestDecideFlightSpeech:
         assert decide_flight_speech(prev, new) is None
 
     @pytest.mark.parametrize(
-        "cause", ["unpark_refused", "unpark_unarmed", "envelope", "nan", "dead"]
+        "cause",
+        [
+            "unpark_refused",
+            "unpark_unarmed",
+            "envelope",
+            "nan",
+            "dead",
+            # BL-21 stage 2f review, item 8: the Mi-8's forced SAU-power
+            # hand-back -- this chain's last link (`test_flight_desired_
+            # lua.py`'s own parametrization over the same string is the
+            # middle one; `TestSauLossLamp.test_a_sustained_dark_lamp_
+            # hands_back_after_the_debounce` in `test_flight_control_
+            # lua.py` is the first, the real 0.5 s lamp debounce).
+            "sau_lost",
+        ],
     )
     def test_a_forced_handover_into_off_is_urgent(self, cause: str) -> None:
         prev = FlightAuthorityState(fd_mode="m1", mode_n=2)

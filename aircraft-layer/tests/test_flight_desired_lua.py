@@ -505,7 +505,24 @@ print(sent_lines[#sent_lines])
         assert _field(lines[0], "fd_mode_cause") == "output_hold"
 
     @pytest.mark.parametrize(
-        "reason", ["handback_nose", "handback_bank", "handback_vrs", "handback_yaw"]
+        "reason",
+        [
+            "handback_nose",
+            "handback_bank",
+            "handback_vrs",
+            "handback_yaw",
+            # BL-21 stage 2f review, item 8: the Mi-8's forced SAU-power
+            # hand-back (`flight_control.lua`'s `TestSauLossLamp.test_
+            # a_sustained_dark_lamp_hands_back_after_the_debounce` is
+            # this chain's first link -- 0.5 s of a dark lamp produces
+            # exactly this `fc_release_reason`; `test_flight_authority.
+            # py`'s `TestDecideFlightSpeech` parametrization over the
+            # same string is the chain's last link, body-layer's "You
+            # have controls!"). Missing from `HANDBACK_REASONS`
+            # collapsed this to the silent `release`, so U7's callout
+            # never fired.
+            "sau_lost",
+        ],
     )
     def test_m1_to_off_on_a_one_law_hand_back_reports_the_cause(
         self, reason: str
@@ -551,6 +568,28 @@ ap_parked = false
 fc_mode_value = "off"
 fc_release_reason = "refused"
 fc_refuse_cause = "on_ground"
+flight_desired.tick(0.1)
+flight_desired.push_flight_desired_state(0.1)
+print(sent_lines[#sent_lines])
+"""
+        lines = _run(driver)
+        assert _field(lines[0], "fd_mode_cause") == "unpark_refused"
+
+    def test_m2_to_off_sau_off_refused_reports_unpark_refused(self) -> None:
+        """BL-21 stage 2f review, item 8: the Mi-8's own refusal cause
+        (`check_unpark_preconditions`'s `"sau_off"`, `flight_control.
+        lua`) through the SAME generic `refuse_cause ~= nil` branch
+        `"on_ground"` uses above -- any refusal cause reaches body-layer
+        as `unpark_refused`, spoken, never a reason-specific gap."""
+        driver = """
+ap_parked = true
+fc_mode_value = "armed"
+flight_desired.tick(0.0)
+
+ap_parked = false
+fc_mode_value = "off"
+fc_release_reason = "refused"
+fc_refuse_cause = "sau_off"
 flight_desired.tick(0.1)
 flight_desired.push_flight_desired_state(0.1)
 print(sent_lines[#sent_lines])

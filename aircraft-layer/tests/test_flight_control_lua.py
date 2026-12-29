@@ -956,6 +956,28 @@ class TestSauLossLamp:
         assert _field(line, "fc_mode") == "off"
         assert _field(line, "fc_refuse_cause") == "sau_off"
 
+    def test_a_take_already_off_returns_the_refusal_the_ack_speaks(self) -> None:
+        """BL-21 stage 2f review, item 8: `request_take`'s own return value
+        (`{refused = "precondition"}`), not just the status-line fields above --
+        `flight_desired.lua`'s `handle_flight_command` turns this straight into
+        `push_ack(seq, "r", "precondition")` (no `taking` edge at all, since
+        `fc_mode` never leaves "off"), which `body-layer`'s `resolve_pending_take`
+        speaks as "Unable, not ready." for any refusal detail
+        (`test_flight_authority.TestResolvePendingTake.
+        test_refused_speaks_unable_not_ready_non_urgently_and_clears` already
+        uses this exact "precondition" detail) -- a voice take or a debug-flight
+        one alike, both reaching `request_take` through the same wire `take`
+        request."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 0.0\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "local result = flight_control.request_take(1, 0.0)\n"
+            + 'print(type(result) == "table" and tostring(result.refused) or tostring(result))\n'
+        )
+        assert _run(driver)[0] == "precondition"
+
     def test_a_take_with_a_missing_reading_is_not_refused(self) -> None:
         """A missing reading at the moment of take is never a loss --
         it must not refuse the take either."""

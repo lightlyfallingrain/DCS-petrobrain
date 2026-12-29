@@ -61,15 +61,16 @@ Evidence: the code, plus two throwaway bench scripts (extended toy plant, unmodi
    ED's `lamps.lua`): `lamp_AP_pitch_roll_on` (783, 0..1) is lit exactly when SAU pitch and bank
    are on; the brightness knob (870) is probably a float scale, so above-zero (epsilon 0.01, for
    float noise) counts as lit, not only a full reading. A short dark debounce (about 0.5 s) before
-   handback covers a flicker; a missing reading is not a loss. No new Python: `derive_cause`/
-   `flight_authority` already speak for any cause outside `{release, stop, reset}`; one new cause
-   string (`sau_lost`), inside the existing, aircraft-agnostic Lua frame. Set only for the Mi-8
-   (unset is a no-op for the Mi-24P); a take refuses the same way if the SAU is already off (P6).
+   handback covers a flicker; a missing reading is not a loss. No new Python: `flight_authority`
+   speaks for any cause `derive_cause` passes through; `sau_lost` must be added to `flight_
+   desired.lua`'s own allowlist (`HANDBACK_REASONS`) to pass through, else it collapses to
+   `release`. Set only for the Mi-8 (unset is a no-op for the Mi-24P); a take refuses the same way
+   if the SAU is already off (P6).
 7. **Mode 1 without a switch hold.** `mode1_switch_hold.py` self-gates on effector presence; the
    Mi-8's registry has no SAU-off buttons, so it's a no-op. Take/handback is already flag-driven
    (`flight_mode1`), not Mi-24P-named; `debug_api.lua` needs no new code. A new aircraft needs
    only additive data: `profiles/mi-8mt.lua`, `PROFILES["Mi-8MT"]`, and a **new**
-   `config/sequences/mi-8mt/aircraft.toml` (directory exists, file doesn't). Exception: seats —
+   `config/sequences/mi-8mt/aircraft.toml`. Exception: seats —
    `ai_pilot_seat_from_camera` discriminates by forward offset only, and the Mi-8's seats share it
    (4.0 m), differing only laterally (±0.6 m) — needs a small additive change (signed lateral
    projection, gated on an optional `boundary_lateral_m` field), tested against Mi-24P fixtures.
