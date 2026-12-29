@@ -18,6 +18,8 @@ from perception.geometry import world_direction_from_body
 from perception.optics import BINOCULAR_OPTIC, SIGHT_NARROW_OPTIC
 from perception.source import OwnshipState
 from perception.wingman_source import BROAD_LOOKS, Sightline, WingmanPerception
+from wingbrain.manager import WingbrainManager
+from wingbrain.wingbrain import Wingbrain
 
 
 class _Centered(CertainDetection):
@@ -198,6 +200,7 @@ class _OpticsFlight(_SightlineFlight):
         super().__init__()
         self.lead_altitude = 900.0
         self.bank = 0.0
+        self.heading_change_rad = 0.0
         self.vy = 0.0
         self.attitude_sequence = 1
         self.missing_velocity = False
@@ -210,7 +213,9 @@ class _OpticsFlight(_SightlineFlight):
                 obj["lat_deg"], obj["lon_deg"] = dcs_to_wgs84(THEATRE, x, z + 3200)
             elif obj["unit_name"] == "Two":
                 xn, zn = wgs84_to_dcs(THEATRE, 42.01, 41.0)
-                obj["heading_true_rad"] = math.pi / 2 - math.atan2(zn - z, xn - x)
+                obj["heading_true_rad"] = (
+                    math.pi / 2 - math.atan2(zn - z, xn - x) + self.heading_change_rad
+                )
         return snapshot
 
     def get_unit_velocity_latest(self) -> dict[str, Any]:
@@ -225,6 +230,25 @@ class _OpticsFlight(_SightlineFlight):
         else:
             snapshot["samples"]["Two"]["vy"] = self.vy
         return snapshot
+
+
+def _advance_to_sight_look(feeds: _OpticsFlight) -> tuple[WingbrainManager, int]:
+    manager = _start(feeds)
+    brain = manager.wingbrains[0]
+    brain.perception = WingmanPerception(_Centered())
+    for tick in range(1, BROAD_LOOKS + 2):
+        _tick(manager, feeds, tick)
+    [(binocular_request, _)] = feeds.requests
+    release_tick = BROAD_LOOKS + 2
+    feeds.answer(result=(binocular_request, [True]), t_sim=100.0 + release_tick)
+    _tick(manager, feeds, release_tick)
+    [binocular] = brain.belief.observations.values()
+    assert binocular.classification_level == 1
+    sight_tick = release_tick * 2
+    for tick in range(release_tick + 1, sight_tick):
+        _tick(manager, feeds, tick)
+
+    return manager, sight_tick
 
 
 @pytest.mark.parametrize(
@@ -251,20 +275,8 @@ def test_manager_admits_sight_observations_only_with_live_gates(
 ) -> None:
     feeds = _OpticsFlight()
     feeds.roster = _roster(1, ("Two", aircraft, False))
-    manager = _start(feeds)
+    manager, sight_tick = _advance_to_sight_look(feeds)
     brain = manager.wingbrains[0]
-    brain.perception = WingmanPerception(_Centered())
-    for tick in range(1, BROAD_LOOKS + 2):
-        _tick(manager, feeds, tick)
-    [(binocular_request, _)] = feeds.requests
-    release_tick = BROAD_LOOKS + 2
-    feeds.answer(result=(binocular_request, [True]), t_sim=100.0 + release_tick)
-    _tick(manager, feeds, release_tick)
-    [binocular] = brain.belief.observations.values()
-    assert binocular.classification_level == 1
-    sight_tick = release_tick * 2
-    for tick in range(release_tick + 1, sight_tick):
-        _tick(manager, feeds, tick)
 
     feeds.bank = math.radians(bank_deg)
     feeds.vy = vy
@@ -289,3 +301,54 @@ def test_manager_admits_sight_observations_only_with_live_gates(
         assert observation.position_uncertainty.sigma_down_m == pytest.approx(
             look_sigma_m(3200.0, SIGHT_NARROW_OPTIC)[1], rel=1e-4
         )
+
+
+@pytest.mark.parametrize("heading_step_deg", [5.0, 45.0])
+@pytest.mark.parametrize("turn_during_los", [False, True])
+def test_manager_measures_abrupt_and_gentle_turns_at_both_sight_gates(
+    heading_step_deg: float, turn_during_los: bool
+) -> None:
+    feeds = _OpticsFlight()
+    manager, sight_tick = _advance_to_sight_look(feeds)
+    brain = manager.wingbrains[0]
+    gentle = heading_step_deg == 5.0
+    if not turn_during_los:
+        feeds.heading_change_rad = math.radians(heading_step_deg)
+    _tick(manager, feeds, sight_tick)
+
+    if gentle or turn_during_los:
+        assert len(feeds.requests) == 2
+        sight_request, _ = feeds.requests[-1]
+        if turn_during_los:
+            feeds.heading_change_rad = math.radians(heading_step_deg)
+        release_tick = sight_tick + 1
+        if not gentle:
+            # First learn of the abrupt turn with no reply. A reply received
+            # while the simulator clock is still on that frame must stay out.
+            _tick(manager, feeds, release_tick)
+            feeds.answer(result=(sight_request, [True]), t_sim=feeds.t_sim)
+            manager.poll(1, float(release_tick + 1), now_sim=feeds.t_sim)
+        else:
+            feeds.answer(result=(sight_request, [True]), t_sim=100.0 + release_tick)
+            _tick(manager, feeds, release_tick)
+    else:
+        assert len(feeds.requests) == 1
+
+    assert (
+        any(
+            observation.classification_level == 3
+            for observation in brain.belief.observations.values()
+        )
+        is gentle
+    )
+
+
+def test_duplicate_attitude_timestamp_retains_last_measured_rate() -> None:
+    brain = Wingbrain("Two", "Mi-24P", number=2, next_tick_at=0.0)
+    initial = _ownship()
+    abrupt_turn = replace(initial, t_sim=1.0, heading_true_deg=45.0)
+    gentle_turn = replace(initial, t_sim=2.0, heading_true_deg=50.0)
+    assert brain._sight_attitude_is_steady(initial)
+    assert not brain._sight_attitude_is_steady(abrupt_turn)
+    assert not brain._sight_attitude_is_steady(abrupt_turn)
+    assert brain._sight_attitude_is_steady(gentle_turn)
