@@ -106,7 +106,10 @@ MAX_IAS_KMH: Final[float] = tuning.real(
 #: never silently diverge without both being visible in one diff.
 MAX_IAS_KMH_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.MAX_IAS_KMH_BY_TYPE",
-    {"Mi-24P": 280.0},
+    # "Mi-8MT": the manual's top speed under 1 000 m (plan.md's own
+    # Limits table, stage 2f review point 5 -- missing before this,
+    # which silently flew the Mi-8 to the Mi-24P's 280 instead).
+    {"Mi-24P": 280.0, "Mi-8MT": 250.0},
     lo=100.0,
     hi=500.0,
     status="judgement",
@@ -251,7 +254,10 @@ RETREATING_BLADE_STALL_IAS_KMH: Final[float] = tuning.real(
 #: the bare constant's own default).
 RETREATING_BLADE_STALL_IAS_KMH_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.RETREATING_BLADE_STALL_IAS_KMH_BY_TYPE",
-    {"Mi-24P": 335.0},
+    # "Mi-8MT": the manual gives no separate stall figure -- plan.md's
+    # Limits table carries it at the top-speed bound itself (250),
+    # stage 2f review point 5.
+    {"Mi-24P": 335.0, "Mi-8MT": 250.0},
     lo=100.0,
     hi=400.0,
     status="derived",
@@ -284,7 +290,9 @@ VRS_MAX_DESCENT_MPS: Final[float] = tuning.real(
 #: TYPE` above.
 VRS_MAX_DESCENT_MPS_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.VRS_MAX_DESCENT_MPS_BY_TYPE",
-    {"Mi-24P": 4.0},
+    # "Mi-8MT": U4's own number ("1.5 m/s in the hover rising to 3 m/s
+    # at 50 km/h"), stage 2f review point 5.
+    {"Mi-24P": 4.0, "Mi-8MT": 3.0},
     lo=1.0,
     hi=10.0,
     status="agreed-guess",
@@ -306,7 +314,9 @@ VRS_TIGHT_MAX_DESCENT_MPS: Final[float] = tuning.real(
 #: TYPE` above.
 VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE",
-    {"Mi-24P": 2.0},
+    # "Mi-8MT": U4's own number, the hover end of the same ramp as
+    # `VRS_MAX_DESCENT_MPS_BY_TYPE` above.
+    {"Mi-24P": 2.0, "Mi-8MT": 1.5},
     lo=0.5,
     hi=10.0,
     status="agreed-guess",

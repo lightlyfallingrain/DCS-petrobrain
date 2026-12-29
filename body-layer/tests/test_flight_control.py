@@ -430,9 +430,10 @@ class TestPerAircraftLimits:
     speed, blade stall, VRS sink and tight-sink) are `tuning.table`-
     keyed by `aircraft_type`; any type outside the table -- including a
     type this build has never heard of, or `None`, not yet latched --
-    gets the Mi-24P's own values, never a guessed-at number. Until stage
-    2f adds the Mi-8MT its own entry, the keying is exercised with a
-    synthetic type rather than a real one."""
+    gets the Mi-24P's own values, never a guessed-at number. Stage 2f
+    review added the Mi-8MT's own entry (plan.md's Limits table); a
+    synthetic, never-real type now exercises the "still unrecognised"
+    fallback."""
 
     def test_no_type_given_is_the_mi24p_s_values_unchanged(self) -> None:
         limits = flight_control_limits(12.5)
@@ -449,15 +450,21 @@ class TestPerAircraftLimits:
         )
 
     def test_an_unrecognised_type_falls_back_to_the_mi24p_s_values(self) -> None:
-        """A type nobody has ever given this table an entry for (not a
-        bug -- the Mi-8MT itself, before stage 2f) is never a guessed-at
-        number, only the Mi-24P's own."""
-        assert flight_control_limits(12.5, "Mi-8MT") == flight_control_limits(
-            12.5, None
-        )
-        assert flight_control_limits(12.5, "nonexistent-type") == flight_control_limits(
-            12.5, None
-        )
+        """A type nobody has ever given this table an entry for is never a
+        guessed-at number, only the Mi-24P's own."""
+        assert flight_control_limits(
+            12.5, "nonexistent-type"
+        ) == flight_control_limits(12.5, None)
+
+    def test_mi8mt_gets_its_own_measured_limits(self) -> None:
+        """Stage 2f review point 5: plan.md's own Limits table -- 250 km/h
+        top speed and blade stall, 3.0/1.5 m/s VRS sink -- not the
+        Mi-24P's wider numbers."""
+        limits = flight_control_limits(12.5, "Mi-8MT")
+        assert limits["max_ias_kmh"] == 250.0
+        assert limits["retreating_blade_stall_ias_kmh"] == 250.0
+        assert limits["vrs_max_descent_mps"] == 3.0
+        assert limits["vrs_tight_max_descent_mps"] == 1.5
 
     def test_by_type_resolves_a_real_entry_once_one_exists(self) -> None:
         """`_by_type` itself, isolated from any real table -- the
