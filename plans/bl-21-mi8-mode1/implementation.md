@@ -1,49 +1,52 @@
 # BL-21 Mode 1 for the Mi-8: implementation
 
 Stages 2a-2f (axis mapping, trim jolt, RPM floor, per-type limits, SAU-loss handback, no-switch-
-hold) are done and unchanged by this round; their own two sortie fixes (seat cross-fade,
-first-write trim jolt robustness) are merged. Below: Stage 3's move-and-hold cyclic.
+hold) are done, merged, unchanged. Below: Stage 3's move-and-hold cyclic.
 
 ## Move-and-hold cyclic (plan.md point 9)
 
-Delivered: `M.cyclic_goal`/`M.cyclic_hold_step` (`flight_law_one.lua`), Mi-8-only profile values
-(`flight_profile.lua`), 15 `ONE_LAW_KEYS` entries plus a widened `perf_slow_accel_mps2` bound
-(`debug_api.lua`), the toy's `opts.drift` (still-stick bank drift, `one_law_toy.lua`),
-`MAX_TURN_BANK_DEG_BY_TYPE` (body-layer `flight_control.py`, Mi-24P 20 unchanged / Mi-8MT 30),
-generated defaults. Settings per the task's own figures: heading gain 0.3/s, lead 1.2 s; roll
-band/still/settle 2.0/2.0/3.0 deg-s, big-band x4; speed gain 0.4/s, lead 1.5 s, accel cap 2.4,
-nose +-15; pitch band/still/settle 1.5/1.4/2.0; level filter 2.0 s; bank limit 30.
+Delivered: `M.cyclic_goal`/`M.cyclic_hold_step` (`flight_law_one.lua`), Mi-8-only profile,
+`MAX_TURN_BANK_DEG_BY_TYPE` (Mi-24P 20 / Mi-8MT 30), generated defaults; falls back to the
+continuous law below `lambda_forward_kmh` (U6, untuned). Bench (`test_mi8_bench_lua.py`, 62
+tests, matches the user's own figures) covers the LAW's own decision-stillness -- not the real
+written stick (fix 4).
 
-**Points 1-8:** the other goal paths (turn-rate, hover/slow speeds, ground slowing, climb/floor,
-breaks, lift-share bank reduction) reach the stick unchanged -- cyclic-hold only replaces the
-continuous law's bank/nose solve in forward flight; the `use_hold` gate falls back to it whenever
-`inp.lam<1` or the commanded speed goal itself is below `lambda_forward_kmh` (U6: that flies, but
-untuned, as before). Prototype-only code (`cyclic_want`, `move_max`, the 1.2 s filter) removed.
-Non-finite/missing inputs: unchanged hold/hand-back (gated functions return `nil`, falling back).
-Trim-pin/bias interaction: unaffected -- the cyclic plans from `inp.theta`/`phi`, not `base.l`/`s`.
-`cyclic_hold` debug switch (default 1 for Mi-8, 0 = prior law); `nx.cyc` resyncs to the true stick
-every step, so a switch never jumps it.
+## Independent review, four fixes
 
-**Bench (`test_mi8_bench_lua.py`, 50 tests):** turns (10/30/90 deg x 100/150/200, plus a
-0.7/1.0/1.3 response sweep) match the user's own figures (e.g. 30 deg: 7.5/8.0/9.1 s, worst 12.6
-s); speed steps (+-20/+-50 km/h), height steps, combined turn+speed, 60 s drift hold (peak bank
-1.3-1.4 deg, matching "within 1.4 deg"), a light disturbance, a mid-flight law switch (no stick
-jump), real stillness (>=90% of steps unchanged in steady flight). Two continuous-law-only
-assertions were replaced, not extended (`test_point1_settle_term...`,
-`test_flat_a_r_mismatch...`): both now run with `cyclic_hold=0` since they describe that law's
-own bank solve.
+1. **`M.solve` pinning**: a pinned control (`lo[u]==hi[u]`) is now fixed before the first
+solve pass, not left for a later bound check -- no longer misleads a same-pass collective bound
+to the wrong end of its window (3 new tests).
 
-**Found, not caused by this work:** a 100->50 or 200->250 km/h step (the slow-flight boundary and
-the Mi-8's own 250 km/h ceiling) rings in an undamped, bounded speed oscillation under *either*
-law -- confirmed by running the continuous law alone. Point 9's own +40 km/h / ~240 m height-loss
-finding is the same family: a sustained large pitch demand outruns the collective's own
-altitude-hold response; move-and-hold's own loss (385 m, +40-from-200-style step) was not worse
-than the continuous law's (412 m) in the same bench case. Deferred, not fixed, per the task's own
-instruction.
+2. **Speed ceiling above the stall line**: a goal at/above the 230 km/h stall line rang the
+speed loop into an undamped, never-settling drift under either law. Mi-8MT `max_ias_kmh_by_type`
+is now 220 km/h (generated defaults), 10 km/h clear; bench covers 200/210/220/"240 clamped" and a
+235 km/h take recovering without a lasting descent -- supersedes the prior 385 m vs 412 m
+framing (that goal is now unreachable).
 
-**Checks:** aircraft-layer full suite (5 parts): 2512 passed, 6 skipped, 12 xfailed; one
-pre-existing, unrelated failure (`test_collector_server_accept_errors`, fixed-port bind, file
-untouched) persists in isolation -- an environment condition, not a regression. body-layer full
-suite (9 parts): 5248 passed, 4 xfailed; one pre-existing flake under parallel load
-(`test_playback_tracker`, passes alone, file untouched). Both subprojects' `ruff`/`mypy`/
-generated-defaults checks pass clean.
+3. **`FLIGHT_WOBBLE`** (+-0.001/frame): kept, not changed. Justified only by analogy to
+`sight.lua`'s `SERVO_WOBBLE`, probe-confirmed (run 11) for the 9K113 servo specifically; no
+equivalent probe exists for the cyclic axis, and shrinking it risks DCS silently dropping
+`LoSetCommand` there. Proposed, not done: a cyclic-axis run-11 analogue.
+
+4. **Write-bias stillness** (outranks 2-3): `command_for` applied the learner's per-frame
+nudges to every write, so the stick never held still and the lag fed it a false,
+self-amplifying offset. Pitch/roll now commit the bias only when the law's raw output moves or
+the learnt bias has drifted enough to be its own movement (a); trust a reading only once write
+AND argument have held steady, so a bare cockpit learns no false offset while a real re-trim is
+still found (b); `cyclic_hold`'s `base.s`/`base.l` use the law's held command, not the lagging
+argument (c). Mi-24P unchanged bit-for-bit.
+New `test_flight_control_mi8_cyclic_stillness_lua.py` (14 cases, full output stage): steady
+flight bit-still (no trim); a turn/disturbance drop from the review's 65-66 moves/60 s and a
+non-decaying wander to 4-15 moves settling by 51-81 s, bank within 1.5 deg 40 s in; a bare
+cockpit's learnt bias stays within 0.015 of 0 (review found a false -0.03); a real and a
+mid-flight re-trim are both found within 0.015 (numbers: session report). Point (d) ("~2
+corrections then still"): the review's own plant never updated the argument it read
+back, overstating the oscillation as production rather than harness; corrected, a small bounded
+roll ripple remains, not escalating -- a gain/lead sweep and an earlier-relearn gate were tried,
+found non-robust/regression-causing, reverted; reported, not tuned further.
+
+**Checks:** aircraft-layer: 2537 passed, 6 skipped, 12 xfailed, 2 failed -- both pre-existing
+and unrelated, confirmed by isolated rerun: `test_collector_server_accept_errors`'s fixed-port
+bind conflict and `test_mission_start_receiver`'s UDP-timing race (3/4 standalone passes).
+body-layer: 5249 passed, 4 xfailed, no failures. Both: `ruff`/`mypy src` clean, no defaults
+drift.
