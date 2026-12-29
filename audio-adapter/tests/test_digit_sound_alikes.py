@@ -234,6 +234,7 @@ def test_shipped_rule_files_have_no_digit_hazards() -> None:
     [
         ("send mark two to flight", {"index": 2, "recipient": "flight"}),
         ("send mark two to two", {"index": 2, "recipient": "2"}),
+        ("send mark to to to", {"index": 2, "recipient": "2"}),
         (
             "send mark five to Dragonfly one two",
             {"index": 5, "recipient": "dragonfly12"},
@@ -259,6 +260,7 @@ def test_send_mark_destination_disambiguates_to(
         "send mark five to dragonfly one two flight",
         "send mark five to some flight",
         "send mark five too flight",
+        "send mark to flight",
     ],
 )
 def test_send_mark_needs_an_explicit_destination(text: str) -> None:

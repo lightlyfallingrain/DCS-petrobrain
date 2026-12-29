@@ -97,7 +97,10 @@ def test_callsign_slot_after_literal_with_prompt_bias() -> None:
         "address": "springfield12",
         "height": 30,
     }
-    assert match_pattern(elements, _words("identify Springfield won too at 30")) is None
+    assert match_pattern(elements, _words("identify Springfield won too at 30")) == {
+        "address": "springfield12",
+        "height": 30,
+    }
     rule = CompiledRule("probe", (CompiledPattern(pattern, elements),))
     assert rule_words(rule, letters=False) == [
         "identify",
