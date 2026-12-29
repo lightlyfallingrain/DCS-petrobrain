@@ -150,6 +150,9 @@ SIGHT_MAX_VERTICAL_SPEED_MPS: Final[float] = tuning.real(
     status="judgement",
 )
 
+_SIGHT_AIRCRAFT: Final = frozenset({"Mi-24P", "Mi-24V"})
+_SIGHT_MAX_BANK_RAD: Final = math.radians(20.0)
+
 #: Mean Earth radius for the short ground distances the separation check
 #: measures.
 _EARTH_RADIUS_M: Final = 6_371_000.0
@@ -465,8 +468,24 @@ class Wingbrain:
                 bank_deg=math.degrees(bank),
                 aircraft_type=self.unit_type,
             )
+            velocity = state.velocity
+            sight_stable = (
+                self.unit_type in _SIGHT_AIRCRAFT
+                and attitude_rad is not None
+                and math.isfinite(pitch)
+                and abs(bank) <= _SIGHT_MAX_BANK_RAD
+                and velocity is not None
+                and math.isfinite(velocity.x)
+                and math.isfinite(velocity.z)
+                and abs(velocity.y) <= SIGHT_MAX_VERTICAL_SPEED_MPS
+            )
             observations = self.perception.scan(
-                ownship, own_object_id, candidates, time.time(), sightline
+                ownship,
+                own_object_id,
+                candidates,
+                time.time(),
+                sightline,
+                sight_stable=sight_stable,
             )
             if observations:
                 self.belief.ingest(observations, ownship.t_sim)
