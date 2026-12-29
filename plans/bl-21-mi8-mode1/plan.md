@@ -1,16 +1,15 @@
 # BL-21 stage 3: Mode 1 for the Mi-8 (plan)
 
-Measured 2026-12-29:
-`aircraft-layer/research/2026-12-29-bl21-mi8-mode1-probe-findings.md`.
-DCS World video game add-on: the simulated Mi-8MTV2; no real hardware. Facts and gaps: `body-layer/ROADMAP/BL-21.md`.
+Measured 2026-12-29: `aircraft-layer/research/2026-12-29-bl21-mi8-mode1-probe-findings.md`.
+DCS World video game add-on: the simulated Mi-8MTV2; no real hardware. Facts and gaps:
+`body-layer/ROADMAP/BL-21.md`.
 
 ## Goal
 
-Petrovich flies the Mi-8 on heading, altitude and speed as he does the Mi-24P, but like a transport:
-slower, less power, and careful about sinking at low speed. The Mi-24P flies exactly as before.
-
-The law (`flight_law_one.lua`) stays common ([[BL-18]]). Only its values and the axis mapping are the
-Mi-8's.
+Petrovich flies the Mi-8 on heading, altitude and speed as he does the Mi-24P, but like a
+transport: slower, less power, careful about sinking at low speed. The Mi-24P flies exactly as
+before — every change below defaults to a no-op for it. The law (`flight_law_one.lua`) stays
+common ([[BL-18]]); only its values and the axis mapping are the Mi-8's.
 
 ## What decides what
 
@@ -24,101 +23,124 @@ flowchart LR
   F --> T["4 Tune, then<br/>low speed and hover"]
 ```
 
-## Stages
+## Settled design
 
-1. **Measure.** `aircraft-layer/dcs-export/Export.probe-mi8-mode1.lua`. Ground, hot start (without
-   hydraulic pressure the controls do not move): which way and how far each command moves its control, and the camera position in both seats. Air: level trim at 60,
-   100, 150, 200 and 230 km/h; small nudges of each control at 100, 150 and 200; climb, descent,
-   hover, and a sink near the hover. Result goes to `aircraft-layer/research/`.
-2. **Build, Mode 1 still off.**
-   - `profiles/mi-8mt.lua` with `mode1_axes`, and `PROFILES["Mi-8MT"]` in `flight_profile.lua`.
-   - Speed, stall and VRS limits per aircraft (below).
-   - The toy plant and `replay_one_law.py` take the aircraft; both name the Mi-24P today.
-   - Until its `one_law` block exists a take is refused (`no_law`), while the flight trace records.
-3. **First flight with the debug API** (`debug-flight` skill), in forward flight at 100 to 200 km/h:
-   take, hold, turns, height and speed changes. `flight_mode1` goes into both equipment lists here.
-4. **Tune, then slow flight and hover.** Each its own flight.
+Evidence: the law/profile/control code, plus two throwaway bench scripts (toy plant extended with
+the probe's measured response, run against the unmodified law, kept in `/tmp`, not committed).
 
-Stage 2 of BL-21 (triggers) is not needed for the measuring flight. The debug API can say "you have
-controls" for flight 3. Whichever comes first creates `profiles/mi-8mt.lua`.
+1. **SAU attitude pull-back — no new law term.** The law closes attitude→rate→acceleration on
+   *measured* `q,p,q_dot,p_dot`, not an open-loop rate model. Bench, toy fitted with measured
+   `d,h` (settle-to-attitude), flown through heading hold, a 60° turn and speed/height changes at
+   100/150/200 km/h: within ~1° bank overshoot of a `d=h=0` run — no hunting, no hand-backs. The
+   Mi-8 profile needs only first-cut `a_p`/`a_r` cells; `d`/`h` never enter the law.
+2. **Axis mapping — affine scale+offset, capture/write layer only.** `sign`/`law_dir`
+   (`flight_control.lua`) are pure ±1 multipliers, no offset, so the Mi-8 collective's
+   `argument = -0.5*command + 0.5` can't be expressed. Add an `offset` field (default 0); default
+   `scale = sign` keeps every Mi-24P axis identical. The law already reads collective in argument-
+   equivalent units (`SIGN`/`LAW_DIR` cancel), untouched; the conversion lives in
+   `flight_control.lua` alone.
+3. **Trim jolt — take-time capture, not a fixed seed.** `write_bias_seed` plus the online learner
+   assumes one fixed, mission-long offset (pedals). The Mi-8's pitch/roll offset is the player's
+   trim: constant within a flight, different flight to flight (0.046/0.008 measured; 0/0 after a
+   fresh hot start) — unpredictable as a constant. Add a per-axis "capture at take" option: a
+   flagged axis seeds `fc_write_bias` from the live raw argument at the take frame; the learner
+   refines it as today. Default off elsewhere.
+4. **Rotor RPM floor — `rpm_zero_pct = 90` for the Mi-8.** `M.line_rpm` balances collective-rate
+   at `rpm_zero_pct` (a set point, not a floor), never capping collective position — matching U5.
+   Bench, on the probe's collective→RPM curve (0.75→94%, 0.80→91%, 0.92→90.7% held 10 s,
+   1.0→84.6%, 1 s lag): 88 (Mi-24P's) settles full collective at 85.9% (fails); 89 clears by only
+   0.45 pt; **90 clears with ~2 pt margin, still reaching the sustainable 0.92 climb in 2.2 s**;
+   91–92 refuse collective the rotor can carry. `k_rpm`/`t_rpm_s`/engine factor stay at the
+   Mi-24P's values (Stage 4 tunable).
+5. **Per-aircraft limits — `tuning.table`, keyed by aircraft type.** `flight_control_limits()` is
+   one global dict, no aircraft argument; `tuning.table(key, defaults_by_entry, lo, hi)` already
+   fits this shape, unused elsewhere. Add one per limit (top speed, blade stall, VRS sink/tight-
+   sink), keyed by type; Mi-24P keeps its numbers as the default entry. Best-climb speed is
+   already per-aircraft (`best_climb_kmh`) — only the Mi-8's value needs setting. VRS:
+   `height_row`/`handback_check` key on `inp.ias_kmh`; `v_g_f`/`v_g_r` (ground speed along/across
+   the nose) are already resolved there — add a Mi-8-only branch computing horizontal speed; the
+   Mi-24P's path is untouched.
+6. **SAU power loss — lamp arg 783, existing cause/callout path.** Best candidate:
+   `lamp_AP_pitch_roll_on` (783), a per-channel ON lamp — cleaner than the IN-4 needles (122–125,
+   ambiguous at zero). Native controller logic isn't readable from Lua, so **before Stage 3
+   closes**, a short probe logs 783/138/122-125 for 2 s, kills the 36V inverter (542) or pulls CB
+   Autopilot: Main (620) as in the lab test, logging 5 s after — 783 dropping to 0 and staying
+   settles it. No new Python: `derive_cause`/`flight_authority` already speak for any cause
+   outside `{release, stop, reset}`; the Mi-8 needs one new cause string (`sau_lost`) inside the
+   existing, aircraft-agnostic Lua frame. If unconfirmed in time, only the handback waits — Mode 1
+   itself does not.
+7. **Mode 1 without a switch hold.** `mode1_switch_hold.py` self-gates on effector presence; the
+   Mi-8's registry has no SAU-off buttons, so it's a no-op. Take/handback is already flag-driven
+   (`flight_mode1`), not Mi-24P-named; `debug_api.lua` needs no new code. A new aircraft needs
+   only additive data: `profiles/mi-8mt.lua`, `PROFILES["Mi-8MT"]`, and a **new**
+   `config/sequences/mi-8mt/aircraft.toml` (directory exists, file doesn't). Exception: seats —
+   `ai_pilot_seat_from_camera` discriminates by forward offset only, and the Mi-8's seats share it
+   (4.0 m), differing only laterally (±0.6 m) — needs a small additive change (signed lateral
+   projection, gated on an optional `boundary_lateral_m` field), tested against Mi-24P fixtures.
+8. **Safe starts / must-measure / unknowable:**
+   - *Safe as Mi-24P's:* law structure, write-bias shape, `sign`→affine default, `k_rpm`/
+     `t_rpm_s`/engine factor, `mode1_switch_hold.py`, `commands.lua`/`flight_desired.lua`/
+     `debug_api.lua`, `tuning.table`.
+   - *From the findings:* per-axis sign/scale/offset, `a_p`/`a_r`/pedal/collective cells, level
+     trims, `rpm_zero_pct=90`, VRS 1.5→3 m/s by horizontal speed, top speed/stall bounds, seat
+     lateral offset.
+   - *Unknowable before flight:* pedal near its stop at high power/hover, banked load terms,
+     behaviour at 13 t (U1), whether arg 783 truly reads power loss (point-6 probe), paces/jerks/
+     bandwidths beyond the Mi-24P's starting values.
 
-## Where the Mi-8's values come from
-
-| Values | Source |
-| --- | --- |
-| `cmd` 2001, 2002, 2003, 2087 | Known: the generic DCS commands, as in the player's saved Mi-8 bindings |
-| Control args 180, 181, 266, 191 | Known. One set for both seats. The collective reads 0 to 1; the Mi-24P's reads −1 to 1 |
-| Rotor and engine args and scale | Known: 42, 40, 41, 0 to 110 %, as on the Mi-24P |
-| `sign`, `law_dir`, scale, write offset | Measured: signs as on the Mi-24P, collective `command = 1 - 2 * argument`, write offset 0 on pedals and collective, the trim on pitch and roll |
-| Effect of each control (`a_p`, `b_p`, `a_r`, `b_r`, `lift_cell`, cross cells) | Probe nudges; the load terms need a banked flight later |
-| Trim by speed, sideslip at rest, pedal per collective | Probe trims |
-| Rotor and engine RPM lines, power left in a climb | Probe climb |
-| Paces, jerks, bandwidths, estimator windows | Start from the Mi-24P's, then flight |
-
-The collective's 0 to 1 scale is not covered by today's `sign`, which only turns an axis round. The
-mapping needs a scale and an offset per axis, neutral for the Mi-24P.
+**Mi-24P identity:** every change above defaults to the Mi-24P's current values (`d=h=0`,
+`scale=sign`/`offset=0`, `rpm_zero_pct=88`, each table's default entry, no lateral seat field, no
+take-time capture). Proof: its fixtures pass unchanged at every mechanism commit; no Mi-24P file's
+values change, only `flight_control.lua`/`ai_pilot_seat_from_camera` gain optional parameters.
 
 ## Limits
 
-The manual (`Mi-8MTV2/Doc`, sections 2.2, 3.1, 3.3, 10.9 and table 8.9) against today's values:
+Mechanisms: point 5 (`tuning.table`/VRS branch) and point 4 (`rpm_zero_pct`) above.
 
-| Limit | Mi-8 manual | Today, for every aircraft |
-| --- | --- | --- |
-| Top speed, below 1000 m | 250 km/h normal weight, 230 at maximum | 280 (`MAX_IAS_KMH`) |
-| Blade stall line | none given; stay at or under the top speed | 335 (`RETREATING_BLADE_STALL_IAS_KMH`) |
-| Best climb speed | 120 km/h | 135 (`best_climb_kmh`, Mi-24P profile) |
-| Climb rate near the ground | 9 m/s normal weight, 7 at maximum | 8 routine |
-| Vortex ring | sink over 3 m/s straight down, or over 4 m/s below 40 km/h; getting out costs 50 to 200 m | 2 m/s at 0 rising to 4 m/s at 50 km/h |
-| Rotor RPM | 88 % at least, 30 s | 88 % |
+| Limit | Mi-8 manual | Mi-24P keeps | Mi-8 value |
+| --- | --- | --- | --- |
+| Top speed, under 1000 m | 250 (230 max wt) | 280 | 250 |
+| Blade stall | ≤ top speed | 335 | 250 |
+| Best climb speed | 120 km/h | 135 | 120 |
+| Vortex ring sink | 3 m/s / 4 below 40 km/h | 2→4 m/s by IAS | 1.5→3 m/s by **horizontal** speed |
+| Rotor RPM | 88% min | 88% | `rpm_zero_pct=90` |
 
-- The first two and the VRS limits are sent by body-layer and are the same for every aircraft. The
-  Mi-8 needs its own, still inside the bounded tuning mechanism. Unset, an aircraft keeps today's.
-- The VRS limit starts lower than the Mi-24P's, because the user says the Mi-8 is more prone to it.
-  Measured: past about 6 m/s near the hover the sink ran away to 39 m/s and cost about 370 m. First
-  values: 1.5 m/s at the hover, 3 m/s at 50 km/h, by horizontal speed: in a fast sink the airspeed is
-  mostly downward and would loosen the limit.
-- **Rotor RPM never below 88 %; the collective itself is not capped** (user, 2026-12-29: *"there may be
-  situations where it's needed"*). Full collective stays available while the rotor holds. Measured: at
-  full collective the rotor fell to 85 % and the generators tripped, which also takes the SAU.
-  The law has this line already (`k_rpm`, `rpm_zero_pct`, `t_rpm_s`), but it balances at 88 % and can
-  dip under. The Mi-8's `rpm_zero_pct` sits higher, first value 90 %, set on the bench so that the
-  lowest RPM of any manoeuvre stays at 88 % or more.
-- A speed goal above the Mi-8's top speed is held to it, as on the Mi-24P.
+## Stages
 
-## Autopilot
+Mechanism and calibration are separate commits; `flight_mode1` is enabled only in Stage 3.
 
-Unlike the Mi-24P ([[BL-B183]]), the Mi-8's SAU pitch and roll stay **on** while Petrovich flies: they
-are always on in normal flight and the panel has no OFF button (user, 2026-12-29). The SAU damps and
-holds attitude, and moving the stick moves the attitude it holds. Measured with it on: a held stick
-settles at about 4° per 0.05 instead of turning on at a steady rate, which the law does not expect.
-Heading and altitude channels stay off.
-
-**Open design question for the architect:** the law needs a term for this pull back to the held
-attitude, neutral (0) for the Mi-24P, or proof on the bench that its estimator absorbs it. The bench
-toy gets the measured `a`, `d`, `h` first, so the choice is tested and not argued.
-
-Pitch and roll writes also land off by the player's trim. `write_bias_seed` covers only the pedals
-today; the Mi-8 needs it for pitch and roll.
+| Stage | Content |
+| --- | --- |
+| 1 — done | Measure |
+| 2a mech. | Affine scale+offset in `flight_control.lua` (point 2) |
+| 2b mech. | Take-time write-bias capture option (point 3) |
+| 2c mech. | `tuning.table`-keyed limits; horizontal-speed VRS branch (point 5) |
+| 2d mech. | SAU-loss cause string (point 6) |
+| 2e mech. | Lateral seat discrimination, optional field (point 7) |
+| 2f calib. | `profiles/mi-8mt.lua`, `PROFILES["Mi-8MT"]`, `aircraft.toml` (no `flight_mode1` yet), limit values, `rpm_zero_pct=90`, toy/`replay_one_law.py` Mi-8 option. Refused (`no_law`) until `one_law` exists |
+| 3 | Point-6 probe; flip `flight_mode1` in both equipment lists; first debug-API flight 100-200 km/h |
+| 4 | Tune from flight 3; slow flight and hover, each its own flight (U3/U6) |
 
 ## Out of scope
 
-Mode 2 (ED's AI pilot is Mi-24P only), sling loads, weapons, engine failure, landing and take-off,
-real Mi-8 radio.
+Mode 2 (ED's AI pilot, Mi-24P only), sling loads, weapons, engine failure, landing/take-off, real
+Mi-8 radio.
 
 ## Verification
 
-- Mi-24P flight outputs unchanged on the existing law fixtures.
-- The law bench passes on a toy fitted to the probe, with the Mi-8's values. It includes a hardest climb
-  and a hard pull-out in which the rotor never goes below 88 %.
-- Live: a debug flight per stage 3 and 4, by agreement with the user.
+- Mi-24P flight outputs unchanged on the existing law fixtures, at every mechanism commit.
+- Bench: heading hold, turn entry/exit, speed/height changes at 100/150/200 km/h, plus a hardest
+  climb and pull-out where rotor never drops below 88%, on a toy fitted to the probe.
+- Live: a debug flight per Stage 3 and 4, by agreement with the user.
 
 ## Risks
 
-- **A wrong sign makes the law push the wrong way.** The first guess for the Mi-24P's pedals was
-  wrong. Signs come from the probe, not from the gauge files; the first take is at 500 m or higher.
-- **The values belong to one weight.** A loaded Mi-8 has much less power. See U1.
-- **Pedals near their stop in the hover,** as on the Mi-24P: the manual calls for full right pedal at
-  full power. Forward flight comes first for that reason.
+- **Wrong sign/offset** pushes the wrong way or scale; comes from the probe, not gauge files. First
+  Stage-3 take at 500 m or higher.
+- **Values belong to one weight** (11–11.4 t, U1); heavier may need retuning, deferred.
+- **Pedals near their stop** in hover/high power may bind before the RPM line acts.
+- **Arg 783 unconfirmed** until the point-6 probe runs; the SAU-loss handback may be late or
+  missed until then. Mode 1 itself is unaffected.
 
 ## Decisions Requiring User Input
 
