@@ -28,7 +28,9 @@ Element rejoin         → release both to DCS formation
 
 ## Decisions Requiring User Input
 
-- **U1 — Answered.** Use “Three” for element steering and rejoin, following the user's Falcon 4 reference. Implementation coverage is the radio/action routing and normal-entry-point checks above. The [BMS radio manual](https://cdn.falcon-bms.com/docs/4.36/bms-comms-nav-book.pdf#page=33) documents the separate element recipient. A [community voice profile](https://forum.falcon-bms.com/topic/229/advanced-shoot-profile) maps “Three, rejoin” to Element Rejoin.
+**Answered.**
+
+- **U1.** Use “Three” for element steering and rejoin, following the user's Falcon 4 reference. Implementation coverage is the radio/action routing and normal-entry-point checks above. The [BMS radio manual](https://cdn.falcon-bms.com/docs/4.36/bms-comms-nav-book.pdf#page=33) documents the separate element recipient. A [community voice profile](https://forum.falcon-bms.com/topic/229/advanced-shoot-profile) maps “Three, rejoin” to Element Rejoin.
 
 ## Next action
 
