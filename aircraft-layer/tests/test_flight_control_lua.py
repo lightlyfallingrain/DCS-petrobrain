@@ -3748,3 +3748,61 @@ print(string.format("%.9f", flight_control.debug_get_write_bias_pedals()))
         )
         before, after = (float(x) for x in _run(driver))
         assert abs(after - before) < 1e-9, (before, after)
+
+
+class TestMi8IdenticalSeatArgsAreAlwaysReadable:
+    """BL-21 stage 3 defect 1 (2026-12-29 sortie feedback, "Found before
+    the take"/"Defects found"): the Mi-8's two seats read the identical
+    cockpit args (`profiles/mi-8mt.lua`'s own "one measured control-
+    position set ... reused for both seats"), so `axis_magnitude("pilot")`
+    and `axis_magnitude("operator")` are always equal -- "both live" can
+    never be a real cross-fade there, only the same read sampled twice.
+    Before the fix, `update_live_seat_tracking`/`active_read_seat` read
+    this as a permanent cross-fade (`fc_live_state == "both"`): the
+    per-frame measured control fell back to the law's own last write
+    instead of the real argument, and the write-bias learner (gated on
+    `active_read_seat() ~= nil`) never ran at all."""
+
+    def _configure_mi8(self) -> str:
+        return (
+            f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
+            '.PROFILES["Mi-8MT"]\n'
+            f'flight_control.configure(dofile("{_MI8MT_PROFILE_LUA.as_posix()}"))\n'
+        )
+
+    _TRACE_PATCHES: ClassVar[dict[str, str]] = {
+        "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+            "local FLIGHT_TRACE_ENABLED = true"
+        ),
+        "flight_trace_log(format_trace_line(": "print(format_trace_line(",
+    }
+
+    def test_the_measured_control_tracks_the_real_argument_not_the_last_write(
+        self,
+    ) -> None:
+        driver = (
+            self._configure_mi8()
+            + """
+pilot_args.roll = 0.2
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.1)
+-- DCS adds the player's own trim to the write (sortie 2026-12-29): the
+-- argument settles somewhere else entirely, never touched by this
+-- driver again -- a stand-in for the trim, not a movement Petrovich's
+-- own law commanded.
+pilot_args.roll = -0.07
+for i = 1, 20 do
+    flight_control.run_flight_control(0.1 + i * (1.0 / 140.0))
+end
+"""
+        )
+        lines = _run(driver, patches=self._TRACE_PATCHES)
+        trace = [line for line in lines if line.startswith("t=")]
+        assert trace, lines[:5]
+        match = re.search(r" ck_r=(\S+)", trace[-1])
+        assert match is not None, trace[-1]
+        ck_r = float(match.group(1))
+        # The live argument (-0.07) once the estimator has re-sampled it,
+        # never the frozen take-frame write (0.2) the defect reads
+        # forever once both "live" states look identical.
+        assert abs(ck_r - (-0.07)) <= 1e-3, trace[-1]

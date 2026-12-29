@@ -111,6 +111,11 @@ local SIGN = nil
 local AXIS_SCALE = nil
 local AXIS_OFFSET = nil
 
+-- BL-21 stage 3 defect fix: see `configure`'s own comment where this is
+-- computed. `nil` until an aircraft with a complete `mode1_axes` is
+-- configured (same lifecycle as `AXIS_SCALE`/`AXIS_OFFSET`).
+local SAME_SEAT_ARGS = nil
+
 -- The law's own axis directions, against the command domain above:
 -- `law value = LAW_DIR[axis] * command`, and back again on output
 -- (`LAW_DIR` is +-1, its own inverse). The law reasons in physical terms
@@ -367,6 +372,7 @@ local function configure(profile)
         end
         SEAT_ARGS, SLIP_BALL_ARGS, CMD, SIGN, LAW_DIR, FC_AXES_ENABLED = nil, nil, nil, nil, nil, nil
         AXIS_SCALE, AXIS_OFFSET = nil, nil
+        SAME_SEAT_ARGS = nil
         ROTOR_RPM_ARG_PILOT, ROTOR_RPM_ARG_SCALE_MAX_PCT = nil, nil
         ENGINE_RPM_ARG_PILOT_L, ENGINE_RPM_ARG_PILOT_R, ENGINE_RPM_ARG_SCALE_MAX_PCT = nil, nil, nil
         SAU_LOSS_ARG = nil
@@ -383,6 +389,24 @@ local function configure(profile)
     for axis, s in pairs(SIGN) do
         AXIS_SCALE[axis] = scale_tbl[axis] or s
         AXIS_OFFSET[axis] = offset_tbl[axis] or 0.0
+    end
+    -- BL-21 stage 3 defect fix (sortie 2026-12-29): true once every
+    -- enabled axis's pilot/operator cockpit args are the literal same
+    -- read (the Mi-8: one physical control set, `profiles/mi-8mt.lua`'s
+    -- own "no per-seat split" -- both `seat_args.pilot`/`.operator`
+    -- name the same arg numbers). The Mi-24P's distinct arg numbers
+    -- per seat (1100s/1110s) keep this `false`, so every branch gated
+    -- on it below is a no-op there, byte for byte. When true, "both
+    -- seats read live" can never be a real cross-fade (it is the same
+    -- read sampled twice) -- the set is simply always readable; treating
+    -- it as a cross-fade is exactly the defect this flag exists to
+    -- avoid (`update_live_seat_tracking`'s own comment).
+    SAME_SEAT_ARGS = true
+    for axis, enabled in pairs(FC_AXES_ENABLED) do
+        if enabled and SEAT_ARGS.pilot[axis] ~= SEAT_ARGS.operator[axis] then
+            SAME_SEAT_ARGS = false
+            break
+        end
     end
     -- BL-21 stage 3, point 6: optional, so unset (the Mi-24P's profile)
     -- is simply `nil` -- never required alongside the axis-mapping
@@ -1099,6 +1123,25 @@ end
 -- read.
 local function update_live_seat_tracking()
     local mag_pilot = axis_magnitude("pilot")
+    -- BL-21 stage 3 defect fix: with `SAME_SEAT_ARGS`, `axis_magnitude
+    -- ("operator")` would read the exact same cockpit args a second
+    -- time -- "both live" can never be a real cross-fade there, so
+    -- treat the (single) set as "pilot" whenever it is live, never
+    -- "both"/"none" ambiguity. Without this, `active_read_seat()` below
+    -- sees `fc_live_state == "both"` for the whole flight and falls
+    -- back to the law's own last write as the measured stick position
+    -- (the trim learner then never runs either -- both read `active_
+    -- read_seat()`, which returns `nil` on "both").
+    if SAME_SEAT_ARGS then
+        if mag_pilot > LIVE_SEAT_ZERO_EPS then
+            fc_last_steady_values = capture_from_seat("pilot")
+            fc_last_steady_seat = "pilot"
+            fc_live_state = "pilot"
+        else
+            fc_live_state = "none"
+        end
+        return
+    end
     local mag_operator = axis_magnitude("operator")
     local pilot_live = mag_pilot > LIVE_SEAT_ZERO_EPS
     local operator_live = mag_operator > LIVE_SEAT_ZERO_EPS
@@ -1149,6 +1192,15 @@ end
 -- account. Returns `values, source, seat`; `source` names the branch
 -- taken, for the take's own debug line; `seat` is the set the values came
 -- from (the write-bias learner reads it back).
+--
+-- `SAME_SEAT_ARGS` needs no special case here: `mag_pilot`/`mag_operator`
+-- below are then the identical read taken twice, so they are always
+-- equal -- "exactly one seat live" never fires, and the chain falls
+-- through to `fc_last_steady_values` (populated every frame by
+-- `update_live_seat_tracking`'s own `SAME_SEAT_ARGS` branch whenever live)
+-- or, at rest, the magnitude tie-break (equal magnitudes -> "pilot",
+-- still the one real read) -- never the all-zero/stale result the
+-- cross-fade case exists to avoid.
 local function resolve_capture_values()
     local seat = nil
     if ai_pilot_wheel ~= nil and ai_pilot_wheel.player_seat ~= nil then
