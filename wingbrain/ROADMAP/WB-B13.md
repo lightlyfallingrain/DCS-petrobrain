@@ -19,4 +19,4 @@ selection, use gun pods first, then the internal gun when the pods are empty.
 | Building | Bombs, rockets | |
 | Trucks and other non-armored vehicles | Cluster munitions, bombs | Use only when no surviving AAA, SAM, or armored unit is nearby. |
 | Trucks and other non-armored vehicles | Rockets, gun | Use when the preceding row is inapplicable or offers no available weapon. |
-| Infantry | Rockets, gun | |
+| Other infantry | Rockets, gun | |
