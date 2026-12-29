@@ -359,17 +359,20 @@ def within_field_of_regard(
     `None` or all three are real together), so a future optic that
     restricts only azimuth, or only one elevation direction, degrades to
     "unrestricted on the field not supplied" instead of raising."""
+    # The body-frame rotation can round a direction on a limit a few ULPs
+    # outside it.
+    epsilon_deg = 1e-9
     if (
         optic.regard_azimuth_half_deg is not None
-        and abs(azimuth_deg) > optic.regard_azimuth_half_deg
+        and abs(azimuth_deg) > optic.regard_azimuth_half_deg + epsilon_deg
     ):
         return False
     if (
         optic.regard_elevation_up_deg is not None
-        and elevation_deg > optic.regard_elevation_up_deg
+        and elevation_deg > optic.regard_elevation_up_deg + epsilon_deg
     ):
         return False
     return not (
         optic.regard_elevation_down_deg is not None
-        and elevation_deg < optic.regard_elevation_down_deg
+        and elevation_deg < optic.regard_elevation_down_deg - epsilon_deg
     )

@@ -40,12 +40,14 @@ import itertools
 import logging
 import math
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, Final
 
 import tuning
 from belief.contacts import ContactStore
 from belief.decay import certainty_of
+from belief.optic_policy import SIGHT_STEADY_RATE_LIMIT_DEG_S, is_steady
 from dcs_coords import wgs84_to_dcs
 from perception.association import WorldObjectCandidate
 from perception.emitters import is_burning
@@ -141,6 +143,18 @@ DAMAGED_COOLDOWN_S: Final[float] = tuning.real(
     status="judgement",
 )
 
+#: Maximum climb or descent rate for steady use of the simulated wingman sight.
+SIGHT_MAX_VERTICAL_SPEED_MPS: Final[float] = tuning.real(
+    "wingbrain.wingbrain.SIGHT_MAX_VERTICAL_SPEED_MPS",
+    3.0,
+    lo=0.25,
+    hi=8.0,
+    status="judgement",
+)
+
+_SIGHT_AIRCRAFT: Final = frozenset({"Mi-24P", "Mi-24V"})
+_SIGHT_MAX_BANK_RAD: Final = math.radians(20.0)
+
 #: Mean Earth radius for the short ground distances the separation check
 #: measures.
 _EARTH_RADIUS_M: Final = 6_371_000.0
@@ -194,6 +208,9 @@ class Wingbrain:
         self.next_tick_at = next_tick_at
         self.belief = ContactStore()
         self.perception = WingmanPerception()
+        self._sight_attitudes: deque[tuple[float, float, float, float]] = deque(
+            maxlen=2
+        )
         self.radio_objects = RadioObjectIndex()
         self._belief_time: float | None = None
         #: The belief contact the player set as this wingman's target (WB-7).
@@ -417,6 +434,28 @@ class Wingbrain:
             )
         return message
 
+    def _sight_attitude_is_steady(self, ownship: OwnshipState | None) -> bool:
+        history = self._sight_attitudes
+        if ownship is None or self.unit_type not in _SIGHT_AIRCRAFT:
+            history.clear()
+            return False
+        sample = (
+            ownship.t_sim,
+            ownship.pitch_deg,
+            ownship.bank_deg,
+            ownship.heading_true_deg,
+        )
+        if not all(map(math.isfinite, sample)):
+            history.clear()
+            return False
+        if not history or sample[0] > history[-1][0]:
+            history.append(sample)
+        elif sample != history[-1]:
+            return False
+        # Keeping the prior distinct timestamp preserves the measured rate
+        # when a repeated simulator sample arrives with a deferred LOS answer.
+        return is_steady(tuple(history), rate_limit_deg_s=SIGHT_STEADY_RATE_LIMIT_DEG_S)
+
     def tick(
         self,
         world_objects: dict[str, Any] | None,
@@ -456,11 +495,29 @@ class Wingbrain:
                 bank_deg=math.degrees(bank),
                 aircraft_type=self.unit_type,
             )
+            velocity = state.velocity
+            sight_stable = (
+                self._sight_attitude_is_steady(
+                    ownship if attitude_rad is not None else None
+                )
+                and abs(bank) <= _SIGHT_MAX_BANK_RAD
+                and velocity is not None
+                and math.isfinite(velocity.x)
+                and math.isfinite(velocity.z)
+                and abs(velocity.y) <= SIGHT_MAX_VERTICAL_SPEED_MPS
+            )
             observations = self.perception.scan(
-                ownship, own_object_id, candidates, time.time(), sightline
+                ownship,
+                own_object_id,
+                candidates,
+                time.time(),
+                sightline,
+                sight_stable=sight_stable,
             )
             if observations:
                 self.belief.ingest(observations, ownship.t_sim)
+        else:
+            self._sight_attitudes.clear()
         if belief_time is not None and (
             self._belief_time is None or belief_time > self._belief_time
         ):
