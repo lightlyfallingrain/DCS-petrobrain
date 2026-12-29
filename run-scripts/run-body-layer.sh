@@ -13,8 +13,10 @@ PYTHONPATH=src:../world-model/src:../dcs-coords/src .venv/bin/python -m body \
     --audio-adapter-url http://$AUDIO_ADAPTER_IP:7795 \
     --brain-client http --brain-url http://$BRAIN_CLIENT_IP:7796 \
     --mission-interpreter-url http://$MISSION_INTERPRETER_IP:7802 \
+    --radio-url http://$RADIO_IP:7808 \
     --world-model-dir ~/dcs-petrobrain-world-models/ \
     --waypoint-api-host 0.0.0.0 \
     --audio-events-host 0.0.0.0 \
+    --forest-occlusion \
     $@
 popd
