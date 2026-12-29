@@ -3,8 +3,8 @@
 The collector reads the file from the DCS install; this module parses it
 with the build's own parser and writes the same `named_place` rows the
 theatre build writes (`build.ingest_towns`), so `find_place_by_name` and
-settlement naming work before any building is gathered. A store that
-already holds named places (a theatre build) is left as it is.
+settlement naming work before any building is gathered. Stored once per
+store; named places of other sources (an OSM import, WM-M16) do not count.
 """
 
 import datetime
@@ -22,10 +22,14 @@ SOURCE_NAME = "DCS towns.lua (via the collector)"
 
 
 def has_named_places(store_path: Path) -> bool:
+    """Whether this module's `towns.lua` places are stored; names of
+    another source (an OSM import) do not count."""
     store = sqlite3.connect(f"file:{store_path}?mode=ro", uri=True)
     try:
         row = store.execute(
-            "SELECT 1 FROM feature WHERE kind = 'named_place' LIMIT 1"
+            "SELECT 1 FROM feature JOIN source ON feature.source_id = source.id "
+            "WHERE feature.kind = 'named_place' AND source.name = ? LIMIT 1",
+            (SOURCE_NAME,),
         ).fetchone()
     finally:
         store.close()
