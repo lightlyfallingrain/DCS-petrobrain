@@ -235,6 +235,8 @@ def test_shipped_rule_files_have_no_digit_hazards() -> None:
         ("send mark two to flight", {"index": 2, "recipient": "flight"}),
         ("send mark two to two", {"index": 2, "recipient": "2"}),
         ("send mark to to to", {"index": 2, "recipient": "2"}),
+        ("send mark one to to flight", {"index": 12, "recipient": "flight"}),
+        ("send mark one to to", {"index": 1, "recipient": "2"}),
         (
             "send mark five to Dragonfly one two",
             {"index": 5, "recipient": "dragonfly12"},

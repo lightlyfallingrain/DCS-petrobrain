@@ -466,6 +466,37 @@ def _consume_natural_number(
     return word_result
 
 
+def _consume_pattern_slot(
+    element: SlotElement,
+    elements: tuple[Element, ...],
+    position: int,
+    words: list[str],
+    idx: int,
+) -> tuple[object, int] | None:
+    stop = _lead_words(elements, position + 1)
+    if element.type_name == "quantity" and "to" in stop:
+        remainder = elements[position + 1 :]
+        if (
+            len(remainder) == 2
+            and remainder[0] == LiteralElement("to")
+            and isinstance(recipient := remainder[1], SlotElement)
+            and recipient.type_name == "mark_recipient"
+        ):
+            # Prefer the first separator that leaves a complete number and
+            # recipient. Earlier occurrences of "to" can be number digits.
+            # The quantity grammar consumes at most four number tokens.
+            for end in range(idx + 1, min(idx + 5, len(words) - 1)):
+                if words[end] != "to":
+                    continue
+                number = _consume_natural_number(words[:end], idx, 1, 4, stop)
+                if number is None or number[1] != end:
+                    continue
+                address = recipient.consume(words, end + 1, frozenset())
+                if address is not None and address[1] == len(words):
+                    return number
+    return element.consume(words, idx, stop)
+
+
 def _consume_angle(
     words: list[str], idx: int, stop: frozenset[str] = frozenset()
 ) -> tuple[object, int] | None:
@@ -1323,7 +1354,7 @@ def _match_elements(
             # just for being a `SlotElement` (E12, module docstring). A
             # slot type's own `consume` either succeeds exactly or returns
             # `None`; no ratio is computed.
-            result = element.consume(words, i, _lead_words(elements, position + 1))
+            result = _consume_pattern_slot(element, elements, position, words, i)
             if result is None:
                 return None
             value, i = result
@@ -1763,7 +1794,7 @@ def _align_flat(
             return
         if isinstance(element, SlotElement):
             local = list(ws)
-            result = element.consume(local, i, _lead_words(elements, e + 1))
+            result = _consume_pattern_slot(element, elements, e, local, i)
             if result is not None:
                 value, j = result
                 branch = path.fork()
