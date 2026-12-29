@@ -51,6 +51,7 @@ from wingbrain.commands import (
     parse_command,
     resolve,
 )
+from wingbrain.formation import CONTROLLER, follow_goal, supports_shape, valid_formation
 from wingbrain.sightlines import SightlineFeeds, WingmanSightlines
 from wingbrain.status import nonnegative_number, status_report
 from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
@@ -119,7 +120,7 @@ class _QueuedCommand:
 @dataclass(frozen=True)
 class _Element:
     members: tuple[Wingbrain, ...]
-    goal: Goal
+    goals: tuple[Goal, Goal]
 
 
 class FlightFeeds(Protocol):
@@ -160,6 +161,8 @@ class WingbrainManager:
         self._commands: deque[_QueuedCommand] = deque()
         self._four_ship = False
         self._element: _Element | None = None
+        self._formation = ("wedge", "normal")
+        self._formation_category = ""
         self._command_lock = Lock()
         self._published = _PublishedFlight()
         self._candidate_key: tuple[str, float] | None = None
@@ -282,7 +285,10 @@ class WingbrainManager:
             and data.get("kind") in ("fly", "rejoin")
             and self._four_ship
         ):
-            return self._submit_element({**data, "number": 3}, four_heard)
+            element_order = {**data, "number": 3}
+            if CONTROLLER == 1:
+                return self.submit(element_order, eligible=recipients)
+            return self._submit_element(element_order, four_heard)
         unavailable: dict[str, object] = {"ok": False, "reason": "NO_WINGMAN"}
         if not recipients or ("number" in data and data["number"] not in recipients):
             return unavailable
@@ -341,10 +347,15 @@ class WingbrainManager:
             self._candidates = ()
             self._roster_started_at = None
             self._finished.clear()
+            self._formation = ("wedge", "normal")
             self._finished_sequence = mission_sequence
         self._sequence = mission_sequence
         wanted, reason = _wanted_members(roster, mission_sequence)
         self._four_ship = bool(wanted) and _player_leads_four_ship(roster)
+        category = (
+            roster.get("category") if self._four_ship and roster is not None else None
+        )
+        self._formation_category = category if isinstance(category, str) else ""
         if wanted and self._roster_started_at is None and roster is not None:
             self._roster_started_at = nonnegative_number(
                 roster.get("received_wall_clock_s")
@@ -462,9 +473,15 @@ class WingbrainManager:
         except (CannotFill, OverflowError, ValueError) as exc:
             logger.warning("second element %s dropped: %s", command.kind, exc)
             return
-        for brain in members:
-            brain.adopt_flight_goal(goal)
-        self._element = _Element(members, goal) if goal.kind == "fly" else None
+        four = members[1]
+        wing_goal = follow_goal(4, *self._formation) if CONTROLLER == 2 else goal
+        three.adopt_flight_goal(goal)
+        if wing_goal.kind != "follow" or wing_goal != four.goal:
+            four.adopt_flight_goal(wing_goal)
+        assert four.goal is not None
+        self._element = (
+            _Element(members, (goal, four.goal)) if goal.kind == "fly" else None
+        )
         for brain in members:
             self._send(brain)
 
@@ -475,9 +492,8 @@ class WingbrainManager:
             return ()
         remaining = tuple(
             brain
-            for brain in element.members
-            if self._wingbrains.get(brain.unit_name) is brain
-            and brain.goal is element.goal
+            for brain, goal in zip(element.members, element.goals, strict=True)
+            if self._wingbrains.get(brain.unit_name) is brain and brain.goal is goal
         )
         if self._four_ship and len(remaining) == len(element.members):
             return ()
@@ -578,6 +594,8 @@ class WingbrainManager:
                 theatre,
                 candidates=candidates,
                 attitude_rad=self._attitude_for(name, world_time),
+                detached=self._element is not None
+                and brain is self._element.members[1],
                 belief_time=now_sim if now_sim is not None else world_time,
                 sightline=partial(sightlines.check, brain)
                 if sightlines is not None
@@ -591,6 +609,8 @@ class WingbrainManager:
                 self._stop(name, "wingman gone")
                 self._triggers.append((WINGMAN_LOST, brain.number))
         released = self._release_superseded_element()
+        if CONTROLLER == 2:
+            self._update_formation(now_sim)
         for brain in due:
             if not brain.gone:
                 self._send(brain)
@@ -600,16 +620,69 @@ class WingbrainManager:
         if sightlines is not None:
             sightlines.send()
 
+    def _update_formation(self, now_sim: float | None) -> None:
+        three = self._for_number(3)
+        element = self._element
+        for brain in self.wingbrains:
+            if brain.number not in (2, 3, 4):
+                continue
+            current = brain.goal
+            if brain.engaging or (
+                current is not None and current.kind not in ("follow", "rejoin")
+            ):
+                continue
+            available = self._four_ship and self._element_ready((brain,), now_sim)
+            if brain.number == 4:
+                available = (
+                    available
+                    and three is not None
+                    and self._element_ready((three,), now_sim)
+                    and (
+                        element is not None
+                        or three.goal is None
+                        or three.goal.kind in ("follow", "rejoin")
+                    )
+                )
+            if not available:
+                if current is not None and current.kind == "follow":
+                    if element is not None and brain is element.members[1]:
+                        # Keep the paired lease while the mission hook checks the
+                        # live units. Roster loss is handled by paired release.
+                        continue
+                    brain.adopt_flight_goal(Goal(kind="rejoin"))
+                    self._send(brain)
+                continue
+            follow = follow_goal(brain.number, *self._formation)
+            if follow == current:
+                continue
+            brain.adopt_flight_goal(follow)
+            if element is not None and brain is element.members[1]:
+                self._element = _Element(element.members, (element.goals[0], follow))
+            self._send(brain)
+
     def request_formation(self, formation: str) -> bool:
-        """Send one group option for the current flight from the crew poll."""
-        if self._sequence is None or not self._wingbrains:
+        """Set the selected controller's formation from the crew poll."""
+        shape, _, spacing = formation.partition(":")
+        spacing = spacing or "normal"
+        if (
+            self._sequence is None
+            or not self._wingbrains
+            or not valid_formation(shape, spacing)
+        ):
+            return False
+        if CONTROLLER == 2 and self._four_ship:
+            if not supports_shape(self._formation_category, shape):
+                return False
+            self._formation = (shape, spacing)
+            return True
+        if spacing != "normal":
             return False
         try:
             self._feeds.post_wingman_goal(
                 {
                     "kind": "formation",
                     "sequence": self._sequence,
-                    "formation": formation,
+                    "formation": shape,
                 }
             )
         except AircraftLayerError as exc:

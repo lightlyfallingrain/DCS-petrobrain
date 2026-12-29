@@ -492,6 +492,9 @@ _FORMATION_NAMES: Final = (
 )
 
 
+_FORMATION_SPACINGS: Final = ("tight", "normal", "spread")
+
+
 def _consume_formation(
     words: list[str], idx: int, stop: frozenset[str]
 ) -> tuple[str, int] | None:
@@ -502,6 +505,12 @@ def _consume_formation(
             continue
         name = " ".join(phrase)
         if name in _FORMATION_NAMES:
+            if (
+                end < len(words)
+                and words[end] in _FORMATION_SPACINGS
+                and words[end] not in stop
+            ):
+                return f"{name}:{words[end]}", end + 1
             return name, end
     return None
 
@@ -2430,6 +2439,7 @@ def _words_in(elements: tuple[Element, ...], letters: bool = True) -> list[str]:
                 words.extend(element.words)
         elif isinstance(element, SlotElement) and element.type_name == "formation":
             words.extend(word for name in _FORMATION_NAMES for word in name.split())
+            words.extend(_FORMATION_SPACINGS)
         elif isinstance(element, SlotElement) and element.type_name == "callsign":
             words.extend(
                 sorted(

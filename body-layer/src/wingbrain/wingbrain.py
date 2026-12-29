@@ -408,6 +408,13 @@ class Wingbrain:
             message.update(x=goal.x, z=goal.z)
         if goal.kind == "attack":
             message.update(target=goal.target, weapons=list(goal.weapons))
+        if goal.kind == "follow":
+            message.update(
+                leader=goal.leader,
+                forward_m=goal.forward_m,
+                right_m=goal.right_m,
+                formation=goal.formation,
+            )
         return message
 
     def tick(
@@ -421,6 +428,7 @@ class Wingbrain:
         belief_time: float | None = None,
         sightline: SightlineGate | None = None,
         attitude_rad: tuple[float, float] | None = None,
+        detached: bool = False,
     ) -> None:
         """Update the wingman's state from this poll's snapshots, decide
         whether it is gone, and switch a fly-to at its point. `now` is
@@ -467,7 +475,7 @@ class Wingbrain:
             and isinstance(world_objects.get("objects"), list)
         ):
             self._attack_next(world_objects, unit_velocity)
-        self._check_separation(world_objects)
+        self._check_separation(world_objects, detached=detached)
         if self._absent(unit_velocity):
             if self._missing_since is None:
                 self._missing_since = now
@@ -541,13 +549,16 @@ class Wingbrain:
             return
         self._adopt(Goal(kind="rejoin"))
 
-    def _check_separation(self, world_objects: dict[str, Any] | None) -> None:
-        """`wingman-separated` once when a wingman flying formation (no goal,
-        or rejoining) is farther than `SEPARATED_M` from the player; again
-        only after it came back within `REJOINED_M`. A commanded wingman is
-        away on purpose, so the check waits until it is back in formation."""
+    def _check_separation(
+        self, world_objects: dict[str, Any] | None, *, detached: bool
+    ) -> None:
+        """Warn once for distance from the assembled flight and rearm nearby."""
         state = self.state
-        if state is None or (self.goal is not None and self.goal.kind != "rejoin"):
+        if (
+            state is None
+            or detached
+            or (self.goal is not None and self.goal.kind not in ("follow", "rejoin"))
+        ):
             return
         player = _player_position(world_objects)
         if player is None:

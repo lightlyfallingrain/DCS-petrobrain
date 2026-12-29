@@ -402,6 +402,9 @@ def test_the_shipped_radio_rules_match_their_wording(
     [
         ("Flight, formation echelon left", "flight", "echelon left"),
         ("formation finger four", None, "finger four"),
+        ("Flight, formation echelon left tight", "flight", "echelon left:tight"),
+        ("formation wedge normal", None, "wedge:normal"),
+        ("formation spread four spread", None, "spread four:spread"),
         ("Two, formation wedge", 2, "wedge"),
     ],
 )
