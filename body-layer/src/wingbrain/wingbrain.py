@@ -141,6 +141,15 @@ DAMAGED_COOLDOWN_S: Final[float] = tuning.real(
     status="judgement",
 )
 
+#: Maximum climb or descent rate for steady use of the simulated wingman sight.
+SIGHT_MAX_VERTICAL_SPEED_MPS: Final[float] = tuning.real(
+    "wingbrain.wingbrain.SIGHT_MAX_VERTICAL_SPEED_MPS",
+    3.0,
+    lo=0.25,
+    hi=8.0,
+    status="judgement",
+)
+
 #: Mean Earth radius for the short ground distances the separation check
 #: measures.
 _EARTH_RADIUS_M: Final = 6_371_000.0

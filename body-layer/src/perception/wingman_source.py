@@ -72,12 +72,33 @@ ANGLE_HALF_RANGE_DEG: Final[float] = tuning.real(
     hi=150.0,
     status="judgement",
 )
-#: Detection rate at the near end of the unaided presence envelope.
+#: Detection rate at the near end of an optic’s presence envelope.
 NEAR_DETECTION_RATE_HZ: Final[float] = tuning.real(
     "perception.wingman_source.NEAR_DETECTION_RATE_HZ",
     2.0,
     lo=0.25,
     hi=10.0,
+    status="judgement",
+)
+
+#: Broad unaided looks before one binocular search and one closer-look slot.
+BROAD_LOOKS: Final[int] = tuning.whole(
+    "perception.wingman_source.BROAD_LOOKS", 4, lo=3, hi=8, status="judgement"
+)
+#: Number of binocular sweep steps on each side of the heading.
+SWEEP_STEPS_PER_SIDE: Final[int] = tuning.whole(
+    "perception.wingman_source.SWEEP_STEPS_PER_SIDE",
+    3,
+    lo=1,
+    hi=8,
+    status="judgement",
+)
+#: Maximum age of an estimate used to direct a closer look.
+FOLLOW_UP_MAX_AGE_S: Final[float] = tuning.real(
+    "perception.wingman_source.FOLLOW_UP_MAX_AGE_S",
+    18.0,
+    lo=5.0,
+    hi=90.0,
     status="judgement",
 )
 

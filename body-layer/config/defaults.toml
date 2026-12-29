@@ -817,12 +817,22 @@ MEDRES_ANGULAR_RADIUS_RAD = 0.014
 # source: perception/wingman_source.py:ANGLE_HALF_RANGE_DEG
 ANGLE_HALF_RANGE_DEG = 60.0
 
+# Broad unaided looks before one binocular search and one closer-look slot.
+# status: judgement | range: 3.0 .. 8.0
+# source: perception/wingman_source.py:BROAD_LOOKS
+BROAD_LOOKS = 4
+
+# Maximum age of an estimate used to direct a closer look.
+# status: judgement | range: 5.0 .. 90.0
+# source: perception/wingman_source.py:FOLLOW_UP_MAX_AGE_S
+FOLLOW_UP_MAX_AGE_S = 18.0
+
 # Maximum exposure credited to a single scan after a polling gap.
 # status: judgement | range: 1.0 .. 10.0
 # source: perception/wingman_source.py:MAX_SCAN_ELAPSED_S
 MAX_SCAN_ELAPSED_S = 3.0
 
-# Detection rate at the near end of the unaided presence envelope.
+# Detection rate at the near end of an optic’s presence envelope.
 # status: judgement | range: 0.25 .. 10.0
 # source: perception/wingman_source.py:NEAR_DETECTION_RATE_HZ
 NEAR_DETECTION_RATE_HZ = 2.0
@@ -831,6 +841,11 @@ NEAR_DETECTION_RATE_HZ = 2.0
 # status: judgement | range: 0.25 .. 5.0
 # source: perception/wingman_source.py:SCAN_INTERVAL_S
 SCAN_INTERVAL_S = 1.0
+
+# Number of binocular sweep steps on each side of the heading.
+# status: judgement | range: 1.0 .. 8.0
+# source: perception/wingman_source.py:SWEEP_STEPS_PER_SIDE
+SWEEP_STEPS_PER_SIDE = 3
 
 # Visual search extent either side of the wingman’s heading.
 # status: judgement | range: 30.0 .. 150.0
@@ -937,6 +952,11 @@ REJOINED_M = 2000.0
 # status: judgement | range: 500.0 .. 20000.0
 # source: wingbrain/wingbrain.py:SEPARATED_M
 SEPARATED_M = 3000.0
+
+# Maximum climb or descent rate for steady use of the simulated wingman sight.
+# status: judgement | range: 0.25 .. 8.0
+# source: wingbrain/wingbrain.py:SIGHT_MAX_VERTICAL_SPEED_MPS
+SIGHT_MAX_VERTICAL_SPEED_MPS = 3.0
 
 # How long a wingman may be missing from a fresh unit-velocity feed (the feed lists only units that exist), or report no life, before its wingbrain counts it gone and stops.
 # status: judgement | range: 2.0 .. 60.0
