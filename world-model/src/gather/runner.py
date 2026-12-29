@@ -339,15 +339,15 @@ class Gatherer:
                 continue
             target = scenery.scenery_target(leaf, done, self._scenery_split)
             while target is not None:
-                sphere = scenery.cell_sphere(conn, theatre, target)
-                if isinstance(sphere, scenery.Sphere):
-                    return True, self._ask_scenery(conn, target, leaf, sphere)
-                if sphere == scenery.CellState.WAIT:
+                box = scenery.cell_box(conn, theatre, target)
+                if isinstance(box, scenery.Box):
+                    return True, self._ask_scenery(conn, target, leaf, box)
+                if box == scenery.CellState.WAIT:
                     break
                 scenery.mark_scenery_void(conn, target)
                 if self._settlements is not None:
                     self._settlements.mark_stored()
-                self._trace.write("scenery_void", cell=target, leaf=leaf, reason=sphere)
+                self._trace.write("scenery_void", cell=target, leaf=leaf, reason=box)
                 voids += 1
                 if voids >= _MAX_EMPTY_PER_STEP:
                     return True, IngestOutcome.EMPTY_CELL
@@ -361,20 +361,22 @@ class Gatherer:
         conn: sqlite3.Connection,
         ref: str,
         leaf: str,
-        sphere: "scenery.Sphere",
+        box: "scenery.Box",
     ) -> IngestOutcome | None:
         self._seq += 1
         seq = self._seq
-        self._client.send_scenery(seq, sphere.x, sphere.y, sphere.z, sphere.r)
+        self._client.send_scenery(seq, box.x0, box.y0, box.z0, box.x1, box.y1, box.z1)
         self._trace.write(
             "scenery_request",
             seq=seq,
             cell=ref,
             leaf=leaf,
-            x=sphere.x,
-            y=sphere.y,
-            z=sphere.z,
-            r=sphere.r,
+            x0=box.x0,
+            y0=box.y0,
+            z0=box.z0,
+            x1=box.x1,
+            y1=box.y1,
+            z1=box.z1,
         )
         sent_at = self._clock()
         deadline = sent_at + self._settings.answer_timeout_s

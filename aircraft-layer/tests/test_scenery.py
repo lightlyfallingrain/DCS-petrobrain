@@ -27,7 +27,7 @@ from collector.line_of_sight_receiver import LineOfSightReceiver
 from schema.scenery import (
     MAX_SCENERY_OBJECTS,
     SCENERY_COORD_ABS_MAX,
-    SCENERY_RADIUS_MAX,
+    SCENERY_SIZE_MAX,
     SCENERY_Y_MAX,
     SCENERY_Y_MIN,
     SceneryAnswer,
@@ -44,7 +44,15 @@ _HOOK = (
     / "petrobrain-line-of-sight-hook.lua"
 )
 
-_VALID = {"seq": 3, "x": -326_600, "y": 700, "z": -112_700, "r": 900}
+_VALID = {
+    "seq": 3,
+    "x0": -327_200,
+    "y0": 620,
+    "z0": -113_300,
+    "x1": -326_000,
+    "y1": 780,
+    "z1": -112_100,
+}
 
 
 # --- request validation -------------------------------------------------
@@ -52,7 +60,7 @@ _VALID = {"seq": 3, "x": -326_600, "y": 700, "z": -112_700, "r": 900}
 
 def test_valid_request() -> None:
     assert validate_scenery_request(_VALID) == SceneryRequest(
-        3, -326_600, 700, -112_700, 900
+        3, -327_200, 620, -113_300, -326_000, 780, -112_100
     )
 
 
@@ -61,13 +69,16 @@ def test_valid_request() -> None:
     [
         {"seq": -1},
         {"seq": True},
-        {"x": SCENERY_COORD_ABS_MAX + 1},
-        {"z": 1.5},
-        {"y": SCENERY_Y_MIN - 1},
-        {"y": SCENERY_Y_MAX + 1},
-        {"r": 0},
-        {"r": SCENERY_RADIUS_MAX + 1},
-        {"r": None},
+        {"x0": -SCENERY_COORD_ABS_MAX - 1},
+        {"z1": 1.5},
+        {"y0": SCENERY_Y_MIN - 1},
+        {"y1": SCENERY_Y_MAX + 1},
+        {"x1": None},
+        {"x1": -327_200},  # no width
+        {"z1": -113_300 - 1},  # high below low
+        {"y1": 620},  # no height
+        {"x1": -327_200 + SCENERY_SIZE_MAX + 1},
+        {"z1": -113_300 + SCENERY_SIZE_MAX + 1},
     ],
 )
 def test_bad_request_refused(change: dict[str, object]) -> None:
@@ -266,7 +277,7 @@ def test_command_scenery_relays_a_valid_request(
     assert status == 200
     assert sender.requests == [validate_scenery_request(_VALID)]
     status, _ = _request(
-        api, "/command/scenery", json.dumps({**_VALID, "r": 0}).encode()
+        api, "/command/scenery", json.dumps({**_VALID, "x1": 0}).encode()
     )
     assert status == 400
     status, _ = _request(api, "/command/scenery", b"x" * 5000)
@@ -335,15 +346,15 @@ def test_hook_bounds_match_the_schema() -> None:
         ("SCENERY_COORD_ABS_MAX", SCENERY_COORD_ABS_MAX),
         ("SCENERY_Y_MIN", SCENERY_Y_MIN),
         ("SCENERY_Y_MAX", SCENERY_Y_MAX),
-        ("SCENERY_RADIUS_MAX", SCENERY_RADIUS_MAX),
+        ("SCENERY_SIZE_MAX", SCENERY_SIZE_MAX),
     ):
         assert re.search(rf"^local {name} = {value}\b", text, re.MULTILINE), name
 
 
 def test_scenery_prefix_template_splices_only_integers() -> None:
-    match = re.search(r'local SCENERY_PREFIX_TEMPLATE = "([^"]*)"\n', _hook_text())
+    match = re.search(r'local SCENERY_PREFIX_TEMPLATE =\s*"([^"]*)"\n', _hook_text())
     assert match is not None
-    assert re.findall(r"%.", match.group(1)) == ["%d"] * 5
+    assert re.findall(r"%.", match.group(1)) == ["%d"] * 7
 
 
 def _lua() -> str | None:
@@ -388,10 +399,10 @@ log = { write = function() end }
 net = { dostring_in = function(_, code) return assert(loadstring(code))(), true end }
 world = {
     getPlayer = function() return nil end,
-    VolumeType = { SPHERE = 2 },
+    VolumeType = { SPHERE = 2, BOX = 3 },
     searchObjects = function(category, vol, handler)
         searches[#searches + 1] = vol
-        if vol.params.radius == 13 then error("engine failure") end
+        if vol.params.max.x == 13 then error("engine failure") end
         for _, o in ipairs(objects) do
             if handler(o) == false then return end
         end
@@ -412,7 +423,7 @@ callbacks.onSimulationStart()
 
 objects = { obj(10.4, 20, "HOUSE_1"), obj(11, 21, "TRASH|CAN"), obj(12, 22, "HOUSE_1") }
 objects[4] = { getPoint = function() error("no point") end, getTypeName = function() return "X" end }
-currentRequest = { op = "scenery", seq = 7, x = 100, y = 50, z = -200, r = 900 }
+currentRequest = { op = "scenery", seq = 7, x0 = 100, y0 = 30, z0 = -1200, x1 = 1300, y1 = 70, z1 = -200 }
 callbacks.onSimulationFrame() -- LOS poll frame
 time = 0.1
 callbacks.onSimulationFrame()
@@ -420,13 +431,14 @@ local answer = sent[#sent]
 assert(answer.scenery == "7|Syria|0|HOUSE_1,TRASHCAN|10,20,1;11,21,2;12,22,1", answer.scenery)
 assert(type(answer.bridge_call_ms) == "number")
 local vol = searches[1]
-assert(vol.id == 2 and vol.params.radius == 900)
-assert(vol.params.point.x == 100 and vol.params.point.y == 50 and vol.params.point.z == -200)
+assert(vol.id == 3, "a BOX volume")
+assert(vol.params.min.x == 100 and vol.params.min.y == 30 and vol.params.min.z == -1200)
+assert(vol.params.max.x == 1300 and vol.params.max.y == 70 and vol.params.max.z == -200)
 
 -- Over the cap: truncated, the handler stops the search.
 objects = {}
 for i = 1, 501 do objects[i] = obj(i, i, "HOUSE") end
-currentRequest = { op = "scenery", seq = 8, x = 0, y = 0, z = 0, r = 900 }
+currentRequest = { op = "scenery", seq = 8, x0 = 0, y0 = 0, z0 = 0, x1 = 900, y1 = 10, z1 = 900 }
 time = 0.5
 callbacks.onSimulationFrame()
 local truncated = sent[#sent].scenery
@@ -435,7 +447,7 @@ local _, n = string.gsub(truncated, ";", ";")
 assert(n == 499, n)
 
 -- A failed search answers E with no objects.
-currentRequest = { op = "scenery", seq = 9, x = 0, y = 0, z = 0, r = 13 }
+currentRequest = { op = "scenery", seq = 9, x0 = 0, y0 = 0, z0 = 0, x1 = 13, y1 = 10, z1 = 13 }
 time = 1.0
 callbacks.onSimulationFrame()
 time = 1.1
@@ -446,10 +458,12 @@ assert(sent[#sent].scenery == "9|Syria|E||", sent[#sent].scenery)
 local before = #sent
 local n_searches = #searches
 for _, bad in ipairs({
-    { op = "scenery", seq = 10, x = 0.5, y = 0, z = 0, r = 10 },
-    { op = "scenery", seq = 10, x = 0, y = 0, z = 0, r = 0 },
-    { op = "scenery", seq = 10, x = 0, y = 20000, z = 0, r = 10 },
-    { op = "scenery", seq = 10, x = 0, y = 0, z = 0 },
+    { op = "scenery", seq = 10, x0 = 0.5, y0 = 0, z0 = 0, x1 = 10, y1 = 10, z1 = 10 },
+    { op = "scenery", seq = 10, x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 10, z1 = 10 },
+    { op = "scenery", seq = 10, x0 = 0, y0 = 0, z0 = 0, x1 = 10, y1 = 0, z1 = 10 },
+    { op = "scenery", seq = 10, x0 = 0, y0 = 0, z0 = 0, x1 = 6001, y1 = 10, z1 = 10 },
+    { op = "scenery", seq = 10, x0 = 0, y0 = 0, z0 = 0, x1 = 10, y1 = 20000, z1 = 10 },
+    { op = "scenery", seq = 10, x0 = 0, y0 = 0, z0 = 0, x1 = 10, y1 = 10 },
 }) do
     currentRequest = bad
     time = time + 0.5
@@ -467,7 +481,7 @@ time = 10.1
 callbacks.onSimulationFrame()
 assert(string.sub(sent[#sent].gather, 1, 3) == "12|")
 before = #sent
-currentRequest = { op = "scenery", seq = 11, x = 0, y = 0, z = 0, r = 10 }
+currentRequest = { op = "scenery", seq = 11, x0 = 0, y0 = 0, z0 = 0, x1 = 10, y1 = 10, z1 = 10 }
 time = 10.2
 callbacks.onSimulationFrame()
 currentRequest = { op = "gather", seq = 13, runs = { { 1, 0, 1 } } }

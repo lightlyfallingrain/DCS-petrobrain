@@ -1,16 +1,15 @@
 """Scenery objects per snail cell (WM-M14, `plans/wm-m14/plan.md`).
 
-A leaf is searched as one sphere around its lattice points. The Hook stops
-at its object cap and says "truncated"; the leaf is then asked as its nine
-parts one depth deeper, and a part likewise, down to `FLOOR_DEPTH`, where a
-truncated answer is stored as it came. A cell is done when it is covered or
+A leaf is searched as one `world.VolumeType.BOX` around its corners
+(decision D5). The Hook stops at its object cap and says "truncated"; the
+leaf is then asked as its nine parts one depth deeper, and a part likewise,
+down to `FLOOR_DEPTH`, where a truncated answer is stored as it came. A cell is done when it is covered or
 all nine of its parts are.
 
-The sphere is sized from the cell's gathered heights: DCS's sphere is 3D,
-so in steep ground a radius covering the cell's footprint alone would miss
-objects well above or below its centre. A cell is therefore searched only
-once its heights are stored, and a cell that is water at every lattice
-point is recorded void without a search.
+The box's height range comes from the cell's gathered heights: DCS's
+volume is 3D, so it must reach the lowest and highest ground in the cell.
+A cell is therefore searched only once its heights are stored, and a cell
+that is water at every lattice point is recorded void without a search.
 
 Raw values only: every object the search returns inside the cell, with its
 DCS type name, goes into the probe store; which of them are buildings is
@@ -28,11 +27,10 @@ import numpy as np
 from dcs_coords.arrays import in_snail_cell_array
 from dcs_coords.snail import parse_snail, snail_cell_utm
 from probe_store.reader import load_grid_window
-from probe_store.schema import PROBE_SPACING_M
 from probe_store.writer import replace_cell_features
 from store.models import StoredFeature
 
-from .lattice import cell_index_bounds, cell_mask
+from .lattice import cell_corners, cell_index_bounds, cell_mask
 from .planner import finished_by_parts, leaf_parts
 
 #: Probe store feature kind and cell coverage kind alike.
@@ -42,26 +40,29 @@ KIND = "scenery"
 FLOOR_DEPTH = 6
 #: `land.SurfaceType` SHALLOW_WATER and WATER.
 _WATER_CODES = (2.0, 3.0)
-#: Half the lattice diagonal: a cell's area reaches this far past its
-#: outermost lattice point.
-_LATTICE_REACH_M = PROBE_SPACING_M * math.sqrt(2.0) / 2.0
+#: The box past the cell's corners: its edges bow slightly in DCS x/z.
+_EDGE_MARGIN_M = 5.0
 #: Terrain between lattice points rises or dips past the sampled heights.
 _VERTICAL_MARGIN_M = 20.0
 #: Bounds of `aircraft-layer/src/schema/scenery.py`.
-RADIUS_MAX_M = 3000
+SIZE_MAX_M = 6000
 _Y_MIN, _Y_MAX = -1000, 10000
 
 
 @dataclass(frozen=True)
-class Sphere:
-    x: int
-    y: int
-    z: int
-    r: int
+class Box:
+    """Low and high corners in DCS metres (`world.VolumeType.BOX`)."""
+
+    x0: int
+    y0: int
+    z0: int
+    x1: int
+    y1: int
+    z1: int
 
 
 class CellState:
-    """Why a cell gets no sphere."""
+    """Why a cell gets no box."""
 
     WAIT = "wait_heights"
     WATER = "water"
@@ -105,9 +106,10 @@ def scenery_target(
     return ref
 
 
-def cell_sphere(conn: sqlite3.Connection, theatre: str, ref: str) -> Sphere | str:
-    """The sphere to search for cell `ref`, or a `CellState` saying why
-    there is none."""
+def cell_box(conn: sqlite3.Connection, theatre: str, ref: str) -> Box | str:
+    """The box to search for cell `ref`, or a `CellState` saying why there
+    is none. `ValueError` for a cell wider than the wire allows (a leaf
+    depth below 3)."""
     ix_min, ix_max, iz_min, iz_max = cell_index_bounds(theatre, ref)
     n_rows, n_cols = ix_max - ix_min + 1, iz_max - iz_min + 1
     inside = cell_mask(theatre, ref, ix_min, iz_min, n_rows, n_cols)
@@ -123,20 +125,22 @@ def cell_sphere(conn: sqlite3.Connection, theatre: str, ref: str) -> Sphere | st
         return CellState.WAIT
     if np.isin(surfaces, _WATER_CODES).all():
         return CellState.WATER
-    rows, cols = np.nonzero(inside)
-    xs = (rows + ix_min) * PROBE_SPACING_M
-    zs = (cols + iz_min) * PROBE_SPACING_M
-    cx, cz = float(xs.mean()), float(zs.mean())
-    horizontal = float(np.hypot(xs - cx, zs - cz).max()) + _LATTICE_REACH_M
-    low, high = float(heights.min()), float(heights.max())
-    vertical = (high - low) / 2.0 + _VERTICAL_MARGIN_M
-    radius = math.ceil(math.hypot(horizontal, vertical))
-    return Sphere(
-        x=round(cx),
-        y=min(max(round((low + high) / 2.0), _Y_MIN), _Y_MAX),
-        z=round(cz),
-        r=min(radius, RADIUS_MAX_M),
+    xs, zs = cell_corners(theatre, ref)
+    box = Box(
+        x0=math.floor(min(xs) - _EDGE_MARGIN_M),
+        y0=_clamp_y(math.floor(float(heights.min()) - _VERTICAL_MARGIN_M)),
+        z0=math.floor(min(zs) - _EDGE_MARGIN_M),
+        x1=math.ceil(max(xs) + _EDGE_MARGIN_M),
+        y1=_clamp_y(math.ceil(float(heights.max()) + _VERTICAL_MARGIN_M)),
+        z1=math.ceil(max(zs) + _EDGE_MARGIN_M),
     )
+    if box.x1 - box.x0 > SIZE_MAX_M or box.z1 - box.z0 > SIZE_MAX_M:
+        raise ValueError(f"cell {ref} is wider than a scenery box may be")
+    return box
+
+
+def _clamp_y(y: int) -> int:
+    return min(max(y, _Y_MIN), _Y_MAX)
 
 
 def ingest_scenery(

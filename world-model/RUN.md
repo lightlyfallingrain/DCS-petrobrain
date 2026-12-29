@@ -272,7 +272,7 @@ replaced as gathering fills the gap. The store holds only derived data: delete i
 session rebuilds it from the probe store. Design: `plans/wm-m13/plan.md`.
 
 Between height requests it searches each gathered cell's scenery objects (WM-M14): one capped
-`world.searchObjects` sphere per cell, its parts one depth deeper when a city overflows the cap,
+`world.searchObjects` box per cell, its parts one depth deeper when a city overflows the cap,
 raw type names into the probe store. Every 30 s it links buildings (type names holding HOUSE,
 BUILDING, BLOCK, COMERCIAL/COMMERCIAL, INDUSTRIAL or WAREHOUSE) within 150 m into settlement
 outlines in `<theatre>-full.sqlite`, named from the theatre's `towns.lua`, which the collector

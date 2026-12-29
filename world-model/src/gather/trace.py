@@ -17,7 +17,7 @@ Every record has `t` (wall clock, ISO 8601) and `event`:
 | `timeout` | no answer in time | `seq`, `cell`, `wait_s`, `latest_seq`; `kind` `scenery` for a search |
 | `discard` | answer not stored | `seq`, `cell`, `reason`: `theatre_mismatch` (with `answer_theatre`, `store_theatre`) |
 | `throttle` | request size switched | `deep` (asking leaf parts), `bridge_call_ms`, `leaf_projection_ms`, `budget_ms` |
-| `scenery_request` | scenery search sent (WM-M14) | `seq`, `cell`, `leaf`, sphere `x`/`y`/`z`/`r` |
+| `scenery_request` | scenery search sent (WM-M14) | `seq`, `cell`, `leaf`, box `x0`/`y0`/`z0`/`x1`/`y1`/`z1` |
 | `scenery_answer` | matching answer | `seq`, `cell`, `status`, `objects`, `wait_s`, `bridge_call_ms`, `outcome`: `stored` (`stored`: kept in the cell), `capped` (floor cell over the cap), `split` (asked in parts next), `failed` |
 | `scenery_void` | cell recorded without a search | `cell`, `leaf`, `reason`: `water`, `empty` |
 | `settlements` | settlement pass | `outcome`: `stored` (`objects`, `buildings`, `outlines`, `named`, `provisional`, `unclassified`: commonest non-building type names, `ms`), `no_store`, `store_error` |

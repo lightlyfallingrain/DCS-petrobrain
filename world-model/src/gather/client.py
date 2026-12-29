@@ -93,8 +93,13 @@ class CollectorClient:
     def send_gather(self, seq: int, runs: list[Run]) -> None:
         self._call("/command/gather", {"seq": seq, "runs": [list(r) for r in runs]})
 
-    def send_scenery(self, seq: int, x: int, y: int, z: int, r: int) -> None:
-        self._call("/command/scenery", {"seq": seq, "x": x, "y": y, "z": z, "r": r})
+    def send_scenery(
+        self, seq: int, x0: int, y0: int, z0: int, x1: int, y1: int, z1: int
+    ) -> None:
+        self._call(
+            "/command/scenery",
+            {"seq": seq, "x0": x0, "y0": y0, "z0": z0, "x1": x1, "y1": y1, "z1": z1},
+        )
 
     def latest_scenery(self) -> SceneryAnswer | None:
         answer = self._call("/scenery/latest")

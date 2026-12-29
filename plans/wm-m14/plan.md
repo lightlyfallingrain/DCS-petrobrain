@@ -17,8 +17,8 @@ answer from settlement outlines built from DCS building positions the gatherer s
 gatherer step (alternates kinds while both have work)
   elevation leaf (as WM-M12)            scenery leaf, only once its heights are stored
                                           all water → mark void, no call
-                                          sphere: centre (x, y=centre height, z),
-                                          r = reach of the leaf's lattice incl. height span
+                                          box: the cell's DCS corners + 5 m,
+                                          y = the cell's height span ± 20 m (D5)
   ──► Hook `scenery` op: searchObjects(SCENERY), handler stops at the cap (500)
   ──► "seq|theatre|truncated|types|x,z,t;..."   truncated → ask the 9 parts one depth deeper
                                                  (floor depth 6, 137 m: stored as capped)
@@ -48,8 +48,9 @@ before any building is gathered (U4).
 - **Cost bound**: P1 measured 5 ms for 438 objects kept (≈ 11 µs each), so the 500 cap bounds one
   call near 6 ms; 4 calls/s at 17 ms peaks were not felt. Cap, link distance, minimum count,
   disk radius, name reach are bounded tuning values.
-- **Sphere, not box**: SPHERE is the volume P1 flew. A 3D sphere would miss buildings above or below
-  the centre in steep ground, so `r` covers the leaf's measured height span plus 50 m.
+- **Box (D5)**: a box holds the cell with little overlap, so neighbours' objects barely count
+  towards the cap, and its height range is exact. A sphere sized from the lattice left cell corners
+  unsearched (review F6).
 
 ## Decisions Requiring User Input
 
@@ -69,6 +70,11 @@ before any building is gathered (U4).
   `aircraft-layer/research/2026-09-29-bridge-terrain-probe-results.md` Finding 16) both pass. A
   failed building search answers unknown. Forest stays an outline test (trees are not scenery).
 
+- **D5 — Answered (user, 2026-12-29): search a box, not a sphere.** `world.VolumeType.BOX`
+  (`min`/`max`) is unflown; the first gather flight shows whether it returns scenery (trace
+  `scenery_answer` `objects`, status `failed`). If it does not, go back to a sphere sized from the
+  cell's corners.
+
 ## Stages
 
 | # | Stage | Status | Checks |
@@ -78,6 +84,7 @@ before any building is gathered (U4).
 | S3 | world-model: settlement processor + towns ingest | done | clusters, provisional while incomplete, outline holds its buildings, naming rules, rows replace |
 | S4 | readers end to end | done | `describe_position` inside/near and `find_place_by_name` on a gathered settlement; full suites |
 | S5 | D3 place points as nearest settlement; D4 building-aware probe points, outline occlusion removed | done | place point answers with no outline, outline beats its point; stubbed Hook run: open 1, building 0, terrain 0, failed search unknown (fails on the old Hook) |
+| S6 | D5 box search: Hook op, wire, world-model `cell_box` (fixes F6) | done | box holds a dense sample of the cell; stubbed Hook run passes BOX min/max |
 
 Self-review: [review.md](review.md). Unflown: the first gather flight's trace (`scenery_answer`
 `bridge_call_ms`, `settlements` `unclassified`) measures call cost and type-name coverage.

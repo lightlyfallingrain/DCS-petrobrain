@@ -1,9 +1,8 @@
 """Settlements from gathered buildings (WM-M14, `plans/wm-m14/plan.md`):
-scenery cell targets and spheres, scenery ingest, building words,
+scenery cell targets and boxes, scenery ingest, building words,
 clusters and outlines, naming, the settlement pass into the theatre store,
 `towns.lua` from the collector, and the loop against a fake collector."""
 
-import math
 import sqlite3
 from pathlib import Path
 
@@ -11,7 +10,8 @@ import numpy as np
 import pytest
 
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
-from dcs_coords.snail import canonical_snail_ref, dcs_to_snail
+from dcs_coords.arrays import in_snail_cell_array
+from dcs_coords.snail import canonical_snail_ref, dcs_to_snail, snail_cell_utm
 from gather import scenery
 from gather.client import GatherAnswer, Ownship, SceneryAnswer
 from gather.ingest import IngestOutcome, ingest_cell
@@ -102,25 +102,50 @@ def test_a_leaf_is_done_when_all_its_parts_are() -> None:
     assert scenery.scenery_target(leaf, scenery.scenery_done(parts, 4), set()) is None
 
 
-def test_sphere_waits_for_heights_and_skips_water(tmp_path: Path) -> None:
+def test_box_waits_for_heights_and_skips_water(tmp_path: Path) -> None:
     conn = _probe(tmp_path)
     leaf = _leaf(X0, Z0)
-    assert scenery.cell_sphere(conn, THEATRE, leaf) == scenery.CellState.WAIT
+    assert scenery.cell_box(conn, THEATRE, leaf) == scenery.CellState.WAIT
     _heights(conn, leaf, surface=3)
-    assert scenery.cell_sphere(conn, THEATRE, leaf) == scenery.CellState.WATER
+    assert scenery.cell_box(conn, THEATRE, leaf) == scenery.CellState.WATER
 
 
-def test_sphere_reaches_every_lattice_point_in_steep_ground(tmp_path: Path) -> None:
+def test_box_spans_the_cells_heights_in_steep_ground(tmp_path: Path) -> None:
     conn = _probe(tmp_path)
     leaf = _leaf(X0, Z0)
     points = _heights(conn, leaf, slope=20.0)  # 200 m per 1 km
-    sphere = scenery.cell_sphere(conn, THEATRE, leaf)
-    assert isinstance(sphere, scenery.Sphere)
+    box = scenery.cell_box(conn, THEATRE, leaf)
+    assert isinstance(box, scenery.Box)
     ix0 = min(ix for ix, _iz in points)
-    for ix, iz in points:
-        x, z, h = ix * 100.0, iz * 100.0, 100.0 + 20.0 * (ix - ix0)
-        assert math.dist((sphere.x, sphere.y, sphere.z), (x, h, z)) < sphere.r
-    assert sphere.r < 1500
+    heights = [100.0 + 20.0 * (ix - ix0) for ix, _iz in points]
+    assert box.y0 < min(heights) and box.y1 > max(heights)
+    assert box.y1 - box.y0 < max(heights) - min(heights) + 50
+
+
+@pytest.mark.parametrize("depth", [4, 5, 6])
+@pytest.mark.parametrize(
+    ("dx", "dz"), [(0.0, 0.0), (37_000.0, -81_000.0), (-123_456.0, 54_321.0)]
+)
+def test_box_holds_the_whole_cell(
+    tmp_path: Path, depth: int, dx: float, dz: float
+) -> None:
+    """Review F6: every point of the cell lies in its box, corners included."""
+    conn = _probe(tmp_path)
+    ref = _leaf(X0 + dx, Z0 + dz, depth)
+    _heights(conn, ref)
+    box = scenery.cell_box(conn, THEATRE, ref)
+    assert isinstance(box, scenery.Box)
+    xs = np.arange(box.x0 - 300.0, box.x1 + 300.0, 5.0)
+    zs = np.arange(box.z0 - 300.0, box.z1 + 300.0, 5.0)
+    gx, gz = (a.ravel() for a in np.meshgrid(xs, zs, indexing="ij"))
+    inside = in_snail_cell_array(THEATRE, snail_cell_utm(ref), gx, gz)
+    assert inside.any()
+    px, pz = gx[inside], gz[inside]
+    assert px.min() >= box.x0 and px.max() <= box.x1
+    assert pz.min() >= box.z0 and pz.max() <= box.z1
+    # Tight: the box is the cell plus little slack.
+    size = 100_000 / 3**depth
+    assert box.x1 - box.x0 < size * 1.1 + 20 and box.z1 - box.z0 < size * 1.1 + 20
 
 
 def test_scenery_ingest_keeps_only_the_cells_objects(tmp_path: Path) -> None:
@@ -395,7 +420,7 @@ class _FakeCollector:
         self.dcs_theatre: str | None = THEATRE
         self.fail_search = False
         self.gathers: list[list[Run]] = []
-        self.spheres: list[tuple[int, int, int, int]] = []
+        self.boxes: list[tuple[int, int, int, int, int, int]] = []
         self._gather: GatherAnswer | None = None
         self._scenery: SceneryAnswer | None = None
         houses = []
@@ -424,12 +449,14 @@ class _FakeCollector:
     def latest_gather(self) -> GatherAnswer | None:
         return self._gather
 
-    def send_scenery(self, seq: int, x: int, y: int, z: int, r: int) -> None:
-        self.spheres.append((x, y, z, r))
+    def send_scenery(
+        self, seq: int, x0: int, y0: int, z0: int, x1: int, y1: int, z1: int
+    ) -> None:
+        self.boxes.append((x0, y0, z0, x1, y1, z1))
         if self.fail_search:
             self._scenery = SceneryAnswer(seq, self.dcs_theatre, "failed", [], 1.0)
             return
-        found = [h for h in self.houses if math.hypot(h[0] - x, h[1] - z) <= r]
+        found = [h for h in self.houses if x0 <= h[0] <= x1 and z0 <= h[1] <= z1]
         status = "truncated" if len(found) > self.cap else "complete"
         self._scenery = SceneryAnswer(
             seq, self.dcs_theatre, status, found[: self.cap], 2.0
@@ -482,9 +509,9 @@ def test_loop_takes_turns_and_searches_a_leaf_once_its_heights_are_in(
     collector = _FakeCollector()
     gatherer, _clock = _gatherer(tmp_path, collector)
     assert gatherer.step() is IngestOutcome.STORED  # heights of the own leaf
-    assert collector.spheres == []
+    assert collector.boxes == []
     assert gatherer.step() is IngestOutcome.STORED  # its scenery
-    assert len(collector.spheres) == 1 and len(collector.gathers) == 1
+    assert len(collector.boxes) == 1 and len(collector.gathers) == 1
     gatherer.step()
     assert len(collector.gathers) == 2
     gatherer.close()
@@ -492,15 +519,15 @@ def test_loop_takes_turns_and_searches_a_leaf_once_its_heights_are_in(
 
 
 def test_loop_splits_a_truncated_leaf_and_stores_a_capped_floor(tmp_path: Path) -> None:
-    collector = _FakeCollector(cap=20)
+    collector = _FakeCollector(cap=8)
     gatherer, _clock = _gatherer(tmp_path, collector)
     leaf = _leaf(X0, Z0)
     gatherer.step()
     assert gatherer.step() is IngestOutcome.SPLIT
     gatherer.step()  # heights of the next leaf
     assert gatherer.step() in (IngestOutcome.SPLIT, IngestOutcome.STORED)
-    radii = [r for *_xyz, r in collector.spheres]
-    assert radii[1] < radii[0]
+    widths = [x1 - x0 for x0, _y0, _z0, x1, _y1, _z1 in collector.boxes]
+    assert widths[1] < widths[0]
     for _ in range(40):
         gatherer.step()
     gatherer.close()

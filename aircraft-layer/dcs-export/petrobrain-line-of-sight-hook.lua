@@ -261,9 +261,9 @@ the same collector port, naming the mission's theatre; see `GATHER_CODE`
 below.
 
 **Scenery (WM-M14).** A fifth inbound op, `scenery`, asks for the scenery
-objects (DCS type name and x/z) inside one sphere, capped at
+objects (DCS type name and x/z) inside one box, capped at
 `MAX_SCENERY_OBJECTS`; a capped answer says "truncated" and world-model asks
-smaller spheres. It shares the gather slot: one of the two bridge calls per
+smaller boxes. It shares the gather slot: one of the two bridge calls per
 `GATHER_MIN_INTERVAL_S`, never in an LOS poll frame; see `SCENERY_CODE`.
 --]]
 
@@ -504,21 +504,25 @@ return tostring(seq) .. "|" .. theatre .. "|" .. table.concat(out, ";")
 ]]
 
 --: Scenery search (WM-M14, `plans/wm-m14/plan.md`): a fifth inbound op,
---: `{"op":"scenery","seq":n,"x":m,"y":m,"z":m,"r":m}`, integer metres.
---: Bounds match `schema.scenery` exactly. Served in the gather slot above.
+--: `{"op":"scenery","seq":n,"x0":m,"y0":m,"z0":m,"x1":m,"y1":m,"z1":m}`,
+--: integer metres: a `world.VolumeType.BOX` from its low to its high
+--: corner (D5; unflown until the first gather flight -- if BOX returns no
+--: scenery, go back to a sphere). Bounds match `schema.scenery` exactly.
+--: Served in the gather slot above.
 --: `MAX_SCENERY_OBJECTS` bounds one call's cost: P1 measured about 11 us per
 --: object kept (`world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`).
 local MAX_SCENERY_OBJECTS = 500
 local SCENERY_COORD_ABS_MAX = 2000000
 local SCENERY_Y_MIN = -1000
 local SCENERY_Y_MAX = 10000
-local SCENERY_RADIUS_MAX = 3000
+local SCENERY_SIZE_MAX = 6000
 local SCENERY_SEQ_MAX = 2147483647
 
 --: Runtime-value splice, same safety argument as `GATHER_PREFIX_TEMPLATE`:
---: five `%d` conversions, no other `%` specifier. `SCENERY_CODE` is
+--: seven `%d` conversions, no other `%` specifier. `SCENERY_CODE` is
 --: concatenated after formatting, never passed through `string.format`.
-local SCENERY_PREFIX_TEMPLATE = "local seq=%d\nlocal cx=%d\nlocal cy=%d\nlocal cz=%d\nlocal r=%d\n"
+local SCENERY_PREFIX_TEMPLATE =
+    "local seq=%d\nlocal x0=%d\nlocal y0=%d\nlocal z0=%d\nlocal x1=%d\nlocal y1=%d\nlocal z1=%d\n"
 
 --: `"<seq>|<theatre>|<status>|<type>,...|<x>,<z>,<i>;..."`: status `0`
 --: complete, `1` truncated at the cap (the handler returning false stops
@@ -534,7 +538,10 @@ local function clean(value)
 end
 local count, truncated = 0, false
 local out, types, typeIx = {}, {}, {}
-local vol = { id = world.VolumeType.SPHERE, params = { point = { x = cx, y = cy, z = cz }, radius = r } }
+local vol = {
+    id = world.VolumeType.BOX,
+    params = { min = { x = x0, y = y0, z = z0 }, max = { x = x1, y = y1, z = z1 } },
+}
 local okS = pcall(world.searchObjects, Object.Category.SCENERY, vol, function(obj)
     if count >= MAX then
         truncated = true
@@ -1259,23 +1266,24 @@ local function sendGather(answer, bridgeCallMs)
 end
 
 --: Validates one `scenery` request and keeps it as the pending one (a
---: newer request replaces an unserved older one). Any bad field rejects the
---: whole request.
+--: newer request replaces an unserved older one). Any bad field, or a box
+--: whose high corner is not above its low one or whose horizontal side
+--: exceeds `SCENERY_SIZE_MAX`, rejects the whole request.
 local function queueScenery(decoded)
-    local args = { decoded.seq, decoded.x, decoded.y, decoded.z, decoded.r }
-    local bounds = {
-        { 0, SCENERY_SEQ_MAX },
-        { -SCENERY_COORD_ABS_MAX, SCENERY_COORD_ABS_MAX },
-        { SCENERY_Y_MIN, SCENERY_Y_MAX },
-        { -SCENERY_COORD_ABS_MAX, SCENERY_COORD_ABS_MAX },
-        { 1, SCENERY_RADIUS_MAX },
-    }
-    for i = 1, 5 do
+    local args = { decoded.seq, decoded.x0, decoded.y0, decoded.z0, decoded.x1, decoded.y1, decoded.z1 }
+    local coord = { -SCENERY_COORD_ABS_MAX, SCENERY_COORD_ABS_MAX }
+    local height = { SCENERY_Y_MIN, SCENERY_Y_MAX }
+    local bounds = { { 0, SCENERY_SEQ_MAX }, coord, height, coord, coord, height, coord }
+    for i = 1, 7 do
         local value = args[i]
         if type(value) ~= "number" or value ~= math.floor(value)
             or not (value >= bounds[i][1] and value <= bounds[i][2]) then
             return
         end
+    end
+    local dx, dy, dz = args[5] - args[2], args[6] - args[3], args[7] - args[4]
+    if dx < 1 or dx > SCENERY_SIZE_MAX or dz < 1 or dz > SCENERY_SIZE_MAX or dy < 1 then
+        return
     end
     pendingScenery = args
 end

@@ -1,19 +1,21 @@
 """Scenery gathering wire (WM-M14, `plans/wm-m14/plan.md`).
 
 world-model asks the LOS Hook for the scenery objects (buildings, street
-furniture, bridges...) inside one sphere; the collector relays the request
+furniture, bridges...) inside one box; the collector relays the request
 and keeps the latest answer.
 
 Request (`POST /command/scenery`, relayed as the Hook's `scenery` op):
-`{"seq": n, "x": m, "y": m, "z": m, "r": m}`, integers in metres: sphere
-centre in DCS x/z with `y` its height, and radius. The bounds below match
+`{"seq": n, "x0": m, "y0": m, "z0": m, "x1": m, "y1": m, "z1": m}`,
+integers in metres: the box's low and high corners in DCS x/y/z
+(`world.VolumeType.BOX` `min`/`max`), each high corner above its low one
+and each horizontal side at most `SCENERY_SIZE_MAX`. The bounds below match
 the Hook's own `SCENERY_*` constants exactly; the Hook checks them again.
 
 Answer (Hook -> collector, its own datagram on the LOS port):
 `{"scenery": "<seq>|<theatre>|<status>|<type>,...|<x>,<z>,<i>;...",
 "bridge_call_ms": <float>}`. `<status>` is `0` (every object in the
-sphere), `1` (truncated at `MAX_SCENERY_OBJECTS`: the caller asks smaller
-spheres) or `E` (the search failed: no objects). `<i>` is a 1-based index
+box), `1` (truncated at `MAX_SCENERY_OBJECTS`: the caller asks smaller
+boxes) or `E` (the search failed: no objects). `<i>` is a 1-based index
 into the type list. Type names and `<theatre>` hold letters, digits and
 `_` only, as the Hook strips them. `<theatre>` names the mission the
 search ran in (empty when unreadable).
@@ -30,7 +32,7 @@ MAX_SCENERY_OBJECTS = 500
 SCENERY_COORD_ABS_MAX = 2_000_000
 SCENERY_Y_MIN = -1_000
 SCENERY_Y_MAX = 10_000
-SCENERY_RADIUS_MAX = 3_000
+SCENERY_SIZE_MAX = 6_000
 SCENERY_SEQ_MAX = 2_147_483_647
 
 _NAME_RE = re.compile(r"[A-Za-z0-9_]{0,64}")
@@ -60,10 +62,12 @@ _STATUS = {
 @dataclass(frozen=True, slots=True)
 class SceneryRequest:
     seq: int
-    x: int
-    y: int
-    z: int
-    r: int
+    x0: int
+    y0: int
+    z0: int
+    x1: int
+    y1: int
+    z1: int
 
 
 def _int_in(data: dict[str, Any], key: str, lo: int, hi: int) -> int:
@@ -80,13 +84,26 @@ def validate_scenery_request(data: object) -> SceneryRequest:
     first broken rule."""
     if not isinstance(data, dict):
         raise SceneryRequestError("body must be a JSON object")
-    return SceneryRequest(
+    coord = (-SCENERY_COORD_ABS_MAX, SCENERY_COORD_ABS_MAX)
+    request = SceneryRequest(
         seq=_int_in(data, "seq", 0, SCENERY_SEQ_MAX),
-        x=_int_in(data, "x", -SCENERY_COORD_ABS_MAX, SCENERY_COORD_ABS_MAX),
-        y=_int_in(data, "y", SCENERY_Y_MIN, SCENERY_Y_MAX),
-        z=_int_in(data, "z", -SCENERY_COORD_ABS_MAX, SCENERY_COORD_ABS_MAX),
-        r=_int_in(data, "r", 1, SCENERY_RADIUS_MAX),
+        x0=_int_in(data, "x0", *coord),
+        y0=_int_in(data, "y0", SCENERY_Y_MIN, SCENERY_Y_MAX),
+        z0=_int_in(data, "z0", *coord),
+        x1=_int_in(data, "x1", *coord),
+        y1=_int_in(data, "y1", SCENERY_Y_MIN, SCENERY_Y_MAX),
+        z1=_int_in(data, "z1", *coord),
     )
+    if not (
+        1 <= request.x1 - request.x0 <= SCENERY_SIZE_MAX
+        and 1 <= request.z1 - request.z0 <= SCENERY_SIZE_MAX
+        and request.y1 > request.y0
+    ):
+        raise SceneryRequestError(
+            "box needs each high corner above its low one and horizontal "
+            f"sides of at most {SCENERY_SIZE_MAX} m"
+        )
+    return request
 
 
 @dataclass(frozen=True, slots=True)

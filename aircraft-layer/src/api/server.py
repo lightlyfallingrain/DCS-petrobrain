@@ -76,8 +76,8 @@ swallow) -- except the audio paths, below.
 - `POST /command/gather` `{"seq", "runs"}` -- world-model's world data
   gathering request (`schema.gather`), another op on the LOS Hook
   listener; the answer is `GET /gather/latest`.
-- `POST /command/scenery` `{"seq", "x", "y", "z", "r"}` -- world-model's
-  scenery search in one sphere (`schema.scenery`, WM-M14); the answer is
+- `POST /command/scenery` `{"seq", "x0", "y0", "z0", "x1", "y1", "z1"}` -- world-model's
+  scenery search in one box (`schema.scenery`, WM-M14); the answer is
   `GET /scenery/latest`.
 - `GET /dcs_files/<theatre>/towns.lua` -- the theatre's named places, read
   from the DCS install (`collector.dcs_files`, read-only); `404` when not

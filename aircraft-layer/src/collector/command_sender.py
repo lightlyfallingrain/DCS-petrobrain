@@ -706,7 +706,7 @@ class LookDirectionSender:
             raise CommandSendError(f"failed to send gather seq={seq!r}: {exc}") from exc
 
     def send_scenery(self, request: SceneryRequest) -> None:
-        """Send `{"op": "scenery", "seq", "x", "y", "z", "r"}` to the same
+        """Send `{"op": "scenery", "seq", "x0", "y0", "z0", "x1", "y1", "z1"}` to the same
         inbound listener (WM-M14). The API validates first
         (`schema.scenery.validate_scenery_request`) and the Hook checks
         again. Raises `CommandSendError` on send failure."""
@@ -719,10 +719,12 @@ class LookDirectionSender:
             {
                 "op": "scenery",
                 "seq": request.seq,
-                "x": request.x,
-                "y": request.y,
-                "z": request.z,
-                "r": request.r,
+                "x0": request.x0,
+                "y0": request.y0,
+                "z0": request.z0,
+                "x1": request.x1,
+                "y1": request.y1,
+                "z1": request.z1,
             }
         ).encode("utf-8")
         try:
