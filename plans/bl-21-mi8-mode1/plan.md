@@ -25,8 +25,7 @@ flowchart LR
 
 ## Settled design
 
-Evidence: the law/profile/control code, plus two throwaway bench scripts (toy plant extended with
-the probe's measured response, run against the unmodified law, kept in `/tmp`, not committed).
+Evidence: the code, plus two throwaway bench scripts (extended toy plant, unmodified law).
 
 1. **SAU attitude pull-back — no new law term.** The law closes attitude→rate→acceleration on
    *measured* `q,p,q_dot,p_dot`, not an open-loop rate model. Bench, toy fitted with measured
@@ -56,16 +55,16 @@ the probe's measured response, run against the unmodified law, kept in `/tmp`, n
    sink), keyed by type; Mi-24P keeps its numbers as the default entry. Best-climb speed is
    already per-aircraft (`best_climb_kmh`) — only the Mi-8's value needs setting. VRS:
    `height_row`/`handback_check` key on `inp.ias_kmh`; `v_g_f`/`v_g_r` (ground speed along/across
-   the nose) are already resolved there — add a Mi-8-only branch computing horizontal speed; the
-   Mi-24P's path is untouched.
+   the nose) are already resolved there — add a Mi-8-only branch on the lower of horizontal
+   ground speed and horizontal airspeed (a tailwind must not loosen it). Mi-24P untouched.
 6. **SAU power loss — lamp arg 783, existing cause/callout path.** Best candidate:
    `lamp_AP_pitch_roll_on` (783), a per-channel ON lamp — cleaner than the IN-4 needles (122–125,
    ambiguous at zero). Native controller logic isn't readable from Lua, so **before Stage 3
    closes**, `Export.probe-mi8-sau-loss.lua` compares every argument before and after the player
    trips the inverters; 783 dropping to 0 and staying settles it. No new Python: `derive_cause`/`flight_authority` already speak for any cause
    outside `{release, stop, reset}`; the Mi-8 needs one new cause string (`sau_lost`) inside the
-   existing, aircraft-agnostic Lua frame. If unconfirmed in time, only the handback waits — Mode 1
-   itself does not.
+   existing, aircraft-agnostic Lua frame. Debug flights may go first; Stage 3
+   closes only with the handback working (U7).
 7. **Mode 1 without a switch hold.** `mode1_switch_hold.py` self-gates on effector presence; the
    Mi-8's registry has no SAU-off buttons, so it's a no-op. Take/handback is already flag-driven
    (`flight_mode1`), not Mi-24P-named; `debug_api.lua` needs no new code. A new aircraft needs
@@ -127,7 +126,8 @@ Mi-8 radio.
 
 - Mi-24P flight outputs unchanged on the existing law fixtures, at every mechanism commit.
 - Bench: heading hold, turn entry/exit, speed/height changes at 100/150/200 km/h, plus a hardest
-  climb and pull-out where rotor never drops below 88%, on a toy fitted to the probe.
+  climb and pull-out where rotor never drops below 88%, on a toy fitted to the SAU-on flights
+  (RPM curve from one flight), plus slowing to a hover in descent and a full-demand hover climb (U6).
 - Live: a debug flight per Stage 3 and 4, by agreement with the user.
 
 ## Risks
@@ -136,8 +136,7 @@ Mi-8 radio.
   Stage-3 take at 500 m or higher.
 - **Values belong to one weight** (11–11.4 t, U1); heavier may need retuning, deferred.
 - **Pedals near their stop** in hover/high power may bind before the RPM line acts.
-- **Arg 783 unconfirmed** until the point-6 probe runs; the SAU-loss handback may be late or
-  missed until then. Mode 1 itself is unaffected.
+- **Arg 783 unconfirmed** until its probe runs.
 
 ## Decisions Requiring User Input
 
