@@ -127,6 +127,20 @@ MAX_TURN_BANK_DEG: Final[float] = tuning.real(
     status="judgement",
 )
 
+#: BL-21 stage 3, point 6: the wire's own `max_turn_bank_deg` (consumed
+#: by the move-and-hold cyclic's `bank_limit_deg` and the continuous
+#: law's own bank solve), keyed by DCS type name like `MAX_IAS_KMH_BY_
+#: TYPE` above -- "Mi-24P" kept equal to `MAX_TURN_BANK_DEG` (unchanged)
+#: so the two never silently diverge; "Mi-8MT" raised to 30, the user's
+#: own figure for this aircraft's roll authority, not a measurement.
+MAX_TURN_BANK_DEG_BY_TYPE: Final[dict[str, float]] = tuning.table(
+    "belief.flight_control.MAX_TURN_BANK_DEG_BY_TYPE",
+    {"Mi-24P": 20.0, "Mi-8MT": 30.0},
+    lo=5.0,
+    hi=45.0,
+    status="judgement",
+)
+
 #: No climb-rate limit (user's rule: "no number limit, limit comes from
 #: available power"). A power governor inside `Export.lua`'s law bounds it
 #: (`w_ref_lead_max_mps`, a `flight_profile.lua` loop constant, never
@@ -599,9 +613,9 @@ def flight_control_limits(
     `aircraft_type` (BL-21 stage 3, point 5) is the latched DCS type name
     (`belief.aircraft_config.AircraftConfig.type_name`), or `None` before
     one has latched -- `_by_type` resolves either to the Mi-24P's own
-    values for the four limits a type can override (top speed, blade
-    stall, VRS sink and tight-sink). The wire field names are unchanged;
-    only which aircraft's number fills each one differs."""
+    values for the limits a type can override (top speed, blade stall,
+    VRS sink, tight-sink, and the turn bank limit). The wire field names
+    are unchanged; only which aircraft's number fills each one differs."""
     return {
         "takeover_level_bank_deg": TAKEOVER_LEVEL_BANK_DEG,
         "floor_agl_m": FLOOR_AGL_M,
@@ -610,7 +624,7 @@ def flight_control_limits(
         "arm_lease_s": ARM_LEASE_S,
         # The shaper's own rate limits and the tolerance bands, read by
         # `Export.lua`'s control law, never acted on here.
-        "max_turn_bank_deg": MAX_TURN_BANK_DEG,
+        "max_turn_bank_deg": _by_type(MAX_TURN_BANK_DEG_BY_TYPE, aircraft_type),
         "speed_band_frac": SPEED_BAND_FRAC,
         "alt_band_frac": ALT_BAND_FRAC,
         "alt_band_min_m": ALT_BAND_MIN_M,

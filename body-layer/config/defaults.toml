@@ -330,6 +330,11 @@ MAX_IAS_KMH_BY_TYPE = { "Mi-24P" = 280.0, "Mi-8MT" = 250.0 }
 # source: belief/flight_control.py:MAX_TURN_BANK_DEG
 MAX_TURN_BANK_DEG = 20.0
 
+# BL-21 stage 3, point 6: the wire's own `max_turn_bank_deg` (consumed by the move-and-hold cyclic's `bank_limit_deg` and the continuous law's own bank solve), keyed by DCS type name like `MAX_IAS_KMH_BY_TYPE` above -- "Mi-24P" kept equal to `MAX_TURN_BANK_DEG` (unchanged) so the two never silently diverge; "Mi-8MT" raised to 30, the user's own figure for this aircraft's roll authority, not a measurement.
+# status: judgement | range: 5.0 .. 45.0
+# source: belief/flight_control.py:MAX_TURN_BANK_DEG_BY_TYPE
+MAX_TURN_BANK_DEG_BY_TYPE = { "Mi-24P" = 20.0, "Mi-8MT" = 30.0 }
+
 # At or above this IAS, the same collective-rate guard caps a further increase, to stay clear of retreating blade stall.
 # status: derived | range: 100.0 .. 400.0
 # source: belief/flight_control.py:RETREATING_BLADE_STALL_IAS_KMH

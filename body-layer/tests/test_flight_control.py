@@ -24,6 +24,7 @@ from aircraft_client import AircraftLayerClient
 from belief.flight_control import (
     FLOOR_AGL_M,
     MAX_IAS_KMH,
+    MAX_TURN_BANK_DEG,
     RETREATING_BLADE_STALL_IAS_KMH,
     VRS_MAX_DESCENT_MPS,
     VRS_TIGHT_MAX_DESCENT_MPS,
@@ -426,14 +427,14 @@ class TestWireHelpers:
 
 
 class TestPerAircraftLimits:
-    """BL-21 stage 3, point 5: the four limits a type can override (top
-    speed, blade stall, VRS sink and tight-sink) are `tuning.table`-
-    keyed by `aircraft_type`; any type outside the table -- including a
-    type this build has never heard of, or `None`, not yet latched --
-    gets the Mi-24P's own values, never a guessed-at number. Stage 2f
-    review added the Mi-8MT's own entry (plan.md's Limits table); a
-    synthetic, never-real type now exercises the "still unrecognised"
-    fallback."""
+    """BL-21 stage 3, point 5/6: the limits a type can override (top
+    speed, blade stall, VRS sink, tight-sink, and the turn bank limit)
+    are `tuning.table`-keyed by `aircraft_type`; any type outside the
+    table -- including a type this build has never heard of, or `None`,
+    not yet latched -- gets the Mi-24P's own values, never a guessed-at
+    number. Stage 2f review added the Mi-8MT's own entry (plan.md's
+    Limits table); a synthetic, never-real type now exercises the
+    "still unrecognised" fallback."""
 
     def test_no_type_given_is_the_mi24p_s_values_unchanged(self) -> None:
         limits = flight_control_limits(12.5)
@@ -443,6 +444,7 @@ class TestPerAircraftLimits:
         )
         assert limits["vrs_max_descent_mps"] == VRS_MAX_DESCENT_MPS
         assert limits["vrs_tight_max_descent_mps"] == VRS_TIGHT_MAX_DESCENT_MPS
+        assert limits["max_turn_bank_deg"] == MAX_TURN_BANK_DEG
 
     def test_the_mi24p_s_own_type_name_is_the_same_as_no_type(self) -> None:
         assert flight_control_limits(12.5, "Mi-24P") == flight_control_limits(
@@ -459,12 +461,14 @@ class TestPerAircraftLimits:
     def test_mi8mt_gets_its_own_measured_limits(self) -> None:
         """Stage 2f review point 5: plan.md's own Limits table -- 250 km/h
         top speed and blade stall, 3.0/1.5 m/s VRS sink -- not the
-        Mi-24P's wider numbers."""
+        Mi-24P's wider numbers. Stage 3 point 6: 30 deg turn bank, not
+        the Mi-24P's 20."""
         limits = flight_control_limits(12.5, "Mi-8MT")
         assert limits["max_ias_kmh"] == 250.0
         assert limits["retreating_blade_stall_ias_kmh"] == 250.0
         assert limits["vrs_max_descent_mps"] == 3.0
         assert limits["vrs_tight_max_descent_mps"] == 1.5
+        assert limits["max_turn_bank_deg"] == 30.0
 
     def test_by_type_resolves_a_real_entry_once_one_exists(self) -> None:
         """`_by_type` itself, isolated from any real table -- the
