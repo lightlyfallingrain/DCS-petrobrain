@@ -4,7 +4,8 @@
 # ID-only filenames (AA-4.7.md, not AA-4.7-Press-to-readback-latency.md) mean `ls` on the
 # directory is a column of bare IDs instead of a table of contents -- this restores the latter
 # with standard bash tools, no generator, no index read needed: one line per entry, combining
-# the filename (the ID) with its own first H1 (the title) and its first entry checkbox.
+# its first entry checkbox, the filename (the ID), and its own first H1 (the title).
+# Entries without a readable checkbox are displayed unchecked.
 #
 # Usage: .claude/scripts/roadmap-toc.sh <subproject>/ROADMAP/ [more-dirs...]
 #   .claude/scripts/roadmap-toc.sh audio-adapter/ROADMAP/
@@ -33,7 +34,7 @@ for dir in "$@"; do
         fence_count=$(grep -cE '^[[:space:]]*```' "$f")
         if [ $((fence_count % 2)) -ne 0 ]; then
             FAIL=1
-            printf '%-10s %-70s %s\n' "$base" "$title" "!!UNBALANCED-FENCE!!"
+            printf '[ ] %-10s %-70s %s\n' "$base" "$title" "!!UNBALANCED-FENCE!!"
             echo "roadmap-toc: $f -- unbalanced fenced code block ($fence_count delimiter(s)) -- cannot safely scan for status" >&2
             continue
         fi
@@ -44,7 +45,7 @@ for dir in "$@"; do
                 exit
             }
         ' "$f")
-        printf '%-10s %-70s %s\n' "$base" "$title" "$status"
+        printf '%s %-10s %s\n' "${status:-[ ]}" "$base" "$title"
     done
 done
 exit "$FAIL"
