@@ -364,7 +364,7 @@ def nearest_feature(
     x: float,
     z: float,
     max_radius_m: float = 30000.0,
-    provenance_geometry: str | None = None,
+    provenance_geometry: str | tuple[str, ...] | None = None,
 ) -> tuple[StoredFeature, float] | None:
     """Find the nearest feature of one of `kinds` to `(x, z)`, searching an
     expanding radius (500 m, 2 km, 8 km, 30 km, capped at `max_radius_m`)
@@ -373,9 +373,10 @@ def nearest_feature(
     lies within `max_radius_m`.
 
     `provenance_geometry`, if given, restricts candidates to features whose
-    `provenance["geometry"]` equals it -- e.g. `query/describe.py` uses this
-    to answer `nearest_road` restricted to DCS-only candidates, since
-    `kind == "road"` features can in principle carry other provenance values."""
+    `provenance["geometry"]` equals it (or one of a tuple) -- e.g.
+    `query/describe.py` answers `nearest_road` from DCS roads only, `.routes`
+    (`dcs`) or gathered (`dcs_derived`), since `kind == "road"` features can
+    in principle carry other provenance values."""
     radii = [r for r in _EXPANDING_RADII_M if r <= max_radius_m]
     if not radii or radii[-1] < max_radius_m:
         radii.append(max_radius_m)
@@ -385,10 +386,13 @@ def nearest_feature(
             conn, kinds, (x - radius, x + radius, z - radius, z + radius)
         )
         if provenance_geometry is not None:
+            allowed = (
+                (provenance_geometry,)
+                if isinstance(provenance_geometry, str)
+                else provenance_geometry
+            )
             candidates = [
-                f
-                for f in candidates
-                if f.provenance.get("geometry") == provenance_geometry
+                f for f in candidates if f.provenance.get("geometry") in allowed
             ]
         best: StoredFeature | None = None
         best_distance: float | None = None

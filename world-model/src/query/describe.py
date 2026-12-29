@@ -13,9 +13,10 @@ Four rules define what "position understanding" means:
 Input is always DCS-native `(x, z)`; lat/lon callers go through
 `dcs_coords.wgs84_to_dcs` before calling this function.
 
-**Layer fields.** `nearest_road` answers from `.routes`-derived `road`
-features (`provenance["geometry"] == "dcs"`) when a build supplied
-`routes_path`, and is otherwise absent. `nearest_junction` answers from
+**Layer fields.** `nearest_road` answers from DCS roads: `.routes`-derived
+`road` features (`provenance["geometry"] == "dcs"`) when a build supplied
+`routes_path`, and lines chained from gathered road points (`"dcs_derived"`,
+`gather.road_network`, WM-M15); absent when neither exists. `nearest_junction` answers from
 `kind="junction"` rows (`build.ingest_junctions`, run whenever the roadnet
 stage ran) -- see `roadnet.junctions`'s module docstring for what `degree`/
 `connecting_road_ids` mean. `elevation` and `surface_type` read through
@@ -135,6 +136,8 @@ from store.reader import (
 _NO_PROBE_STORE = "no_probe_store"
 
 _DEFAULT_NAMED_PLACES_RADIUS_M = 5000.0
+#: Roads come from DCS only, read (`.routes`) or gathered in flight.
+_DCS_ROAD_PROVENANCE = ("dcs", "dcs_derived")
 _DEFAULT_NAVAIDS_RADIUS_M = 15000.0
 _DEFAULT_SURFACE_SPACING_M = 500.0  # The default grid spacing, used only as
 # a fallback label when no grid has been built to read the real value from.
@@ -665,7 +668,9 @@ def describe_position(
             conn.execute("DETACH DATABASE probe")
 
     nearest_road = _road_info(
-        nearest_feature(conn, ["road"], x, z, provenance_geometry="dcs"), x, z
+        nearest_feature(conn, ["road"], x, z, provenance_geometry=_DCS_ROAD_PROVENANCE),
+        x,
+        z,
     )
 
     settlement_match = _nearest_settlement(conn, x, z)

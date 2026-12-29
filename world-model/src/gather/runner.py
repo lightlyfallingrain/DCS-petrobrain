@@ -17,6 +17,11 @@ over leaves whose heights are in; while both queues have work the two kinds
 take turns, one request per step. Settlement outlines are derived from
 the stored scenery (`gather.settlements`), and the theatre's `towns.lua`
 places are fetched once from the collector to name them (`gather.towns`).
+
+Roads (WM-M15, `gather.roads`) are a third queue over leaves whose heights
+are in: each lattice point snapped to the nearest road. Snapping costs more
+per point than a height, so road requests have their own throttle
+(decision D1). All kinds with work take turns, one request per step.
 """
 
 import datetime
@@ -36,7 +41,7 @@ from probe_store.writer import insert_source, open_probe_store
 from store.models import Source
 from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
 
-from . import scenery, towns
+from . import roads, scenery, towns
 from .client import CollectorClient, CollectorUnavailable, Ownship
 from .ingest import IngestOutcome, ingest_cell, mark_empty_cell
 from .landform import LandformSettings
@@ -50,6 +55,7 @@ from .planner import (
     plan_queue,
 )
 from .processing import LandformProcessor, ensure_theatre_store, theatre_store_path
+from .road_network import RoadNetworkProcessor, RoadSettings
 from .settlements import SettlementProcessor, SettlementSettings
 from .throttle import Throttle, ThrottleSettings
 from .trace import GatherTrace
@@ -71,6 +77,7 @@ class GatherSettings:
     throttle: ThrottleSettings = field(default_factory=ThrottleSettings)
     landform: LandformSettings = field(default_factory=LandformSettings)
     settlements: SettlementSettings = field(default_factory=SettlementSettings)
+    road_network: RoadSettings = field(default_factory=RoadSettings)
     #: The LOS Hook's own floor (`GATHER_MIN_INTERVAL_S`); 4 calls/s were
     #: not felt in the P1 probe flight
     #: (`world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`).
@@ -79,6 +86,11 @@ class GatherSettings:
     answer_poll_s: float = 0.1
     #: Search scenery as well as heights (WM-M14); off, heights only.
     scenery: bool = True
+    #: Snap lattice points to roads (WM-M15).
+    roads: bool = True
+    #: Road requests' own size control: snapping costs about five heights
+    #: a point (decision D1).
+    road_throttle: ThrottleSettings = field(default_factory=ThrottleSettings)
     #: Until the collector serves the theatre's `towns.lua`, ask again
     #: this often.
     towns_retry_s: float = 60.0
@@ -108,6 +120,7 @@ class Gatherer:
         self._seq = random.randrange(1, 1_000_000)
         #: Frame cost belongs to the DCS machine, so it outlives a theatre.
         self._throttle = Throttle(settings.throttle)
+        self._road_throttle = Throttle(settings.road_throttle)
         self._theatre: str | None = None
         self._conn: sqlite3.Connection | None = None
         self._index: LeafIndex | None = None
@@ -122,7 +135,12 @@ class Gatherer:
         #: Scenery cells answered "truncated" this session; asked in parts.
         self._scenery_split: set[str] = set()
         self._scenery_skipped: set[str] = set()
-        self._scenery_next = False
+        self._roads_source_id: int | None = None
+        #: Road cells answered short this session (a wrong point count).
+        self._roads_skipped: set[str] = set()
+        self._road_network: RoadNetworkProcessor | None = None
+        #: Index of the kind that goes first next step (they take turns).
+        self._next_kind = 0
         self._settlements: SettlementProcessor | None = None
         self._towns_done = False
         self._towns_next_try = -math.inf
@@ -159,12 +177,23 @@ class Gatherer:
                 notes="WM-M14 gather session",
             ),
         )
+        self._roads_source_id = insert_source(
+            conn,
+            Source(
+                name="in-flight gather (land.getClosestPointOnRoads)",
+                fetched_at=datetime.datetime.now(datetime.UTC).isoformat(),
+                raw_path="",
+                attribution="DCS live mission scripting (Eagle Dynamics)",
+                notes="WM-M15 gather session",
+            ),
+        )
         self._conn = conn
         self._theatre = theatre
         self._index = LeafIndex(theatre, self._settings.planner.leaf_depth)
         self._skipped = set()
         self._scenery_split = set()
         self._scenery_skipped = set()
+        self._roads_skipped = set()
         self._towns_done = False
         self._towns_next_try = -math.inf
         self._settlements = (
@@ -178,6 +207,19 @@ class Gatherer:
                 trace=self._trace,
             )
             if self._settings.scenery
+            else None
+        )
+        self._road_network = (
+            RoadNetworkProcessor(
+                theatre,
+                conn,
+                self._dir,
+                self._settings.road_network,
+                self._settings.planner.leaf_depth,
+                clock=self._clock,
+                trace=self._trace,
+            )
+            if self._settings.roads
             else None
         )
         self._landform = LandformProcessor(
@@ -226,15 +268,19 @@ class Gatherer:
         if self._settlements is not None:
             self._ensure_towns(theatre)
             self._settlements.maybe_pass()
+        if self._road_network is not None:
+            self._road_network.maybe_pass()
         kinds = [self._step_elevation]
         if self._settings.scenery:
             kinds.append(self._step_scenery)
-            if self._scenery_next:
-                kinds.reverse()
-        for kind in kinds:
-            asked, outcome = kind(conn, index, theatre, ownship)
+        if self._settings.roads:
+            kinds.append(self._step_roads)
+        first = self._next_kind % len(kinds)
+        for k in range(len(kinds)):
+            position = (first + k) % len(kinds)
+            asked, outcome = kinds[position](conn, index, theatre, ownship)
             if asked:
-                self._scenery_next = kind == self._step_elevation
+                self._next_kind = position + 1
                 return outcome
         self._trace.write("idle", reason="queue_empty")
         return None
@@ -294,7 +340,7 @@ class Gatherer:
             parts = leaf_parts(leaf)
             pending = [part for part in parts if part not in queried]
             if not self._throttle.deep and len(pending) == len(parts):
-                if self._fits(leaf, leaf_runs):
+                if self._fits(leaf, leaf_runs, self._skipped):
                     return True, self._ask(conn, leaf, leaf, leaf_runs, leaf_points)
                 continue
             for part in pending:
@@ -305,7 +351,7 @@ class Gatherer:
                     if empties >= _MAX_EMPTY_PER_STEP:
                         return True, IngestOutcome.EMPTY_CELL
                     continue
-                if self._fits(part, runs):
+                if self._fits(part, runs, self._skipped):
                     return True, self._ask(conn, part, leaf, runs, leaf_points)
         return (True, IngestOutcome.EMPTY_CELL) if empties else (False, None)
 
@@ -450,6 +496,151 @@ class Gatherer:
         )
         return None
 
+    def _step_roads(
+        self,
+        conn: sqlite3.Connection,
+        index: LeafIndex,
+        theatre: str,
+        ownship: Ownship,
+    ) -> tuple[bool, IngestOutcome | None]:
+        """One road request for the first leaf, in queue order, whose
+        heights are in and whose roads are not: the whole leaf, or its
+        pending parts while road calls cost too much."""
+        depth = self._settings.planner.leaf_depth
+        heights = queried_cells(conn, "elevation")
+        heights |= finished_by_parts(heights, depth)
+        queried = queried_cells(conn, roads.KIND) | self._roads_skipped
+        queue = plan_queue(
+            index,
+            ownship.x,
+            ownship.z,
+            ownship.heading_rad,
+            ownship.speed_mps,
+            roads.roads_done(queried, depth),
+            self._settings.planner,
+        )
+        voids = 0
+        for leaf in queue:
+            if leaf not in heights:
+                continue
+            parts = leaf_parts(leaf)
+            pending = [part for part in parts if part not in queried]
+            whole = not self._road_throttle.deep and len(pending) == len(parts)
+            for target in [leaf] if whole else pending:
+                state = scenery.cell_heights(conn, theatre, target)
+                if isinstance(state, str) and state == scenery.CellState.WAIT:
+                    break
+                runs = [] if isinstance(state, str) else cell_runs(theatre, target)
+                if not runs:
+                    roads.mark_roads_void(conn, target)
+                    if self._road_network is not None:
+                        self._road_network.mark_stored()
+                    self._trace.write(
+                        "roads_void",
+                        cell=target,
+                        leaf=leaf,
+                        reason=state if isinstance(state, str) else "empty",
+                    )
+                    voids += 1
+                    if voids >= _MAX_EMPTY_PER_STEP:
+                        return True, IngestOutcome.EMPTY_CELL
+                    continue
+                if self._fits(target, runs, self._roads_skipped):
+                    leaf_points = _points(cell_runs(theatre, leaf))
+                    return True, self._ask_roads(conn, target, leaf, runs, leaf_points)
+        return (True, IngestOutcome.EMPTY_CELL) if voids else (False, None)
+
+    def _ask_roads(
+        self,
+        conn: sqlite3.Connection,
+        ref: str,
+        leaf: str,
+        runs: list[Run],
+        leaf_points: int,
+    ) -> IngestOutcome | None:
+        self._seq += 1
+        seq = self._seq
+        points = _points(runs)
+        self._client.send_roads(seq, runs)
+        self._trace.write(
+            "roads_request", seq=seq, cell=ref, leaf=leaf, runs=len(runs), points=points
+        )
+        sent_at = self._clock()
+        deadline = sent_at + self._settings.answer_timeout_s
+        latest_seq: int | None = None
+        while self._clock() < deadline:
+            self._sleep(self._settings.answer_poll_s)
+            answer = self._client.latest_roads()
+            latest_seq = None if answer is None else answer.seq
+            if answer is None or answer.seq != seq:
+                continue
+            if answer.theatre != self._theatre:
+                self._trace.write(
+                    "discard",
+                    seq=seq,
+                    cell=ref,
+                    reason="theatre_mismatch",
+                    answer_theatre=None
+                    if answer.theatre is None
+                    else answer.theatre[:64],
+                    store_theatre=self._theatre,
+                )
+                return None
+            assert self._theatre is not None
+            stored = roads.ingest_roads(
+                conn, self._theatre, ref, points, answer.points, self._roads_source_id
+            )
+            fields = {
+                "seq": seq,
+                "cell": ref,
+                "points_asked": points,
+                "points_answered": len(answer.points),
+                "no_road": sum(p is None for p in answer.points),
+                "wait_s": round(self._clock() - sent_at, 3),
+                "bridge_call_ms": round(answer.bridge_call_ms, 3),
+            }
+            if stored is None:
+                self._roads_skipped.add(ref)
+                self._trace.write("roads_answer", outcome="incomplete", **fields)
+                return IngestOutcome.INCOMPLETE
+            if self._road_network is not None:
+                self._road_network.mark_stored()
+            self._trace.write("roads_answer", outcome="stored", stored=stored, **fields)
+            logger.info(
+                "roads %s: %d road points stored, bridge %.2f ms",
+                ref,
+                stored,
+                answer.bridge_call_ms,
+            )
+            change = self._road_throttle.observe(
+                answer.bridge_call_ms, points, leaf_points
+            )
+            if change is not None:
+                logger.info(
+                    "road requests now %s (bridge %.2f ms, whole leaf ~%.2f ms)",
+                    "leaf parts" if change.deep else "whole leaves",
+                    change.bridge_call_ms,
+                    change.leaf_projection_ms,
+                )
+                self._trace.write(
+                    "throttle",
+                    kind="roads",
+                    deep=change.deep,
+                    bridge_call_ms=round(change.bridge_call_ms, 3),
+                    leaf_projection_ms=round(change.leaf_projection_ms, 3),
+                    budget_ms=self._settings.road_throttle.budget_ms,
+                )
+            return IngestOutcome.STORED
+        self._trace.write(
+            "timeout",
+            seq=seq,
+            cell=ref,
+            kind="roads",
+            wait_s=round(self._clock() - sent_at, 3),
+            latest_seq=latest_seq,
+        )
+        return None
+
     def _ensure_towns(self, theatre: str) -> None:
         """Fetch and store the theatre's `towns.lua` places once, unless
         the store has named places already (a theatre build)."""
@@ -488,11 +679,11 @@ class Gatherer:
         mark_empty_cell(conn, ref)
         self._trace.write("empty_cell", cell=ref, leaf=leaf)
 
-    def _fits(self, ref: str, runs: list[Run]) -> bool:
+    def _fits(self, ref: str, runs: list[Run], skipped: set[str]) -> bool:
         if len(runs) <= MAX_GATHER_RUNS and _points(runs) <= MAX_GATHER_POINTS:
             return True
         logger.error("cell %s too big for one request; skipped", ref)
-        self._skipped.add(ref)
+        skipped.add(ref)
         self._trace.write("skip", cell=ref, reason="oversized", runs=len(runs))
         return False
 

@@ -1,7 +1,8 @@
 """The aircraft-layer collector API as the gatherer uses it: theatre,
-ownship, the `gather` and `scenery` request/answer pairs
-(`aircraft-layer/src/schema/gather.py` and `scenery.py` own the wire), and
-a theatre's `towns.lua` read from the DCS install."""
+ownship, the `gather`, `scenery`, `roads` and `airbases` request/answer
+pairs (`aircraft-layer/src/schema/gather.py`, `scenery.py` and
+`roads_airbases.py` own the wire), and a theatre's `towns.lua` and
+`beacons.lua` read from the DCS install."""
 
 import json
 import math
@@ -48,6 +49,16 @@ class SceneryAnswer:
     status: str
     #: `(x, z, DCS type name)`; the name is "" when DCS gave none.
     objects: list[tuple[int, int, str]]
+    bridge_call_ms: float
+
+
+@dataclass(frozen=True)
+class RoadsAnswer:
+    seq: int
+    theatre: str | None
+    #: Per lattice point, in request order: the nearest road point, or
+    #: `None` when DCS gave none.
+    points: list[tuple[int, int] | None]
     bridge_call_ms: float
 
 
@@ -127,6 +138,32 @@ class CollectorClient:
             bridge_call_ms=float(bridge_call_ms),
         )
 
+    def send_roads(self, seq: int, runs: list[Run]) -> None:
+        self._call("/command/roads", {"seq": seq, "runs": [list(r) for r in runs]})
+
+    def latest_roads(self) -> RoadsAnswer | None:
+        answer = self._call("/roads/latest")
+        if not isinstance(answer, dict):
+            return None
+        seq = answer.get("seq")
+        theatre = answer.get("theatre")
+        points = answer.get("points")
+        bridge_call_ms = answer.get("bridge_call_ms")
+        if (
+            not isinstance(seq, int)
+            or not (theatre is None or isinstance(theatre, str))
+            or not isinstance(points, list)
+            or not _is_finite_number(bridge_call_ms)
+            or not all(p is None or _is_int_pair(p) for p in points)
+        ):
+            return None
+        return RoadsAnswer(
+            seq=seq,
+            theatre=theatre,
+            points=[None if p is None else (p[0], p[1]) for p in points],
+            bridge_call_ms=float(bridge_call_ms),
+        )
+
     def towns_lua(self, theatre: str) -> str | None:
         """The theatre's `towns.lua` text; `None` when the collector does
         not serve it (no `--dcs-install`, or no such file)."""
@@ -186,6 +223,14 @@ def _is_object(value: object) -> bool:
         and len(value) == 3
         and all(isinstance(v, int) and not isinstance(v, bool) for v in value[:2])
         and isinstance(value[2], str)
+    )
+
+
+def _is_int_pair(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == 2
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in value)
     )
 
 

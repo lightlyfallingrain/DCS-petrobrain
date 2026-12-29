@@ -23,6 +23,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 import numpy as np
+import numpy.typing as npt
 
 from dcs_coords.arrays import in_snail_cell_array
 from dcs_coords.snail import parse_snail, snail_cell_utm
@@ -106,10 +107,12 @@ def scenery_target(
     return ref
 
 
-def cell_box(conn: sqlite3.Connection, theatre: str, ref: str) -> Box | str:
-    """The box to search for cell `ref`, or a `CellState` saying why there
-    is none. `ValueError` for a cell wider than the wire allows (a leaf
-    depth below 3)."""
+def cell_heights(
+    conn: sqlite3.Connection, theatre: str, ref: str
+) -> npt.NDArray[np.float64] | str:
+    """The gathered heights of cell `ref`'s lattice points, or a
+    `CellState` saying why the cell needs no DCS call (yet). Road snapping
+    (WM-M15) shares the check."""
     ix_min, ix_max, iz_min, iz_max = cell_index_bounds(theatre, ref)
     n_rows, n_cols = ix_max - ix_min + 1, iz_max - iz_min + 1
     inside = cell_mask(theatre, ref, ix_min, iz_min, n_rows, n_cols)
@@ -125,6 +128,16 @@ def cell_box(conn: sqlite3.Connection, theatre: str, ref: str) -> Box | str:
         return CellState.WAIT
     if np.isin(surfaces, _WATER_CODES).all():
         return CellState.WATER
+    return heights
+
+
+def cell_box(conn: sqlite3.Connection, theatre: str, ref: str) -> Box | str:
+    """The box to search for cell `ref`, or a `CellState` saying why there
+    is none. `ValueError` for a cell wider than the wire allows (a leaf
+    depth below 3)."""
+    heights = cell_heights(conn, theatre, ref)
+    if isinstance(heights, str):
+        return heights
     xs, zs = cell_corners(theatre, ref)
     box = Box(
         x0=math.floor(min(xs) - _EDGE_MARGIN_M),

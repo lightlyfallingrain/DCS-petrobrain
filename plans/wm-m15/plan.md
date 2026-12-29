@@ -90,8 +90,8 @@ once per theatre (as towns.lua)
 | # | Stage | Status | Checks |
 |---|---|---|---|
 | S1 | aircraft-layer: Hook `roads` and `airbases` ops in the gather slot, schemas, receiver, `/command/roads`, `/roads/latest`, `/command/airbases`, `/airbases/latest`, `beacons.lua` served | done | `%d` template, stubbed LuaJIT run, wire bounds, path confinement |
-| S2 | world-model: road ingest, third gather kind, void skip, D1 call size | open | cell membership, waits for heights, dedupe, coverage |
-| S3 | world-model: road processor | open | chains a straight and an L road, junction splits, provisional, rows replace |
+| S2 | world-model: road ingest, third gather kind, void skip, D1 call size | done | cell membership, waits for heights, dedupe, coverage |
+| S3 | world-model: road processor | done | chains a straight and an L road, junction splits, provisional, rows replace |
 | S4 | world-model: airbases and beacons ingest | open | category 0 only, helipads skipped by `nearest_airfield`, runway geometry and heading, navaids only, retry until answered |
 | S5 | readers end to end, docs | open | `describe_position` road/airfield/runway/navaid from gathered rows; full suites |
 
