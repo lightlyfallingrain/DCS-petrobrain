@@ -40,6 +40,7 @@ change-gated ones (PTT, SPU-8, payload, watched args).
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -210,18 +211,29 @@ class Spu8Cache:
 
 
 class UnitVelocityCache:
-    """Holds the latest `UnitVelocitySnapshot`, fed by
-    `unit_velocity_receiver` (not `collector.server`)."""
+    """Holds the latest velocity snapshot with its collector receipt time."""
 
     def __init__(self) -> None:
-        self._latest: UnitVelocitySnapshot | None = None
+        self._latest: tuple[UnitVelocitySnapshot, float] | None = None
 
-    def push(self, snapshot: UnitVelocitySnapshot) -> None:
-        """Record a newly-received snapshot as the current latest state."""
-        self._latest = snapshot
+    def push(
+        self,
+        snapshot: UnitVelocitySnapshot,
+        *,
+        received_monotonic_s: float | None = None,
+    ) -> None:
+        """Publish the snapshot and receipt time together for concurrent readers."""
+        if received_monotonic_s is None:
+            received_monotonic_s = time.monotonic()
+        self._latest = (snapshot, received_monotonic_s)
 
     def latest(self) -> UnitVelocitySnapshot | None:
-        """Return the most recently pushed snapshot, or `None` if empty."""
+        """Return the most recently pushed snapshot, or None if empty."""
+        record = self._latest
+        return None if record is None else record[0]
+
+    def latest_with_receipt(self) -> tuple[UnitVelocitySnapshot, float] | None:
+        """Return the snapshot paired with its collector-local monotonic time."""
         return self._latest
 
 

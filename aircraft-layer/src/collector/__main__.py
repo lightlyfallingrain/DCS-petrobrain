@@ -293,6 +293,7 @@ def main() -> None:
         mission_start_cache,
         host=args.mission_start_host,
         port=args.mission_start_port,
+        recovery_address=(args.wingman_host, args.wingman_port),
     )
     mission_start_receiver.open()
     mission_start_receiver_thread = threading.Thread(

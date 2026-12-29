@@ -4,8 +4,9 @@
 a local sequence counter, attempts to read the live mission's `theatre`
 string, and sends one UDP datagram per mission (re)start to
 `collector.mission_start_receiver.MissionStartReceiver` over loopback --
-this is a one-shot push per mission start, not a per-frame drained
-queue, so there is no per-poll Lua-side timer here.
+the initial push reports the mission start. A recovery reply carries
+`replay=true` on UDP. The API exposes `recovered=true` for that event
+and omits the field for an ordinary push.
 
 Wire format, one JSON object per datagram, no newline needed (datagram
 framing already provides it):
@@ -96,6 +97,7 @@ class MissionStartEvent:
     #: Collector-computed; a human-readable reason the mission file could
     #: not be read/validated, or `None` on success.
     mission_file_error: str | None = None
+    recovered: bool = False
 
     @staticmethod
     def from_dict(
@@ -151,10 +153,11 @@ class MissionStartEvent:
             atmosphere_type=atmosphere_type,
             mission_path=mission_path,
             temp_mission_path=temp_mission_path,
+            recovered=data.get("replay") is True,
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             "sequence": self.sequence,
             "qnh": self.qnh,
             "atmosphere_type": self.atmosphere_type,
@@ -166,3 +169,6 @@ class MissionStartEvent:
             "mission_size_bytes": self.mission_size_bytes,
             "mission_file_error": self.mission_file_error,
         }
+        if self.recovered:
+            result["recovered"] = True
+        return result

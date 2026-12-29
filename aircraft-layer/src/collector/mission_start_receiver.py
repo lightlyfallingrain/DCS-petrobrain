@@ -69,6 +69,8 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7799
 
 _RECV_BUFFER_SIZE = 4096
+_RECOVERY_INTERVAL_S = 1.0
+_RECOVERY_REQUEST = b'{"op":"mission_state"}'
 
 
 class MissionStartReceiver:
@@ -82,10 +84,12 @@ class MissionStartReceiver:
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
         file_cache: MissionFileCache | None = None,
+        recovery_address: tuple[str, int] | None = None,
     ) -> None:
         self._cache = cache
         self._host = host
         self._port = port
+        self._recovery_address = recovery_address
         self._socket: socket.socket | None = None
         # Defaults to a fresh, never-populated cache -- same "optional,
         # self-contained" posture as every other optional cache/sender in
@@ -124,6 +128,8 @@ class MissionStartReceiver:
         """Bind the receive socket. Does not block."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.bind((self._host, self._port))
+        if self._recovery_address is not None:
+            sock.settimeout(_RECOVERY_INTERVAL_S)
         self._socket = sock
         logger.info("mission start receiver listening on %s:%d", self._host, self._port)
 
@@ -136,11 +142,27 @@ class MissionStartReceiver:
         """Receive datagrams and push valid ones until `close()` is called
         from another thread -- same shutdown shape as
         `UnitVelocityReceiver.serve_forever`."""
-        if self._socket is None:
+        sock = self._socket
+        if sock is None:
             raise RuntimeError("call open() before serve_forever()")
-        while True:
+        next_request_at = time.monotonic()
+        while self._socket is sock:
+            now = time.monotonic()
+            if self._recovery_address is not None and now >= next_request_at:
+                next_request_at = now + _RECOVERY_INTERVAL_S
+                event, roster = self._cache.latest(), self._cache.latest_roster()
+                if event is None or roster is None or roster.sequence != event.sequence:
+                    try:
+                        sock.sendto(_RECOVERY_REQUEST, self._recovery_address)
+                    except OSError:
+                        logger.debug("mission recovery request failed", exc_info=True)
             try:
-                data, _addr = self._socket.recvfrom(_RECV_BUFFER_SIZE)
+                data, _addr = sock.recvfrom(_RECV_BUFFER_SIZE)
+            except (TimeoutError, ConnectionResetError):
+                # Windows can report an unreachable UDP peer on the next receive.
+                if self._recovery_address is None:
+                    return
+                continue
             except OSError:
                 return
             try:
@@ -179,6 +201,18 @@ class MissionStartReceiver:
             logger.debug("dropping malformed mission start datagram: %r", data)
             return
 
+        if event.recovered:
+            previous = self._cache.latest()
+            roster = self._cache.latest_roster()
+            if (previous is not None and previous.sequence >= event.sequence) or (
+                roster is not None
+                and (
+                    roster.sequence > event.sequence
+                    or (roster.sequence == event.sequence and roster.phase == "stop")
+                )
+            ):
+                return
+
         file_result = compute_mission_file_result(
             event.mission_path, event.temp_mission_path
         )
@@ -213,6 +247,13 @@ class MissionStartReceiver:
         except FlightRosterParseError:
             logger.debug("dropping malformed flight roster datagram: %r", data)
             return
+        if payload.get("replay") is True:
+            previous = self._cache.latest_roster()
+            event = self._cache.latest()
+            if (previous is not None and previous.sequence >= state.sequence) or (
+                event is not None and event.sequence > state.sequence
+            ):
+                return
         logger.debug(
             "flight roster: sequence=%d phase=%s members=%d",
             state.sequence,
