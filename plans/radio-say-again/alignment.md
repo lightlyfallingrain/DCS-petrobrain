@@ -20,9 +20,9 @@ No blocking question. The user requested the bare phrase. Additional addressed r
 
 ## Plan check
 
-Goal Aligner · bf26361eedafd0fd76f7b47326c85ee3e8ae1e4a · CONCERNS
+Goal Aligner · c49faf7a7e3f25a15ad36efee28d44582b87f559 · ALIGNED
 
-- E1, E2, E4. Correct step 3 before implementation. WingmanRadio.command formats substantive status reports for every recipient regardless of Reply.full. After a flight status request, the proposed generic flag would discard later reports and repeat the first speaker. Exclude only actual callsign-only speech. Verify that Three's status supersedes Two's even when Three's scheduler turn has full set to false, while a later bare callsign leaves Three's report eligible.
+- E1, E2, E4. Step 3 now identifies callsign-only speech from the rendered words. The planned regression verifies Three’s status supersedes Two’s even with Reply.full false, and a later bare callsign leaves Three’s report eligible. This resolves the status finding.
 - E3, E5, E6. Transmission order, mission and frequency checks, sender validation and speech-only repeats align with the inferred defaults.
 
-No user decision needed. Apply the correction to the plan and regression checks.
+Proceed with implementation and offline checks. No outstanding questions.
