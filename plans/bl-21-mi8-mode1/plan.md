@@ -122,6 +122,12 @@ real Mi-8 radio.
 
 ## Decisions Requiring User Input
 
-- **U1. Weight to measure and tune at.** Recommended: normal, about 11 t, with a later check at 13 t.
-- **U2. Autopilot in Mode 1.** Decided by the user's note: SAU pitch and roll stay on.
-- **U3. First version.** Recommended: forward flight first, slow flight and hover as the step after.
+**Answered** by the user, 2026-12-29.
+
+- **U1. Weight:** tune at the weight flown in the instant-action mission: two S-8 pods, two gun pods,
+  about 1500 kg fuel, door gunner. *"Pretty normal mission weight."* From the manual's table 8.1 that is
+  11.0 to 11.4 t, depending on the gun pods. A check at 13 t comes later.
+- **U2. SAU:** pitch and roll stay on in Mode 1; heading and altitude off.
+- **U3. First version:** forward flight first (100 to 200 km/h), slow flight and hover as the step after.
+- **U4. Sink limit:** 1.5 m/s in the hover rising to 3 m/s at 50 km/h.
+- **U5. Rotor RPM never below 88 %;** no cap on the collective itself.
