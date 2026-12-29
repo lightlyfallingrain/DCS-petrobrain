@@ -32,4 +32,9 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
   and building words on theatres other than Syria. The trace measures all on the first flight.
   Probe-point building search cost: one `SEGMENT` per point (≤ `MAX_PROBE_POINTS`), measured
   ≈ 10 µs each on unit sightlines.
+- **F5 (known limitation, accepted 2026-12-29):** forest hides an area-check target only through
+  OSM `landcover` outlines; a DCS-only store has none, so a unit in a wood can read "seen, gone".
+  No scripting call sees trees or vegetation areas
+  (`aircraft-layer/research/2026-09-29-tree-los-probe-results.md`). Fixed by OSM opt-in (WM-M16);
+  a DCS-native source is open in X-B32.
 - **F4 (pre-existing, not this branch):** the one-law gate fixture test fails on `main`.
