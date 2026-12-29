@@ -97,6 +97,7 @@ class UnitVelocityReceiver:
             self._handle_datagram(data)
 
     def _handle_datagram(self, data: bytes) -> None:
+        received_monotonic_s = time.monotonic()
         try:
             envelope = json.loads(data.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -135,4 +136,4 @@ class UnitVelocityReceiver:
             snapshot.unit_count,
             snapshot.bridge_call_ms,
         )
-        self._cache.push(snapshot)
+        self._cache.push(snapshot, received_monotonic_s=received_monotonic_s)
