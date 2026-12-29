@@ -3,7 +3,7 @@
 Petrobrain is a single-player DCS World video game add-on; nothing controls real hardware.
 
 - **Role / workflow:** self-review (non-agentic workflow); not an independent review or DoD.
-- **Revision:** S6 commit (box search, D5) on top of `4dd66fa4`.
+- **Revision:** `3d0adf9c` (S6, box search, D5).
 - **Verdict:** ready to integrate, pending the user's call on integrating without independent
   review. BOX is unflown; the first gather flight decides it (F7).
 
