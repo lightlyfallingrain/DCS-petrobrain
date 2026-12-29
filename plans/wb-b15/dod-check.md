@@ -1,9 +1,0 @@
-# WB-B15 definition of done
-
-DoD · `61eed050` · **PASSED**
-
-- E1–E2. The shipped adapter matches both requested ICS phrases with the specified mark number and an explicit destination. The body-layer rule looks up the current mission mark. Loopback verification shows “Copy” completing before Petrovich transmits the addressed snail cell on the selected frequency.
-- E3–E4. The loopback test verifies both requested exchanges, full and callsign-only readbacks in flight order, directed recipient isolation, and sparse numbers. It also checks interrupted playback, missing or off-frequency recipients and roster replacement. The slot-One review finding is resolved by `926cee36`, with the player in slot Two verified for Flight, One, and Dragonfly One One. Review and performance and security approved. No numbered user decisions or agreed deferrals.
-- Independent offline checks against `main` at `3e78a3b9` passed Ruff format and lint and strict source mypy in both subprojects. The shipped Lua checker passed 13 files. The regenerated rule fixture and pronunciation lexicon matched committed bytes. Generated body-layer defaults and diff whitespace checks passed.
-- Full body-layer suite with xdist grouped by test file passed 5,274 tests with four expected failures. The first run with default xdist scheduling passed 5,273 with four expected failures and one failure in the unchanged `test_e1a_far_group_first_then_near_group_stays_two_contacts`. That case passed in isolation and across 16 fixed Python hash seeds on both feature and main. Its initial failure did not recur and the cause remains unconfirmed. Full audio-adapter suite passed 1,154 tests with two skips. Live DCS behaviour remains unverified.
-- The tested checkout was clean. Integrate the verified feature, close WB-B15 in its roadmap entry and index, and refresh the command map for `rule:send_wingman_mark`.

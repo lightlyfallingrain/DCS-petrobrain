@@ -1,8 +1,8 @@
 # WB-B15 — Send a mark to Wingbrain
 
-- [ ] **WB-B15 — Send a mark to Wingbrain**
+- [x] **WB-B15 — Send a mark to Wingbrain**
 
-On player ICS, Petrovich accepts “send mark <N> to <callsign/flight>” and
+On ICS, Petrovich accepts “send mark <N> to <callsign/flight>” and
 acknowledges “copy”. On the selected radio channel Petrovich says
 “<recipient callsign>, <own callsign>, set mark <N>, snail <grid>”.
 The addressed wingman stores the mark and reads back

@@ -282,7 +282,7 @@ flowchart LR
   G -.-> W
   W --> V["guns · rockets · missiles"]
   E --> C["attack selected contact"]
-  RJ(["rejoin [formation] ⟵ new"]) --> RF["return to formation"]
+  RJ(["rejoin [formation]"]) --> RF["return to formation"]
   X(["abort · disengage · stop attack"]) --> J["rejoin and keep target"]
   WS(["status"]) --> SR["remaining weapons, total fuel, overall damage"]
   BK(["copy · roger"]) -.-> BF(["bingo fuel"])
@@ -290,6 +290,7 @@ flowchart LR
   TD(["send target data · transmit target data"]) -.-> TF{{"what or where · card 2"}}
   TD --> TR["Petrovich reports on selected frequency"]
   TF --> TR
+  SM(["send mark ⟵ new"]) --> SMN{{"mark number"}} --> SMT["to"] --> SMR{{"flight or callsign"}}
   RT(["set radio channel"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
   </pre></div>
   <p class="note">Wingmen call when a carried weapon type runs out or total fuel drops below the flight’s bingo threshold, set in Briefing → Loadout and defaulting to 200 kilograms. Say “copy” or “roger”, optionally followed by “bingo fuel”, to acknowledge the latest bingo call on your frequency. Say “Two, roger” to acknowledge wingman two. A wingman repeats its bingo warning after 20 seconds without acknowledgement.</p>
@@ -303,6 +304,7 @@ flowchart LR
     <li>On ICS, say “send target data armor two o’clock.” If Petrovich already has that contact selected, say “send target data.”</li>
     <li>Listen for Petrovich’s report on the selected frequency and the tuned wingmen’s readbacks. After Two reads back the matching report, he resumes the rocket engagement if the original order is still current.</li>
   </ol>
+  <p class="note">On ICS, say “send mark three to flight” or “send mark five to Dragonfly one two.” Petrovich says “Copy” and sends the mark’s snail grid on the selected frequency. The first addressed wingman to reply reads back the mark and grid.</p>
   <p class="note">For a preset change, try “Flight, set radio channel three R eight six three.” Listen for acknowledgments on the old frequency. Tune your radio to the destination and say “Flight” for a check-in.</p>
   <p class="note">Try “set target armor two o'clock”, then “engage with rockets”. Or say “engage armor” in one call. After “Target destroyed” the wingman rejoins and clears the selection.</p>
 </section>
@@ -397,11 +399,12 @@ flowchart LR
   "rule:point": 7,
   "rule:where_is_it": 6,
   "rule:share_wingman_contact": 11,
+  "rule:send_wingman_mark": 11,
   "rule:cancel_task": 8,
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "0a7a35bc9eac32c5aaeb1847880356c0ea8442bfdff91178794d25e25d914055"
+ "rules_sha256": "cc1d90e62bdab92316a13d65f8540f9a837aaae9d0f29c0fe6682c3859d2e4d9"
 }
 </script>
 </div>
