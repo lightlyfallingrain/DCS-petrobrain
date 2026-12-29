@@ -1,8 +1,9 @@
 """The curses screen: settings, one line per service, expandable options and log.
 
 Keys: up/down move; Space toggles an option or expands/collapses;
-Enter toggles a service or expands/collapses; a digit toggles service N; Ctrl-C stops everything
-and exits. Options toggle only while their service is OFF.
+Enter toggles a service or expands/collapses; a digit toggles service N;
+Shift+digit toggles its log; Ctrl-C stops everything and exits.
+Options toggle only while their service is OFF.
 """
 
 from __future__ import annotations
@@ -25,7 +26,9 @@ from launcher.services import (
 )
 
 LOG_LINES_SHOWN = 10
-HINT = "up/down move  Space/Enter expand/toggle  1-9 service on/off  Ctrl-C stop all and quit"
+# Terminals send the resulting symbols for Shift+1 through Shift+9 on a US layout.
+SHIFTED_DIGITS = tuple(map(ord, "!@#$%^&*("))
+HINT = "Up/Down move  Space/Enter toggle  1-9 service  Shift+1-9 log  Ctrl-C quit"
 
 Segment = tuple[str, int]  # text, curses attribute
 
@@ -287,6 +290,12 @@ class App:
                     n = ch - ord("1")
                     if n < len(self.services):
                         self.toggle_service(self.services[n].name)
+                elif ch in SHIFTED_DIGITS:
+                    n = SHIFTED_DIGITS.index(ch)
+                    if n < len(self.services):
+                        log_key = ("log", self.services[n].name)
+                        self.cursor_key = log_key
+                        self.toggle_expand(log_key)
         except KeyboardInterrupt:
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             self.notice = "Ctrl-C: stopping all services ..."
