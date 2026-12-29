@@ -6,6 +6,7 @@
 # with standard bash tools, no generator, no index read needed: one line per entry, combining
 # its first entry checkbox, the filename (the ID), and its own first H1 (the title).
 # Entries without a readable checkbox are displayed unchecked.
+# Rejected entries are displayed with Markdown strikethrough.
 #
 # Usage: .claude/scripts/roadmap-toc.sh <subproject>/ROADMAP/ [more-dirs...]
 #   .claude/scripts/roadmap-toc.sh audio-adapter/ROADMAP/
@@ -40,12 +41,25 @@ for dir in "$@"; do
         fi
         status=$(awk '
             /^[[:space:]]*```/ { fence = !fence; next }
-            !fence && /^[[:space:]]*[-+*][[:space:]]+\[[ xX]\]([[:space:]]|$)/ {
-                print substr($0, index($0, "["), 3)
+            !fence && /^[[:space:]]*[-+*][[:space:]]+\[[ xX>~!]\]([[:space:]]|$)/ {
+                checkbox = substr($0, index($0, "["), 3)
+                # Rejections can be recorded in the first checked entry instead of its H1.
+                if (checkbox ~ /[xX]/ && $0 ~ /(^|[^[:alnum:]_])REJECTED([^[:alnum:]_]|$)/) {
+                    print "rejected"
+                } else {
+                    print checkbox
+                }
                 exit
             }
         ' "$f")
-        printf '%s %-10s %s\n' "${status:-[ ]}" "$base" "$title"
+        case "$title" in
+            "Rejected: "*|*" — REJECTED") status=rejected ;;
+        esac
+        if [ "$status" = rejected ]; then
+            printf '~~%-10s %s~~\n' "$base" "$title"
+        else
+            printf '%s %-10s %s\n' "${status:-[ ]}" "$base" "$title"
+        fi
     done
 done
 exit "$FAIL"
