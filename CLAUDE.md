@@ -33,7 +33,7 @@ Petrobrain is a single-player DCS World flight-simulation video game add-on. Its
 - Start with ROADMAP.md, relevant roadmap entries and todo priorities; check existing branches, worktrees and plans before starting.
 - Read relevant subproject instructions, design and research; search code and existing knowledge before creating anything. Use the existing graph/search tools when useful.
 - Resolve subproject and roadmap paths via .claude/scripts/subprojects.sh and roadmap-source.sh. Update actual entries, not pointers; mint IDs with mint-id.sh.
-- Run the touched subprojects' own checks in their venvs. Fast tests while developing, full suites at DoD. Verify actual integration and generated outputs.
+- Run the touched subprojects' own checks in their venvs. Fast tests while developing, full suites at DoD unless the applicable workflow specifies light verification. Verify actual integration and generated outputs.
 
 ## Information discipline
 
