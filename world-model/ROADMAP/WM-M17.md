@@ -16,11 +16,11 @@
     read and ingest only a newer file. Otherwise no read: one filesystem check per file per mission.
   - Raster-chart-viewer's per-theatre map calibration is separate and out of scope.
 
-  Open question for design: the gather path also needs each theatre's projection
-  (`dcs_coords.THEATRE_PROJECTIONS`). Snail cells and the lattice are UTM-based, and `towns.lua` holds
-  only lat/lon. body-layer (9 modules), mission-interpreter and aircraft-layer read the same registry.
-  The projection fits for Afghanistan came from `beacons.lua` position/positionGeo pairs, and DCS's own
-  `coord.LOtoLL` can supply pairs in flight, so a fit without registration may be possible. Not yet
-  checked.
+  Projection (user, 2026-12-29): the theatre fits its own projection, if possible. The gather path
+  needs one (`dcs_coords.THEATRE_PROJECTIONS`): snail cells and the lattice are UTM-based, and
+  `towns.lua` holds only lat/lon. Fit it once, when the theatre store is created; a slow start on that
+  occasion is acceptable. Sources of position/lat-lon pairs: `beacons.lua` position/positionGeo (the
+  Afghanistan fit's source) or DCS's own `coord.LOtoLL` in the mission. Feasibility not yet checked.
+  body-layer (9 modules), mission-interpreter and aircraft-layer read the same registry.
 
   Depends on: WM-M15. Related: WM-M16.
