@@ -159,6 +159,10 @@ local rotor_arg, engine_arg_l, engine_arg_r = 0.86, 0.85, 0.87
 -- sets `mode1_axes.sau_loss_arg`; the shipped Mi-24P profile does not,
 -- so `arg_value(783)` is never consulted by its own tests.
 local sau_lamp_raw = nil
+-- BL-21 stage 2f review, point 7: the lamp's own brightness knob (870
+-- on the Mi-8), the trace field's own mock; `nil` by default, same
+-- posture as `sau_lamp_raw`.
+local sau_bright_raw = nil
 
 local function arg_value(n)
     if n == 943 then return slip_ball_pilot_raw end
@@ -171,6 +175,7 @@ local function arg_value(n)
     if n == 40 then return engine_arg_l end
     if n == 41 then return engine_arg_r end
     if n == 783 then return sau_lamp_raw end
+    if n == 870 then return sau_bright_raw end
     local key = SEAT_ARG_NUM[n]
     if key == nil then return nil end
     local seat, axis = key:match("(%a+)%.(%a+)")
@@ -3589,6 +3594,63 @@ end
         ):
             assert math.isfinite(float(values[label])), label
         assert values["alt_ref"] == "agl" and values["tf_mode"] in ("follow", "hold")
+
+
+class TestSauLampTraceFields:
+    """BL-21 stage 2f review, point 7: `sau_lamp`/`sau_bright` are
+    appended to the trace line only for an aircraft whose profile names
+    `sau_loss_arg` (the Mi-8); the Mi-24P's own line, no such field,
+    must stay exactly as it was."""
+
+    _TRACE_PATCHES: ClassVar[dict[str, str]] = {
+        "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+            "local FLIGHT_TRACE_ENABLED = true"
+        ),
+        "flight_trace_log(format_trace_line(": "print(format_trace_line(",
+    }
+
+    def _configure_mi8(self) -> str:
+        return (
+            f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
+            '.PROFILES["Mi-8MT"]\n'
+            f'flight_control.configure(dofile("{_MI8MT_PROFILE_LUA.as_posix()}"))\n'
+        )
+
+    @staticmethod
+    def _trace_lines(lines: list[str]) -> list[str]:
+        trace = [line for line in lines if line.startswith("t=")]
+        assert trace, f"no trace lines printed: {lines[:5]!r}"
+        return trace
+
+    def test_mi8_line_carries_the_lamp_and_its_brightness(self) -> None:
+        driver = (
+            self._configure_mi8()
+            + """
+sau_lamp_raw = 1.0
+sau_bright_raw = 0.8
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.1)
+"""
+        )
+        lines = _run(driver, patches=self._TRACE_PATCHES)
+        line = self._trace_lines(lines)[-1]
+        assert " sau_lamp=1.0000 sau_bright=0.8000" in line, line
+
+    def test_mi24p_line_has_no_lamp_fields_at_all(self) -> None:
+        """The default harness preamble already configures the Mi-24P's
+        profile (no `sau_loss_arg`); its trace line must not gain
+        `sau_lamp`/`sau_bright` tokens from this change."""
+        driver = """
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.1)
+"""
+        lines = _run(driver, patches=self._TRACE_PATCHES)
+        line = self._trace_lines(lines)[-1]
+        assert "sau_lamp" not in line and "sau_bright" not in line, line
 
 
 def test_file_parses_without_a_lua_interpreter_too() -> None:

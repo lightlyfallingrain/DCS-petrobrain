@@ -307,6 +307,10 @@ local ENGINE_RPM_ARG_SCALE_MAX_PCT = nil -- calibrated, same scale as rotor's
 -- below is always a no-op and `check_unpark_preconditions` never
 -- refuses on it.
 local SAU_LOSS_ARG = nil
+-- The lamp's own brightness knob, logged alongside it (BL-21 stage 2f
+-- review, point 7) when the profile names one; `nil` on an aircraft
+-- without the lamp, same posture as `SAU_LOSS_ARG`.
+local SAU_BRIGHTNESS_ARG = nil
 -- The lamp's brightness knob (argument 870) is probably a float scale,
 -- so above-zero (allowing for floating-point noise) counts as lit, not
 -- only a full reading.
@@ -366,6 +370,7 @@ local function configure(profile)
         ROTOR_RPM_ARG_PILOT, ROTOR_RPM_ARG_SCALE_MAX_PCT = nil, nil
         ENGINE_RPM_ARG_PILOT_L, ENGINE_RPM_ARG_PILOT_R, ENGINE_RPM_ARG_SCALE_MAX_PCT = nil, nil, nil
         SAU_LOSS_ARG = nil
+        SAU_BRIGHTNESS_ARG = nil
         return
     end
     -- `AXIS_SCALE`/`AXIS_OFFSET` (point 2): per axis, the profile's own
@@ -383,6 +388,10 @@ local function configure(profile)
     -- is simply `nil` -- never required alongside the axis-mapping
     -- fields above.
     SAU_LOSS_ARG = ax.sau_loss_arg
+    -- BL-21 stage 2f review, point 7: optional, logged alongside the
+    -- lamp itself when present; `nil` on the Mi-24P's profile (no
+    -- `sau_loss_brightness_arg` field there).
+    SAU_BRIGHTNESS_ARG = ax.sau_loss_brightness_arg
 end
 
 local function read_engine_rpm_pct()
@@ -2036,6 +2045,17 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         if ok and type(fields) == "string" then
             line = line .. " " .. fields
         end
+    end
+    -- BL-21 stage 2f review, point 7: the SAU lamp's own raw reading and
+    -- its brightness knob, appended ONLY for an aircraft whose profile
+    -- names `sau_loss_arg` (the Mi-8) -- the Mi-24P's line (no such
+    -- field) is unchanged, byte for byte, from before this.
+    if SAU_LOSS_ARG ~= nil then
+        local bright = SAU_BRIGHTNESS_ARG ~= nil
+            and safe_call(function() return GetDevice(0):get_argument_value(SAU_BRIGHTNESS_ARG) end)
+            or nil
+        line = line .. " " .. string.format(
+            "sau_lamp=%s sau_bright=%s", num(read_sau_lamp_raw()), num(bright))
     end
     return line
 end

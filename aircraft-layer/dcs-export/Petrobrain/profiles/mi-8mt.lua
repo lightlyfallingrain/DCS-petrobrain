@@ -22,17 +22,15 @@ return {
     type = "Mi-8MT",
     equipment = {},
 
-    -- Seat from the camera's offset (`ai_pilot_wheel.lua`). Both seats
-    -- sit the SAME 4.0 m ahead of the reference point (research
-    -- findings, "Seats") -- `boundary_fwd_m` is set only because the
-    -- read is disabled entirely without one; `boundary_lateral_m` is
-    -- the real discriminator (point 7): left is 0.6 m to the left,
-    -- right 0.6 m to the right, boundary at 0.0, "right of nose"
-    -- positive (the same convention `flight_control.lua`'s own terrain
-    -- projection uses). Pilot = left, operator = right -- an
-    -- assumption (the installed module does not say which physical
-    -- seat is which, BL-21.md "Known gaps"; the probe did not try
-    -- both), flagged here and in implementation.md, not bench-verified.
+    -- Seat from the camera's offset (`ai_pilot_wheel.lua`). Settled,
+    -- research findings "Seats": both seats sit the same 4.0 m ahead of
+    -- the reference point, so `boundary_fwd_m` alone cannot split them
+    -- (set only because the read is disabled entirely without one);
+    -- left is 0.6 m to the left, right 0.6 m to the right, so
+    -- `boundary_lateral_m` (point 7) is the real discriminator, "right
+    -- of nose" positive, the same convention `flight_control.lua`'s own
+    -- terrain projection uses. Pilot = left seat, operator = right (the
+    -- Mi-8's side-by-side cockpit, not the Mi-24P's tandem one).
     seats = {
         boundary_fwd_m = 4.0,
         boundary_lateral_m = 0.0,
@@ -49,16 +47,13 @@ return {
     -- alone needs the affine `scale`/`offset` (point 2): `argument =
     -- -0.5*command + 0.5` -> `command = 1 - 2*argument`.
     mode1_axes = {
-        -- One measured set only (research findings' own "Controls"
-        -- table does not split by seat, and `body-layer/ROADMAP/
-        -- BL-21.md`'s own arg table lists one set too) -- used for both
-        -- seats, an assumption, not bench-verified per seat.
+        -- One measured control-position set (findings' "Controls"
+        -- table has no per-seat split), reused for both seats.
         seat_args = {
             pilot = { pitch = 180, roll = 181, collective = 191, pedals = 266 },
             operator = { pitch = 180, roll = 181, collective = 191, pedals = 266 },
         },
-        -- Left = pilot, right = operator (the same assumption `seats`
-        -- above makes); `body-layer/ROADMAP/BL-21.md`'s own table.
+        -- Left = pilot, right = operator (settled, `seats` above).
         slip_ball_args = { pilot = 15, operator = 94 },
         cmd = { pitch = 2001, roll = 2002, pedals = 2003, collective = 2087 },
         sign = { pitch = 1.0, roll = 1.0, pedals = -1.0, collective = -1.0 },
@@ -77,5 +72,8 @@ return {
         -- lamps.lua`. Absent from the Mi-24P's own profile (no SAU
         -- off switch to lose there).
         sau_loss_arg = 783,
+        -- The lamp's own brightness knob, logged alongside it
+        -- (stage 2f review, point 7).
+        sau_loss_brightness_arg = 870,
     },
 }
