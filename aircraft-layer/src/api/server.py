@@ -137,6 +137,7 @@ import json
 import logging
 import math
 import re
+import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -502,8 +503,13 @@ def _handle_world_objects_latest(
 def _handle_unit_velocity_latest(
     cache: UnitVelocityCache,
 ) -> dict[str, Any] | None:
-    snapshot = cache.latest()
-    return None if snapshot is None else snapshot.to_dict()
+    record = cache.latest_with_receipt()
+    if record is None:
+        return None
+    snapshot, received_monotonic_s = record
+    payload = snapshot.to_dict()
+    payload["observation_age_s"] = time.monotonic() - received_monotonic_s
+    return payload
 
 
 def _handle_line_of_sight_latest(
