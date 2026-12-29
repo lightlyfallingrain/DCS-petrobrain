@@ -29,6 +29,12 @@ from typing import Self
 from collector.cache import LineOfSightCache
 from schema.gather import GatherAnswer, GatherParseError
 from schema.line_of_sight import LineOfSightParseError, LineOfSightSnapshot
+from schema.roads_airbases import (
+    AirbasesAnswer,
+    AirbasesParseError,
+    RoadsAnswer,
+    RoadsParseError,
+)
 from schema.scenery import SceneryAnswer, SceneryParseError
 
 logger = logging.getLogger(__name__)
@@ -123,6 +129,14 @@ class LineOfSightReceiver:
         if scenery_raw is not None:
             self._handle_scenery(scenery_raw, envelope.get("bridge_call_ms"))
             return
+        roads_raw = envelope.get("roads")
+        if roads_raw is not None:
+            self._handle_roads(roads_raw, envelope.get("bridge_call_ms"))
+            return
+        airbases_raw = envelope.get("airbases")
+        if airbases_raw is not None:
+            self._handle_airbases(airbases_raw, envelope.get("bridge_call_ms"))
+            return
 
         payload = envelope.get("payload")
         bridge_call_ms = envelope.get("bridge_call_ms")
@@ -214,3 +228,47 @@ class LineOfSightReceiver:
             logger.debug("dropping malformed scenery answer: %r", raw[:80])
             return
         self._cache.push_scenery(answer)
+
+    def _handle_roads(self, raw: object, bridge_call_ms: object) -> None:
+        """A `roads` answer is its own datagram (WM-M15); a malformed one is
+        dropped whole."""
+        if not _answer_envelope_ok(raw, bridge_call_ms):
+            logger.debug("dropping malformed roads envelope")
+            return
+        assert isinstance(raw, str) and isinstance(bridge_call_ms, int | float)
+        try:
+            answer = RoadsAnswer.from_wire(
+                raw,
+                bridge_call_ms=float(bridge_call_ms),
+                received_wall_clock_s=time.time(),
+            )
+        except RoadsParseError:
+            logger.debug("dropping malformed roads answer: %r", raw[:80])
+            return
+        self._cache.push_roads(answer)
+
+    def _handle_airbases(self, raw: object, bridge_call_ms: object) -> None:
+        """An `airbases` answer is its own datagram (WM-M15); a malformed
+        one is dropped whole."""
+        if not _answer_envelope_ok(raw, bridge_call_ms):
+            logger.debug("dropping malformed airbases envelope")
+            return
+        assert isinstance(raw, str) and isinstance(bridge_call_ms, int | float)
+        try:
+            answer = AirbasesAnswer.from_wire(
+                raw,
+                bridge_call_ms=float(bridge_call_ms),
+                received_wall_clock_s=time.time(),
+            )
+        except AirbasesParseError:
+            logger.debug("dropping malformed airbases answer: %r", raw[:80])
+            return
+        self._cache.push_airbases(answer)
+
+
+def _answer_envelope_ok(raw: object, bridge_call_ms: object) -> bool:
+    return (
+        isinstance(raw, str)
+        and not isinstance(bridge_call_ms, bool)
+        and isinstance(bridge_call_ms, int | float)
+    )

@@ -280,6 +280,15 @@ serves read-only from the DCS install (`--dcs-install`, set by `run-aircraft-lay
 `DCS_INSTALL_PATH`). An outline whose surroundings are not all searched yet is `provisional`.
 `--no-scenery` gathers heights only. Design: `plans/wm-m14/plan.md`.
 
+Roads, airfields and navaids come from DCS too (WM-M15). Each gathered cell's lattice points are
+snapped to the nearest road (`land.getClosestPointOnRoads`); snapping costs about five heights a
+point, so road requests shrink to 410 m parts under the same `--frame-budget-ms`. Every 30 s the
+snapped points are chained into road lines in `<theatre>-full.sqlite`, `provisional` while an end
+may still grow. Once per session it stores `world.getAirbases()`: every base built into the
+theatre, with its runways; a base without runways is a `helipad`, which "nearest airfield" skips.
+Navaids come from the theatre's `beacons.lua`, served by the collector like `towns.lua`.
+`--no-roads` skips road snapping. Design: `plans/wm-m15/plan.md`.
+
 ## 5. Diagnostics
 
 Each writes an image or report for eyeballing one layer. Pass `--help` for arguments.

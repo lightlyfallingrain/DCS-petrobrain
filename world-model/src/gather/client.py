@@ -1,7 +1,8 @@
 """The aircraft-layer collector API as the gatherer uses it: theatre,
-ownship, the `gather` and `scenery` request/answer pairs
-(`aircraft-layer/src/schema/gather.py` and `scenery.py` own the wire), and
-a theatre's `towns.lua` read from the DCS install."""
+ownship, the `gather`, `scenery`, `roads` and `airbases` request/answer
+pairs (`aircraft-layer/src/schema/gather.py`, `scenery.py` and
+`roads_airbases.py` own the wire), and a theatre's `towns.lua` and
+`beacons.lua` read from the DCS install."""
 
 import json
 import math
@@ -13,7 +14,8 @@ from typing import Any, TypeGuard
 
 from .lattice import Run
 
-#: `towns.lua` is about 100 KB on Syria; the collector refuses past 4 MiB.
+#: `towns.lua` is about 100 KB on Syria, `beacons.lua` smaller; the
+#: collector refuses past 4 MiB.
 _TEXT_MAX_BYTES = 4 * 1024 * 1024
 
 
@@ -48,6 +50,29 @@ class SceneryAnswer:
     status: str
     #: `(x, z, DCS type name)`; the name is "" when DCS gave none.
     objects: list[tuple[int, int, str]]
+    bridge_call_ms: float
+
+
+@dataclass(frozen=True)
+class RoadsAnswer:
+    seq: int
+    theatre: str | None
+    #: Per lattice point, in request order: the nearest road point, or
+    #: `None` when DCS gave none.
+    points: list[tuple[int, int] | None]
+    bridge_call_ms: float
+
+
+@dataclass(frozen=True)
+class AirbasesAnswer:
+    seq: int
+    theatre: str | None
+    #: `complete`, `capped` (the Hook's caps) or `failed`.
+    status: str
+    #: `(name, DCS category, x, z)` in `world.getAirbases()` order.
+    airbases: list[tuple[str, int, int, int]]
+    #: `(airbase index, name, course rad, length m, width m, x, z)`.
+    runways: list[tuple[int, str, float, float, float, int, int]]
     bridge_call_ms: float
 
 
@@ -127,11 +152,80 @@ class CollectorClient:
             bridge_call_ms=float(bridge_call_ms),
         )
 
+    def send_roads(self, seq: int, runs: list[Run]) -> None:
+        self._call("/command/roads", {"seq": seq, "runs": [list(r) for r in runs]})
+
+    def latest_roads(self) -> RoadsAnswer | None:
+        answer = self._call("/roads/latest")
+        if not isinstance(answer, dict):
+            return None
+        seq = answer.get("seq")
+        theatre = answer.get("theatre")
+        points = answer.get("points")
+        bridge_call_ms = answer.get("bridge_call_ms")
+        if (
+            not isinstance(seq, int)
+            or not (theatre is None or isinstance(theatre, str))
+            or not isinstance(points, list)
+            or not _is_finite_number(bridge_call_ms)
+            or not all(p is None or _is_int_pair(p) for p in points)
+        ):
+            return None
+        return RoadsAnswer(
+            seq=seq,
+            theatre=theatre,
+            points=[None if p is None else (p[0], p[1]) for p in points],
+            bridge_call_ms=float(bridge_call_ms),
+        )
+
+    def send_airbases(self, seq: int) -> None:
+        self._call("/command/airbases", {"seq": seq})
+
+    def latest_airbases(self) -> AirbasesAnswer | None:
+        answer = self._call("/airbases/latest")
+        if not isinstance(answer, dict):
+            return None
+        seq = answer.get("seq")
+        theatre = answer.get("theatre")
+        status = answer.get("status")
+        airbases = answer.get("airbases")
+        runways = answer.get("runways")
+        bridge_call_ms = answer.get("bridge_call_ms")
+        if (
+            not isinstance(seq, int)
+            or not (theatre is None or isinstance(theatre, str))
+            or status not in ("complete", "capped", "failed")
+            or not isinstance(airbases, list)
+            or not isinstance(runways, list)
+            or not _is_finite_number(bridge_call_ms)
+            or not all(_is_airbase(a) for a in airbases)
+            or not all(_is_runway(r, len(airbases)) for r in runways)
+        ):
+            return None
+        return AirbasesAnswer(
+            seq=seq,
+            theatre=theatre,
+            status=status,
+            airbases=[(a[0], a[1], a[2], a[3]) for a in airbases],
+            runways=[
+                (r[0], r[1], float(r[2]), float(r[3]), float(r[4]), r[5], r[6])
+                for r in runways
+            ],
+            bridge_call_ms=float(bridge_call_ms),
+        )
+
     def towns_lua(self, theatre: str) -> str | None:
         """The theatre's `towns.lua` text; `None` when the collector does
         not serve it (no `--dcs-install`, or no such file)."""
+        return self._dcs_file(theatre, "towns.lua")
+
+    def beacons_lua(self, theatre: str) -> str | None:
+        """The theatre's `beacons.lua` text (WM-M15); `None` as above."""
+        return self._dcs_file(theatre, "beacons.lua")
+
+    def _dcs_file(self, theatre: str, name: str) -> str | None:
         request = urllib.request.Request(
-            f"{self._base}/dcs_files/{urllib.parse.quote(theatre)}/towns.lua"
+            f"{self._base}/dcs_files/{urllib.parse.quote(theatre)}/{name}"
         )
         try:
             with urllib.request.urlopen(request, timeout=self._timeout_s) as resp:
@@ -139,9 +233,9 @@ class CollectorClient:
         except urllib.error.HTTPError as exc:
             if exc.code in (404, 503):
                 return None
-            raise CollectorUnavailable(f"towns.lua: {exc}") from exc
+            raise CollectorUnavailable(f"{name}: {exc}") from exc
         except (urllib.error.URLError, OSError) as exc:
-            raise CollectorUnavailable(f"towns.lua: {exc}") from exc
+            raise CollectorUnavailable(f"{name}: {exc}") from exc
         if len(data) > _TEXT_MAX_BYTES:
             return None
         try:
@@ -186,6 +280,39 @@ def _is_object(value: object) -> bool:
         and len(value) == 3
         and all(isinstance(v, int) and not isinstance(v, bool) for v in value[:2])
         and isinstance(value[2], str)
+    )
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_airbase(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == 4
+        and isinstance(value[0], str)
+        and all(_is_int(v) for v in value[1:])
+    )
+
+
+def _is_runway(value: object, airbase_count: int) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == 7
+        and _is_int(value[0])
+        and 0 <= value[0] < airbase_count
+        and isinstance(value[1], str)
+        and all(_is_finite_number(v) for v in value[2:5])
+        and all(_is_int(v) for v in value[5:])
+    )
+
+
+def _is_int_pair(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == 2
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in value)
     )
 
 

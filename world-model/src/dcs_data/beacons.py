@@ -1,4 +1,4 @@
-"""Parses `Mods/terrains/<Terrain>/map/beacons.lua` -- DCS's offline navaid /
+"""Parses `Mods/terrains/<Terrain>/beacons.lua` -- DCS's offline navaid /
 airfield-beacon gazetteer.
 
 Unlike `towns.lua`, entries are **multi-line blocks**, not one line each:
@@ -177,6 +177,12 @@ def parse_beacons_lua(path: Path, theatre: str) -> list[BeaconEntry]:
     `EXPECTED_BEACON_COUNT[theatre]`. Raises `ValueError` (not `KeyError`)
     naming `theatre` if it has no entry in `EXPECTED_BEACON_COUNT` yet.
     """
+    return parse_beacons_text(path.read_text(encoding="utf-8"), theatre)
+
+
+def parse_beacons_text(text: str, theatre: str) -> list[BeaconEntry]:
+    """`parse_beacons_lua` on the file's text, for a caller that received it
+    from the collector (WM-M15); same checks."""
     if theatre not in EXPECTED_BEACON_COUNT:
         raise ValueError(
             f"No EXPECTED_BEACON_COUNT entry for theatre {theatre!r} -- add "
@@ -186,7 +192,7 @@ def parse_beacons_lua(path: Path, theatre: str) -> list[BeaconEntry]:
     in_table = False
     block_lines: list[str] | None = None
 
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if not in_table:
             if line == _TABLE_START:

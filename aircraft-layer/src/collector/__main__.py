@@ -237,7 +237,8 @@ def main() -> None:
         default=None,
         help=(
             "DCS World install folder, read-only: serves each theatre's "
-            "towns.lua to world-model (GET /dcs_files/...); off when absent"
+            "towns.lua and beacons.lua to world-model (GET /dcs_files/...); "
+            "off when absent"
         ),
     )
     parser.add_argument(
@@ -358,7 +359,7 @@ def main() -> None:
     debug_buffer = DebugBuffer() if args.debug_api else None
     if args.dcs_install is not None and not (args.dcs_install / "Mods").is_dir():
         logger.warning(
-            "--dcs-install %s has no Mods folder; towns.lua will not be served",
+            "--dcs-install %s has no Mods folder; towns.lua and beacons.lua will not be served",
             args.dcs_install,
         )
     if debug_buffer is not None:

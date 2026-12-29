@@ -1,7 +1,8 @@
 """Read-only access to the few DCS install files world-model needs (WM-M14).
 
 world-model runs on another machine and has no DCS install; it asks the
-collector for a theatre's `towns.lua` (named places) once per theatre. Only
+collector for a theatre's `towns.lua` (named places) and `beacons.lua`
+(navaids, WM-M15) once per theatre. Only
 the fixed file names below are served, and only from
 `<install>/Mods/terrains/<theatre>/`: the theatre is checked to be a plain
 name and the resolved path must stay under `Mods/terrains`. The install is
@@ -14,9 +15,13 @@ import re
 from pathlib import Path
 
 #: The served name -> its path under the theatre's terrain folder.
-SERVED_FILES: dict[str, tuple[str, ...]] = {"towns.lua": ("map", "towns.lua")}
+SERVED_FILES: dict[str, tuple[str, ...]] = {
+    "towns.lua": ("map", "towns.lua"),
+    "beacons.lua": ("beacons.lua",),
+}
 
-#: Syria's `towns.lua` is about 100 KB; anything far bigger is not that file.
+#: Syria's `towns.lua` is about 100 KB and `beacons.lua` smaller; anything
+#: far bigger is not that file.
 MAX_FILE_BYTES = 4 * 1024 * 1024
 
 _THEATRE_RE = re.compile(r"[A-Za-z0-9_]{1,64}")

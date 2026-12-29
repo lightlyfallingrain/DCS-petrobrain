@@ -79,7 +79,13 @@ swallow) -- except the audio paths, below.
 - `POST /command/scenery` `{"seq", "x0", "y0", "z0", "x1", "y1", "z1"}` -- world-model's
   scenery search in one box (`schema.scenery`, WM-M14); the answer is
   `GET /scenery/latest`.
-- `GET /dcs_files/<theatre>/towns.lua` -- the theatre's named places, read
+- `POST /command/roads` `{"seq", "runs"}` -- road snapping on `gather`'s
+  lattice runs (`schema.roads_airbases`, WM-M15); the answer is
+  `GET /roads/latest`.
+- `POST /command/airbases` `{"seq"}` -- `world.getAirbases()` once
+  (WM-M15); the answer is `GET /airbases/latest`.
+- `GET /dcs_files/<theatre>/towns.lua` (named places) and `beacons.lua`
+  (navaids, WM-M15) -- read
   from the DCS install (`collector.dcs_files`, read-only); `404` when not
   served or missing, `503` without `--dcs-install`.
 - `POST /command/wingman` -- one WB-3 wingman goal (`schema.wingman_command`)
@@ -183,6 +189,7 @@ from schema.line_of_sight import (
     WINGMAN_RAY_COORD_MAX,
     WINGMAN_RAY_MAX_ID,
 )
+from schema.roads_airbases import AirbasesRequestError, validate_airbases_request
 from schema.scenery import SceneryRequestError, validate_scenery_request
 from schema.screen_message import ScreenMessageError, parse_screen_message
 from schema.wingman_command import WingmanCommandError, parse_wingman_command
@@ -199,6 +206,8 @@ _UNIT_VELOCITY_LATEST_PATH = "/unit_velocity/latest"
 _LINE_OF_SIGHT_LATEST_PATH = "/line_of_sight/latest"
 _GATHER_LATEST_PATH = "/gather/latest"
 _SCENERY_LATEST_PATH = "/scenery/latest"
+_ROADS_LATEST_PATH = "/roads/latest"
+_AIRBASES_LATEST_PATH = "/airbases/latest"
 _DCS_FILES_PREFIX = "/dcs_files/"
 _MISSION_START_LATEST_PATH = "/mission_start/latest"
 _MISSION_START_MIZ_PATH = "/mission_start/miz"
@@ -224,6 +233,9 @@ _COMMAND_GATHER_PATH = "/command/gather"
 #: 32 runs of three 6-digit integers fit in well under 2 KiB.
 _GATHER_MAX_BODY_BYTES = 4096
 _COMMAND_SCENERY_PATH = "/command/scenery"
+_COMMAND_ROADS_PATH = "/command/roads"
+_COMMAND_AIRBASES_PATH = "/command/airbases"
+_AIRBASES_MAX_BODY_BYTES = 256
 _SCENERY_MAX_BODY_BYTES = 1024
 _COMMAND_WINGMAN_SIGHTLINES_PATH = "/command/wingman_sightlines"
 _COMMAND_COVER_ME_PATH = "/command/cover_me"
@@ -746,6 +758,16 @@ def _make_handler(
                 answer = line_of_sight_cache.latest_gather()
                 self._respond_json(200, None if answer is None else answer.to_dict())
                 return
+            if path == _ROADS_LATEST_PATH:
+                roads = line_of_sight_cache.latest_roads()
+                self._respond_json(200, None if roads is None else roads.to_dict())
+                return
+            if path == _AIRBASES_LATEST_PATH:
+                airbases = line_of_sight_cache.latest_airbases()
+                self._respond_json(
+                    200, None if airbases is None else airbases.to_dict()
+                )
+                return
             if path == _SCENERY_LATEST_PATH:
                 scenery = line_of_sight_cache.latest_scenery()
                 self._respond_json(200, None if scenery is None else scenery.to_dict())
@@ -859,6 +881,12 @@ def _make_handler(
                 return
             if path == _COMMAND_SCENERY_PATH:
                 self._handle_command_scenery()
+                return
+            if path == _COMMAND_ROADS_PATH:
+                self._handle_command_gather(roads=True)
+                return
+            if path == _COMMAND_AIRBASES_PATH:
+                self._handle_command_airbases()
                 return
             if path == _AUDIO_PLAY_PATH:
                 self._handle_audio_play()
@@ -1176,9 +1204,11 @@ def _make_handler(
                 return
             self._respond_json(200, {"ok": True})
 
-        def _handle_command_gather(self) -> None:
+        def _handle_command_gather(self, roads: bool = False) -> None:
             """`POST /command/gather` -- validated by `schema.gather`,
-            relayed to the LOS Hook listener (WM-M12)."""
+            relayed to the LOS Hook listener (WM-M12). With `roads`,
+            `POST /command/roads`: the same runs, relayed as the `roads` op
+            (WM-M15)."""
             if look_direction_sender is None:
                 self._respond_json(503, {"error": "look direction not configured"})
                 return
@@ -1200,7 +1230,39 @@ def _make_handler(
                 self._respond_json(400, {"error": str(exc)})
                 return
             try:
-                look_direction_sender.send_gather(seq, runs)
+                if roads:
+                    look_direction_sender.send_roads(seq, runs)
+                else:
+                    look_direction_sender.send_gather(seq, runs)
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
+
+        def _handle_command_airbases(self) -> None:
+            """`POST /command/airbases` -- `{"seq"}`, relayed to the LOS Hook
+            listener (WM-M15)."""
+            if look_direction_sender is None:
+                self._respond_json(503, {"error": "look direction not configured"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                length = -1
+            if not 0 <= length <= _AIRBASES_MAX_BODY_BYTES:
+                self._respond_json(400, {"error": "bad Content-Length"})
+                return
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                seq = validate_airbases_request(json.loads(raw_body.decode("utf-8")))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            except AirbasesRequestError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+            try:
+                look_direction_sender.send_airbases(seq)
             except CommandSendError as exc:
                 self._respond_json(500, {"error": str(exc)})
                 return
