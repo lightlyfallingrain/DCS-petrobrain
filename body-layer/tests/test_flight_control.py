@@ -24,6 +24,9 @@ from aircraft_client import AircraftLayerClient
 from belief.flight_control import (
     FLOOR_AGL_M,
     MAX_IAS_KMH,
+    RETREATING_BLADE_STALL_IAS_KMH,
+    VRS_MAX_DESCENT_MPS,
+    VRS_TIGHT_MAX_DESCENT_MPS,
     FlightControlGoalRequest,
     FlightControlState,
     advance_flight_control_state,
@@ -420,3 +423,50 @@ class TestWireHelpers:
         ):
             assert key in limits
             assert isinstance(limits[key], float)
+
+
+class TestPerAircraftLimits:
+    """BL-21 stage 3, point 5: the four limits a type can override (top
+    speed, blade stall, VRS sink and tight-sink) are `tuning.table`-
+    keyed by `aircraft_type`; any type outside the table -- including a
+    type this build has never heard of, or `None`, not yet latched --
+    gets the Mi-24P's own values, never a guessed-at number. Until stage
+    2f adds the Mi-8MT its own entry, the keying is exercised with a
+    synthetic type rather than a real one."""
+
+    def test_no_type_given_is_the_mi24p_s_values_unchanged(self) -> None:
+        limits = flight_control_limits(12.5)
+        assert limits["max_ias_kmh"] == MAX_IAS_KMH
+        assert (
+            limits["retreating_blade_stall_ias_kmh"] == RETREATING_BLADE_STALL_IAS_KMH
+        )
+        assert limits["vrs_max_descent_mps"] == VRS_MAX_DESCENT_MPS
+        assert limits["vrs_tight_max_descent_mps"] == VRS_TIGHT_MAX_DESCENT_MPS
+
+    def test_the_mi24p_s_own_type_name_is_the_same_as_no_type(self) -> None:
+        assert flight_control_limits(12.5, "Mi-24P") == flight_control_limits(
+            12.5, None
+        )
+
+    def test_an_unrecognised_type_falls_back_to_the_mi24p_s_values(self) -> None:
+        """A type nobody has ever given this table an entry for (not a
+        bug -- the Mi-8MT itself, before stage 2f) is never a guessed-at
+        number, only the Mi-24P's own."""
+        assert flight_control_limits(12.5, "Mi-8MT") == flight_control_limits(
+            12.5, None
+        )
+        assert flight_control_limits(12.5, "nonexistent-type") == flight_control_limits(
+            12.5, None
+        )
+
+    def test_by_type_resolves_a_real_entry_once_one_exists(self) -> None:
+        """`_by_type` itself, isolated from any real table -- the
+        mechanism `flight_control_limits` leans on differentiates a
+        type that does have its own entry, not only the fallback."""
+        from belief.flight_control import _by_type
+
+        table = {"Mi-24P": 280.0, "Mi-8MT": 250.0}
+        assert _by_type(table, "Mi-8MT") == 250.0
+        assert _by_type(table, "Mi-24P") == 280.0
+        assert _by_type(table, None) == 280.0
+        assert _by_type(table, "unknown") == 280.0

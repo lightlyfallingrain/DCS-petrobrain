@@ -921,6 +921,114 @@ end
     assert out == ["nil", "nil", "nil", "nil"]
 
 
+# ---------------------------------------------------------------------------------------------
+# BL-21 stage 3, point 5: the Mi-8's VRS speed key -- the lower of
+# horizontal ground speed and horizontal airspeed, never plain IAS, "at
+# every place that decides on it" (the hand-back above and the height
+# plan's sink bound below).
+# ---------------------------------------------------------------------------------------------
+
+
+def test_without_horizontal_opt_in_the_measured_runaway_does_not_hand_back() -> None:
+    """No `cfg.vrs_speed_source` (every profile but the Mi-8's, the
+    Mi-24P's own `CFG` here): the measured runaway (116 km/h indicated,
+    36 m/s sink, about 10 km/h horizontal) does not hand back on this
+    aircraft -- 116 km/h is above the 40 km/h threshold, and the fix
+    below must not touch an aircraft that never opts in."""
+    out = _run(
+        """
+local inp = { ias_kmh = 116.0, w = -36.0, v_g_f = 10.0 / 3.6, v_g_r = 0.0, v_t = 116.0 / 3.6 }
+local reason = L.handback_check(0.0, 0.038, inp, CFG)
+print(tostring(reason))
+"""
+    )
+    assert out == ["nil"]
+
+
+def test_the_horizontal_opt_in_catches_the_measured_runaway_case() -> None:
+    """With `cfg.vrs_speed_source == "horizontal"`, the same case hands
+    back: horizontal airspeed reads near zero (the sink alone, 36 m/s,
+    exceeds the 116 km/h/3.6 true-airspeed magnitude, so `v_t^2 - w^2`
+    clamps to 0), well under the 40 km/h threshold regardless of what
+    plain IAS says."""
+    out = _run(
+        """
+local cfg_h = with_cfg({ vrs_speed_source = "horizontal" }).one_law
+local inp = { ias_kmh = 116.0, w = -36.0, v_g_f = 10.0 / 3.6, v_g_r = 0.0, v_t = 116.0 / 3.6 }
+local reason = L.handback_check(0.0, 0.038, inp, cfg_h)
+print(tostring(reason))
+"""
+    )
+    assert out == ["handback_vrs"]
+
+
+def test_a_tailwind_does_not_loosen_the_horizontal_bound() -> None:
+    """Fast over the ground, slow through the air (a tailwind): the
+    bound keys on the LOWER of the two, so the fast ground speed alone
+    (150 km/h, well above the 40 km/h threshold) must not excuse a sink
+    that the slow airspeed (20 km/h, well under it) would catch."""
+    out = _run(
+        """
+local cfg_h = with_cfg({ vrs_speed_source = "horizontal" }).one_law
+local inp = { ias_kmh = 150.0, w = -8.0, v_g_f = 150.0 / 3.6, v_g_r = 0.0, v_t = 20.0 / 3.6 }
+local reason = L.handback_check(0.0, 0.038, inp, cfg_h)
+print(tostring(reason))
+"""
+    )
+    assert out == ["handback_vrs"]
+
+
+def test_a_headwind_offering_the_same_protection_does_not_hand_back() -> None:
+    """The mirror of the tailwind case: slower over the ground than
+    through the air (a headwind) -- the lower of the two (45 km/h) is
+    still what protects, and here it clears the 40 km/h threshold, so
+    no hand-back, even with the sink itself well past its own
+    threshold."""
+    out = _run(
+        """
+local cfg_h = with_cfg({ vrs_speed_source = "horizontal" }).one_law
+local inp = { ias_kmh = 150.0, w = -8.0, v_g_f = 45.0 / 3.6, v_g_r = 0.0, v_t = 150.0 / 3.6 }
+local reason = L.handback_check(0.0, 0.038, inp, cfg_h)
+print(tostring(reason))
+"""
+    )
+    assert out == ["nil"]
+
+
+def test_missing_horizontal_data_is_the_strict_bound_not_a_looser_fallback() -> None:
+    """Neither horizontal ground speed nor horizontal airspeed is
+    available (an estimator not yet primed): the strict bound, 0.0 --
+    never a fallback to IAS, which would be looser."""
+    out = _run(
+        """
+local cfg_h = with_cfg({ vrs_speed_source = "horizontal" }).one_law
+local inp = { ias_kmh = 150.0, w = -8.0 }
+local reason = L.handback_check(0.0, 0.038, inp, cfg_h)
+print(tostring(reason))
+"""
+    )
+    assert out == ["handback_vrs"]
+
+
+def test_height_plan_row_opted_in_always_plans_the_tightest_sink_line() -> None:
+    """`M.height_plan_row`'s own synthetic, `ias_kmh`-only `inp` never
+    carries horizontal ground/air speed, so an opted-in profile's
+    planned row is always the strict bound's sink line (`vrs_tight_
+    max_descent_mps` at `LIMITS.vrs_ias_threshold_kmh`'s own 0 km/h
+    end) regardless of the IAS argument -- documented, not a bug: a
+    snapshot at just a speed can never know direction."""
+    out = _run(
+        """
+local cfg_h = with_cfg({ vrs_speed_source = "horizontal" })
+local row_fast = L.height_plan_row(200.0, LIMITS, cfg_h)
+local row_slow = L.height_plan_row(10.0, LIMITS, cfg_h)
+print(show(row_fast.v_lo), show(row_slow.v_lo))
+"""
+    )
+    fast_v_lo, slow_v_lo = _nums(out)
+    assert fast_v_lo == slow_v_lo == -2.0
+
+
 def _yaw_driver(segments: str, dt: float) -> str:
     return f"""
 local st = take()

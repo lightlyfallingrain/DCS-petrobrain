@@ -5461,7 +5461,10 @@ def _apply_flight_requests(
 
     **The lease**: sent every poll this function runs, regardless of
     either request above."""
-    limits = flight_control_limits(ON_GROUND_AGL_THRESHOLD_M)
+    limits = flight_control_limits(
+        ON_GROUND_AGL_THRESHOLD_M,
+        runner.aircraft_config.type_name if runner.aircraft_config else None,
+    )
 
     if crew_console.flight_mode() == "overlay":
         crew_console.flight_control_transition = None

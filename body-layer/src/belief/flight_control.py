@@ -93,6 +93,25 @@ MAX_IAS_KMH: Final[float] = tuning.real(
     status="judgement",
 )
 
+#: BL-21 stage 3, point 5: the wire's own `max_ias_kmh` field (consumed
+#: by `Export.lua`'s law, `flight_control_limits` below), keyed by the
+#: DCS type name (`belief.aircraft_config.AircraftConfig.type_name`) --
+#: `tuning.table`, "keyed by aircraft type", unused elsewhere until this.
+#: An aircraft with no entry (including one not yet latched) gets the
+#: "Mi-24P" entry, today's value, never a guessed-at number -- `_by_type`
+#: below is the one place every per-type limit table in this module
+#: resolves that fallback. The "Mi-24P" default mirrors `MAX_IAS_KMH`
+#: (kept separate, bare, for `clamp_speed`'s own aircraft-agnostic
+#: Python-side pre-clamp) deliberately, not by import, so the two can
+#: never silently diverge without both being visible in one diff.
+MAX_IAS_KMH_BY_TYPE: Final[dict[str, float]] = tuning.table(
+    "belief.flight_control.MAX_IAS_KMH_BY_TYPE",
+    {"Mi-24P": 280.0},
+    lo=100.0,
+    hi=500.0,
+    status="judgement",
+)
+
 #: The bank for a commanded continuous turn ("turn left/right")
 #: and for the heading channel's own rate-limit while converging to a
 #: spoken heading -- `Export.lua`'s `law_turn_rate_at_bank(this, V_t)`
@@ -226,9 +245,23 @@ RETREATING_BLADE_STALL_IAS_KMH: Final[float] = tuning.real(
     status="derived",
 )
 
+#: BL-21 stage 3, point 5: per-type (same posture as `MAX_IAS_KMH_BY_
+#: TYPE` above, including the "Mi-24P" fallback for an unrecognised or
+#: not-yet-latched type and the deliberate, non-imported mirroring of
+#: the bare constant's own default).
+RETREATING_BLADE_STALL_IAS_KMH_BY_TYPE: Final[dict[str, float]] = tuning.table(
+    "belief.flight_control.RETREATING_BLADE_STALL_IAS_KMH_BY_TYPE",
+    {"Mi-24P": 335.0},
+    lo=100.0,
+    hi=400.0,
+    status="derived",
+)
+
 #: Below this IAS, vortex ring state risk caps the descent rate (every
 #: mode-1 state, not only a break). The user's number: "helicopters are prone to Vortex Ring State at slow speeds.
-#: When speed is < 50 km/h, limit descent rate..."
+#: When speed is < 50 km/h, limit descent rate..." Not per-type (BL-21
+#: stage 3, U4): the Mi-8's own breakpoint is the same 50 km/h, only its
+#: two descent-rate ceilings below differ.
 VRS_IAS_THRESHOLD_KMH: Final[float] = tuning.real(
     "belief.flight_control.VRS_IAS_THRESHOLD_KMH",
     50.0,
@@ -247,6 +280,16 @@ VRS_MAX_DESCENT_MPS: Final[float] = tuning.real(
     status="agreed-guess",
 )
 
+#: BL-21 stage 3, point 5: per-type, same posture as `MAX_IAS_KMH_BY_
+#: TYPE` above.
+VRS_MAX_DESCENT_MPS_BY_TYPE: Final[dict[str, float]] = tuning.table(
+    "belief.flight_control.VRS_MAX_DESCENT_MPS_BY_TYPE",
+    {"Mi-24P": 4.0},
+    lo=1.0,
+    hi=10.0,
+    status="agreed-guess",
+)
+
 #: The vortex-ring descent-rate ceiling at 0 km/h IAS, m/s: higher lets him sink faster in a slow descent or the hover; 2 rises linearly to `VRS_MAX_DESCENT_MPS` at `VRS_IAS_THRESHOLD_KMH`.
 #: The user's number: "4 m/s should be safe down to 25 km/h, 2 m/s between 0-25 km/h. You can
 #: make it a gradual transition." The law tapers over 0 to `VRS_IAS_THRESHOLD_KMH`
@@ -258,6 +301,27 @@ VRS_TIGHT_MAX_DESCENT_MPS: Final[float] = tuning.real(
     hi=10.0,
     status="agreed-guess",
 )
+
+#: BL-21 stage 3, point 5: per-type, same posture as `MAX_IAS_KMH_BY_
+#: TYPE` above.
+VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE: Final[dict[str, float]] = tuning.table(
+    "belief.flight_control.VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE",
+    {"Mi-24P": 2.0},
+    lo=0.5,
+    hi=10.0,
+    status="agreed-guess",
+)
+
+
+#: BL-21 stage 3, point 5: one entry's value for `aircraft_type`, or the
+#: "Mi-24P" entry for any type the table has no entry for -- including
+#: `None` (not yet latched) and an aircraft this project has never heard
+#: of. An unrecognised aircraft flies exactly as the Mi-24P always has,
+#: never a guessed-at number.
+def _by_type(table: dict[str, float], aircraft_type: str | None) -> float:
+    if aircraft_type is not None and aircraft_type in table:
+        return table[aircraft_type]
+    return table["Mi-24P"]
 
 
 @dataclass(frozen=True)
@@ -512,7 +576,9 @@ def clamp_speed(kmh: float) -> float:
     return max(0.0, min(MAX_IAS_KMH, kmh))
 
 
-def flight_control_limits(on_ground_agl_threshold_m: float) -> dict[str, float]:
+def flight_control_limits(
+    on_ground_agl_threshold_m: float, aircraft_type: str | None = None
+) -> dict[str, float]:
     """The `limits` bundle sent in every `flight_control` wire message --
     `on_ground_agl_threshold_m` is `belief.crew_console.
     ON_GROUND_AGL_THRESHOLD_M`, reused rather than re-declared; passed in
@@ -520,11 +586,18 @@ def flight_control_limits(on_ground_agl_threshold_m: float) -> dict[str, float]:
     `belief.crew_console` imports *this* module for `FlightControlState`
     and the reverse import would cycle. **No bank limit and no minimum
     IAS on the wire** (user's rule: no bank limit) -- absent, not
-    widened, so a consumer never finds a number that means nothing."""
+    widened, so a consumer never finds a number that means nothing.
+
+    `aircraft_type` (BL-21 stage 3, point 5) is the latched DCS type name
+    (`belief.aircraft_config.AircraftConfig.type_name`), or `None` before
+    one has latched -- `_by_type` resolves either to the Mi-24P's own
+    values for the four limits a type can override (top speed, blade
+    stall, VRS sink and tight-sink). The wire field names are unchanged;
+    only which aircraft's number fills each one differs."""
     return {
         "takeover_level_bank_deg": TAKEOVER_LEVEL_BANK_DEG,
         "floor_agl_m": FLOOR_AGL_M,
-        "max_ias_kmh": MAX_IAS_KMH,
+        "max_ias_kmh": _by_type(MAX_IAS_KMH_BY_TYPE, aircraft_type),
         "on_ground_agl_threshold_m": on_ground_agl_threshold_m,
         "arm_lease_s": ARM_LEASE_S,
         # The shaper's own rate limits and the tolerance bands, read by
@@ -538,12 +611,16 @@ def flight_control_limits(on_ground_agl_threshold_m: float) -> dict[str, float]:
         # Mode-1 batch additions -- the retreating-blade-stall IAS and
         # the VRS descent-rate cap, read by `Export.lua`'s law, never
         # acted on here.
-        "retreating_blade_stall_ias_kmh": RETREATING_BLADE_STALL_IAS_KMH,
+        "retreating_blade_stall_ias_kmh": _by_type(
+            RETREATING_BLADE_STALL_IAS_KMH_BY_TYPE, aircraft_type
+        ),
         "vrs_ias_threshold_kmh": VRS_IAS_THRESHOLD_KMH,
-        "vrs_max_descent_mps": VRS_MAX_DESCENT_MPS,
+        "vrs_max_descent_mps": _by_type(VRS_MAX_DESCENT_MPS_BY_TYPE, aircraft_type),
         # The VRS cap's ceiling at 0 km/h, read by `Export.lua`'s law,
         # never acted on here.
-        "vrs_tight_max_descent_mps": VRS_TIGHT_MAX_DESCENT_MPS,
+        "vrs_tight_max_descent_mps": _by_type(
+            VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE, aircraft_type
+        ),
     }
 
 

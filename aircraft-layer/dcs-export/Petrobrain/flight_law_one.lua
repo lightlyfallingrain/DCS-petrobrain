@@ -156,6 +156,41 @@ function M.lambda_of(measured, cfg)
     return clamp(lam, 0.0, 1.0)
 end
 
+-- BL-21 stage 3, point 5: the vortex-ring bound's own speed key. Plain
+-- `inp.ias_kmh` (every aircraft lacking `cfg.vrs_speed_source`, i.e. the
+-- Mi-24P -- unchanged) or, when an aircraft's `one_law` opts in
+-- (`cfg.vrs_speed_source == "horizontal"`), the LOWER of horizontal
+-- ground speed (`inp.v_g_f`/`inp.v_g_r`, already resolved by the
+-- estimator) and horizontal airspeed (`inp.v_t` with its vertical/sink
+-- component `inp.w` removed, `sqrt(max(v_t^2 - w^2, 0))`) -- the lower of
+-- the two so a tailwind (fast over the ground, slow through the air)
+-- cannot loosen the bound, and a near-vertical descent (true airspeed
+-- magnitude close to or below the sink rate, the measured runaway: 116
+-- km/h indicated at 36 m/s sink, about 10 km/h horizontal) reads near
+-- zero on the airspeed side regardless of what IAS alone would say.
+-- Either horizontal component missing (an estimator not yet primed, or
+-- a synthetic `inp` with neither -- `M.height_plan_row`'s own
+-- ias_kmh-only call) is "the strict bound", `0.0`, never a loosening
+-- fallback to IAS.
+local function vrs_speed_kmh(inp, cfg)
+    if cfg.vrs_speed_source ~= "horizontal" then
+        return inp.ias_kmh
+    end
+    local ground_kmh = nil
+    if inp.v_g_f ~= nil and inp.v_g_r ~= nil then
+        ground_kmh = math.sqrt(inp.v_g_f * inp.v_g_f + inp.v_g_r * inp.v_g_r) * 3.6
+    end
+    local air_kmh = nil
+    if inp.v_t ~= nil and inp.w ~= nil then
+        local air_sq = inp.v_t * inp.v_t - inp.w * inp.w
+        air_kmh = math.sqrt(air_sq > 0.0 and air_sq or 0.0) * 3.6
+    end
+    if ground_kmh ~= nil and air_kmh ~= nil then
+        return math.min(ground_kmh, air_kmh)
+    end
+    return 0.0
+end
+
 -- The measured inputs of one step, each a finite number or nil (missing).
 local function read_inputs(measured, cfg)
     local sig = type(measured.sig) == "table" and measured.sig or {}
@@ -203,6 +238,11 @@ local function read_inputs(measured, cfg)
     if inp.lam < 1.0 and inp.ias ~= nil and inp.v_g_f ~= nil then
         inp.v_m = inp.lam * inp.ias + (1.0 - inp.lam) * inp.v_g_f
     end
+    -- BL-21 stage 3, point 5: computed once here (every field it needs is
+    -- already resolved above), read by both `height_row` and
+    -- `M.handback_check` -- "at every place that decides on" the VRS
+    -- bound, planner and handback check alike.
+    inp.vrs_speed_kmh = vrs_speed_kmh(inp, cfg)
     return inp
 end
 
@@ -1451,7 +1491,15 @@ function M.handback_check(count, dt, inp, cfg)
             reason = "handback_yaw"
         end
     end
-    if inp.ias_kmh ~= nil and inp.w ~= nil and inp.ias_kmh < cfg.handback_vrs_ias_kmh
+    -- BL-21 stage 3, point 5: the same VRS speed key `height_row` plans
+    -- against (`inp.vrs_speed_kmh`, already resolved by `read_inputs` on
+    -- the live path; recomputed here when missing, e.g. a hand-built
+    -- `inp` in a test) -- "at every place that decides on" it.
+    local hb_key_kmh = inp.vrs_speed_kmh
+    if hb_key_kmh == nil then
+        hb_key_kmh = vrs_speed_kmh(inp, cfg)
+    end
+    if hb_key_kmh ~= nil and inp.w ~= nil and hb_key_kmh < cfg.handback_vrs_ias_kmh
         and inp.w < -cfg.handback_vrs_sink_mps
     then
         reason = "handback_vrs"
@@ -1489,16 +1537,25 @@ local function height_row(inp, limits, profile, g_s)
         a_max = a_max + frac * (profile.alt_accel_cap_fast_mps2 - profile.alt_accel_cap_mps2)
     end
     local sink = profile.routine_descent_rate_mps
-    -- Vortex ring (section 3): the sink bound by IAS, approached at the
-    -- generator's own acceleration and jerk.
-    if inp.ias_kmh ~= nil and inp.ias_kmh < profile.routine_descent_full_ias_kmh then
+    -- Vortex ring (section 3): the sink bound by the VRS speed key --
+    -- plain IAS (every aircraft lacking `cfg.vrs_speed_source`) or the
+    -- Mi-8's lower-of-horizontal-ground/-air speed (point 5,
+    -- `vrs_speed_kmh`) -- approached at the generator's own acceleration
+    -- and jerk. `inp.vrs_speed_kmh` is already resolved on the live path
+    -- (`read_inputs`); recomputed here when missing (`M.height_plan_
+    -- row`'s own synthetic, `ias_kmh`-only `inp`).
+    local key_kmh = inp.vrs_speed_kmh
+    if key_kmh == nil then
+        key_kmh = vrs_speed_kmh(inp, cfg)
+    end
+    if key_kmh ~= nil and key_kmh < profile.routine_descent_full_ias_kmh then
         local lo_kmh = limits.vrs_ias_threshold_kmh
         local vrs = limits.vrs_max_descent_mps
-        if inp.ias_kmh < lo_kmh then
-            local frac = clamp(inp.ias_kmh / math.max(lo_kmh, 1.0), 0.0, 1.0)
+        if key_kmh < lo_kmh then
+            local frac = clamp(key_kmh / math.max(lo_kmh, 1.0), 0.0, 1.0)
             sink = limits.vrs_tight_max_descent_mps + frac * (vrs - limits.vrs_tight_max_descent_mps)
         else
-            local frac = clamp((inp.ias_kmh - lo_kmh)
+            local frac = clamp((key_kmh - lo_kmh)
                 / math.max(profile.routine_descent_full_ias_kmh - lo_kmh, 1.0), 0.0, 1.0)
             sink = vrs + frac * (sink - vrs)
         end
