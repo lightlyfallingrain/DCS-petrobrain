@@ -1112,17 +1112,16 @@ M.PROFILES["Mi-24P"] = {
 -- a flight/sortie/stage citation on an uncalled-out field is the
 -- MI-24P's own history, not the Mi-8's).
 M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
-    -- The player's trim is learnt fresh every take on pitch/roll
-    -- instead of seeded (point 3): writes land off the command by the
-    -- trim (0.046/0.008, third flight), which differs flight to
-    -- flight and cannot be read from the argument before a write.
+    -- The player's trim is fitted fresh every take on pitch/roll
+    -- instead of seeded: writes land off the command by the trim
+    -- (0.046/0.008, third flight), which differs flight to flight and
+    -- cannot be read from the argument before a write.
     write_bias_seed = {},
     write_bias_fast_axes = { pitch = true, roll = true },
-    -- The take's own write is held at the captured stick position for at
-    -- most this long while the trim is fit from the argument's own
-    -- first-order settle (2026-12-29 sortie feedback: ~0.69 per ~0.037 s
-    -- frame) -- two clean, distinct samples past the take are normally
-    -- enough; this is only the giving-up ceiling, not the typical wait.
+    -- The take's write is held at the captured stick position for at
+    -- most this long while the trim is fitted from the argument's own
+    -- settle (tau approx 0.1 s) -- the giving-up ceiling, not the
+    -- typical wait.
     write_bias_fast_hold_max_s = 0.3,
 
     one_law = {

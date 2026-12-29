@@ -2939,6 +2939,82 @@ print(string.format("%.6f", written[2001]))
         # stick away from where the player just re-trimmed it.
         assert abs(second_take_write - 0.3) <= 0.0011
 
+    #: A scheduled replay of the flight's own trace shape: `-0.0159,
+    #: -0.1027, -0.1615, -0.2021, -0.2289, ... landed`, but with the
+    #: argument's own ~1e-4 flicker superimposed on every reading (at
+    #: rest and mid-settle alike) and one update missed (the value at
+    #: t=0.148 reflects two real steps' decay at once, not one) -- real
+    #: readings, not the clean, evenly spaced ones the other tests here
+    #: use. `pilot_args.roll`, CMD 2002.
+    _LANDED = -0.287
+    _X0 = -0.0159
+    _K = 0.69
+    #: (elapsed_s, cumulative real steps since the take) -- the jump from
+    #: 0.074 to 0.148 (two step periods) skips what would have been step
+    #: 3.
+    _SCHEDULE = (
+        (0.0, 0),
+        (0.037, 1),
+        (0.074, 2),
+        (0.148, 4),
+        (0.185, 5),
+        (0.222, 6),
+        (0.259, 7),
+    )
+
+    @classmethod
+    def _noisy_replay_driver(cls, offset: float) -> str:
+        landed = cls._X0 - offset
+        schedule = ", ".join(f"{{{t!r}, {n}}}" for t, n in cls._SCHEDULE)
+        return f"""
+local LANDED = {landed!r}
+local X0 = {cls._X0!r}
+local K = {cls._K!r}
+local SCHEDULE = {{ {schedule} }}
+local function real_value_at(elapsed)
+    local n = 0
+    for _, pair in ipairs(SCHEDULE) do
+        if elapsed >= pair[1] - 1e-9 then n = pair[2] end
+    end
+    return LANDED + (X0 - LANDED) * (K ^ n)
+end
+local flicker = 1
+local function noisy_value_at(elapsed)
+    flicker = -flicker
+    return real_value_at(elapsed) + flicker * 1e-4
+end
+flight_profile.ACTIVE.write_bias_fast_axes = {{ pitch = true }}
+flight_profile.ACTIVE.write_bias_fast_hold_max_s = 0.3
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = X0
+flight_control.request_take(1, 0.0)
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 60 do
+    t = t + dt
+    pilot_args.pitch = noisy_value_at(t)
+    flight_control.run_flight_control(t)
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
+"""
+
+    def test_the_flicker_and_a_skipped_update_still_resolve_the_real_offset(
+        self,
+    ) -> None:
+        offset = self._X0 - self._LANDED
+        driver = self._noisy_replay_driver(offset)
+        bias = float(_run(driver)[0])
+        # Neither the flicker (mistaken for the start of the approach) nor
+        # the skipped update (an uneven gap) defeats the time-correct fit.
+        assert abs(bias - offset) <= 0.01, (offset, bias)
+
+    @pytest.mark.parametrize("offset", [0.05, -0.05, 0.1, -0.1, 0.27, -0.27])
+    def test_offsets_with_flicker_and_a_skipped_update(self, offset: float) -> None:
+        driver = self._noisy_replay_driver(offset)
+        bias = float(_run(driver)[0])
+        assert abs(bias - offset) <= 0.01, (offset, bias)
+
     def test_the_mi24p_profile_has_no_fast_axes_so_the_slow_learner_alone_applies(
         self,
     ) -> None:

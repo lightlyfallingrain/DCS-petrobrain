@@ -18,28 +18,51 @@ technique and tuning stay out of scope.
   genuinely per-seat but hardcoded to `.pilot`, feeding `beta_rest`/`k_ball_pedal` -- pre-existing,
   shared with the Mi-24P, not a Mi-8 regression.
 - **Trim jolt:** DCS adds the player's trim to every write (pitch -0.097, roll -0.272, settling
-  first order, k approx 0.69/~0.037 s). The old fast learner waited for a *steady write*, but the
-  law anchors its output on the *measured* stick (`base.l = inp.l`) -- with the bias wrong the
-  write never settles, so it could not engage. Replaced: write pinned at the take's capture
-  (`fc_write_bias_fast_pin`) while two distinct post-take readings fit `k=(x2-x1)/(x1-x0)`,
-  `landed=x0+(x1-x0)/(1-k)`, `bias = pin - landed`; bounded by `write_bias_fast_hold_max_s`
-  (0.3 s, replacing `write_bias_fast_window_s`/`_settle_s`); a bad fit (`k` outside `[0,0.995)`)
-  falls back to the slow learner, now able to run. Dedup epsilon fixed `1e-6`, not `write_bias_
-  settle_band` (too coarse for the smallest flown offset, 0.008).
+  first order, k approx 0.69/~0.037 s). The law anchors its output on the *measured* stick
+  (`base.l = inp.l`), so waiting for a steady write never engages while the bias is wrong.
+  Write pinned at the take's capture (`fc_write_bias_fast_pin`) while the fit runs; bounded by
+  `write_bias_fast_hold_max_s` (0.3 s).
+  - The fit (`fast_bias_landed`) inverts the exponential settle per sample, from that sample's
+    own elapsed time since the take (`tau=0.1 s`, the flight's own `k`) -- correct under uneven
+    polling and a skipped argument update alike, neither assumed equally spaced.
+  - A real flight's argument flickers by about 1e-4 at rest. A separate, coarser threshold
+    (`FAST_BIAS_TRUST_EPS=0.002`) decides "is this a real step", so flicker cannot seed or
+    confirm the fit; the finer `FAST_BIAS_DEDUP_EPS=1e-6` only screens true non-updates. Two
+    trust-cleared, mutually distinct readings (`x1`, then a second `FAST_BIAS_TRUST_EPS` past
+    `x1`) that independently invert to the same landed value (`FAST_BIAS_AGREE_TOL=0.03`)
+    resolve the fit; a disagreement promotes the later reading to `x1` and keeps trying, up to
+    the hold ceiling, rather than giving up outright. At the ceiling with no clean fit, the last
+    reading stands in directly (`hold_max` approx 3x tau, so it is close to landed by
+    construction). An offset too small to clear `FAST_BIAS_TRUST_EPS` (under about 0.005) rides
+    this same path to a bias near zero, in effect the slow learner's job.
 
 ## Stage 3 sortie: tests / checks
 
 `test_flight_control_lua.py`: 2 new classes (seat/cross-fade; trim jolt on the real Mi-8
 profile, offsets 0/+-0.05/+-0.1/+-0.27 plus a re-trim) plus `TestFastWriteBiasTrim` rewritten
-against a discrete first-order plant (the flight's own evidence). All fail pre-fix, pass after.
-Full suite: 2468 passed, 1 failed (`test_mission_start_receiver.py`, confirmed pre-existing/
-flaky by repeat runs, unrelated), 6 skipped, 12 xfailed. `ruff`/`mypy` green. Jolt, offset ->
-largest transient departure from the take's capture (roll, Mi-8): 0.05->0.021, 0.10->0.046,
-0.27->0.159, -0.27->0.169.
+against a discrete first-order plant (the flight's own evidence), plus a replay test against
+the trace's own shape (1e-4 flicker before and during the settle, a repeated reading, one
+skipped update, same offsets) confirming the bias within 0.01 of true for the large offsets.
+All fail pre-fix, pass after. Full suite (5 parallel groups): 2476 passed, 6 skipped, 12
+xfailed, 0 failed. `ruff`/`mypy` green.
+
+Jolt, while the fit is pending (write pinned, so the exposure is the argument's own growing
+self-trim, not the write): `departure(n) = offset * (1 - 0.69^n)` for `n` real argument updates
+(~37 ms apart) since the take -- at the flown 0.27 roll offset, 150 km/h: `n`=2/3/4 ->
+departure 0.14/0.18/0.21. The fit typically resolves at `n=2` (the earliest two mutually
+distinct, trust-cleared readings), later only on disagreement or a skip. Carrying that
+departure through the bench's own 150-km/h roll gain (269 deg/s^2 full stick, the flat `a_r`
+model) as a step held for each update period and integrating gives a rough peak roll rate of
+2.2/4.0/6.1 deg/s and peak bank of 0.1/0.3/0.5 deg for `n`=2/3/4 -- an order-of-magnitude
+estimate (no SAU attitude-hold response modelled), same shape and ballpark as the flight's own
+worse-case estimate (bank under 2 deg). Letting the fit run to the full 0.3 s hold ceiling
+unresolved would expose nearly the whole offset (`1-0.69^8` approx 93%).
 
 ## Commits (this round)
 
-Seat/cross-fade `4584970af`; trim-jolt handover `def0d6cc5`.
+Seat/cross-fade `4584970af`; trim-jolt handover `def0d6cc5`; the fit-robustness correction
+above (flicker/uneven-timing/give-up-ceiling, the replay test, the jolt recalculation) in the
+roadmap-tagged commit after this file's own change.
 
 ## U-ID coverage
 
