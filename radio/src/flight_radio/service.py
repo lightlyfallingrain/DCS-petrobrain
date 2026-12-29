@@ -14,7 +14,7 @@ from uuid import uuid4
 logger = logging.getLogger(__name__)
 MATCH_HZ = 1_000
 MEMBER_LEASE_S = 15
-RECALL_FREQUENCIES = 128
+RECALL_ENTRIES = 128
 
 
 Transmission = TypedDict(
@@ -54,7 +54,7 @@ class Radio:
         self._members: dict[str, tuple[float, dict[str, int]]] = {}
         self._seq = 0
         self._epoch = uuid4().hex
-        self._recall: OrderedDict[int, _Recall] = OrderedDict()
+        self._recall: OrderedDict[tuple[int, str, str | None], _Recall] = OrderedDict()
         self._ring: deque[tuple[Transmission, dict[str, list[str]]]] = deque(maxlen=128)
 
     def register(self, host: str, members: dict[str, int]) -> None:
@@ -74,7 +74,7 @@ class Radio:
                 del self._members[host]
 
     def _latest_recall(
-        self, frequency_hz: int | None, data: dict[str, object]
+        self, frequency_hz: int | None, data: dict[str, object], host: str | None
     ) -> tuple[_Recall, int] | None:
         after = data.get("after")
         if (
@@ -84,11 +84,20 @@ class Radio:
             or after < 0
         ):
             return None
-        # Entries are newest-last even when a frequency is reused.
-        for hz in reversed(self._recall):
+        sender = None
+        if "addressee" in data:
+            address = data["addressee"]
+            if type(address) is not int or not 1 <= address <= 16 or host is None:
+                return None
+            sender = f"wingman-{address}"
+        # Entries are newest-last even when a sender transmits again.
+        for key in reversed(self._recall):
+            hz, member, owner = key
+            if sender is not None and (member != sender or owner != host):
+                continue
             if abs(hz - frequency_hz) > MATCH_HZ:
                 continue
-            entry = self._recall[hz]
+            entry = self._recall[key]
             if entry["seq"] <= after:
                 return None
             if entry["sender"] == "petrovich":
@@ -117,7 +126,7 @@ class Radio:
             self._expire()
             frequency_hz = player_hz
             if recall:
-                replay = self._latest_recall(player_hz, data)
+                replay = self._latest_recall(player_hz, data, host)
                 if replay is None:
                     return {
                         "seq": self._seq,
@@ -173,14 +182,15 @@ class Radio:
                 and sender != "player"
                 and data.get("callsign_only") is not True
             ):
-                self._recall[frequency_hz] = {
+                key = frequency_hz, sender, host
+                self._recall[key] = {
                     "seq": self._seq,
                     "sender": sender,
                     "host": host,
                     "speech": speech,
                 }
-                self._recall.move_to_end(frequency_hz)
-                if len(self._recall) > RECALL_FREQUENCIES:
+                self._recall.move_to_end(key)
+                if len(self._recall) > RECALL_ENTRIES:
                     self._recall.popitem(last=False)
             if sender == "petrovich" and correlation_id is not None:
                 row["correlation_id"] = correlation_id

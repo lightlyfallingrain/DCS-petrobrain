@@ -238,3 +238,48 @@ def test_say_again_replays_radio_words_without_the_original_payload() -> None:
             "recipients": ["wingman-4"],
         }
     ]
+
+
+def test_directed_recall_uses_only_the_named_member_of_the_requesting_host():
+    hz = 125_000_000
+    spoken = []
+
+    def speak(text, *_):
+        spoken.append(text)
+        return True
+
+    radio = Radio(lambda: hz, speak)
+    radio.register("a", {"wingman-3": hz, "wingman-4": hz, "wingman-5": hz})
+    radio.register("b", {"wingman-3": hz})
+    radio.transmit("wingman-3", "Three, ready.", {}, "a")
+    radio.transmit("wingman-3", "Other flight Three, ready.", {}, "b")
+    radio.transmit("wingman-3", "Three.", {"callsign_only": True}, "a")
+    radio.transmit("wingman-4", "Four, ready.", {}, "a")
+
+    command = {
+        "command": "radio_say_again",
+        "epoch": radio.state()["epoch"],
+        "after": 0,
+    }
+    assert (
+        radio.transmit("player", "Three, say again", {**command, "addressee": 3}, "a")[
+            "frequency_hz"
+        ]
+        == hz
+    )
+    assert spoken[-1] == "Three, ready."
+    for address in (None, "flight", "3", True, 17, 2, 5):
+        assert (
+            radio.transmit(
+                "player", "say again", {**command, "addressee": address}, "a"
+            )["frequency_hz"]
+            is None
+        )
+    assert (
+        radio.transmit("player", "Three, say again", {**command, "addressee": 3}, None)[
+            "frequency_hz"
+        ]
+        is None
+    )
+    radio.transmit("player", "say again", command, "a")
+    assert spoken[-1] == "Four, ready."

@@ -1302,6 +1302,10 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
         return miss
     if addressee is not None and tail and _radio_address_word(tail[0]):
         return miss
+    if addressee is not None and tail == ["say", "again"]:
+        if isinstance(addressee, int):
+            return MatchResult("radio_say_again", 1.0, True, radio_addressee=addressee)
+        return miss
     command = tail if addressee is not None else words
     match = _match_rules(rules, command) if rules and command else None
     if match is not None:

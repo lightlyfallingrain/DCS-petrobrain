@@ -250,13 +250,22 @@ def test_say_again_repeats_latest_full_status_after_callsign_acknowledgements(
             _until(tick, lambda: len(heard) == 5)
             assert heard[-1] == "Three, Status 3."
 
+            speech.say(2, "Two, later report.", "status")
+            _until(tick, lambda: len(heard) == 6)
+            worker.transmit("Three, say again", RADIO_SAY_AGAIN, None, 3)
+            _until(tick, lambda: len(heard) == 7)
+            assert heard[-1] == "Three, Status 3."
+            worker.transmit("Say again", RADIO_SAY_AGAIN, None)
+            _until(tick, lambda: len(heard) == 8)
+            assert heard[-1] == "Two, later report."
+
             mission += 1
             _until(tick, lambda: client._recall_floor == radio.state()["seq"])
             assert (
                 client.transmit("player", "Say again", {"command": RADIO_SAY_AGAIN})
                 is None
             )
-            assert len(heard) == 5
+            assert len(heard) == 8
         finally:
             speech.close()
             worker.close()

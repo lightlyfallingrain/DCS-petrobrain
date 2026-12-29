@@ -31,7 +31,8 @@ frequency before switching. Tune the cockpit to the destination and say
 Mi-24P presets. An unavailable preset leaves the wingmen on their frequency.
 
 Say “say again” over radio to hear the latest full message on the selected
-frequency from its original sender. Callsign-only replies and check-ins leave
+frequency from its original sender. Say “Three, say again” or use an
+individual callsign to hear that wingman’s latest full message. Callsign-only replies and check-ins leave
 the last full message eligible. The sender must still be on that frequency.
 
 For direct runs, enable body-layer's `--audio-events-host` on an address

@@ -10489,9 +10489,9 @@ def main() -> None:
                 radio_worker is not None
                 and not ambiguous
                 and slots is None
-                and addressee is None
+                and addressee != "flight"
             ):
-                radio_worker.transmit(transcript, token, None)
+                radio_worker.transmit(transcript, token, None, addressee)
             return False
         token = wingman_radio.token_for(transcript, token, ambiguous)
         if token == RADIO_CHECK_IN and (addressee != "flight" or slots is not None):
