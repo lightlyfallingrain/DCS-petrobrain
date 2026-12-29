@@ -177,3 +177,64 @@ def test_petrovich_speaks_on_the_cockpit_frequency() -> None:
             "correlation_id": "report-a",
         }
     ]
+
+
+def test_say_again_replays_radio_words_without_the_original_payload() -> None:
+    base_hz, other_hz = 125_000_000, 126_000_000
+    player_hz = base_hz
+    wingman = []
+    crew = []
+
+    def speak(text: str, hz: int, correlation: str | None) -> bool:
+        wingman.append((text, hz, correlation))
+        return True
+
+    def speak_petrovich(text: str, hz: int, correlation: str | None) -> bool:
+        crew.append((text, hz, correlation))
+        return True
+
+    radio = Radio(lambda: player_hz, speak, speak_petrovich=speak_petrovich)
+    radio.register("a", {"wingman-2": base_hz + 1_000, "wingman-3": base_hz})
+    radio.register("b", {"wingman-2": base_hz + 1_000, "wingman-4": other_hz})
+    epoch = radio.state()["epoch"]
+
+    def recall(after=0, service_epoch=epoch):
+        return radio.transmit(
+            "player",
+            "Say again.",
+            {"command": "radio_say_again", "epoch": service_epoch, "after": after},
+            "a",
+        )
+
+    assert recall()["frequency_hz"] is None
+    original = radio.transmit(
+        "wingman-2", "Two, speed one hundred.", {"kind": "readback"}, "a", "initial"
+    )
+    radio.transmit("wingman-3", "Three.", {"callsign_only": True}, "a")
+    radio.transmit("wingman-4", "Four, ready.", {}, "b")
+    assert recall(service_epoch="old")["frequency_hz"] is None
+    assert recall(after=original["seq"])["frequency_hz"] is None
+    assert recall()["frequency_hz"] == base_hz + 1_000
+    assert wingman[-1] == ("Two, speed one hundred.", base_hz + 1_000, None)
+    assert recall()["frequency_hz"] == base_hz + 1_000
+    assert wingman[-2:] == [("Two, speed one hundred.", base_hz + 1_000, None)] * 2
+
+    # An identically named member on another host cannot speak for the owner.
+    radio.register("a", {"wingman-2": other_hz, "wingman-3": base_hz})
+    assert recall()["frequency_hz"] is None
+    player_hz = other_hz
+    assert recall()["frequency_hz"] == other_hz
+    assert wingman[-1] == ("Four, ready.", other_hz, None)
+    radio.transmit("petrovich", "Target data.", {"kind": "target_report"}, "a", "key")
+    repeat = recall()
+    assert crew == [("Target data.", other_hz, "key"), ("Target data.", other_hz, None)]
+    assert radio.receive("b", repeat["seq"] - 1, None)["transmissions"] == [
+        {
+            "seq": repeat["seq"],
+            "from": "petrovich",
+            "speech": "Target data.",
+            "data": {"kind": "repeat"},
+            "frequency_hz": other_hz,
+            "recipients": ["wingman-4"],
+        }
+    ]

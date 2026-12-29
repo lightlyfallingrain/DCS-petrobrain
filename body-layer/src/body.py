@@ -422,6 +422,7 @@ from wingbrain.mark_radio import MarkRadio
 from wingbrain.radio import WingmanRadio, WingmanSpeech, callsign
 from wingbrain.radio_client import (
     RADIO_CHECK_IN,
+    RADIO_SAY_AGAIN,
     RadioAddressee,
     RadioClient,
     valid_radio_addressee,
@@ -10483,6 +10484,15 @@ def main() -> None:
         slots: dict[str, int | str] | None,
         addressee: RadioAddressee,
     ) -> bool:
+        if token == RADIO_SAY_AGAIN:
+            if (
+                radio_worker is not None
+                and not ambiguous
+                and slots is None
+                and addressee is None
+            ):
+                radio_worker.transmit(transcript, token, None)
+            return False
         token = wingman_radio.token_for(transcript, token, ambiguous)
         if token == RADIO_CHECK_IN and (addressee != "flight" or slots is not None):
             return False

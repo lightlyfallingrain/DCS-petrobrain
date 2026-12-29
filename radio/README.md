@@ -30,6 +30,10 @@ frequency before switching. Tune the cockpit to the destination and say
 “Flight” for a check-in. Channel changes use the current mission's authored
 Mi-24P presets. An unavailable preset leaves the wingmen on their frequency.
 
+Say “say again” over radio to hear the latest full message on the selected
+frequency from its original sender. Callsign-only replies and check-ins leave
+the last full message eligible. The sender must still be on that frequency.
+
 For direct runs, enable body-layer's `--audio-events-host` on an address
 reachable by audio-adapter, and set audio-adapter's `--body-layer-url` to
 that listener (port 7806 by default). These playback events let replies

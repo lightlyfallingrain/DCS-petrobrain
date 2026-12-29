@@ -1257,15 +1257,17 @@ def _dragonfly_address(
 
 def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchResult:
     """Read the flight address, then match the radio rules as heard or
-    as their likely template (`_match_rules`). None of the intercom's
+    as their likely template (`_match_rules`). Recognize the bare repeat
+    request directly. None of the intercom's
     routing, legacy commands, sound phrases or template picks apply -- those
     are Petrovich's, and a radio call is for the wingmen. Nothing matched is
     a plain miss: body-layer drops it."""
     if text.lstrip().casefold().startswith(FIXED_CALLSIGN_NAME):
         text = re.sub(r"([,.:!?])(?=[A-Za-z])", r"\1 ", text)
-    words = strip_filler(
-        normalize_for_match(text), preserve=_RULE_FILLER_PRESERVE
-    ).split()
+    normalized = normalize_for_match(text)
+    if normalized.split() == ["say", "again"]:
+        return MatchResult("radio_say_again", 1.0, True)
+    words = strip_filler(normalized, preserve=_RULE_FILLER_PRESERVE).split()
     miss = MatchResult(token=None, match_ratio=0.0, verb_anchored=False)
     if not words:
         return miss
