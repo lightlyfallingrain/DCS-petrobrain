@@ -738,8 +738,12 @@ local function applyWingman(decoded, now)
         return
     end
     local ok, result = dostring("scripting", chunk)
-    goals[number] = { goalId = goalId, kind = decoded.kind, lastSeen = now }
     logi("wingman " .. tostring(number) .. " goal " .. tostring(goalId) .. ": " .. tostring(ok) .. " " .. tostring(result))
+    -- A follow heartbeat renews only a lease the scripting state installed.
+    if decoded.kind == "follow" and (not ok or result ~= "OK|follow") then
+        return
+    end
+    goals[number] = { goalId = goalId, kind = decoded.kind, lastSeen = now }
 end
 
 --: BL-B182: shows one checked text message; a bad one is dropped.

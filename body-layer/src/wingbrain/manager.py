@@ -594,6 +594,8 @@ class WingbrainManager:
                 theatre,
                 candidates=candidates,
                 attitude_rad=self._attitude_for(name, world_time),
+                detached=self._element is not None
+                and brain is self._element.members[1],
                 belief_time=now_sim if now_sim is not None else world_time,
                 sightline=partial(sightlines.check, brain)
                 if sightlines is not None

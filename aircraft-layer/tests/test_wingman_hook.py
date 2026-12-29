@@ -666,3 +666,41 @@ def test_four_uses_threes_motion_even_when_player_motion_differs() -> None:
         "Four setTask Mission x=442.91 z=3392.72 alt=650.00 BARO speed=53.85",
         "Four resetTask",
     ]
+
+
+@pytest.mark.parametrize(
+    "first_reply", ['"bridge unavailable", false', '"ERR|unit gone", true']
+)
+def test_follow_retry_installs_once_after_failed_bridge_or_script(
+    first_reply: str,
+) -> None:
+    lines = _run(
+        f"""
+        local bridge = net.dostring_in
+        local first = true
+        net.dostring_in = function(state, code)
+            if code:find('return "follow"', 1, true) then
+                print("INSTALL")
+                if first then
+                    first = false
+                    return {first_reply}
+                end
+            end
+            return bridge(state, code)
+        end
+        local command = {{ kind = "follow", goal_id = 1, leader = 1,
+            formation = "wedge", forward_m = -300, right_m = 300 }}
+        send(command)
+        frame(1)
+        send(command)
+        frame(1)
+        for i = 1, 14 do
+            send(command)
+            frame(1)
+        end
+        """
+    )
+    assert lines.count("INSTALL") == 2
+    calls = _calls(lines)
+    assert len(calls) == 1
+    assert calls[0].startswith("Two setTask Mission")

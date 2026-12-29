@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import pytest
-from test_wingbrain_radio import PlayerFeeds, Radio, _manager, _poll
+from test_wingbrain_radio import _M_PER_DEG_LAT, PlayerFeeds, Radio, _manager, _poll
 
 from rules.loader import DEFAULT_RULES_DIR
 from wingbrain.formation import follow_goal, supports_shape
 from wingbrain.manager import WINGBRAIN_TICK_S
 from wingbrain.radio_client import RadioCommand
+from wingbrain.triggers import WINGMAN_SEPARATED
+from wingbrain.wingbrain import SEPARATED_M
 
 
 def _heading(flight: Radio) -> None:
@@ -17,6 +19,19 @@ def _heading(flight: Radio) -> None:
             "Three, heading 320",
             "wingman_heading",
             {"heading_deg": 320},
+            frozenset({3}),
+            addressee=3,
+            four_heard=True,
+        )
+    )
+
+
+def _rejoin(flight: Radio) -> None:
+    flight.radio.receive(
+        RadioCommand(
+            "Three, rejoin formation",
+            "wingman_rejoin",
+            None,
             frozenset({3}),
             addressee=3,
             four_heard=True,
@@ -67,16 +82,7 @@ def test_wingbrain_formation_keeps_four_with_three(
     now = _poll(manager, now)
     assert four.goal_id == spread_id
 
-    flight.radio.receive(
-        RadioCommand(
-            "Three, rejoin formation",
-            "wingman_rejoin",
-            None,
-            frozenset({3}),
-            addressee=3,
-            four_heard=True,
-        )
-    )
+    _rejoin(flight)
     _poll(manager, now)
     assert three.goal is not None and three.goal.leader == 1
     assert four.goal is not None and four.goal.leader == 3
@@ -149,3 +155,38 @@ def test_supported_shapes_have_separate_slots_at_all_spacings(
             displacement = abs(fourth.forward_m or 0) + abs(fourth.right_m or 0)
             assert displacement > previous
             previous = displacement
+
+
+def test_formation_warns_and_rearms_except_for_detached_four(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 2)
+    feeds = PlayerFeeds()
+    manager = _manager(feeds, "Two", "Three", "Four")
+    flight = Radio(DEFAULT_RULES_DIR, manager)
+    now = _poll(manager, 0.0, ticks=2)
+    manager.take_triggers()
+
+    distant_lat = 42.0 + (SEPARATED_M + 200) / _M_PER_DEG_LAT
+    feeds.player_lat = distant_lat
+    now = _poll(manager, now, ticks=2)
+    assert manager.take_triggers() == [(WINGMAN_SEPARATED, n) for n in (2, 3, 4)]
+    now = _poll(manager, now, ticks=2)
+    assert manager.take_triggers() == []
+
+    feeds.player_lat = 42.0
+    now = _poll(manager, now, ticks=2)
+    feeds.player_lat = distant_lat
+    now = _poll(manager, now, ticks=2)
+    assert manager.take_triggers() == [(WINGMAN_SEPARATED, n) for n in (2, 3, 4)]
+
+    feeds.player_lat = 42.0
+    now = _poll(manager, now, ticks=2)
+    _heading(flight)
+    feeds.player_lat = distant_lat
+    now = _poll(manager, now, ticks=2)
+    assert manager.take_triggers() == [(WINGMAN_SEPARATED, 2)]
+
+    _rejoin(flight)
+    _poll(manager, now, ticks=2)
+    assert manager.take_triggers() == [(WINGMAN_SEPARATED, n) for n in (3, 4)]
