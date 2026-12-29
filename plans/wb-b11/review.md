@@ -1,0 +1,8 @@
+# Implementation review
+
+Reviewer · 14a89648788da62a95ce774f59aac2c71cdf149d · **NEEDS REVISION**
+
+1. The hook records a follow goal as installed even if the command bridge fails. In `applyWingman` in `aircraft-layer/dcs-export/petrobrain-mission-start-hook.lua`, the result of `dostring` is logged but does not gate the lease update. The duplicate-goal branch then treats every retry as a heartbeat. The Lua harness reproduced zero task calls after one transient bridge failure followed by 14 valid repeats of the same follow goal. A successfully installed follow goal should renew without reapplying. A failed install must remain retryable without claiming the lease. Verify both bridge failure and an unsuccessful scripting result.
+2. Assembled formation suppresses the existing separation warning and latch rearm. `Wingbrain._check_separation` treats every follow goal as intentional departure. In the body-layer radio fixture, displacing One by 3.2 km after four steady polls raises separation for Two, Three and Four in controller mode 0 and raises nothing in Wingbrain mode. Preserve separation handling for assembled followers while suppressing player-distance warnings for detached Four. Exercise separation, rearm and the detached exception.
+
+The numbered goal path, category selection, spacing, native Three-only comparison, DCS fallback and existing pair dispatch otherwise trace to E1–E4. The focused suites passed 117 body-layer, 134 aircraft-layer and 103 audio-adapter tests. Live flight comparison remains open. No user decision is needed for either fix. Return to implementation and re-review the resulting revision.
