@@ -7,12 +7,17 @@
 - [[WB-B9]] — Second element in a four-ship flight
 - [[WB-B10]] — Wingbrain response to fire on escorted units
 
+- [WB-B11](WB-B11.md) — Wingbrain formation flight
+- [WB-B12](WB-B12.md) — Visual contact and rejoin for Wingbrain formation flight
+- [WB-B13](WB-B13.md) — Select Wingbrain weapons by target type
+
 ## Deferred
 
-- [[WB-B1]] — Steering waypoints disturb the flight plan route
 - [[WB-B2]] — Take control of wingman flight right after takeoff
 
 ## Closed IDs
+
+- [WB-B1](WB-B1.md) — Steering waypoints disturb the flight plan route (rejected)
 
 - [[WB-B7]] — Incoming fire detection research
 
@@ -32,3 +37,5 @@
 - [[WB-B8]] — Cockpit mask
 - [[WB-B3]] — Formation options and radio command
 - [[WB-B5]] — Break turns
+- [WB-B14](WB-B14.md) — Wingbrain optics use
+- [WB-B15](WB-B15.md) — Send a mark to Wingbrain

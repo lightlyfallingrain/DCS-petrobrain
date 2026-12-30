@@ -15,7 +15,7 @@ from collections.abc import Iterator
 import pytest
 from shipped_rules import RADIO, SHIPPED
 
-from command_matcher import match_radio_transcript
+from command_matcher import match_radio_transcript, match_transcript
 from rule_patterns import RoutingProbeResult, RuleRegistry, compile_rules
 from server import TTSAdapterServer
 from stt_engine import Transcript
@@ -178,6 +178,8 @@ def test_a_radio_clip_matches_the_radio_rule_with_the_radio_prompt(
         "fly",
         "heading",
         "flight",
+        "say",
+        "again",
         "dragonfly",
         *RADIO_CALLSIGNS,
     }
@@ -272,6 +274,8 @@ def test_the_radio_prompt_biases_rules_and_addresses() -> None:
         "radar",
         "barometric",
         "flight",
+        "say",
+        "again",
         "dragonfly",
         *RADIO_CALLSIGNS,
     ]
@@ -287,8 +291,18 @@ def test_the_radio_prompt_biases_rules_and_addresses() -> None:
         ("Sixteen, heading 320", "wingman_heading", 16),
         ("Flight, speed 100", "wingman_speed", "flight"),
         ("Flight", "radio_check_in", "flight"),
+        ("Say again.", "radio_say_again", None),
+        ("Flight, say again", None, None),
+        ("Three, say again", "radio_say_again", 3),
+        ("3 say again", "radio_say_again", 3),
+        ("Dragonfly 13, say again", "radio_say_again", 3),
+        ("Dragonfly 1, say again", None, None),
+        ("-3 say again", None, None),
+        ("repeat", None, None),
         ("Dragonfly one, speed 100", "wingman_speed", "flight"),
         ("Dragonfly one two heading 320", "wingman_heading", 2),
+        ("Dragonfly won to heading 320", "wingman_heading", 2),
+        ("Dragonfly1 to heading 320", "wingman_heading", 2),
         ("Dragonfly 12, heading 320", "wingman_heading", 2),
         ("Dragonfly12, heading 320", "wingman_heading", 2),
         ("Dragonfly12,heading 320", "wingman_heading", 2),
@@ -326,6 +340,18 @@ def test_radio_addresses_survive_transcript_delivery(
     assert row.get("radio_addressee") == addressee
 
 
+def test_radio_status_resolves_a_callsign_by_sound() -> None:
+    match = match_radio_transcript("to status", RADIO)
+    assert match.token == "wingman_status"
+    assert match.radio_addressee == 2
+
+
+def test_named_radio_status_resolves_digits_by_sound() -> None:
+    match = match_radio_transcript("Dragonfly one to status", RADIO)
+    assert match.token == "wingman_status"
+    assert match.radio_addressee == 2
+
+
 def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -> None:
     registry = _compiled(("wingman_speed", "speed <speed_kmh:quantity>"))
     assert match_radio_transcript("speed 250", registry.rules).token == "wingman_speed"
@@ -358,6 +384,11 @@ def test_the_radio_matcher_reads_a_likely_template_but_never_guesses_a_value() -
         ),
         (
             "Two, set radio channel 0 R-828",
+            "wingman_radio_channel",
+            {"channel": 0, "radio": "R-828"},
+        ),
+        (
+            "Two, set radio channel 0 R eight to eight",
             "wingman_radio_channel",
             {"channel": 0, "radio": "R-828"},
         ),
@@ -402,6 +433,9 @@ def test_the_shipped_radio_rules_match_their_wording(
     [
         ("Flight, formation echelon left", "flight", "echelon left"),
         ("formation finger four", None, "finger four"),
+        ("Flight, formation echelon left tight", "flight", "echelon left:tight"),
+        ("formation wedge normal", None, "wedge:normal"),
+        ("formation spread four spread", None, "spread four:spread"),
         ("Two, formation wedge", 2, "wedge"),
     ],
 )
@@ -419,6 +453,17 @@ def test_shipped_formation_rule_parses_callsign_and_full_name(
 )
 def test_formation_requires_a_complete_supported_name(text: str) -> None:
     assert match_radio_transcript(text, RADIO).token is None
+
+
+@pytest.mark.parametrize("phrase", ["hold position", "hold position circle"])
+def test_hold_position_matches_the_shipped_rule(phrase: str) -> None:
+    match = match_radio_transcript(f"Two, {phrase}", RADIO)
+    assert match.radio_addressee == 2
+    assert match.token == "wingman_hold_position"
+
+
+def test_hold_position_hover_does_not_match_circle() -> None:
+    assert match_radio_transcript("Two, hold position hover", RADIO).token is None
 
 
 def test_the_radio_prompt_contains_formation_names() -> None:
@@ -450,6 +495,14 @@ def test_shipped_break_rule_parses_address_and_direction(
     assert not match.ambiguous
 
 
+@pytest.mark.parametrize("phrase", ["Three, rejoin", "Three, rejoin formation"])
+def test_shipped_rejoin_rule_keeps_threes_radio_address(phrase: str) -> None:
+    match = match_radio_transcript(phrase, RADIO)
+    assert match.radio_addressee == 3
+    assert match.token == "wingman_rejoin"
+    assert not match.ambiguous
+
+
 def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
     assert {rule.id for rule in RADIO} == {
         "wingman_speed",
@@ -459,6 +512,8 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
         "wingman_set_target",
         "wingman_engage",
         "wingman_disengage",
+        "wingman_rejoin",
+        "wingman_hold_position",
         "wingman_status",
         "wingman_formation",
         "wingman_cover_me",
@@ -511,3 +566,7 @@ def test_channel_prompt_includes_the_two_canonical_radio_names_once() -> None:
 )
 def test_bingo_acknowledgement_is_literal(speech: str) -> None:
     assert match_radio_transcript(speech, RADIO).token != "wingman_bingo_ack"
+
+
+def test_radio_repeat_has_a_separate_token_from_intercom() -> None:
+    assert match_transcript("say again").token == "say_again"

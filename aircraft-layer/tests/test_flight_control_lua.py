@@ -4349,9 +4349,8 @@ end
 pilot_args.roll = {start!r}
 """
 
-    #: The handover window this class checks against -- `write_bias_
-    #: fast_hold_max_s` (0.3 s on the shipped Mi-8 profile) at 140 Hz,
-    #: rounded up. Past this, the real one_law's own bank/heading hold
+    #: The handover window this class checks against: 0.3 s at 140 Hz,
+    #: longer than the Mi-8 profile's `write_bias_fast_hold_s`. Past this, the real one_law's own bank/heading hold
     #: (not this mechanism) is free to move the roll command for reasons
     #: that have nothing to do with the trim jolt -- out of scope here.
     _HANDOVER_FRAMES = 42

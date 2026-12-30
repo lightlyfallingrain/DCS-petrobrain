@@ -60,6 +60,7 @@ import argparse
 import logging
 import threading
 import time
+from pathlib import Path
 
 from api.server import DEFAULT_HOST as API_DEFAULT_HOST
 from api.server import DEFAULT_PORT as API_DEFAULT_PORT
@@ -231,6 +232,16 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--dcs-install",
+        type=Path,
+        default=None,
+        help=(
+            "DCS World install folder, read-only: serves each theatre's "
+            "towns.lua and beacons.lua to world-model (GET /dcs_files/...); "
+            "off when absent"
+        ),
+    )
+    parser.add_argument(
         "--debug-api",
         action="store_true",
         help=(
@@ -282,6 +293,7 @@ def main() -> None:
         mission_start_cache,
         host=args.mission_start_host,
         port=args.mission_start_port,
+        recovery_address=(args.wingman_host, args.wingman_port),
     )
     mission_start_receiver.open()
     mission_start_receiver_thread = threading.Thread(
@@ -346,6 +358,11 @@ def main() -> None:
     flight_desired_cache = FlightDesiredCache()
 
     debug_buffer = DebugBuffer() if args.debug_api else None
+    if args.dcs_install is not None and not (args.dcs_install / "Mods").is_dir():
+        logger.warning(
+            "--dcs-install %s has no Mods folder; towns.lua and beacons.lua will not be served",
+            args.dcs_install,
+        )
     if debug_buffer is not None:
         logger.info(
             "debug API on: /debug/trace, /debug/acks, /debug/pulse, /debug/profile"
@@ -405,6 +422,7 @@ def main() -> None:
         flight_desired_cache=flight_desired_cache,
         debug_buffer=debug_buffer,
         wingman_sender=wingman_sender,
+        dcs_install=args.dcs_install,
     )
     api.open()
     api_thread = threading.Thread(target=api.serve_forever, daemon=True)

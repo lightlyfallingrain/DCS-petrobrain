@@ -1,7 +1,9 @@
-# WM-B18 — a settlement polygon named "Ozurgeti" sits next to Kobuleti
+# WM-B18 — a settlement polygon named "Ozurgeti" sits next to Kobuleti — OBSOLETE
 
-- [ ] **WM-B18 — Caucasus: OSM settlement polygon labelled "Ozurgeti" (town, 22.6 km²) lies ~6 km
-  east-north-east of Kobuleti airfield, ~20 km from the real town.** #status/open · filed
+**Closed as obsolete 2026-12-30 (user):** settlements now come from gathered DCS building positions (WM-M14); the OSM import drops OSM settlements (`gather/osm_import.py`), so the mis-placed polygon exists only in old full-built Caucasus stores.
+
+- [x] **WM-B18 — Caucasus: OSM settlement polygon labelled "Ozurgeti" (town, 22.6 km²) lies ~6 km
+  east-north-east of Kobuleti airfield, ~20 km from the real town.** #status/done · filed
   2026-12-08 from the Ka-50 "Convoy Hunt" brief (`docs/acceptance/2026-12-08-brief-route-loadout-feedback.md`)
 
   `describe_position` at DCS x −315961, z 641100 (Convoy Hunt WP1) returned `nearest_settlement`

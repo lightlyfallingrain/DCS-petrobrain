@@ -16,11 +16,13 @@ import os
 import sqlite3
 from pathlib import Path
 
+from dcs_coords.projections import TmercParams
 from geometry import bbox_of
 from text_fold import fold_name
 
 from .models import ElevationGrid, Region, Source, StoredFeature, SurfaceGrid
 from .schema import create_schema
+from .theatre import write_projection
 
 
 def open_for_build(db_path: Path) -> sqlite3.Connection:
@@ -174,11 +176,14 @@ def insert_grid(conn: sqlite3.Connection, grid: ElevationGrid | SurfaceGrid) -> 
     return grid_id
 
 
-def create_store_if_missing(db_path: Path, region: Region) -> bool:
-    """Create an empty store with `region` at `db_path` unless a file is
+def create_store_if_missing(
+    db_path: Path, region: Region, projection: TmercParams | None = None
+) -> bool:
+    """Create an empty store with `region` (and a fitted `projection`, for
+    a terrain outside `THEATRE_PROJECTIONS`) at `db_path` unless a file is
     there; True when created. A store built incrementally from gathered
     data starts this way. Written to a temporary file and renamed, so a
-    reader never sees a store without its region row."""
+    reader never sees a store without its region row or projection."""
     if db_path.exists():
         return False
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -188,6 +193,8 @@ def create_store_if_missing(db_path: Path, region: Region) -> bool:
     try:
         create_schema(conn)
         insert_region(conn, region)
+        if projection is not None:
+            write_projection(conn, projection)
     finally:
         conn.close()
     try:
@@ -199,6 +206,25 @@ def create_store_if_missing(db_path: Path, region: Region) -> bool:
     finally:
         tmp_path.unlink(missing_ok=True)
     return True
+
+
+def delete_features_of_source(
+    conn: sqlite3.Connection, source_name: str, kind: str | None = None
+) -> int:
+    """Delete the features of every source named `source_name` (of `kind`
+    only, when given), uncommitted; the count deleted."""
+    query = (
+        "SELECT feature.id FROM feature JOIN source ON source.id = feature.source_id "
+        "WHERE source.name = ?"
+    )
+    params: tuple[str, ...] = (source_name,)
+    if kind is not None:
+        query += " AND feature.kind = ?"
+        params += (kind,)
+    stale = [(row[0],) for row in conn.execute(query, params)]
+    conn.executemany("DELETE FROM feature_bbox WHERE id = ?", stale)
+    conn.executemany("DELETE FROM feature WHERE id = ?", stale)
+    return len(stale)
 
 
 def replace_features_by_ref_prefix(

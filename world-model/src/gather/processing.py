@@ -25,7 +25,6 @@ from pathlib import Path
 
 import numpy as np
 
-from build.region import REGIONS
 from dcs_coords.snail import (
     canonical_snail_ref,
     dcs_to_snail,
@@ -34,10 +33,9 @@ from dcs_coords.snail import (
 )
 from probe_store.reader import load_grid_window, queried_cells_with_data
 from probe_store.schema import PROBE_SPACING_M
-from store.models import Region, Source, StoredFeature
+from store.models import Source, StoredFeature
 from store.schema import check_schema_version
 from store.writer import (
-    create_store_if_missing,
     insert_source,
     replace_features_by_ref_prefix,
 )
@@ -57,29 +55,6 @@ _NEIGHBOUR_STEP_M = 1000.0
 
 def theatre_store_path(world_model_dir: Path, theatre: str) -> Path:
     return world_model_dir / f"{theatre.lower()}-full.sqlite"
-
-
-def ensure_theatre_store(world_model_dir: Path, theatre: str) -> bool:
-    """Create the theatre's store, empty but for its region row, unless it
-    exists. False also when the theatre has no registered full region."""
-    definition = REGIONS.get(f"{theatre.lower()}-full")
-    if definition is None or definition.theatre != theatre:
-        return False
-    created = create_store_if_missing(
-        theatre_store_path(world_model_dir, theatre),
-        Region(
-            name=definition.name,
-            theatre=definition.theatre,
-            centre_x=definition.centre_x,
-            centre_z=definition.centre_z,
-            half_extent_x_m=definition.half_extent_x_m,
-            half_extent_z_m=definition.half_extent_z_m,
-            built_at=datetime.datetime.now(datetime.UTC).isoformat(),
-        ),
-    )
-    if created:
-        logger.info("created world-model store for %s", theatre)
-    return created
 
 
 def parent_cell(ref: str, depth: int) -> str | None:
@@ -193,7 +168,6 @@ class LandformProcessor:
         started = time.perf_counter()
         path = theatre_store_path(self._dir, self._theatre)
         try:
-            ensure_theatre_store(self._dir, self._theatre)
             store = sqlite3.connect(f"file:{path}?mode=rw", uri=True)
         except (sqlite3.Error, OSError) as exc:
             logger.warning("landform %s: store %s unavailable: %s", cell, path, exc)

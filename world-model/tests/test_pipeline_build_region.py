@@ -5,13 +5,9 @@ rather than required -- the two things Stage 1 changes about `build_region`
 OSM cache at all).
 
 `parse_towns_lua`/`parse_beacons_lua` are monkeypatched rather than reading
-real files: both raise `ValueError` unless their input has *exactly*
-`EXPECTED_TOWN_COUNT` (1,182) / `EXPECTED_BEACON_COUNT` (151) entries (a
-deliberate DCS-format-drift guard, see `dcs_data.towns`/`dcs_data.beacons`
-module docstrings), so a hand-written small fixture file cannot go through
-the real parsers -- this module tests `build_region`'s wiring, not those
-parsers, which already have their own fixture-based tests
-(`test_towns_lua.py`, `test_beacons_lua.py`).
+real files: this module tests `build_region`'s wiring, not those parsers,
+which have their own fixture-based tests (`test_towns_lua.py`,
+`test_beacons_lua.py`).
 """
 
 import logging
@@ -57,9 +53,9 @@ _TEST_REGION = RegionDefinition(
 def _patch_parsers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "build.pipeline.parse_towns_lua",
-        lambda path, theatre: [_ALEPPO_TOWN, _FAR_AWAY_TOWN],
+        lambda path: [_ALEPPO_TOWN, _FAR_AWAY_TOWN],
     )
-    monkeypatch.setattr("build.pipeline.parse_beacons_lua", lambda path, theatre: [])
+    monkeypatch.setattr("build.pipeline.parse_beacons_lua", lambda path: [])
 
 
 def test_build_region_rectangular_region_without_osm_cache(tmp_path: Path) -> None:

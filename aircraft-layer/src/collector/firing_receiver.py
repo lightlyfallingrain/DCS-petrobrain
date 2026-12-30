@@ -62,6 +62,7 @@ import time
 from types import TracebackType
 from typing import Final, Self
 
+from collector.firing_records import FiringRecords
 from schema.firing import (
     FiringEventBatch,
     FiringParseError,
@@ -334,6 +335,7 @@ class EmitterTracker:
         #: docstring on why), fed the same batches and cleared on the same
         #: mission-restart detection this `ingest()` does for `self._active`.
         self._own_weapons = OwnWeaponLedger()
+        self.firing_records = FiringRecords()
 
     def ingest(self, batch: FiringEventBatch) -> None:
         """Apply one poll's drained events, in order, then prune every
@@ -506,13 +508,33 @@ class FiringEventsReceiver:
     def _handle_datagram(self, data: bytes) -> None:
         try:
             envelope = json.loads(data.decode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             logger.debug(
                 "dropping malformed (non-JSON) firing-events datagram: %r", data
             )
             return
         if not isinstance(envelope, dict):
             logger.debug("dropping non-object firing-events datagram: %r", data)
+            return
+
+        if "firing_records" in envelope:
+            records = envelope["firing_records"]
+            now = envelope.get("model_time_s")
+            mission = envelope.get("mission")
+            if (
+                isinstance(records, str)
+                and isinstance(now, int | float)
+                and not isinstance(now, bool)
+                and 0 <= now <= 1e10
+                and isinstance(mission, str)
+                and 0 < len(mission) <= 64
+            ):
+                self._tracker.firing_records.ingest(
+                    records,
+                    float(now),
+                    mission,
+                    poll_complete=envelope.get("poll_complete") is True,
+                )
             return
 
         payload = envelope.get("payload")

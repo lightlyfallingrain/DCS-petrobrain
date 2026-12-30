@@ -41,7 +41,7 @@ import logging
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -201,6 +201,177 @@ class BuildReport:
     srtm_skipped: bool = False
 
 
+def ingest_osm_pbf(
+    region: RegionDefinition,
+    osm_pbf_path: Path,
+    store_path: Path,
+    built_at: str,
+    source_id: int,
+    emit: Callable[[list[StoredFeature]], None],
+) -> OsmIngestStats:
+    """Classify `osm_pbf_path`'s features for `region` and hand them to
+    `emit` in batches, tagged with `source_id`. Served from the OSM cache
+    beside `store_path` (`osm_cache.paths`) when it matches the file,
+    classifier and region; a miss parses the file and fills that cache.
+    `build_region` inserts the batches; `gather.osm_import` (WM-M16) keeps
+    some kinds for the theatre store."""
+    # Before parsing anything, check
+    # whether a valid classified-feature cache already exists
+    # for this exact `.osm.pbf` (by content hash, not path/mtime)
+    # + classifier rules + cache schema + region bbox. On a hit,
+    # skip the ~25-30+ minute pyosmium-parse-plus-`_classify_way`
+    # pass entirely and emit pre-classified rows instead (`osm_cache`).
+    cache_path = osm_cache_store_path(store_path)
+    cached_meta = load_cache_meta(cache_path)
+    expected_meta = OsmCacheMeta(
+        pbf_sha256=sha256_file(osm_pbf_path),
+        pbf_size_bytes=osm_pbf_path.stat().st_size,
+        classifier_version=CLASSIFIER_VERSION,
+        cache_schema_version=OSM_CACHE_SCHEMA_VERSION,
+        region_name=region.name,
+        centre_x=region.centre_x,
+        centre_z=region.centre_z,
+        half_extent_x_m=region.half_extent_x_m,
+        half_extent_z_m=region.half_extent_z_m,
+        built_at=built_at,
+    )
+
+    if cached_meta is not None and cache_meta_matches(cached_meta, expected_meta):
+        logger.info(
+            "osm_cache: %s matches current .osm.pbf/classifier/"
+            "region -- serving OSM overlay from cache, skipping "
+            "the parse",
+            cache_path,
+        )
+        cache_conn = sqlite3.connect(f"file:{cache_path}?mode=ro", uri=True)
+        try:
+            osm_stats = load_cached_stats(cache_conn)
+            # `osm_stats`' per-kind counts (recorded by the
+            # build that originally populated the cache) sum to
+            # the cache's exact row count, so this total is not
+            # itself an estimate -- only the *rate* used for the
+            # ETA is (see `progress.format_progress`'s
+            # `estimated` flag, not used here since `done`/
+            # `total` are exact counts).
+            total_cached_features = (
+                osm_stats.named_places
+                + osm_stats.water_features
+                + osm_stats.coastline_features
+                + osm_stats.settlement_features
+                + osm_stats.landcover_features
+            )
+            cache_read_progress = ThrottledProgress(
+                logger,
+                "osm_cache_read",
+                total=total_cached_features,
+                interval_s=_PROGRESS_LOG_INTERVAL_S,
+            )
+            inserted = 0
+            for batch in iter_cached_features(cache_conn, _OSM_CACHE_READ_BATCH_SIZE):
+                retagged = [replace(f, source_id=source_id) for f in batch]
+                emit(retagged)
+                inserted += len(retagged)
+                cache_read_progress.maybe_log(done=inserted)
+        finally:
+            cache_conn.close()
+        return osm_stats
+    else:
+        # Cache miss (absent, or any invalidation-key field
+        # mismatched) -- streams the file in bounded batches
+        # rather than parsing it into one whole-file
+        # `OsmFeatureSet` first -- at `syria-full` scale (~8.6M
+        # ways kept) that blows up memory severely enough to
+        # stall the run. Each batch's
+        # features are classified and committed immediately (a
+        # separate SQLite transaction per batch, not one atomic
+        # transaction for the whole stage) into one running
+        # `OsmIngestStats` shared by every batch. Each batch goes
+        # to `emit` as soon as it is classified; the caller makes a
+        # crash mid-stage harmless (the build recreates its store
+        # from scratch, the import writes nothing until the end).
+        #
+        # Every flushed batch is also written to the OSM cache
+        # under population at `tmp_path` -- one extra
+        # `insert_cached_features` call per batch, riding along
+        # on the one required pass over the file rather than a
+        # second pass, so a cache-miss build's cost is
+        # unchanged except for this write and the `sha256_file`
+        # read above.
+        osm_stats = OsmIngestStats()
+        tmp_path = osm_cache_tmp_path(store_path)
+        cache_populate_conn = open_osm_cache_for_populate(tmp_path)
+
+        def _flush_nodes(nodes: list[OsmNode]) -> None:
+            node_features = ingest_osm_nodes_batch(
+                nodes,
+                region.theatre,
+                region.centre_x,
+                region.centre_z,
+                region.half_extent_x_m,
+                region.half_extent_z_m,
+                source_id,
+                osm_stats,
+            )
+            emit(node_features)
+            insert_cached_features(cache_populate_conn, node_features)
+
+        def _flush_ways(ways: list[OsmWay]) -> None:
+            way_features = ingest_osm_ways_batch(
+                ways,
+                region.theatre,
+                region.centre_x,
+                region.centre_z,
+                region.half_extent_x_m,
+                region.half_extent_z_m,
+                source_id,
+                osm_stats,
+            )
+            emit(way_features)
+            insert_cached_features(cache_populate_conn, way_features)
+
+        def _flush_areas(areas: list[OsmArea]) -> None:
+            area_features = ingest_osm_areas_batch(
+                areas,
+                region.theatre,
+                region.centre_x,
+                region.centre_z,
+                region.half_extent_x_m,
+                region.half_extent_z_m,
+                source_id,
+                osm_stats,
+            )
+            emit(area_features)
+            insert_cached_features(cache_populate_conn, area_features)
+
+        try:
+            result = stream_features_from_pbf(
+                osm_pbf_path, _flush_nodes, _flush_ways, _flush_areas
+            )
+            osm_stats.relations_skipped = result.relations_skipped
+            osm_stats.multipolygon_relations_seen = result.multipolygon_relations_seen
+            osm_stats.ways_skipped_unresolved_nodes = (
+                result.ways_skipped_unresolved_nodes
+            )
+            finalize_cache(
+                cache_populate_conn,
+                tmp_path,
+                cache_path,
+                expected_meta,
+                osm_stats,
+            )
+        except BaseException:
+            # `finalize_cache` never ran, so nothing exists yet
+            # at `cache_path` -- the next build correctly sees
+            # "no cache". Close the population connection so the
+            # abandoned `.tmp` file isn't left with an open
+            # handle; the file itself is disk-usage noise, not a
+            # correctness hazard (see `osm_cache.writer`'s
+            # module docstring).
+            cache_populate_conn.close()
+            raise
+        return osm_stats
+
+
 def build_region(
     region: RegionDefinition,
     towns_lua_path: Path,
@@ -288,7 +459,7 @@ def build_region(
             ),
         )
         with _stage("towns.lua", 1):
-            towns = parse_towns_lua(towns_lua_path, region.theatre)
+            towns = parse_towns_lua(towns_lua_path)
             town_features = ingest_towns(
                 towns,
                 region.theatre,
@@ -313,7 +484,7 @@ def build_region(
             ),
         )
         with _stage("beacons.lua", 2):
-            beacons = parse_beacons_lua(beacons_lua_path, region.theatre)
+            beacons = parse_beacons_lua(beacons_lua_path)
             beacon_features, beacon_stats = ingest_beacons(
                 beacons,
                 region.centre_x,
@@ -341,180 +512,15 @@ def build_region(
                 ),
             )
             with _stage("OSM overlay (.osm.pbf)", 3):
-                # Before parsing anything, check
-                # whether a valid classified-feature cache already exists
-                # for this exact `.osm.pbf` (by content hash, not path/mtime)
-                # + classifier rules + cache schema + region bbox. On a hit,
-                # skip the ~25-30+ minute pyosmium-parse-plus-`_classify_way`
-                # pass entirely and copy pre-classified rows straight into
-                # the fresh base store instead (`osm_cache`).
-                cache_path = osm_cache_store_path(out_path)
-                cached_meta = load_cache_meta(cache_path)
-                expected_meta = OsmCacheMeta(
-                    pbf_sha256=sha256_file(osm_pbf_path),
-                    pbf_size_bytes=osm_pbf_path.stat().st_size,
-                    classifier_version=CLASSIFIER_VERSION,
-                    cache_schema_version=OSM_CACHE_SCHEMA_VERSION,
-                    region_name=region.name,
-                    centre_x=region.centre_x,
-                    centre_z=region.centre_z,
-                    half_extent_x_m=region.half_extent_x_m,
-                    half_extent_z_m=region.half_extent_z_m,
-                    built_at=built_at,
+
+                def _insert(features: list[StoredFeature]) -> None:
+                    insert_features(conn, features)
+                    for f in features:
+                        report.feature_counts[f.kind] += 1
+
+                report.osm_stats = ingest_osm_pbf(
+                    region, osm_pbf_path, out_path, built_at, osm_source_id, _insert
                 )
-
-                if cached_meta is not None and cache_meta_matches(
-                    cached_meta, expected_meta
-                ):
-                    logger.info(
-                        "osm_cache: %s matches current .osm.pbf/classifier/"
-                        "region -- serving OSM overlay from cache, skipping "
-                        "the parse",
-                        cache_path,
-                    )
-                    cache_conn = sqlite3.connect(f"file:{cache_path}?mode=ro", uri=True)
-                    try:
-                        osm_stats = load_cached_stats(cache_conn)
-                        # `osm_stats`' per-kind counts (recorded by the
-                        # build that originally populated the cache) sum to
-                        # the cache's exact row count, so this total is not
-                        # itself an estimate -- only the *rate* used for the
-                        # ETA is (see `progress.format_progress`'s
-                        # `estimated` flag, not used here since `done`/
-                        # `total` are exact counts).
-                        total_cached_features = (
-                            osm_stats.named_places
-                            + osm_stats.water_features
-                            + osm_stats.coastline_features
-                            + osm_stats.settlement_features
-                            + osm_stats.landcover_features
-                        )
-                        cache_read_progress = ThrottledProgress(
-                            logger,
-                            "osm_cache_read",
-                            total=total_cached_features,
-                            interval_s=_PROGRESS_LOG_INTERVAL_S,
-                        )
-                        inserted = 0
-                        for batch in iter_cached_features(
-                            cache_conn, _OSM_CACHE_READ_BATCH_SIZE
-                        ):
-                            retagged = [
-                                replace(f, source_id=osm_source_id) for f in batch
-                            ]
-                            insert_features(conn, retagged)
-                            for f in retagged:
-                                report.feature_counts[f.kind] += 1
-                            inserted += len(retagged)
-                            cache_read_progress.maybe_log(done=inserted)
-                    finally:
-                        cache_conn.close()
-                    report.osm_stats = osm_stats
-                else:
-                    # Cache miss (absent, or any invalidation-key field
-                    # mismatched) -- streams the file in bounded batches
-                    # rather than parsing it into one whole-file
-                    # `OsmFeatureSet` first -- at `syria-full` scale (~8.6M
-                    # ways kept) that blows up memory severely enough to
-                    # stall the run. Each batch's
-                    # features are classified and committed immediately (a
-                    # separate SQLite transaction per batch, not one atomic
-                    # transaction for the whole stage) into one running
-                    # `OsmIngestStats` shared by every batch. Safe because
-                    # `open_for_build` always deletes-and-recreates
-                    # `out_path` from scratch, so a crash mid-stage never
-                    # leaves stale partial data mistaken for a complete
-                    # build -- the next build overwrites the file entirely
-                    # rather than resuming it.
-                    #
-                    # Every flushed batch is also written to the OSM cache
-                    # under population at `tmp_path` -- one extra
-                    # `insert_cached_features` call per batch, riding along
-                    # on the one required pass over the file rather than a
-                    # second pass, so a cache-miss build's cost is
-                    # unchanged except for this write and the `sha256_file`
-                    # read above.
-                    osm_stats = OsmIngestStats()
-                    tmp_path = osm_cache_tmp_path(out_path)
-                    cache_populate_conn = open_osm_cache_for_populate(tmp_path)
-
-                    def _flush_nodes(nodes: list[OsmNode]) -> None:
-                        node_features = ingest_osm_nodes_batch(
-                            nodes,
-                            region.theatre,
-                            region.centre_x,
-                            region.centre_z,
-                            region.half_extent_x_m,
-                            region.half_extent_z_m,
-                            osm_source_id,
-                            osm_stats,
-                        )
-                        insert_features(conn, node_features)
-                        insert_cached_features(cache_populate_conn, node_features)
-                        for f in node_features:
-                            report.feature_counts[f.kind] += 1
-
-                    def _flush_ways(ways: list[OsmWay]) -> None:
-                        way_features = ingest_osm_ways_batch(
-                            ways,
-                            region.theatre,
-                            region.centre_x,
-                            region.centre_z,
-                            region.half_extent_x_m,
-                            region.half_extent_z_m,
-                            osm_source_id,
-                            osm_stats,
-                        )
-                        insert_features(conn, way_features)
-                        insert_cached_features(cache_populate_conn, way_features)
-                        for f in way_features:
-                            report.feature_counts[f.kind] += 1
-
-                    def _flush_areas(areas: list[OsmArea]) -> None:
-                        area_features = ingest_osm_areas_batch(
-                            areas,
-                            region.theatre,
-                            region.centre_x,
-                            region.centre_z,
-                            region.half_extent_x_m,
-                            region.half_extent_z_m,
-                            osm_source_id,
-                            osm_stats,
-                        )
-                        insert_features(conn, area_features)
-                        insert_cached_features(cache_populate_conn, area_features)
-                        for f in area_features:
-                            report.feature_counts[f.kind] += 1
-
-                    try:
-                        result = stream_features_from_pbf(
-                            osm_pbf_path, _flush_nodes, _flush_ways, _flush_areas
-                        )
-                        osm_stats.relations_skipped = result.relations_skipped
-                        osm_stats.multipolygon_relations_seen = (
-                            result.multipolygon_relations_seen
-                        )
-                        osm_stats.ways_skipped_unresolved_nodes = (
-                            result.ways_skipped_unresolved_nodes
-                        )
-                        finalize_cache(
-                            cache_populate_conn,
-                            tmp_path,
-                            cache_path,
-                            expected_meta,
-                            osm_stats,
-                        )
-                    except BaseException:
-                        # `finalize_cache` never ran, so nothing exists yet
-                        # at `cache_path` -- the next build correctly sees
-                        # "no cache". Close the population connection so the
-                        # abandoned `.tmp` file isn't left with an open
-                        # handle; the file itself is disk-usage noise, not a
-                        # correctness hazard (see `osm_cache.writer`'s
-                        # module docstring).
-                        cache_populate_conn.close()
-                        raise
-                    report.osm_stats = osm_stats
         elif osm_cache_path is not None and osm_cache_path.exists():
             osm_source_id = insert_source(
                 conn,

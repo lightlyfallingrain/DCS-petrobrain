@@ -78,6 +78,13 @@ def test_open_probe_store_raises_on_theatre_mismatch(tmp_path: Path) -> None:
         open_probe_store(db_path, "Kola", _BASE_SCHEMA_VERSION)
 
 
+def test_open_probe_store_accepts_its_theatre_in_another_case(tmp_path: Path) -> None:
+    """WM-M17: a store created as "Syria" reopens for a mission's "syria"."""
+    db_path = tmp_path / "region-probe.sqlite"
+    open_probe_store(db_path, _THEATRE, _BASE_SCHEMA_VERSION).close()
+    open_probe_store(db_path, _THEATRE.lower(), _BASE_SCHEMA_VERSION).close()
+
+
 def test_open_probe_store_raises_on_base_schema_version_mismatch(
     tmp_path: Path,
 ) -> None:

@@ -180,7 +180,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--runway-probe-output", type=Path, default=None)
     args = parser.parse_args(argv)
 
-    entries = parse_beacons_lua(args.beacons, args.theatre)
+    entries = parse_beacons_lua(args.beacons)
 
     records = export_navaids(entries) + export_runway_axes(entries)
 

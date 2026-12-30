@@ -1,11 +1,6 @@
 # WB-B1 — Steering waypoints disturb the flight plan route
 
-- [>] **WB-B1 — If `[[WB-3]]` steers wingmen with a dynamic waypoint, the flight plan route can be
-  disturbed. Accepted in the first phase; to be fixed later.** #status/deferred Filed 2026-11-19
-  from `docs/concept/wingbrain.md`, "Flight control":
+- [x] **WB-B1 — REJECTED** on 2026-12-29 by the user.
 
-  > *"If using the dynamic waypoint solution, that may mess up with the flight plan route. In first
-  > phase, ignore that, let it happen. We'll fix it at some point."*
-
-  `[[WB-1]]` found the dynamic waypoint is the mechanism. The user noticed no F10 route change in
-  the probe flights.
+WB-3 uses dynamic steering waypoints, which may disturb the flight plan
+route. The user observed no F10 route change during the WB-1 probe flights.

@@ -26,6 +26,8 @@ class IngestOutcome(Enum):
     STORED = "stored"
     EMPTY_CELL = "empty_cell"
     INCOMPLETE = "incomplete"
+    #: A scenery cell over the object cap: asked again in its parts.
+    SPLIT = "split"
 
 
 def mark_empty_cell(conn: sqlite3.Connection, ref: str) -> None:

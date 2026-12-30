@@ -74,6 +74,10 @@ Two things that will bite:
   directories is an installed package, and the world-model and dcs-coords
   seams are both direct imports.
 
+Cockpit procedures and speech commands are loaded from `config/rules/`.
+Use the [rule migration guide](config/rules/README.md#port-a-custom-markdown-sequence)
+for any custom cockpit procedures still written as Markdown.
+
 ### Arguments
 
 | flag | required | meaning |
@@ -229,3 +233,49 @@ coverage.
 **Only scope detections appear, never naked-eye** — expected when targets are
 outside the ±60° cone, beyond their per-type range (truck ~3 km, T-72 ~3.5 km,
 infantry ~900 m), or terrain-occluded.
+
+## Compare formation controllers in DCS
+
+Use a player-led four-ship with AI in slots Two through Four. Start
+airborne, in contact on the same radio frequency and on a straight course
+at a steady speed comfortably within the follower speed range. For a Mi-24P
+flight, use 180 km/h and start with about 300 m between adjacent aircraft.
+
+Point `PETROBRAIN_TUNING` at a TOML file and restart body-layer for each
+run. Set `CONTROLLER` to the formation mode number.
+
+| Formation flight mode | `CONTROLLER` | Who handles formation |
+| --- | --- | --- |
+| Mode 1 | `1` | Wingbrain issues speed, altitude, and heading guidance. DCS flies the aircraft. |
+| Mode 2 | `2` | DCS keeps formation. Wingbrain passes along rejoin and formation-change commands. |
+
+For Mode 1, use:
+
+```toml
+[wingbrain.formation]
+CONTROLLER = 1
+```
+
+Repeat with `CONTROLLER = 2` for Mode 2. In that run, detachment steering
+applies to Three alone. Omitting the setting or setting it to `0` keeps
+paired WB-B9 steering.
+
+If your tuning file uses the previous numbering, swap `1` and `2` to
+keep the same controller.
+
+1. Say “Flight, formation wedge.” Observe that Two and Three track the
+   player and Four tracks Three. Use the same initial conditions for both runs.
+2. Say “Three, heading three two zero” from an initial heading near 290°.
+   Then order a second turn after Three steadies. Keep the player on the initial
+   course. Observe the displacement of Four from its slot relative to Three,
+   how it closes that displacement and the smallest separation.
+3. Say “Three, rejoin formation.” Record the time and configuration in
+   which the element rejoins. In Mode 1, repeat with
+   “Flight, formation wedge tight” and “Flight, formation wedge spread.”
+4. Record any aircraft that takes over from formation for its own order,
+   including whether it resumes formation on rejoin.
+
+Slot distances are estimates. Wingbrain falls back to native flight when a
+reference is unavailable, on the ground or outside the follower speed
+range. Record fallback or unsuccessful convergence alongside completed
+runs. Repeated waypoint response requires a live DCS observation.

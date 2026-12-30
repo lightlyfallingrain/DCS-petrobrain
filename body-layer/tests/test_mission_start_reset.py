@@ -271,13 +271,26 @@ _CREW_CONSOLE_PRESERVE = {
     # are re-populated synchronously by `body.py`'s own mission-restart
     # handler (see those two fields' own docstrings).
     "rule_runner",
+    "trigger_rule_runner",
+    "radio_rule_runner",
+    "wingman_trigger_runner",
+    "wingman_share_contact",
+    "wingman_playback_ended",
     "_ever_enabled_rule_ids",
 }
 
 
 def test_crew_console_reset_preserves_declared_fields_and_resets_rest() -> None:
     store = ContactStore()
-    crew_console = CrewConsole(store=store, silenced=True)
+    crew_console = CrewConsole(
+        store=store,
+        silenced=True,
+        trigger_rule_runner=lambda *_: ([], False),
+        radio_rule_runner=lambda *_: False,
+        wingman_trigger_runner=lambda *_: ([], False),
+        wingman_share_contact=lambda *_: False,
+        wingman_playback_ended=lambda *_: None,
+    )
     field_names = {f.name for f in dataclasses.fields(crew_console)}
     assert _CREW_CONSOLE_PRESERVE <= field_names, (
         "the preserve-set names a field CrewConsole no longer has"
@@ -559,7 +572,10 @@ def test_check_for_new_mission_arms_qnh_sync_on_first_event_adopted() -> None:
     assert runner.altimeter_qnh_sync.target_mmhg == 750.0
 
 
-def test_check_for_new_mission_arms_qnh_sync_on_genuine_reset() -> None:
+@pytest.mark.parametrize("recovered", [False, True])
+def test_check_for_new_mission_arms_qnh_sync_on_genuine_reset(
+    recovered: bool,
+) -> None:
     client = _FakeMissionStartClient()
     runner = ConsolePerceptionRunner(
         aircraft_client=cast(AircraftLayerClient, object())
@@ -573,6 +589,8 @@ def test_check_for_new_mission_arms_qnh_sync_on_genuine_reset() -> None:
         "atmosphere_type": None,
         "received_wall_clock_s": 0.0,
     }
+    if recovered:
+        client.event["recovered"] = True
     reset_happened = _check_for_new_mission(
         runner, None, MissionMemory(), cast(AircraftLayerClient, client)
     )
@@ -660,7 +678,10 @@ class _FakeMissionReadingClient:
         return ClientResults(route=route, status=None, bingo=bingo)
 
 
-def test_adopted_first_event_cold_start_never_requests_a_full_run() -> None:
+@pytest.mark.parametrize("recovered", [False, True])
+def test_adopted_first_event_cold_start_never_requests_a_full_run(
+    recovered: bool,
+) -> None:
     """Wiring-level proof: `_check_for_new_mission`'s first-event-adopted
     call site must pass `adopted=True` all the way through to
     `belief.briefing._apply_route_result`, so that once the deferred route
@@ -671,16 +692,24 @@ def test_adopted_first_event_cold_start_never_requests_a_full_run() -> None:
     silently kick off a full MI run."""
     key = "a" * 64
     start_client = _FakeMissionStartClient()
+    reading_client = _FakeMissionReadingClient()
+    runner = ConsolePerceptionRunner(
+        aircraft_client=cast(AircraftLayerClient, object())
+    )
+    if recovered:
+        assert not _check_for_new_mission(
+            runner, None, MissionMemory(), cast(AircraftLayerClient, start_client)
+        )
+        assert runner.mission_start_absent_seen
+
     start_client.event = {
         "sequence": 1,
         "mission_key": key,
         "theatre": "Syria",
         "received_wall_clock_s": 0.0,
     }
-    reading_client = _FakeMissionReadingClient()
-    runner = ConsolePerceptionRunner(
-        aircraft_client=cast(AircraftLayerClient, object())
-    )
+    if recovered:
+        start_client.event["recovered"] = True
 
     reset_happened = _check_for_new_mission(
         runner,
@@ -957,6 +986,114 @@ def test_maybe_switch_theatre_enters_refusal_mode_for_unknown_theatre(
     assert runner.world_model_conn is None
     assert runner.sources == []
     assert crew_console.refused is True
+
+
+def test_maybe_switch_theatre_refuses_a_path_shaped_theatre(tmp_path: Path) -> None:
+    """Checked to be a plain name before any store path is built."""
+    db_path = tmp_path / "syria-full.sqlite"
+    _build_region_store(db_path, "Syria")
+    runner = _runner_on(db_path, "Syria")
+    crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
+    before = set(tmp_path.iterdir())
+
+    _maybe_switch_theatre(
+        runner,
+        crew_console,
+        "../Syria",
+        tmp_path,
+        trace_sink=None,
+        forest_occlusion=False,
+    )
+
+    assert crew_console.refused is True
+    assert set(tmp_path.iterdir()) == before
+
+
+def test_maybe_switch_theatre_takes_an_unregistered_terrain_with_its_projection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WM-M17: a terrain absent from the registry works from the fitted
+    projection its store carries; without one it is refused."""
+    import dcs_coords
+    from dcs_coords.projections import THEATRE_PROJECTIONS
+    from store.theatre import write_projection
+
+    monkeypatch.setattr(dcs_coords, "_REGISTERED", {})
+    syria_path = tmp_path / "syria-full.sqlite"
+    _build_region_store(syria_path, "Syria")
+    _build_region_store(tmp_path / "bare-full.sqlite", "Bare")
+    elsewhere_path = tmp_path / "elsewhere-full.sqlite"
+    _build_region_store(elsewhere_path, "Elsewhere")
+    conn = sqlite3.connect(elsewhere_path)
+    write_projection(
+        conn,
+        dataclasses.replace(
+            THEATRE_PROJECTIONS["Syria"], confidence="fitted", source="test"
+        ),
+    )
+    conn.close()
+    runner = _runner_on(syria_path, "Syria")
+    crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
+
+    _maybe_switch_theatre(
+        runner, crew_console, "Bare", tmp_path, trace_sink=None, forest_occlusion=False
+    )
+    assert crew_console.refused is True
+
+    _maybe_switch_theatre(
+        runner,
+        crew_console,
+        "Elsewhere",
+        tmp_path,
+        trace_sink=None,
+        forest_occlusion=False,
+    )
+    assert crew_console.refused is False
+    assert runner.theatre == "Elsewhere"
+    assert dcs_coords.has_projection("Elsewhere")
+    dcs_coords._dcs_to_wgs84_transformer.cache_clear()
+    dcs_coords._wgs84_to_dcs_transformer.cache_clear()
+
+
+def test_maybe_switch_theatre_takes_a_store_spelling_its_terrain_in_another_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WM-M17: gather made the store from the folder name; the mission's
+    spelling differs in case only. Accepted before gather has seen the
+    mission, for a fitted and a registered terrain alike."""
+    import dcs_coords
+    from dcs_coords.projections import THEATRE_PROJECTIONS
+    from store.theatre import write_projection
+
+    monkeypatch.setattr(dcs_coords, "_REGISTERED", {})
+    syria_path = tmp_path / "syria-full.sqlite"
+    _build_region_store(syria_path, "Syria")
+    elsewhere_path = tmp_path / "elsewhere-full.sqlite"
+    _build_region_store(elsewhere_path, "ELSEWHERE")
+    conn = sqlite3.connect(elsewhere_path)
+    write_projection(
+        conn,
+        dataclasses.replace(
+            THEATRE_PROJECTIONS["Syria"], confidence="fitted", source="test"
+        ),
+    )
+    conn.close()
+    runner = _runner_on(syria_path, "Syria")
+    crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
+
+    for theatre in ("Elsewhere", "syria"):
+        _maybe_switch_theatre(
+            runner,
+            crew_console,
+            theatre,
+            tmp_path,
+            trace_sink=None,
+            forest_occlusion=False,
+        )
+        assert crew_console.refused is False
+        assert runner.theatre == theatre
+    dcs_coords._dcs_to_wgs84_transformer.cache_clear()
+    dcs_coords._wgs84_to_dcs_transformer.cache_clear()
 
 
 def test_maybe_switch_theatre_enters_refusal_mode_when_store_not_built(

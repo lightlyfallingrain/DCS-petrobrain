@@ -264,12 +264,9 @@ def test_the_third_missions_own_take_hands_back_with_a_small_nose_and_bank_move(
 ):
     """BL-21 stage 3 review (point A, the third mission): a rate-limited stick crossing 0.80
     (pitch) / 0.48 (roll) -- real mechanical distances, not synthetic -- must hand back
-    (`handback_trim`) rather than commit `fast_write_bias`'s own untrustworthy give-up reading.
-    Reports how far the nose and bank move before that hand-back (the real mission's own nose
-    reached 26 deg, 3 s after the take, because nothing caught it until the law's own abnormal-
-    attitude hand-back; this guard catches it inside the fast fit's own hold window instead,
-    measured here at t=0.31 s with the nose at 4.4 deg and the bank at 3.6 deg -- an order of
-    magnitude earlier and smaller)."""
+    (`handback_trim`) once `fast_write_bias`'s estimate exceeds `write_bias_bound`, with the
+    nose and bank still small. Without that bound the real mission's nose reached 26 deg, 3 s
+    after the take, before the law's own abnormal-attitude hand-back."""
     driver = (
         _CONFIGURE_MI8
         + _RATE_LIMITED_PLANT.replace("__RESPONSE__", "1.0")

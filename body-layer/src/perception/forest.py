@@ -91,39 +91,17 @@ class ForestOcclusion:
     `WorldEnrichmentCache` is reused across `tick()` calls -- see that
     class's own docstring for the staleness this kind of cache accepts.
 
-    **`layers`/`class_tag`/`class_values` parameterise the layer/class
-    set**, so a settlement mask reuses this class -- one class, two
-    instances, no second copy: `body.py` builds a *second*
-    instance, `layers=("settlement",)`/`class_tag=None`, for `belief.
-    expected_area.area_visibility`'s `occluded` clause ("forest or
-    settlement landcover at A's believed point"), rather than forking a
-    sibling class that duplicates this one's cache/finiteness-guard logic.
-    Constructed with neither argument, it is the forest-only instance."""
+    Forest only: a settlement outline is no occluder. Its buildings are,
+    and DCS tests those itself on each sightline (`SEGMENT` search in the
+    LOS Hook)."""
 
     conn: sqlite3.Connection
     theatre: str
-    #: Which `store.models.StoredFeature.kind` rows `occluded` even looks
-    #: at (`store.reader.containing_polygons`'s own `kinds` parameter).
-    layers: tuple[str, ...] = ("landcover",)
-    #: The tag key to test `class_values` against, or `None` to treat
-    #: *any* polygon `containing_polygons` returns from `layers` as a hit,
-    #: with no further tag filter -- the settlement instance's own shape:
-    #: `kind == "settlement"` already identifies a settlement polygon by
-    #: construction, and `landcover_class` is present only on `landcover`
-    #: rows and *built-up* `settlement` rows, not on every settlement
-    #: (`store.models.StoredFeature`'s own docstring) -- filtering on it
-    #: here would silently drop a named place-area settlement that is not
-    #: also built-up landuse.
-    class_tag: str | None = "landcover_class"
-    class_values: frozenset[str] = FOREST_LANDCOVER_CLASSES
     _cache: dict[tuple[int, int], bool] = field(default_factory=dict, repr=False)
 
     def occluded(self, x: float, z: float) -> bool:
-        """`True` iff `(x, z)` falls inside a mapped polygon of one of
-        `layers`, matching `class_values` on `class_tag` (or any such
-        polygon at all, when `class_tag` is `None`) -- for the default
-        forest instance, a `landcover` polygon whose `landcover_class` is
-        one of `FOREST_LANDCOVER_CLASSES`. `inner_rings` honoured by
+        """`True` iff `(x, z)` falls inside a `landcover` polygon whose
+        `landcover_class` is one of `FOREST_LANDCOVER_CLASSES`. `inner_rings` honoured by
         `containing_polygons` itself, so a clearing inside a wood
         correctly answers `False`. `theatre` is held but not yet
         consulted -- `containing_polygons` takes no theatre argument;
@@ -162,13 +140,10 @@ class ForestOcclusion:
         if cached is not None:
             return cached
 
-        candidates = containing_polygons(self.conn, list(self.layers), x, z)
-        if self.class_tag is None:
-            result = len(candidates) > 0
-        else:
-            result = any(
-                feature.tags.get(self.class_tag) in self.class_values
-                for feature in candidates
-            )
+        candidates = containing_polygons(self.conn, ["landcover"], x, z)
+        result = any(
+            feature.tags.get("landcover_class") in FOREST_LANDCOVER_CLASSES
+            for feature in candidates
+        )
         self._cache[key] = result
         return result

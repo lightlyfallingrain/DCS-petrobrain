@@ -40,7 +40,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-28. Read left to right and say the words on each node in order. Dashed arrows show optional words.</p>
+  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-30. Read left to right and say the words on each node in order. Dashed arrows show optional words.</p>
   <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
   <p>A half-heard command still needs its first word to sound right: “candle task” cancels the task, “be careful” does nothing. Every command's wording now comes from the rule files: reword a command in <code>body-layer/config/rules/</code>, restart, and he hears and matches the new wording; the old one stops working.</p>
 </header>
@@ -273,15 +273,19 @@ flowchart LR
   S(["speed"]) --> K["km/h"]
   H(["heading · fly heading"]) --> D["three digits"]
   A(["altitude"]) --> M["meters"] -.-> R["radar · barometric"]
-  FM(["Flight, formation"]) --> FS{{"formation name"}}
+  FM(["Flight, formation"]) --> FS{{"formation name"}} -.-> FSp["tight · normal · spread (Wingbrain)"]
   CM(["cover me"]) --> CW["temporary stock Cover Me request for the whole flight"]
-  WB(["break ⟵ new"]) --> WD["left · right"] --> WJ["90° waypoint leg, then rejoin"]
+  WB(["break"]) --> WD["left · right"] --> WJ["90° waypoint leg, then rejoin"]
   T(["set target · target"]) --> F{{"what or where · card 2"}} --> B["target readback"]
   E(["engage"]) -.-> G{{"what or where · card 2"}}
   E -.-> W(["with"])
   G -.-> W
   W --> V["guns · rockets · missiles"]
   E --> C["attack selected contact"]
+  HP(["hold position ⟵ new"]) -.-> HPO["circle"]
+  HP --> HC["circle at current position"]
+  HPO --> HC
+  RJ(["rejoin [formation]"]) --> RF["return to formation"]
   X(["abort · disengage · stop attack"]) --> J["rejoin and keep target"]
   WS(["status"]) --> SR["remaining weapons, total fuel, overall damage"]
   BK(["copy · roger"]) -.-> BF(["bingo fuel"])
@@ -289,11 +293,13 @@ flowchart LR
   TD(["send target data · transmit target data"]) -.-> TF{{"what or where · card 2"}}
   TD --> TR["Petrovich reports on selected frequency"]
   TF --> TR
+  SM(["send mark"]) --> SMN{{"mark number"}} --> SMT["to"] --> SMR{{"flight or callsign"}}
   RT(["set radio channel"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
   </pre></div>
   <p class="note">Wingmen call when a carried weapon type runs out or total fuel drops below the flight’s bingo threshold, set in Briefing → Loadout and defaulting to 200 kilograms. Say “copy” or “roger”, optionally followed by “bingo fuel”, to acknowledge the latest bingo call on your frequency. Say “Two, roger” to acknowledge wingman two. A wingman repeats its bingo warning after 20 seconds without acknowledgement.</p>
-  <p class="note">Say “Flight, formation wedge” when the whole flight is on your frequency. Helicopters can use wedge, echelon right, echelon left, front right, front left or column. Airplanes can use line abreast, trail, wedge, echelon right, echelon left, finger four or spread four.</p>
+  <p class="note">Say “Flight, formation wedge” when the whole flight is on your frequency. Helicopters can use wedge, echelon right, echelon left, front right, front left or column. Airplanes can use line abreast, trail, wedge, echelon right, echelon left, finger four or spread four. In Wingbrain formation Mode 1, add tight, normal or spread after the formation name.</p>
   <p class="note">Say “Two, cover me.” The temporary shortcut requests cover from the whole flight even when you name one wingman.</p>
+  <p class="note">In a four-ship led by One, say “Three, heading zero nine zero” to steer the second element. Heading, speed, altitude and “Three, rejoin” apply to Three and Four when both are on your frequency. Three gives the readback.</p>
   <p class="note">Say “Two, break left” or “Two, break right.” The waypoint is 90° to that side from Two’s current heading. Two is asked to fly at least 200 km/h, subject to aircraft limits, then rejoin.</p>
   <p class="note">For target sharing, start with a contact Petrovich knows about.</p>
   <ol class="note">
@@ -301,6 +307,8 @@ flowchart LR
     <li>On ICS, say “send target data armor two o’clock.” If Petrovich already has that contact selected, say “send target data.”</li>
     <li>Listen for Petrovich’s report on the selected frequency and the tuned wingmen’s readbacks. After Two reads back the matching report, he resumes the rocket engagement if the original order is still current.</li>
   </ol>
+  <p class="note">On ICS, say “send mark three to flight” or “send mark five to Dragonfly one two.” Petrovich says “Copy” and sends the mark’s snail grid on the selected frequency. The first addressed wingman to reply reads back the mark and grid.</p>
+  <p class="note">Say “say again” over radio to hear the latest full message on the selected frequency from its original sender. Say “Three, say again” to hear Three’s latest full message. Callsign-only acknowledgements are skipped.</p>
   <p class="note">For a preset change, try “Flight, set radio channel three R eight six three.” Listen for acknowledgments on the old frequency. Tune your radio to the destination and say “Flight” for a check-in.</p>
   <p class="note">Try “set target armor two o'clock”, then “engage with rockets”. Or say “engage armor” in one call. After “Target destroyed” the wingman rejoins and clears the selection.</p>
 </section>
@@ -332,6 +340,8 @@ flowchart LR
   "rule:wingman_radio_channel": 11,
   "rule:wingman_set_target": 11,
   "rule:wingman_engage": 11,
+  "rule:wingman_hold_position": 11,
+  "rule:wingman_rejoin": 11,
   "rule:wingman_disengage": 11,
   "rule:set_mark_snail": 8,
   "rule:turn_heading_relative": 9,
@@ -394,11 +404,12 @@ flowchart LR
   "rule:point": 7,
   "rule:where_is_it": 6,
   "rule:share_wingman_contact": 11,
+  "rule:send_wingman_mark": 11,
   "rule:cancel_task": 8,
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "f5ec1b9a8948e79f910bc380074680ea3f5fe1f61f5ade0a6e574431b9062766"
+ "rules_sha256": "e1f163535e334bdbb74a14ab0d134ac805cea2e82d6d3c509dccc345e832ec06"
 }
 </script>
 </div>

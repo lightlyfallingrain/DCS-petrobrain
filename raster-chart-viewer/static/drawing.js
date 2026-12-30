@@ -1699,7 +1699,29 @@
       // A second canvas, the overlay's size, for composing a layer that holds eraser strokes on
       // its own: "destination-out" there clears only that layer's lines.
       var layerCanvas = document.createElement("canvas");
-      var layerCtx = layerCanvas.getContext("2d");
+
+      // Retain a padded bitmap per cached layer so small pans can move it without
+      // replaying finished strokes. Budget backing pixels across all visible layers.
+      var STROKE_CACHE_MARGIN = 128;
+      var STROKE_CACHE_MAX_PIXELS = 8 * 1024 * 1024;
+      var strokeBitmaps = new Map();
+
+      function paintStroke(target, scale, widthPx, stroke) {
+        var eraser = stroke.color === ERASER;
+        target.globalCompositeOperation = eraser ? "destination-out" : "source-over";
+        drawStroke(target, eraser ? screenLineWidth(scale, stroke.widthPx, MIN_SCREEN_WIDTH_PX) : widthPx, stroke);
+      }
+
+      function resetBitmap(bitmap, width, height) {
+        if (bitmap.width !== width || bitmap.height !== height) {
+          bitmap.width = width;
+          bitmap.height = height;
+        }
+        var target = bitmap.getContext("2d");
+        target.setTransform(1, 0, 0, 1, 0, 0);
+        target.clearRect(0, 0, width, height);
+        return target;
+      }
 
       function drawStroke(ctx, widthPx, stroke) {
         if (stroke.points.length === 0) {
@@ -2023,18 +2045,25 @@
         // returns before the "open" event -- see onTierOpened): nothing to draw this frame. A
         // later update-viewport/animation/resize call catches it up.
         if (!state.enabled || !viewer.viewport) {
+          strokeBitmaps.clear();
           clearPointerCanvas();
           viewerElement.style.cursor = ""; // no pen or eraser off the 32m tier
           return;
         }
         ctx.save();
         ctx.scale(dpr, dpr);
-        var scale = computeScale();
+        var origin = toScreen([0, 0]);
+        var axisX = toScreen([1024, 0]);
+        var axisY = toScreen([0, 1024]);
+        var basis = [axisX[0] - origin[0], axisX[1] - origin[1],
+          axisY[0] - origin[0], axisY[1] - origin[1]];
+        var scale = Math.hypot(basis[0], basis[1]) / 1024;
         var widthPx = screenLineWidth(scale, MARKER_WIDTH_CHART_PX, MIN_SCREEN_WIDTH_PX);
-        // Every visible layer draws, in layer order; a hidden layer's strokes are skipped
-        // entirely, not just dimmed. A layer with no eraser stroke draws straight onto the
-        // overlay; one with eraser strokes is composed on layerCanvas first, erasing with
-        // "destination-out", then copied over.
+        var margin = STROKE_CACHE_MARGIN;
+        var bitmapWidth = canvas.width + 2 * margin;
+        var bitmapHeight = canvas.height + 2 * margin;
+        var bitmapPixels = bitmapWidth * bitmapHeight;
+        var nextBitmaps = new Map();
         var now = performance.now();
         var viewW = canvas.width / dpr;
         var viewH = canvas.height / dpr;
@@ -2095,34 +2124,71 @@
           }
         }
         function drawLayer(layer) {
-          var hasEraser = layer.strokes.some(function (stroke) {
-            return stroke.color === ERASER;
-          });
-          if (!hasEraser) {
-            drawHqMarks(ctx, layer);
-            layer.strokes.forEach(function (stroke) {
-              drawStroke(ctx, widthPx, stroke);
-            });
+          var strokes = layer.strokes;
+          var activeIndex = state.activeStroke ? strokes.indexOf(state.activeStroke) : -1;
+          var finishedCount = activeIndex < 0 ? strokes.length : activeIndex;
+          // An active stroke normally comes last. Use ordered replay if that invariant
+          // does not hold, or if another bitmap would exceed the backing pixel budget.
+          if (finishedCount === 0 || (activeIndex >= 0 && activeIndex !== strokes.length - 1) ||
+              (nextBitmaps.size + 1) * bitmapPixels > STROKE_CACHE_MAX_PIXELS ||
+              bitmapWidth > 4096 || bitmapHeight > 4096) {
+            drawUncachedLayer(layer);
             return;
           }
-          if (layerCanvas.width !== canvas.width || layerCanvas.height !== canvas.height) {
-            layerCanvas.width = canvas.width;
-            layerCanvas.height = canvas.height;
+          var cached = strokeBitmaps.get(layer);
+          var dx = cached ? (origin[0] - cached.origin[0]) * dpr : 0;
+          var dy = cached ? (origin[1] - cached.origin[1]) * dpr : 0;
+          if (!cached || cached.dpr !== dpr || cached.bitmap.width !== bitmapWidth ||
+              cached.bitmap.height !== bitmapHeight ||
+              !basis.every(function (value, i) { return Math.abs(value - cached.basis[i]) < 1e-9; }) ||
+              Math.abs(dx) > margin || Math.abs(dy) > margin ||
+              cached.strokes.length !== finishedCount ||
+              !cached.strokes.every(function (stroke, i) { return stroke === strokes[i]; })) {
+            var bitmap = cached ? cached.bitmap : document.createElement("canvas");
+            var target = resetBitmap(bitmap, bitmapWidth, bitmapHeight);
+            target.setTransform(dpr, 0, 0, dpr, margin, margin);
+            target.globalCompositeOperation = "source-over";
+            drawHqMarks(target, layer);
+            var finished = strokes.slice(0, finishedCount);
+            finished.forEach(function (stroke) { paintStroke(target, scale, widthPx, stroke); });
+            cached = { bitmap: bitmap, origin: origin, basis: basis, dpr: dpr, strokes: finished };
+            dx = dy = 0;
           }
-          layerCtx.setTransform(1, 0, 0, 1, 0, 0);
-          layerCtx.clearRect(0, 0, layerCanvas.width, layerCanvas.height);
-          layerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          drawHqMarks(layerCtx, layer);
-          layer.strokes.forEach(function (stroke) {
-            var eraser = stroke.color === ERASER;
-            layerCtx.globalCompositeOperation = eraser ? "destination-out" : "source-over";
-            drawStroke(layerCtx, eraser ? screenLineWidth(scale, stroke.widthPx, MIN_SCREEN_WIDTH_PX) : widthPx, stroke);
-          });
-          layerCtx.globalCompositeOperation = "source-over";
-          // In the context's own transform (CSS px), so a sliding, turning sheet takes
-          // this layer with it.
-          ctx.drawImage(layerCanvas, 0, 0, layerCanvas.width / dpr, layerCanvas.height / dpr);
+          nextBitmaps.set(layer, cached);
+          var sourceX = margin - dx;
+          var sourceY = margin - dy;
+          if (activeIndex >= 0 && state.activeStroke.color === ERASER) {
+            // Keep the live eraser on this layer, preserving both the cache and lower layers.
+            var scratch = resetBitmap(layerCanvas, canvas.width, canvas.height);
+            scratch.globalCompositeOperation = "source-over";
+            scratch.drawImage(cached.bitmap, sourceX, sourceY, canvas.width, canvas.height,
+              0, 0, canvas.width, canvas.height);
+            scratch.setTransform(dpr, 0, 0, dpr, 0, 0);
+            paintStroke(scratch, scale, widthPx, state.activeStroke);
+            ctx.drawImage(layerCanvas, 0, 0, viewW, viewH);
+          } else {
+            ctx.drawImage(cached.bitmap, sourceX, sourceY, canvas.width, canvas.height, 0, 0, viewW, viewH);
+            if (activeIndex >= 0) {
+              paintStroke(ctx, scale, widthPx, state.activeStroke);
+            }
+          }
         }
+
+        function drawUncachedLayer(layer) {
+          var hasEraser = layer.strokes.some(function (stroke) { return stroke.color === ERASER; });
+          var target = ctx;
+          if (hasEraser) {
+            target = resetBitmap(layerCanvas, canvas.width, canvas.height);
+            target.setTransform(dpr, 0, 0, dpr, 0, 0);
+          }
+          target.globalCompositeOperation = "source-over";
+          drawHqMarks(target, layer);
+          layer.strokes.forEach(function (stroke) { paintStroke(target, scale, widthPx, stroke); });
+          if (hasEraser) {
+            ctx.drawImage(layerCanvas, 0, 0, viewW, viewH);
+          }
+        }
+        strokeBitmaps = nextBitmaps;
         drawPointerTool(scale);
         ctx.restore();
       }

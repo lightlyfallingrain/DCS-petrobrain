@@ -40,12 +40,14 @@ import itertools
 import logging
 import math
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, Final
 
 import tuning
 from belief.contacts import ContactStore
 from belief.decay import certainty_of
+from belief.optic_policy import SIGHT_STEADY_RATE_LIMIT_DEG_S, is_steady
 from dcs_coords import wgs84_to_dcs
 from perception.association import WorldObjectCandidate
 from perception.emitters import is_burning
@@ -141,6 +143,18 @@ DAMAGED_COOLDOWN_S: Final[float] = tuning.real(
     status="judgement",
 )
 
+#: Maximum climb or descent rate for steady use of the simulated wingman sight.
+SIGHT_MAX_VERTICAL_SPEED_MPS: Final[float] = tuning.real(
+    "wingbrain.wingbrain.SIGHT_MAX_VERTICAL_SPEED_MPS",
+    3.0,
+    lo=0.25,
+    hi=8.0,
+    status="judgement",
+)
+
+_SIGHT_AIRCRAFT: Final = frozenset({"Mi-24P", "Mi-24V"})
+_SIGHT_MAX_BANK_RAD: Final = math.radians(20.0)
+
 #: Mean Earth radius for the short ground distances the separation check
 #: measures.
 _EARTH_RADIUS_M: Final = 6_371_000.0
@@ -194,7 +208,11 @@ class Wingbrain:
         self.next_tick_at = next_tick_at
         self.belief = ContactStore()
         self.perception = WingmanPerception()
+        self._sight_attitudes: deque[tuple[float, float, float, float]] = deque(
+            maxlen=2
+        )
         self.radio_objects = RadioObjectIndex()
+        self.marks: dict[int, str] = {}
         self._belief_time: float | None = None
         #: The belief contact the player set as this wingman's target (WB-7).
         self.target_contact: str | None = None
@@ -278,10 +296,14 @@ class Wingbrain:
                 exc,
             )
             return False
+        self.adopt_flight_goal(goal)
+        return True
+
+    def adopt_flight_goal(self, goal: Goal) -> None:
+        """Apply a resolved replacement goal, ending any pending engagement."""
         self.engaging = False
         self._pick_pending = False
         self._adopt(goal)
-        return True
 
     def _break_goal(self, direction: Direction | None) -> Goal:
         state = self.state
@@ -404,7 +426,36 @@ class Wingbrain:
             message.update(x=goal.x, z=goal.z)
         if goal.kind == "attack":
             message.update(target=goal.target, weapons=list(goal.weapons))
+        if goal.kind == "follow":
+            message.update(
+                leader=goal.leader,
+                forward_m=goal.forward_m,
+                right_m=goal.right_m,
+                formation=goal.formation,
+            )
         return message
+
+    def _sight_attitude_is_steady(self, ownship: OwnshipState | None) -> bool:
+        history = self._sight_attitudes
+        if ownship is None or self.unit_type not in _SIGHT_AIRCRAFT:
+            history.clear()
+            return False
+        sample = (
+            ownship.t_sim,
+            ownship.pitch_deg,
+            ownship.bank_deg,
+            ownship.heading_true_deg,
+        )
+        if not all(map(math.isfinite, sample)):
+            history.clear()
+            return False
+        if not history or sample[0] > history[-1][0]:
+            history.append(sample)
+        elif sample != history[-1]:
+            return False
+        # Keeping the prior distinct timestamp preserves the measured rate
+        # when a repeated simulator sample arrives with a deferred LOS answer.
+        return is_steady(tuple(history), rate_limit_deg_s=SIGHT_STEADY_RATE_LIMIT_DEG_S)
 
     def tick(
         self,
@@ -417,6 +468,7 @@ class Wingbrain:
         belief_time: float | None = None,
         sightline: SightlineGate | None = None,
         attitude_rad: tuple[float, float] | None = None,
+        detached: bool = False,
     ) -> None:
         """Update the wingman's state from this poll's snapshots, decide
         whether it is gone, and switch a fly-to at its point. `now` is
@@ -444,11 +496,29 @@ class Wingbrain:
                 bank_deg=math.degrees(bank),
                 aircraft_type=self.unit_type,
             )
+            velocity = state.velocity
+            sight_stable = (
+                self._sight_attitude_is_steady(
+                    ownship if attitude_rad is not None else None
+                )
+                and abs(bank) <= _SIGHT_MAX_BANK_RAD
+                and velocity is not None
+                and math.isfinite(velocity.x)
+                and math.isfinite(velocity.z)
+                and abs(velocity.y) <= SIGHT_MAX_VERTICAL_SPEED_MPS
+            )
             observations = self.perception.scan(
-                ownship, own_object_id, candidates, time.time(), sightline
+                ownship,
+                own_object_id,
+                candidates,
+                time.time(),
+                sightline,
+                sight_stable=sight_stable,
             )
             if observations:
                 self.belief.ingest(observations, ownship.t_sim)
+        else:
+            self._sight_attitudes.clear()
         if belief_time is not None and (
             self._belief_time is None or belief_time > self._belief_time
         ):
@@ -463,7 +533,7 @@ class Wingbrain:
             and isinstance(world_objects.get("objects"), list)
         ):
             self._attack_next(world_objects, unit_velocity)
-        self._check_separation(world_objects)
+        self._check_separation(world_objects, detached=detached)
         if self._absent(unit_velocity):
             if self._missing_since is None:
                 self._missing_since = now
@@ -537,13 +607,16 @@ class Wingbrain:
             return
         self._adopt(Goal(kind="rejoin"))
 
-    def _check_separation(self, world_objects: dict[str, Any] | None) -> None:
-        """`wingman-separated` once when a wingman flying formation (no goal,
-        or rejoining) is farther than `SEPARATED_M` from the player; again
-        only after it came back within `REJOINED_M`. A commanded wingman is
-        away on purpose, so the check waits until it is back in formation."""
+    def _check_separation(
+        self, world_objects: dict[str, Any] | None, *, detached: bool
+    ) -> None:
+        """Warn once for distance from the assembled flight and rearm nearby."""
         state = self.state
-        if state is None or (self.goal is not None and self.goal.kind != "rejoin"):
+        if (
+            state is None
+            or detached
+            or (self.goal is not None and self.goal.kind not in ("follow", "rejoin"))
+        ):
             return
         player = _player_position(world_objects)
         if player is None:

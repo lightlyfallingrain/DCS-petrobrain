@@ -34,20 +34,25 @@ fi
 # Root status row follows every milestone completion (user: "add a rule to update it at
 # merges"). "Update the row if the phase changed" is a judgement call that does not get made, so
 # this is mechanical: a push that flips a MILESTONE entry (<sub>/ROADMAP/<P>-<n>.md or
-# <P>-M<n>.md; backlog -B and work -W items do not count) to #status/done must also touch root
+# <P>-M<n>.md; backlog -B and work -W items do not count) to [x] must also touch root
 # ROADMAP.md. Fails open like the rest.
+# The first top-level checkbox is the milestone status. Compare both revisions
+# so editing the text of a completed milestone does not count as completion.
 done_flips=""
 while read -r path; do
     [ -n "$path" ] || continue
     printf '%s\n' "$path" | grep -qE '^[^/]+/ROADMAP/[A-Z]+-M?[0-9][0-9.]*\.md$' || continue
-    if git diff "$range" -- "$path" 2>/dev/null | grep -qE '^\+.*#status/done'; then
+    before=$(git show "origin/main:$path" 2>/dev/null | grep -im1 -E '^[-*] \[[][ x~?>]\]' || true)
+    after=$(git show "HEAD:$path" 2>/dev/null | grep -im1 -E '^[-*] \[[][ x~?>]\]' || true)
+    if printf '%s\n' "$after" | grep -qiE '^[-*] \[x\]' \
+       && ! printf '%s\n' "$before" | grep -qiE '^[-*] \[x\]'; then
         done_flips="${done_flips} $(basename "$path" .md)"
     fi
 done < <(git diff --name-only "$range" 2>/dev/null)
 if [ -n "$done_flips" ] \
    && ! git diff --name-only "$range" 2>/dev/null | grep -qx 'ROADMAP.md' \
    && ! git log --format=%B "$range" 2>/dev/null | grep -qi '\[root-roadmap: n/a\]'; then
-    reason="This push marks milestone(s)${done_flips} #status/done but does not touch root ROADMAP.md. Every milestone completion updates that subproject's row in root ROADMAP.md's status table, in the fixed shape: phase · last milestone done (date) · next · index link (root ROADMAP.md; .claude/skills/merge/SKILL.md). Fix: update the row, commit, push again. Deliberate exception (the row is already current): add '[root-roadmap: n/a]' to a commit message in this push."
+    reason="This push marks milestone(s)${done_flips} complete but does not touch root ROADMAP.md. Every milestone completion updates that subproject's row in root ROADMAP.md's status table, in the fixed shape: phase · last milestone done (date) · next · index link (root ROADMAP.md; .claude/skills/merge/SKILL.md). Fix: update the row, commit, push again. Deliberate exception (the row is already current): add '[root-roadmap: n/a]' to a commit message in this push."
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":%s}}' "$(printf '%s' "$reason" | jq -Rs .)"
     exit 0
 fi
@@ -61,7 +66,7 @@ merge_commits=$(git log --merges --format=%H "$range" 2>/dev/null) || exit 0
 subproject_src_pattern=""
 # Candidates from subprojects.sh --code; glob fallback, as in commit-quality-gate.sh, if the
 # script is missing.
-SUBS=$("$(dirname "$0")/subprojects.sh" --code 2>/dev/null) || SUBS=""
+SUBS=$(bash "$(dirname "$0")/subprojects.sh" --code 2>/dev/null) || SUBS=""
 [ -n "$SUBS" ] || SUBS=$(for d in */; do printf '%s\n' "${d%/}"; done)
 for sub in $SUBS; do
     [ -d "$sub/src" ] && [ -d "$sub/tests" ] || continue
@@ -105,9 +110,9 @@ roadmap_touched() {
             ROADMAP/*.md|*/ROADMAP/*.md) return 0 ;;
             ROADMAP.md|*/ROADMAP.md)
                 [ -f "$path" ] || continue
-                [ -x "$RESOLVER" ] || return 0
+                [ -f "$RESOLVER" ] || return 0
                 # --is-pointer exits 0 if it IS a pointer (so it does not count), 1 if it is not.
-                "$RESOLVER" --is-pointer "$path" >/dev/null 2>&1 || return 0
+                bash "$RESOLVER" --is-pointer "$path" >/dev/null 2>&1 || return 0
                 ;;
         esac
     done

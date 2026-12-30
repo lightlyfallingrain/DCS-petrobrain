@@ -1,9 +1,9 @@
 # Shared coordinate library
 
-Single source for DCS x/z, WGS84, MGRS/UTM and snail-grid conversions. Pure math only; no service, state or I/O.
+Single source for DCS x/z, WGS84, MGRS/UTM and snail-grid conversions. Pure math only; no service or I/O. Its one state is the process's registered fitted projections (`register_projection`).
 
 ## Constraints
-- Keep the registered theatre projections and provenance in `src/dcs_coords/projections.py`; verify against independent control points.
+- Keep the registered theatre projections and provenance in `src/dcs_coords/projections.py`; verify against independent control points. An unregistered terrain's projection is fitted (`fit.py`) by world-model and registered at run time by each consumer; it never overrides a registered one.
 - Runtime dependency is pyproj; numpy only for optional array helpers.
 - Consumers import by relative path (../dcs-coords/src in PYTHONPATH, pytest pythonpath and mypy_path), never via shared editable installs pointing back to another checkout.
 - Each consumer declares its own required dependencies. No duplicate converters or projection registries.

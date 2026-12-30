@@ -1,11 +1,11 @@
 # WM-M9 OSM (Geofabrik) full-theatre build — run instructions
 
-**Superseded by `../RUN.md`** for the actual commands to run — that page is the current,
-consolidated job (a)/job (b) procedure and is kept up to date; this document is kept for its
+**Superseded by `../RUN.md`** for the actual commands to run — that page's §5 is the current
+OSM preparation and import procedure; this document is kept for its
 recon/design narrative only. Three things changed since this document was written, all from
 `plans/osm-landcover-optimization/plan.md`, none reflected below:
 
-- **A new filter step, RUN.md §2.4**: `osmium tags-filter` against the committed
+- **A new filter step, RUN.md §5.1**: `osmium tags-filter` against the committed
   `tools/osm_tags_filter.txt`, run once after the merge (§4 below), before job (b) ever reads the
   file. Cuts the merged extract's node count by roughly 85-87% before parsing even starts.
 - **OSM no longer produces `road` features at all** — DCS's own `.routes` layer is the sole road

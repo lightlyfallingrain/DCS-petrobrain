@@ -67,8 +67,8 @@ Helicopter-landed/hovering detection is the only consumer.
 
 **Point probes.** A second, independent query rides the same poll: up to
 `MAX_PROBE_POINTS` *terrain points* (not units), pushed by the
-collector's `probe_points` command, each answered `land.isVisible`
-terrain-clear-or-not, **fail closed** (unlike `terrain_clear` above,
+collector's `probe_points` command, each answered clear only when
+`land.isVisible` and the `SEGMENT` building search both pass, **fail closed** (unlike `terrain_clear` above,
 which fails `True` on error -- see the Hook's own module docstring for
 why a probe answer must never guess "clear"). The answer **rides in the
 JSON envelope as its own optional key, never as an eighth pipe-delimited
@@ -169,11 +169,11 @@ class WingmanSightlines:
 
 @dataclass(frozen=True, slots=True)
 class ProbeAnswer:
-    """One queried point's own terrain-clear verdict -- `index` is its
+    """One queried point's terrain-and-buildings-clear verdict -- `index` is its
     position in the `probe_points` command's own `points` list (0-based),
     `clear` is `True`/`False`/`None`. **`None` means "cannot look", never
-    "empty"**: the Hook's own `land.getHeight`/`land.isVisible` pcall
-    failed, or this index was never answered at all -- both collapse to
+    "empty"**: the Hook's own `land.getHeight`/`land.isVisible`/building
+    search failed, or this index was never answered at all -- both collapse to
     the same fail-closed `None` on this side, since nothing downstream may
     ever treat an unanswered probe as a clear terrain point."""
 

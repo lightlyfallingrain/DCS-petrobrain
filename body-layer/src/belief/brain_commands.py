@@ -110,7 +110,7 @@ PLAIN_SLOT_TYPES: Final[dict[str, tuple[int, int, str]]] = {
 
 #: Slot types never given to the brain: a rule using one is not offered.
 NOT_FOR_BRAIN_SLOT_TYPES: Final[frozenset[str]] = frozenset(
-    {"IRSA", "callsign", "snail_digits"}
+    {"IRSA", "callsign", "mark_recipient", "snail_digits"}
 )
 
 #: At most one of these per command: the filters accept a single "where"

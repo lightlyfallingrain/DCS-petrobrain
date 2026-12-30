@@ -1,4 +1,4 @@
-"""Staleness guard for `config/sequences/triggers.md` -- same pattern as
+"""Staleness guard for `config/rules/triggers.md` -- same pattern as
 `test_tuning_defaults_toml.py`:
 regenerates in memory via the tool's own check mode and fails if the
 committed file no longer matches `belief.effector_sequences.
@@ -26,7 +26,7 @@ def test_triggers_md_matches_the_generator() -> None:
         check=False,
     )
     assert result.returncode == 0, (
-        "config/sequences/triggers.md is stale -- run "
+        "config/rules/triggers.md is stale -- run "
         "`python tools/render_triggers.py --write` and commit the result:\n"
         f"{result.stdout}{result.stderr}"
     )

@@ -7,10 +7,14 @@ their provenance/confidence tracked) per theatre. See `world-model/research/` fo
 the findings behind each registry entry.
 """
 
-from dataclasses import dataclass
-from typing import Literal
+import math
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from typing import Any, Literal, cast, get_args
 
-Confidence = Literal["provisional", "confirmed"]
+#: "fitted": computed at run time by `fit.fit_projection` from DCS's own
+#: position/lat-lon pairs, for a terrain absent from this registry.
+Confidence = Literal["provisional", "confirmed", "fitted"]
 
 
 @dataclass(frozen=True)
@@ -104,3 +108,56 @@ THEATRE_PROJECTIONS: dict[str, TmercParams] = {
         confidence="provisional",
     ),
 }
+
+
+_NUMBER_FIELDS = (
+    "central_meridian",
+    "false_easting",
+    "false_northing",
+    "scale_factor",
+    "lat_0",
+)
+
+
+def params_to_mapping(params: TmercParams) -> dict[str, Any]:
+    """`params` as plain JSON-able values; `params_from_mapping` reverses it."""
+    return asdict(params)
+
+
+def params_from_mapping(data: Mapping[str, Any]) -> TmercParams:
+    """Projection parameters read back from a store or over HTTP (WM-M17).
+    `ValueError` unless every number is finite and in range and source and
+    confidence are valid."""
+    numbers: dict[str, float] = {}
+    for name in _NUMBER_FIELDS:
+        value = data.get(name)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int | float)
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"projection {name} is not a finite number")
+        numbers[name] = float(value)
+    if not -180.0 <= numbers["central_meridian"] <= 180.0:
+        raise ValueError("projection central_meridian out of range")
+    if not -90.0 <= numbers["lat_0"] <= 90.0:
+        raise ValueError("projection lat_0 out of range")
+    if not 0.9 <= numbers["scale_factor"] <= 1.1:
+        raise ValueError("projection scale_factor out of range")
+    if not all(abs(numbers[n]) <= 1e8 for n in ("false_easting", "false_northing")):
+        raise ValueError("projection false easting/northing out of range")
+    source = data.get("source")
+    confidence = data.get("confidence")
+    if not isinstance(source, str) or len(source) > 1000:
+        raise ValueError("projection source invalid")
+    if confidence not in get_args(Confidence):
+        raise ValueError("projection confidence invalid")
+    return TmercParams(
+        central_meridian=numbers["central_meridian"],
+        false_easting=numbers["false_easting"],
+        false_northing=numbers["false_northing"],
+        scale_factor=numbers["scale_factor"],
+        lat_0=numbers["lat_0"],
+        source=source,
+        confidence=cast(Confidence, confidence),
+    )

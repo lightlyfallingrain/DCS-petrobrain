@@ -14,20 +14,26 @@ PYTHONPATH=src .venv/bin/python -m flight_radio \
 ```
 
 The service defaults to loopback port 7808. Configure body-layer with
-`--radio-url http://localhost:7808 --wingman-frequency-hz <Hz>`. Choose an
-available cockpit preset with that frequency for the Mi-24. The run script
-and launcher use the aircraft-layer and audio-adapter addresses from the
-existing environment file.
+`--radio-url http://localhost:7808` and point `--mission-interpreter-url` at
+the running Mission Interpreter. Once Mission Interpreter reads the active
+mission, wingmen join its Mi-24 R-863 channel 0 frequency. Select R-863
+channel 0 in the cockpit and say “Flight” to check in.
 
-For launcher setup, set `OPT_BODY_LAYER_RADIO_URL` and
-`OPT_BODY_LAYER_WINGMAN_FREQUENCY_HZ` in `petrobrain.env`, then enable
-both body-layer options in the launcher.
+The run script and launcher use the aircraft-layer and audio-adapter
+addresses from the existing environment file. For launcher setup, set
+`OPT_BODY_LAYER_RADIO_URL` in `petrobrain.env`, then enable the body-layer
+radio URL option.
 
 On the current frequency, say “Flight, set radio channel three R eight six
 three” or address one wingman by number. Wingmen acknowledge on their old
 frequency before switching. Tune the cockpit to the destination and say
 “Flight” for a check-in. Channel changes use the current mission's authored
 Mi-24P presets. An unavailable preset leaves the wingmen on their frequency.
+
+Say “say again” over radio to hear the latest full message on the selected
+frequency from its original sender. Say “Three, say again” or use an
+individual callsign to hear that wingman’s latest full message. Callsign-only replies and check-ins leave
+the last full message eligible. The sender must still be on that frequency.
 
 For direct runs, enable body-layer's `--audio-events-host` on an address
 reachable by audio-adapter, and set audio-adapter's `--body-layer-url` to
@@ -36,5 +42,6 @@ use a gap measured from the end of the previous line. Without events,
 the gap begins after the bounded playback timeout.
 
 Use `GET /state` to see registered wingmen. Set `--transmission-log` to append
-frequencies, speech, data and recipients to a JSONL file. The service logs
-transmissions to its normal output when no log file is supplied.
+frequencies, speech, data and recipients to a JSONL file. Each transmission
+also appears on stdout with its sequence number, sender and speech text,
+including transmissions without recipients.

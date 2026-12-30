@@ -101,9 +101,7 @@ def polled_args(registry: Mapping[str, EffectorDef]) -> dict[int, str]:
 
 
 def _row(effector: str, value: str) -> SwitchRow:
-    return SwitchRow(
-        condition=None, effector=effector, value=value, petrovich_says="", comment=""
-    )
+    return SwitchRow(effector=effector, value=value)
 
 
 def _press(button: str) -> list[Row]:

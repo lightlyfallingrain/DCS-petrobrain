@@ -148,3 +148,25 @@ def test_rules_are_dry_run_per_aircraft(tmp_path: Path) -> None:
     )
     assert "seat-copilot" not in out
     assert "unknown aircraft Mi24P" in out
+
+
+def test_custom_trigger_calls_are_checked_during_dry_runs(tmp_path: Path) -> None:
+    (tmp_path / "custom.lua").write_text(
+        """
+trigger.register("known")
+when.speech("probe", "probe", "always", function(s)
+    trigger.fire("known")
+end)
+when.trigger("known", "any", function()
+    trigger.fire("misspelt")
+end)
+""",
+        encoding="utf-8",
+    )
+    result = _check(tmp_path)
+    assert result.returncode == 1
+    assert (
+        "trigger 'known': trigger.fire: unknown custom trigger 'misspelt'"
+        in result.stdout
+    )
+    assert "rule 'probe'" not in result.stdout

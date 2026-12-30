@@ -35,7 +35,7 @@
 # THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-# absent: boresight erm juliett observ waypoint xray
+# absent: boresight dragonfly erm juliett observ waypoint xray
 a AX
 aaa T R IH P AX L EY
 abort AX B AO R T
@@ -71,6 +71,7 @@ cancel K AE N S AX L
 channel CH AE N AX L
 charlie CH AA R L IY
 check CH EH K
+circle S ER K AX L
 climb K L AY M
 clock K L AA K
 close K L OW S
@@ -179,6 +180,7 @@ nine N AY N
 niner N AY N ER
 nineteen N AY N T IY N
 ninety N AY N T IY
+normal N AO R M AX L
 north N AO R TH
 northeast N AO R TH IY S T
 northwest N AO R TH W EH S T
@@ -202,6 +204,7 @@ radar R EY D AA R
 radio R EY D IY OW
 radius R EY D IY AX S
 ready R EH D IY
+rejoin R IY JH OY N
 remember R IH M EH M B ER
 repeat R IH P IY T
 report R IY P AO R T
@@ -252,6 +255,7 @@ thirty TH ER D IY
 this DH IH S
 thousand TH AW Z AX N D
 three TH R IY
+tight T AY T
 to T UW
 trail T R EY L
 transmit T R AE N Z M IH T

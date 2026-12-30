@@ -8,8 +8,7 @@ independence: the only in-process exceptions are body-layer <->
 world-model and `dcs-coords`), so this file re-implements the same
 regex-over-text-blocks parse narrowly, for only what the navaid gate
 needs (id/callsign/type/DCS `x`/`z`); it does not carry world-model's own
-`EXPECTED_BEACON_COUNT` theatre registry or its `airfield_group`
-grouping, since neither is this tool's concern.
+`airfield_group` grouping, which is not this tool's concern.
 
 Two traps carried over from `world_model/src/dcs_data/beacons.py`'s own
 docstring, because they are properties of the file format, not of that

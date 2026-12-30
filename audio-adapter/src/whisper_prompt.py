@@ -285,7 +285,15 @@ def radio_prompt(rules: Sequence[CompiledRule], modes: frozenset[str]) -> str:
     )
     return " ".join(
         dict.fromkeys(
-            (*words, "flight", FIXED_CALLSIGN_NAME, *RADIO_CALLSIGNS, *radio_names)
+            (
+                *words,
+                "flight",
+                "say",
+                "again",
+                FIXED_CALLSIGN_NAME,
+                *RADIO_CALLSIGNS,
+                *radio_names,
+            )
         )
     )
 

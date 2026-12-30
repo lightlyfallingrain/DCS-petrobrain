@@ -8,7 +8,7 @@ again by unit category, so the bounds here are input limits, not flight
 limits.
 
     {"sequence": <int>, "number": <int>, "goal_id": <int>,
-     "kind": "fly"|"fly_to"|"hold"|"rejoin"|"attack", ...}
+     "kind": "fly"|"fly_to"|"hold"|"hold_position"|"rejoin"|"attack"|"follow", ...}
 
 | kind | fields |
 |---|---|
@@ -16,6 +16,7 @@ limits.
 | fly_to | x, z, speed_kmh, altitude_m, ref |
 | hold | x and z, or neither (where it is) |
 | rejoin | none |
+| follow | leader, forward_m, right_m, formation |
 | attack | target (DCS unit name), weapons (1-3 distinct of `atgm`, `cannon`, `rockets`, in preference order) |
 
 A formation request uses `{"kind": "formation", "sequence": <int>,
@@ -57,15 +58,20 @@ _FIELDS_BY_KIND: Final[dict[str, tuple[str, ...]]] = {
     "fly": ("heading_deg", *_FLIGHT_FIELDS),
     "fly_to": ("x", "z", *_FLIGHT_FIELDS),
     "hold": ("x", "z"),
+    "hold_position": (),
     "rejoin": (),
     "attack": ("target", "weapons"),
     "formation": ("formation",),
+    "follow": ("leader", "forward_m", "right_m", "formation"),
 }
 _BOUNDS: Final[dict[str, tuple[int, int]]] = {
     "sequence": (0, MAX_GOAL_ID),
     "number": (1, MAX_FLIGHT_NUMBER),
     "goal_id": (0, MAX_GOAL_ID),
     "heading_deg": (0, 359),
+    "leader": (1, 3),
+    "forward_m": (-3000, 3000),
+    "right_m": (-3000, 3000),
     "speed_kmh": (0, MAX_SPEED_KMH),
     "altitude_m": (0, MAX_ALTITUDE_M),
     "x": (-MAX_COORD_ABS_M, MAX_COORD_ABS_M),
@@ -106,6 +112,12 @@ def parse_wingman_command(data: Any) -> dict[str, Any]:
         command[key] = _checked(key, given[key])
     if kind == "hold" and ("x" in command) != ("z" in command):
         raise WingmanCommandError("'x' and 'z' come together or not at all")
+    if kind == "follow" and (command["number"], command["leader"]) not in (
+        (2, 1),
+        (3, 1),
+        (4, 3),
+    ):
+        raise WingmanCommandError("unsupported formation leader and follower")
     return command
 
 

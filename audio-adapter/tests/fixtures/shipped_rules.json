@@ -589,6 +589,14 @@
   "channel": "ics"
  },
  {
+  "id": "send_wingman_mark",
+  "patterns": [
+   "send mark <index:quantity> to <recipient:mark_recipient>"
+  ],
+  "category": "always",
+  "channel": "ics"
+ },
+ {
   "id": "set_altitude",
   "patterns": [
    "altitude <altitude_m:quantity> [<reference:radar|barometric>]"
@@ -815,9 +823,25 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_hold_position",
+  "patterns": [
+   "hold position [circle]"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_radio_channel",
   "patterns": [
    "set radio channel <channel:quantity> <radio:radio_name>"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
+  "id": "wingman_rejoin",
+  "patterns": [
+   "rejoin [formation]"
   ],
   "category": "wingman",
   "channel": "radio"

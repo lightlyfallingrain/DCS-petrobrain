@@ -31,3 +31,6 @@
   (`body-layer/src/wingbrain/`), own 1 Hz staggered tick, no shared mutable state. Census and stop events come from the mission-start hook; the collector serves
   `GET /flight_roster/latest`. Human members are skipped; another aircraft type still gets one.
   Late-activated or respawned members are not picked up.
+
+  A collector started during a mission recovers that mission's sequence and the surviving
+  members of its original roster from the mission-start hook. A mission reload is unnecessary.

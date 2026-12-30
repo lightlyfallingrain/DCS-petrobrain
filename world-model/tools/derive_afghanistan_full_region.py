@@ -51,8 +51,8 @@ def main() -> None:
     towns_path = Path(sys.argv[1])
     beacons_path = Path(sys.argv[2])
 
-    towns = parse_towns_lua(towns_path, "Afghanistan")
-    beacons = parse_beacons_lua(beacons_path, "Afghanistan")
+    towns = parse_towns_lua(towns_path)
+    beacons = parse_beacons_lua(beacons_path)
 
     xs: list[float] = []
     zs: list[float] = []

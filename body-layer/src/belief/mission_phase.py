@@ -103,8 +103,8 @@ class TaggedTheatre:
     """Local mirror of `runtime.compact.RuntimeMissionUnderstanding.theatre`'s
     `Tagged[str]` envelope --
     `value` is the plain DCS theatre name (e.g. `"Afghanistan"`), matched
-    exactly against `body.py`'s derived store path and
-    `dcs_coords.projections.THEATRE_PROJECTIONS`'s registry keys."""
+    exactly against `body.py`'s derived store path and the theatre's
+    projection (`dcs_coords.projection_for`)."""
 
     value: str
     epistemic_status: str

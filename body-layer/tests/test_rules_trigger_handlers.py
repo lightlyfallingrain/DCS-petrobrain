@@ -4,6 +4,7 @@ through the real sandbox. Synthetic rule files in `tmp_path`;
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -54,6 +55,8 @@ def _load(
     files: dict[str, str],
     console: CrewConsole | None = None,
     known_aircraft: frozenset[str] | None = None,
+    *,
+    now_sim: Callable[[], float | None] | None = None,
 ) -> tuple[RuleSet, RuleSandbox, _Tables, CrewConsole]:
     for name, text in files.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
@@ -63,6 +66,7 @@ def _load(
         console=console,
         validate_effector_row=_validate,
         request_effector_table=tables.request,
+        now_sim=now_sim,
     )
     sandbox = RuleSandbox()
     return (
@@ -555,3 +559,333 @@ def test_a_bad_aircraft_option_is_a_load_error_for_that_rule(
     assert all(message in f.reason for f in rule_set.failures)
     assert set(rule_set.rules) == {"ok"}
     assert rule_set.trigger_handlers == ()
+
+
+def test_custom_triggers_resolve_across_files_and_keep_context(tmp_path: Path) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a-listeners.lua": """
+when.trigger("foo-bar", "pilot", function() say("pilot") end,
+    {aircraft = {"Mi-24P"}})
+when.trigger("foo-bar", "any", function()
+    say("any")
+    trigger.fire("next")
+end)
+when.trigger("foo-bar", "wingman", function() say("wingman") end)
+when.trigger("next", "any", function() say("chained") end)
+when.trigger("tail", "any", function() say("tail") end)
+""",
+            "b-source.lua": """
+when.trigger("foo-bar", "any", function() say("same file") end)
+trigger.register("foo-bar")
+trigger.register("foo-bar")
+trigger.register("next")
+trigger.register("tail")
+when.speech("probe", "probe", "always", function(s)
+    say("before")
+    trigger.fire("foo-bar")
+    trigger.fire("tail")
+    say("after")
+end)
+when.trigger("seat-pilot", "any", function() trigger.fire("foo-bar") end)
+when.trigger("wingman-start", "wingman", function() trigger.fire("foo-bar") end)
+""",
+        },
+    )
+    assert rule_set.failures == ()
+    assert run_rule(rule_set, "probe", None, sandbox, "Mi-24P", role="pilot").lines == [
+        "before",
+        "after",
+        "pilot",
+        "any",
+        "same file",
+        "tail",
+        "chained",
+    ]
+    assert run_trigger_handlers(
+        rule_set, "seat-pilot", "pilot", sandbox, "UH-1H"
+    ).lines == ["any", "same file", "chained"]
+    assert run_trigger_handlers(
+        rule_set, "wingman-start", "wingman", sandbox, "Mi-24P"
+    ).lines == ["wingman"]
+
+
+def test_custom_trigger_load_diagnostics_are_isolated(tmp_path: Path) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": """
+trigger.register("discarded")
+error("discard the file")
+""",
+            "b.lua": """
+trigger.register("seat-pilot")
+trigger.register("")
+trigger.register("valid")
+trigger.fire("valid")
+when.trigger("discarded", "any", function() end)
+when.trigger("valid", "any", function() say("valid") end)
+when.trigger("seat-pilot", "any", function() trigger.fire("valid") end)
+""",
+        },
+    )
+    assert {failure.reason.splitlines()[0] for failure in rule_set.failures} >= {
+        "trigger.register: reserved name 'seat-pilot'",
+        "trigger.register: expected one nonempty trigger name",
+        "trigger.fire: only allowed inside handlers",
+        "when.trigger: unknown trigger 'discarded'",
+    }
+    assert len(rule_set.failures) == 5
+    assert run_trigger_handlers(rule_set, "seat-pilot", "pilot", sandbox).lines == [
+        "valid"
+    ]
+
+
+def test_a_reload_drops_old_custom_trigger_declarations(tmp_path: Path) -> None:
+    lua = tmp_path / "a.lua"
+    sandbox = RuleSandbox()
+    ctx = ActionContext(console=CrewConsole(store=ContactStore()))
+    lua.write_text(
+        'trigger.register("old")\nwhen.trigger("old", "any", function() end)\n',
+        encoding="utf-8",
+    )
+    assert RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx).failures == ()
+
+    lua.write_text(
+        'when.trigger("old", "any", function() end)\n',
+        encoding="utf-8",
+    )
+    reloaded = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    assert reloaded.trigger_handlers == ()
+    assert [failure.reason for failure in reloaded.failures] == [
+        "when.trigger: unknown trigger 'old'"
+    ]
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        'trigger.fire("unknown")',
+        'trigger.fire("seat-pilot")',
+        "trigger.fire(12)",
+        'trigger.fire("valid", -1)',
+        'trigger.fire("valid", "2")',
+        'trigger.fire("valid", true)',
+        'trigger.fire("valid", 0 / 0)',
+        'trigger.fire("valid", 1 / 0)',
+        'trigger.fire("valid", 1, 2)',
+        'trigger.register("too-late")',
+    ],
+)
+def test_invalid_trigger_calls_discard_origin_emissions(
+    tmp_path: Path, invalid: str
+) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": f"""
+trigger.register("valid")
+when.trigger("valid", "any", function() say("must not run") end)
+when.speech("probe", "probe", "always", function(s)
+    trigger.fire("valid", 0)
+    trigger.fire("valid", 2)
+    say("must be discarded")
+    {invalid}
+end)
+when.trigger("seat-pilot", "any", function() say("fresh dispatch") end)
+""",
+        },
+    )
+    assert rule_set.failures == ()
+    result = run_rule(rule_set, "probe", None, sandbox)
+    assert result.error and result.lines == []
+    assert rule_set.advance_delayed_triggers(100.0, sandbox, None).lines == []
+    assert rule_set.advance_delayed_triggers(103.0, sandbox, None).lines == []
+    assert run_trigger_handlers(rule_set, "seat-pilot", "pilot", sandbox).lines == [
+        "fresh dispatch"
+    ]
+
+
+def test_a_failed_custom_listener_preserves_root_and_sibling_lines(
+    tmp_path: Path,
+) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": """
+trigger.register("first")
+trigger.register("dropped")
+when.trigger("first", "any", function()
+    trigger.fire("dropped")
+    say("bad")
+    error("listener failed")
+end)
+when.trigger("first", "any", function() say("sibling") end)
+when.trigger("dropped", "any", function() say("must not run") end)
+when.speech("probe", "probe", "always", function(s)
+    trigger.fire("first")
+    say("root")
+end)
+when.trigger("seat-pilot", "any", function()
+    trigger.fire("first")
+    say("built-in")
+end)
+""",
+        },
+    )
+    speech = run_rule(rule_set, "probe", None, sandbox)
+    assert not speech.error
+    assert speech.lines == ["root", "sibling", "Action file error."]
+    builtin = run_trigger_handlers(rule_set, "seat-pilot", "pilot", sandbox)
+    assert builtin.error
+    assert builtin.lines == ["built-in", "sibling"]
+
+
+def test_custom_trigger_cycles_share_one_work_limit(tmp_path: Path) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": """
+trigger.register("loop")
+when.trigger("seat-pilot", "any", function() trigger.fire("loop") end)
+when.trigger("loop", "any", function()
+    say("iteration")
+    trigger.fire("loop")
+end)
+when.trigger("seat-pilot", "any", function() say("built-in sibling") end)
+when.trigger("seat-copilot", "any", function() say("next dispatch") end)
+""",
+        },
+    )
+    outcome = run_trigger_handlers(rule_set, "seat-pilot", "pilot", sandbox)
+    assert outcome.error
+    assert outcome.lines == ["iteration"] * 31 + ["built-in sibling"]
+    assert run_trigger_handlers(rule_set, "seat-copilot", "copilot", sandbox).lines == [
+        "next dispatch"
+    ]
+
+
+def test_delayed_triggers_run_once_at_the_deadline_in_original_role(
+    tmp_path: Path,
+) -> None:
+    sim_time = 100.0
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": """
+trigger.register("early")
+trigger.register("late")
+when.trigger("early", "pilot", function()
+    say("early pilot")
+    trigger.fire("late", 1)
+end, {aircraft = {"Mi-24P"}})
+when.trigger("early", "copilot", function() say("wrong seat") end)
+when.trigger("late", "pilot", function() say("late pilot") end)
+when.speech("probe", "probe", "always", function(s)
+    trigger.fire("late", 3)
+    trigger.fire("early", 1.5)
+    trigger.fire("late", 0)
+end)
+"""
+        },
+        now_sim=lambda: sim_time,
+    )
+    assert rule_set.failures == ()
+    assert run_rule(rule_set, "probe", None, sandbox, "Mi-24P", role="pilot").lines == [
+        "late pilot"
+    ]
+    assert rule_set.advance_delayed_triggers(101.49, sandbox, "Mi-24P").lines == []
+    sim_time = 101.5
+    assert rule_set.advance_delayed_triggers(sim_time, sandbox, "Mi-24P").lines == [
+        "early pilot"
+    ]
+    assert rule_set.advance_delayed_triggers(102.49, sandbox, "Mi-24P").lines == []
+    assert rule_set.advance_delayed_triggers(104.0, sandbox, "Mi-24P").lines == [
+        "late pilot",
+        "late pilot",
+    ]
+    assert rule_set.advance_delayed_triggers(104.0, sandbox, "Mi-24P").lines == []
+
+
+def test_delayed_trigger_overflows_are_logged_and_accepted_events_stay_queued(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": """
+trigger.register("deferred")
+when.trigger("deferred", "any", function() say("delivered") end)
+when.speech("probe", "probe", "always", function(s)
+    for i = 1, 33 do trigger.fire("deferred", 1) end
+end)
+"""
+        },
+        now_sim=lambda: 0.0,
+    )
+    assert rule_set.failures == ()
+    assert not run_rule(rule_set, "probe", None, sandbox).error
+    assert run_rule(rule_set, "probe", None, sandbox).error
+    assert capsys.readouterr().out == (
+        "Lua trigger queue overflow: 33 pending, 33 rejected (limit 64).\n"
+    )
+    first = rule_set.advance_delayed_triggers(1.0, sandbox, None)
+    assert not first.error
+    assert first.lines == ["delivered"] * 32
+    assert capsys.readouterr().out == (
+        "Lua trigger tick overflow: 1 due event(s) carried to the next tick.\n"
+    )
+    second = rule_set.advance_delayed_triggers(2.0, sandbox, None)
+    assert not second.error
+    assert second.lines == ["delivered"]
+    assert capsys.readouterr().out == ""
+    assert rule_set.advance_delayed_triggers(3.0, sandbox, None).lines == []
+
+
+def test_firing_events_delivers_isolated_lua_arrays(tmp_path: Path) -> None:
+    rule_set, sandbox, _, _ = _load(
+        tmp_path,
+        {
+            "firing.lua": """
+                when.trigger("firing-events", "any", function(events)
+                    if #events == 2
+                        and events[1].initiator == 11
+                        and events[1].initiator_class == "AAA"
+                        and events[1].initiator_position.y == 42
+                        and events[1].target_class == "aircraft"
+                        and events[1].hit == false
+                        and events[1].end_time == nil
+                        and events[1].ack == nil
+                        and events[2].id == nil
+                        and events[2].initiator == 22 then
+                        events[1].initiator_position.y = 0
+                        say("received")
+                    end
+                end)
+                when.trigger("firing-events", "any", function(events)
+                    if events[1].initiator_position.y == 42 then
+                        say("independent copy")
+                    end
+                end)
+            """,
+        },
+    )
+    assert not rule_set.failures
+    assert not run_trigger_handlers(rule_set, "firing-events", "pilot", sandbox).lines
+    records = [
+        {
+            "initiator": 11,
+            "initiator_class": "AAA",
+            "initiator_position": {"x": 1, "y": 42},
+            "target_class": "aircraft",
+            "hit": False,
+            "ack": "collector metadata",
+        },
+        {"initiator": 22, "id": "unrecognized metadata"},
+    ]
+    outcome = run_trigger_handlers(
+        rule_set, "firing-events", "pilot", sandbox, firing_events=records
+    )
+    assert outcome.lines == ["received", "independent copy"]
+    assert not outcome.error

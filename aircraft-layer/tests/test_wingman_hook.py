@@ -61,6 +61,11 @@ local function controller(name)
             local pt = t.params.route.points[1]
             call("setTask", string.format(" %s x=%s z=%s alt=%s %s speed=%s",
                 t.id, fmt(pt.x), fmt(pt.y), fmt(pt.alt), pt.alt_type, fmt(pt.speed)))
+            for _, task in ipairs(pt.task.params.tasks) do
+                local pr = task.params
+                call("waypointTask", string.format(" %s %s x=%s z=%s alt=%s speed=%s",
+                    task.id, pr.pattern, fmt(pr.point.x), fmt(pr.point.y), fmt(pr.altitude), fmt(pr.speed)))
+            end
         end,
         pushTask = function(_, t)
             local pr = t.params
@@ -92,6 +97,9 @@ function unit(name, category, playerName, coalitionId)
     u.isExist = function() return u.exists end
     u.getController = function() return ctrl end
     u.getPoint = function() return u.point end
+    u.getPosition = function() return { x = u.ahead or { x = 1, z = 0 } } end
+    u.getVelocity = function() return u.velocity or { x = 50, z = 0 } end
+    u.inAir = function() return true end
     u.getDesc = function() return { category = category } end
     u.getCoalition = function() return coalitionId or 2 end
     u.getID = function() return id end
@@ -123,7 +131,9 @@ function ammo(...)
     end
     UNITS.Two.ammo = list
 end
-lead.getGroup = function() return group end
+for _, member in ipairs(group:getUnits()) do
+    member.getGroup = function() return group end
+end
 
 SCRIPT = {
     world = { getPlayer = function() return lead end },
@@ -227,10 +237,10 @@ class TestCensusTable:
         assert "SEQUENCE\t1\t1" in lines
         assert "UNITS\tnil\tTwo\tnil\tFour" in lines
         sent = next(line for line in lines if line.startswith("SENT"))
-        assert sent == "SENT\tLead"
-        assert "Two\tMi-24P\t0\t2" in lines
-        assert "Three\tMi-24P\t1\t3" in lines
-        assert "Four\tMi-24P\t0\t4" in lines
+        assert sent == "SENT\tLead\t101"
+        assert "Two\tMi-24P\t0\t2\t102" in lines
+        assert "Three\tMi-24P\t1\t3\t103" in lines
+        assert "Four\tMi-24P\t0\t4\t104" in lines
 
 
 class TestFormation:
@@ -327,6 +337,53 @@ class TestGoals:
         assert _calls(_run(scenario)) == [
             "Four resetTask",
             "Four pushTask Orbit Circle x=10.00 z=20.00 alt=500.00 speed=nil",
+        ]
+
+    def test_circle_uses_each_units_fixed_waypoint_until_release(self) -> None:
+        scenario = (
+            _FLY
+            + """
+frame(0)
+UNITS.Two.velocity = {x = 0, z = 0}
+UNITS.Four.point.z = 2500
+UNITS.Four.velocity = {x = 350, z = 0}
+send({goal_id = 7, kind = "hold_position"})
+send({number = 4, goal_id = 8, kind = "hold_position"})
+frame(1)
+UNITS.Two.point.z = 2200
+send({goal_id = 7, kind = "hold_position"})
+send({number = 4, goal_id = 9, kind = "rejoin"})
+frame(1)
+frame(10)
+"""
+        )
+        calls = _calls(_run(scenario))
+        assert calls[0].startswith("Two setTask Mission")
+        assert sorted(calls[1:5]) == [
+            "Four setTask Mission x=1000.00 z=2500.00 alt=500.00 BARO speed=305.56",
+            "Four waypointTask Orbit Circle x=1000.00 z=2500.00 alt=500.00 speed=305.56",
+            "Two setTask Mission x=1000.00 z=2000.00 alt=500.00 BARO speed=11.11",
+            "Two waypointTask Orbit Circle x=1000.00 z=2000.00 alt=500.00 speed=11.11",
+        ]
+        assert calls[5:] == ["Four resetTask", "Two resetTask"]
+
+    def test_failed_circle_leaves_old_steering_and_release_clock(self) -> None:
+        lines = _run(
+            _FLY
+            + """
+frame(0)
+UNITS.Two.inAir = function() return false end
+send({goal_id = 7, kind = "hold_position"})
+UNITS.Two.point.z = 3400
+frame(1)
+frame(9)
+"""
+        )
+        assert any("ERR|unit on ground" in line for line in _logs(lines))
+        assert _calls(lines) == [
+            "Two setTask Mission x=1000.00 z=3500.00 alt=300.00 RADIO speed=55.56",
+            "Two setTask Mission x=1000.00 z=4900.00 alt=300.00 RADIO speed=55.56",
+            "Two resetTask",
         ]
 
     def test_rejoin_resets_and_stops_steering(self) -> None:
@@ -584,3 +641,185 @@ class TestMessage:
         )
         assert _texts(lines) == []
         assert any("message dropped" in log for log in _logs(lines))
+
+
+def test_follow_tracks_rotating_slot_and_releases_when_reference_slows() -> None:
+    calls = _calls(
+        _run("""
+        send({ kind = "follow", goal_id = 1, leader = 1,
+            formation = "wedge", forward_m = -300, right_m = 300 })
+        frame(1)
+        frame(1)
+        UNITS.Lead.ahead = { x = 0, z = 1 }
+        UNITS.Lead.velocity = { x = 0, z = 50 }
+        frame(1)
+        UNITS.Lead.velocity = { x = 0, z = 0 }
+        frame(1)
+        frame(1)
+    """)
+    )
+    assert calls == [
+        "Two setTask Mission x=2395.40 z=2550.34 alt=500.00 BARO speed=38.55",
+        "Two setTask Mission x=449.66 z=3395.40 alt=500.00 BARO speed=38.55",
+        "Two resetTask",
+    ]
+
+
+def test_follow_does_not_replace_a_task_on_stale_sequence_or_bad_pair() -> None:
+    assert (
+        _calls(
+            _run("""
+        send({ kind = "follow", sequence = 2, goal_id = 1, leader = 1,
+            formation = "wedge", forward_m = -300, right_m = 300 })
+        frame(1)
+        send({ kind = "follow", goal_id = 2, leader = 3,
+            formation = "wedge", forward_m = -300, right_m = 300 })
+        frame(1)
+    """)
+        )
+        == []
+    )
+
+
+def test_follow_releases_after_lease_expires() -> None:
+    calls = _calls(
+        _run("""
+        send({ kind = "follow", goal_id = 1, leader = 1,
+            formation = "wedge", forward_m = -300, right_m = 300 })
+        frame(1)
+        frame(11)
+    """)
+    )
+    assert len(calls) == 2
+    assert calls[0].startswith("Two setTask")
+    assert calls[1] == "Two resetTask"
+
+
+def test_four_uses_threes_motion_even_when_player_motion_differs() -> None:
+    calls = _calls(
+        _run(
+            """
+            UNITS.Three.getPlayerName = function() return nil end
+            UNITS.Four.getDesc = function() return { category = 1 } end
+            CALLBACKS.onSimulationStart()
+            CALLBACKS.onSimulationFrame()
+            UNITS.Three.point = { x = 1000, y = 650, z = 2300 }
+            UNITS.Three.ahead = { x = 0, z = 1 }
+            UNITS.Three.velocity = { x = 0, z = 50 }
+            send({ kind = "follow", sequence = 2, number = 4, goal_id = 1,
+                leader = 3, formation = "wedge", forward_m = -300, right_m = 300 })
+            frame(1)
+            UNITS.Three.getPosition = function() error("geometry unavailable") end
+            frame(1)
+            """
+        )
+    )
+    assert calls == [
+        "Four setTask Mission x=442.91 z=3392.72 alt=650.00 BARO speed=53.85",
+        "Four resetTask",
+    ]
+
+
+@pytest.mark.parametrize(
+    "first_reply", ['"bridge unavailable", false', '"ERR|unit gone", true']
+)
+def test_follow_retry_installs_once_after_failed_bridge_or_script(
+    first_reply: str,
+) -> None:
+    lines = _run(
+        f"""
+        local bridge = net.dostring_in
+        local first = true
+        net.dostring_in = function(state, code)
+            if code:find('return "follow"', 1, true) then
+                print("INSTALL")
+                if first then
+                    first = false
+                    return {first_reply}
+                end
+            end
+            return bridge(state, code)
+        end
+        local command = {{ kind = "follow", goal_id = 1, leader = 1,
+            formation = "wedge", forward_m = -300, right_m = 300 }}
+        send(command)
+        frame(1)
+        send(command)
+        frame(1)
+        for i = 1, 14 do
+            send(command)
+            frame(1)
+        end
+        """
+    )
+    assert lines.count("INSTALL") == 2
+    calls = _calls(lines)
+    assert len(calls) == 1
+    assert calls[0].startswith("Two setTask Mission")
+
+
+def test_expired_follow_stops_steering_while_release_retries() -> None:
+    calls = _calls(
+        _run(
+            """
+            send({ kind = "follow", goal_id = 1, leader = 1,
+                formation = "wedge", forward_m = -300, right_m = 300 })
+            local fly = { kind = "fly", number = 4, goal_id = 2,
+                heading_deg = 0, speed_kmh = 250, altitude_m = 500, ref = "msl" }
+            send(fly)
+            frame(1)
+
+            local bridge = net.dostring_in
+            local fail = true
+            net.dostring_in = function(state, code)
+                if fail and code:find("local n = 2", 1, true)
+                    and code:find(":resetTask()", 1, true) then
+                    fail = false
+                    return "bridge unavailable", false
+                end
+                return bridge(state, code)
+            end
+            UNITS.Lead.ahead = { x = 0, z = 1 }
+            UNITS.Lead.velocity = { x = 0, z = 50 }
+            UNITS.Four.point.x = 2000
+            send(fly)
+            frame(11)
+            frame(1)
+            """
+        )
+    )
+    assert [call.split(" Mission")[0] for call in calls] == [
+        "Four setTask",
+        "Two setTask",
+        "Four setTask",
+        "Two resetTask",
+    ]
+
+
+def test_successful_replacement_cancels_pending_follow_release() -> None:
+    calls = _calls(
+        _run(
+            """
+            send({ kind = "follow", goal_id = 1, leader = 1,
+                formation = "wedge", forward_m = -300, right_m = 300 })
+            frame(1)
+            local bridge = net.dostring_in
+            net.dostring_in = function(state, code)
+                if code:find('return "OK|rejoin"', 1, true) then
+                    net.dostring_in = bridge
+                    return "bridge unavailable", false
+                end
+                return bridge(state, code)
+            end
+            frame(11)
+            send({ kind = "hold", goal_id = 2 })
+            frame(1)
+            frame(1)
+            """
+        )
+    )
+    assert [call.split(" Mission")[0].split(" Circle")[0] for call in calls] == [
+        "Two setTask",
+        "Two resetTask",
+        "Two pushTask Orbit",
+    ]

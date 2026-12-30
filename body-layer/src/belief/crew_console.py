@@ -1354,7 +1354,7 @@ BRAIN_MAX_TOOL_ROUNDS: Final[int] = tuning.whole(
 #: text, overlay) hears exactly the same words each time.
 WORLD_MODEL_NOT_LOADED_REFUSAL: Final[str] = "system error, world model not loaded"
 
-#: The one-shot spoken line for "at least one effector sequence/registry
+#: The one-shot spoken line for "at least one effector registry/polled config
 #: file failed to load at startup," held until the SPU-8 intercom gate
 #: reads open (`drain_config_error`). Same "verbatim user wording" posture
 #: as `WORLD_MODEL_NOT_LOADED_REFUSAL`; the console banner (`body.py`'s
@@ -1383,7 +1383,7 @@ ALTIMETER_QNH_TIMEOUT_LINE: Final[str] = "Unable, altimeter pressure not set."
 #: file error'"* -- one fixed phrase, not a per-cause description; the
 #: stderr banner/log line `body.py` writes alongside it is the actual
 #: file/reason detail, same split `CONFIG_ERROR_LINE`'s own docstring
-#: describes for sequence files.
+#: describes for cockpit config.
 ACTION_FILE_ERROR_LINE: Final[str] = "Action file error."
 
 #: `body._resolve_command_reset`'s own one-shot spoken line for "the
@@ -2255,7 +2255,7 @@ class CrewConsole:
     )
 
     #: Set at startup (by `body.py`'s config-loading step) when at least
-    #: one effector registry/sequence file failed to load; drained by
+    #: one effector registry or polled config file failed to load; drained by
     #: `drain_config_error` the first poll the SPU-8 intercom gate reads
     #: open. Passed through `reset_for_new_mission` deliberately ("a
     #: mission restart does not clear it"), since it describes this
@@ -2474,9 +2474,8 @@ class CrewConsole:
         path (the field's own default is `None`). Check this list
         field-by-field against the class's own fields when adding one.
 
-        **`rule_runner` survives** -- the closure itself is built once by
-        `body.py` at process start, wrapping a holder that reload updates in
-        place, so nothing needs to rebuild it per mission.
+        Speech and trigger runners survive. Both are wired once by
+        `body.py` against the runtime whose rule set reloads each mission.
         `enabled_rule_ids` **and `rule_categories`** deliberately reset to
         their declared defaults (empty) and are **not** passed through --
         unlike `rule_runner`, they name *which* rules are currently enabled
@@ -2506,6 +2505,13 @@ class CrewConsole:
             config_error_pending=self.config_error_pending,
             command_reset_slow_pending=self.command_reset_slow_pending,
             rule_runner=self.rule_runner,
+            trigger_rule_runner=self.trigger_rule_runner,
+            # Radio callbacks are process wiring. Their owners expire
+            # mission state against the new roster.
+            radio_rule_runner=self.radio_rule_runner,
+            wingman_trigger_runner=self.wingman_trigger_runner,
+            wingman_share_contact=self.wingman_share_contact,
+            wingman_playback_ended=self.wingman_playback_ended,
             _ever_enabled_rule_ids=self._ever_enabled_rule_ids,
         )
 
@@ -2585,7 +2591,9 @@ class CrewConsole:
         self._print(lines, now_sim, bypass_gate=False, mentions=self._pending_mentions)
         return lines
 
-    def drain_events(self, now_sim: float) -> list[str]:
+    def drain_events(
+        self, now_sim: float, *, look_pending_ids: frozenset[str] | None = None
+    ) -> list[str]:
         """Speak at most one currently-unacknowledged event, chosen and
         rendered fresh from current belief by `self.scheduler.tick`
         (`belief.callouts.CalloutScheduler`, see that module's docstring
@@ -2604,7 +2612,11 @@ class CrewConsole:
         ordering. `self.scheduler.tick` still runs (so any event does get
         consumed out of the store rather than piling up to be spoken stale
         once refusal clears), its result is just never reached by `_print`
-        or returned to the caller -- drain and discard, not leave queued."""
+        or returned to the caller -- drain and discard, not leave queued.
+
+        `look_pending_ids` is passed straight to `tick` (`[[BL-B186]]`'s
+        deliberate look): the covered contacts the optics are not done
+        with, `None` when there are no optics."""
         target_task = self._active_attack_target_task()
         attack_run_target_contact_id = (
             target_task.contact_id if target_task is not None else None
@@ -2614,6 +2626,7 @@ class CrewConsole:
             now_sim,
             self.enrichment,
             attack_run_target_contact_id=attack_run_target_contact_id,
+            look_pending_ids=look_pending_ids,
         )
         if self.refused:
             return []
@@ -4075,6 +4088,14 @@ class CrewConsole:
             return [render_unable(outcome.reason or "NO_SUCH_COMMAND").text]
         return self._dispatch_rule(token, slots)
 
+    def stage_mark_send(self, send: Callable[[str | None], None]) -> bool:
+        """Bind the mark send to this speech dispatch's acknowledgement."""
+        state = self._dispatch_write_buffer_local
+        if not getattr(state, "mark_send_active", False):
+            return False
+        state.mark_send = send
+        return True
+
     def drain_pending_rule_dispatch(self, now_sim: float) -> list[str]:
         """The hold-and-retry. Called once per poll from `body.py`, beside
         `drain_ai_pilot_wheel_speech`, after `advance_parked_flight_state`
@@ -4290,12 +4311,20 @@ class CrewConsole:
         # `elif token in self.enabled_rule_ids` branch below) -- wait for
         # Lua.
         deferred_flight_readback = False
+        mark_send: Callable[[str | None], None] | None = None
         if token in self.enabled_rule_ids:
             self.rule_speech_context = (now_sim, correlation_id, token)
+            dispatch = self._dispatch_write_buffer_local
+            dispatch.mark_send_active = token == "send_wingman_mark"
+            dispatch.mark_send = None
             try:
                 lines = self._handle_rule(token, slots, now_sim)
+                if lines == ["Copy."]:
+                    mark_send = dispatch.mark_send
             finally:
                 self.rule_speech_context = None
+                dispatch.mark_send_active = False
+                dispatch.mark_send = None
             # A flight-category rule's own readback may cut off an
             # in-flight routine callout (`CalloutScheduler.note_urgent`,
             # `_print`'s `bypass_gate` path): steering by voice is the one
@@ -4363,6 +4392,10 @@ class CrewConsole:
             target_choice = (
                 asked if asked is not None and asked.asked_sim == now_sim else None
             )
+            spoken_mark_ack = mark_send is not None and self._voiced()
+            if mark_send is not None and spoken_mark_ack:
+                correlation_id = correlation_id or uuid.uuid4().hex
+                mark_send(correlation_id)
             self._print(
                 lines,
                 now_sim,
@@ -4372,6 +4405,8 @@ class CrewConsole:
                 confirm=confirm,
                 target_choice=target_choice,
             )
+            if mark_send is not None and not spoken_mark_ack:
+                mark_send(None)
             if target_choice is not None:
                 self._pending_target_choice = replace(
                     target_choice, expires_sim=self._repair_expiry()
@@ -6103,7 +6138,7 @@ class CrewConsole:
         to gate it, not a new branch inside `decide()`.
 
         **Returns success on acceptance** -- "Observ on." is the `observ-on`
-        sequence file's own `petrovich-says` cell, spoken by
+        rule's switch row, spoken by
         `belief.effector_engine.advance` when its row completes, drained by
         `body.py`'s `CrewConsole.drain_effector_speech` call, not this
         handler. The readiness refusal never reaches the sequence at all.
@@ -6127,8 +6162,7 @@ class CrewConsole:
         pilot-commanded path only; the manoeuvre path never calls it. **No
         readiness gate** (OBSERV OFF needs no gating and no sequence).
         **Returns success**, same shape as `_handle_observ_on` -- "Observ
-        off." is the `observ-off` sequence file's own `petrovich-says`
-        cell.
+        off." is the `observ-off` rule's switch row.
 
         **Seat-gated too**: when Petrovich is pilot the player sits in the
         copilot seat, so OBSERV is under the player's own hand -- no
@@ -6151,8 +6185,7 @@ class CrewConsole:
         already armed is a harmless re-write, never a conflicting state
         (and therefore "weapons armed" is spoken on that path too: the
         engine does not care which caller fired the trigger). **Returns
-        success** -- "Weapons armed." is the `weapons-arm` sequence file's own
-        `petrovich-says` cell, not a fixed string returned here.
+        success** -- "Weapons armed." is the `weapons-arm` rule's switch row, not a fixed string returned here.
         **Deliberately "weapons armed", never "weapons on"** (user's rule:
         "weapons armed/safe")."""
         if self.lacks(EQUIPMENT_9K113):
@@ -6166,7 +6199,7 @@ class CrewConsole:
         safes itself on a timer or on egress -- this handler is the only
         path that sets `weapon_safety_transition = "safe"`. **Returns
         success**, same shape as `_handle_weapons_armed` -- "Weapons safe." is
-        the `weapons-safe` sequence file's own `petrovich-says` cell."""
+        the `weapons-safe` rule's switch row."""
         if self.lacks(EQUIPMENT_9K113):
             return {"ok": False, "reason": "NO_EQUIPMENT"}
         self.weapon_safety_transition = "safe"

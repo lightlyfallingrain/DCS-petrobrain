@@ -1,7 +1,7 @@
 # WM-B21 — gather world data from DCS where the player flies
 
 Petrobrain is a single-player DCS World simulation add-on; nothing controls real hardware.
-Goal and the user's gathering scheme: [explore](explore.md). Status: P0 done; P1 written, not flown; P2 reviewed; WM-M12 in progress before P1 ([M12 plan](../wm-m12/plan.md)).
+Goal and the user's gathering scheme: [explore](explore.md). Status: P0, P1, P2 done; WM-M12 to WM-M15 merged.
 
 ## Architecture
 
@@ -47,8 +47,8 @@ Goal and the user's gathering scheme: [explore](explore.md). Status: P0 done; P1
 | Elevation | `land.getHeight` on the lattice | height grid | exact; 1.3 µs/point warm, 9.2 µs cold peak |
 | Terrain type, water, coast | `land.getSurfaceType` on the lattice | classes; coastline from water edge | cost unmeasured |
 | Settlements | `world.searchObjects(SCENERY)` per leaf cell, capped | cluster buildings into outlines; name from nearest `towns.lua` place | 106 buildings in 600 m in ~1 ms; dense cost unmeasured |
-| Roads | `land.getClosestPointOnRoads` from lattice points | chain snapped points into lines | exists; fit and cost unmeasured. Fallback: `.routes` read on Windows (2.25 GB on Syria) |
-| Airfields, runways | `world.getAirbases()` once per mission | as today | not read yet |
+| Roads | `land.getClosestPointOnRoads` from lattice points | chain snapped points into lines | on DCS roads, incl. roads `.routes` lacks; ~50 µs a point (P1) |
+| Airfields, runways | `world.getAirbases()` once per mission | airfield points, runway lines | 225 bases on Syria in one 9 ms call (P1) |
 | Names, beacons | no scripting API known: `towns.lua`, `beacons.lua` read once per theatre by the collector, DCS install read-only | as today | file ingest exists |
 | Ridges, valleys | gathered heights | existing geomorphons pipeline; per-cell skeleton, area-wide tracing | P0: exact with 1.8 km margin at 90 m |
 | Forest | none: no call sees trees (11 flights) | OSM opt-in only (WM-B21 B) | `aircraft-layer/research/2026-09-29-tree-los-probe-results.md` |
@@ -95,7 +95,8 @@ Roadmap: [[WM-M12]]–[[WM-M16]], one per milestone above.
   measures `getSurfaceType`, capped scenery search per cell in a village and a city, road snapping
   against the existing roadnet, `getAirbases` completeness, and felt stutter at 2 ms per call at 1 Hz
   and 4 Hz. Written: `aircraft-layer/dcs-export/petrobrain-wm-b21-gather-probe-hook.lua`, card
-  `docs/acceptance/2026-12-28-wm-b21-gather-probe.md`; checked in a stubbed LuaJIT run only.
+  `docs/acceptance/2026-12-28-wm-b21-gather-probe.md`. **Flown 2026-12-28:** 4 calls/s not felt;
+  results `world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`.
 - **P2, architecture — reviewed 2026-12-28 (user).** Milestones minted as [[WM-M12]]–[[WM-M16]].
 
 ## Supersedes

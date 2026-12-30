@@ -33,7 +33,7 @@ message carries the line number):
    matches), with `t.row` and `effector.execute` checked against the real
    registry.
 
-Both dry runs play every configured aircraft (`config/sequences/*/
+Both dry runs play every configured aircraft (`config/rules/*/
 aircraft.toml`) and one unconfigured aircraft (no equipment, no effectors),
 each with only the rules that serve it (the `aircraft` option, BL-18): a
 rule for every aircraft that writes an effector one of them does not map is
@@ -81,10 +81,12 @@ from belief.flight_authority import FlightAuthorityState
 from belief.flight_control import FlightControlState
 from rules.actions import ACTION_NAMESPACES, Action, ActionContext, TableRowSpec
 from rules.engine import (
+    FIRING_EVENTS_TRIGGER,
     RULE_DISPATCH_INSTRUCTION_BUDGET,
     CompiledLuaRule,
     RuleSet,
     RuleUnable,
+    firing_events_table,
     serves,
 )
 from rules.gates import rule_channel
@@ -380,7 +382,6 @@ def _dry_run_aircraft(
         rule_set = RuleSet.load(
             rules_dir, sandbox, namespaces, ctx, known_aircraft_types()
         )
-        sink = rule_set._sink_holder
         for rule in rule_set.rules.values():
             if not serves(rule.aircraft, aircraft.type_name):
                 continue
@@ -389,10 +390,12 @@ def _dry_run_aircraft(
                 console.parked_flight_state = state
                 console.flight_control_state = axes_state
                 console.flight_authority_state = _authority_for(state, axes_authority)
-                sink.lines = []
                 try:
                     lua_slots = sandbox.table_from(slots) if slots else sandbox.table()
-                    with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
+                    with (
+                        rule_set.handler_scope(),
+                        sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET),
+                    ):
                         rule.handler(lua_slots)
                 except RuleUnable:
                     pass
@@ -408,8 +411,6 @@ def _dry_run_aircraft(
                                 f"{aircraft.type_name})",
                             )
                         )
-                finally:
-                    sink.lines = None
     return findings
 
 
@@ -443,9 +444,7 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
         specs: list[TableRowSpec], step: float | None, label: str
     ) -> str | None:
         rows: list[Row] = [
-            WaitRow(wait_s=spec)
-            if isinstance(spec, float)
-            else SwitchRow(None, spec[0], spec[1], spec[2], "")
+            WaitRow(wait_s=spec) if isinstance(spec, float) else SwitchRow(*spec)
             for spec in specs
         ]
         try:
@@ -487,7 +486,6 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
     rule_set = RuleSet.load(
         rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
     )
-    sink = rule_set._sink_holder
     cases = [
         (aircraft, binding)
         for aircraft in _aircraft_cases()
@@ -501,9 +499,11 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
         current["where"] = f"trigger {binding.trigger!r}"
         if binding.role == "wingman":
             ctx.wingman_scope.begin(2, lost=binding.trigger == WINGMAN_LOST)
-            sink.lines = []
             try:
-                with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
+                with (
+                    rule_set.handler_scope(),
+                    sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET),
+                ):
                     binding.handler()
             except RuleUnable:
                 pass
@@ -520,7 +520,6 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
                         )
                     )
             finally:
-                sink.lines = None
                 ctx.wingman_scope.end()
             continue
         for seat in _PLAYER_SEATS:
@@ -534,10 +533,33 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
                     console.flight_authority_state = FlightAuthorityState(
                         fd_mode=fd_mode
                     )
-                    sink.lines = []
                     try:
-                        with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
-                            binding.handler()
+                        with (
+                            rule_set.handler_scope(),
+                            sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET),
+                        ):
+                            if binding.trigger == FIRING_EVENTS_TRIGGER:
+                                binding.handler(
+                                    firing_events_table(
+                                        sandbox,
+                                        [
+                                            {
+                                                "initiator": 1,
+                                                "initiator_class": "AAA",
+                                                "initiator_position": {"x": 0, "y": 0},
+                                                "target": 2,
+                                                "target_class": "aircraft",
+                                                "target_position": {"x": 10, "y": 20},
+                                                "start_time": 1,
+                                                "end_time": 2,
+                                                "weapon": "sample",
+                                                "hit": True,
+                                            }
+                                        ],
+                                    )
+                                )
+                            else:
+                                binding.handler()
                     except RuleUnable:
                         pass
                     except Exception as exc:  # noqa: BLE001 -- report every failure
@@ -555,8 +577,6 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
                                     f"{aircraft.type_name})",
                                 )
                             )
-                    finally:
-                        sink.lines = None
     return findings
 
 

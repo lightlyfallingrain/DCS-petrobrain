@@ -83,13 +83,12 @@ resolve_tool() {
 # subprojects have code", so this gate and every skill/doc agree by construction. If the
 # script is missing or fails, fall back to globbing every directory -- a broader list, never
 # a narrower one, because the src/ + tests/ guard below filters it anyway.
-SUBS=$("$(dirname "$0")/subprojects.sh" --code 2>/dev/null) || SUBS=""
+SUBS=$(bash "$(dirname "$0")/subprojects.sh" --code 2>/dev/null) || SUBS=""
 [ -n "$SUBS" ] || SUBS=$(for d in */; do printf '%s\n' "${d%/}"; done)
 for sub in $SUBS; do
     [ -d "$sub/src" ] && [ -d "$sub/tests" ] || continue
     printf '%s\n' "$STAGED" | grep -q "^$sub/" || continue
-    # Docs-only for this subproject -> no code checks (user's rule). Markdown under $sub/config/
-    # is NOT docs: body-layer's effector sequences (config/sequences/**/*.md) are data the code parses and the tests validate.
+    # Skip docs-only changes outside config. Generated Markdown under config has staleness tests.
     printf '%s\n' "$STAGED" | grep "^$sub/" | grep -v -E '\.md$' | grep -q . \
         || printf '%s\n' "$STAGED" | grep -q -E "^$sub/config/.*\.md$" \
         || continue
@@ -126,7 +125,7 @@ activate it before committing."
     # the Definition of Done's job. PETROBRAIN_FULL_TESTS=1 forces it here. Selection logic
     # lives in fast-tests.sh so the gate and the agents select the same way.
     # shellcheck disable=SC2046
-    run "$sub tests (smoke + changed)" "$(dirname "$0")/fast-tests.sh" "$sub" \
+    run "$sub tests (smoke + changed)" bash "$(dirname "$0")/fast-tests.sh" "$sub" \
         $(printf '%s\n' "$STAGED" | grep "^$sub/")
 done
 
@@ -134,7 +133,7 @@ done
 STAGED_JS=$(printf '%s\n' "$STAGED" | grep -E '^raster-chart-viewer/.*\.(js|mjs)$' || true)
 if [ -n "$STAGED_JS" ]; then
     # shellcheck disable=SC2086
-    run "raster-chart-viewer JS" "$(dirname "$0")/subproject-checks.sh" raster-chart-viewer --verify --js $STAGED_JS
+    run "raster-chart-viewer JS" bash "$(dirname "$0")/subproject-checks.sh" raster-chart-viewer --verify --js $STAGED_JS
 fi
 
 # Lua syntax (parse-only, Lua 5.1 = the version DCS embeds) for staged aircraft-layer Lua files.
@@ -155,33 +154,12 @@ luac5.1 not installed; needed to syntax-check staged DCS Lua before commit. Inst
 fi
 
 
-# Split entry documents (docs/DOC_CONVENTIONS.md): run the convention gates when the commit
-# touches a split directory or the tag vocabulary, so a dangling [[ID]], an orphaned entry or
-# an unlisted tag cannot commit clean. A stated mechanical guarantee that does not exist is
-# worse than no guarantee, because it is relied on.
-#
-# Each gate scans the whole tree rather than only the staged paths, which is deliberate: an
-# orphaned entry and a dangling link are both relational defects, so a staged-paths-only check
-# would miss the half of each pair that did not change. The whole-tree scan takes under two
-# seconds, so there is nothing to buy by narrowing it.
-#
-# The staged-path condition exists so a commit touching none of these paths is completely
-# unaffected -- this is a PreToolUse hook on every `git commit`, and a gate that fires on
-# unrelated commits is a gate that gets bypassed. A missing or non-executable gate script is
-# skipped rather than reported: this hook must stay fail-open on its own internal errors.
-#
-# **doc-provenance-gate.sh is deliberately NOT in this list.** Many documents' provenance
-# blocks are stale by regeneration, so it would refuse every commit that touches any ROADMAP/
-# path, repo-wide -- the "cries wolf, gets bypassed" failure. Regenerating them
-# (`.claude/scripts/doc-provenance-refresh.sh`) belongs to the paused document-graph work and
-# adds keyword-derived citations nobody has reviewed. Add it here once the blocks are
-# regenerated and reviewed; the gate is correct and runnable standalone.
-if printf '%s\n' "$STAGED" | grep -qE '(^|/)ROADMAP/|^todo/(backlog|todo)/|^docs/TAGS\.md$'; then
-    for gate in roadmap-entry-consistency-gate roadmap-tag-vocabulary-gate; do
-        gate_path=".claude/scripts/$gate.sh"
-        [ -x "$gate_path" ] || continue
-        run "$gate" "$gate_path"
-    done
+# Check split entry filenames and index coverage, including existing wikilinks.
+if printf '%s\n' "$STAGED" | grep -qE '(^|/)ROADMAP/|^todo/(backlog|todo)/'; then
+    gate_path=".claude/scripts/roadmap-entry-consistency-gate.sh"
+    if [ -f "$gate_path" ]; then
+        run roadmap-entry-consistency-gate bash "$gate_path"
+    fi
 fi
 
 # Reject agent-memory files written under a subproject-relative path instead of repo-root
@@ -214,9 +192,9 @@ roadmap_entry_touched() {
             ROADMAP/*.md|*/ROADMAP/*.md) return 0 ;;
             ROADMAP.md|*/ROADMAP.md)
                 [ -f "$path" ] || continue
-                [ -x "$ROADMAP_RESOLVER" ] || return 0
+                [ -f "$ROADMAP_RESOLVER" ] || return 0
                 # --is-pointer exits 0 if it IS a pointer (so it does not count), 1 if it is not.
-                "$ROADMAP_RESOLVER" --is-pointer "$path" >/dev/null 2>&1 || return 0
+                bash "$ROADMAP_RESOLVER" --is-pointer "$path" >/dev/null 2>&1 || return 0
                 ;;
         esac
     done

@@ -11,10 +11,10 @@ to read the live mission's `theatre` string over the
 `net.dostring_in("scripting", ...)` bridge, and sends one UDP datagram to
 `collector.mission_start_receiver.MissionStartReceiver`, port 7799.
 
-**One-shot per mission start, not a per-frame poll.** There is nothing to
-drain -- `onSimulationStart` itself is the signal. `onSimulationFrame` only
-retries the WB-2 flight census (`CENSUS_CODE`) once a second until the
-player's unit exists, then sends it once as a `roster` message.
+The hook sends the start immediately and retries the WB-2 flight census
+once a second until the player's unit exists. A late collector can request
+both records with `{"op":"mission_state"}` on the existing loopback command
+listener. Replies carry `replay=true` and the original mission sequence.
 `onSimulationStop` sends a `stop` message. Both carry the mission start's
 `sequence`, so body-layer can tell which mission they belong to
 (`plans/wb-2-lifecycle/plan.md`).
@@ -28,7 +28,7 @@ points once a second of model time, and resets a wingman whose goal has not
 been resent for `GOAL_RELEASE_S` of real time. Inbound, one JSON object per datagram
 (`collector.command_sender.WingmanSender`):
     {"op": "wingman", "sequence": <int>, "number": <int>, "goal_id": <int>,
-     "kind": "fly"|"fly_to"|"hold"|"rejoin"|"attack",
+     "kind": "fly"|"fly_to"|"hold"|"hold_position"|"rejoin"|"attack",
      "heading_deg", "speed_kmh", "altitude_m": <int>, "ref": "agl"|"msl",
      "x", "z": <int>, "target": "<unit name>", "weapons": ["atgm", ...]}
 `heading_deg` (grid) is `fly` only; `x`/`z` are `fly_to`, and `hold` when
@@ -103,11 +103,11 @@ local DCS = require("DCS")
 
 local JSON = loadfile("Scripts\\JSON.lua")()
 
---: WB-2 flight census: the player's unit name on the first line, then one
---: line per other unit of the player's group,
---: `<unit_name>\t<type>\t<human>\t<number>` (`human` is `1` when
+--: WB-2 flight census: `<player_name>\t<unit_id>` on the first line, then
+--: `<unit_name>\t<type>\t<human>\t<number>\t<unit_id>` per other unit.
+--: The last field is optional and comes from `Unit:getID()`. `human` is `1` when
 --: `getPlayerName()` names a player; `number` is the unit's position in the
---: group, its flight number). `WAIT` while there is no player unit yet. A
+--: group, its flight number. `WAIT` while there is no player unit yet. A
 --: fixed string literal, never built from runtime values. The collector
 --: parses it (`schema.flight_roster`).
 --:
@@ -121,19 +121,50 @@ if player == nil then return "WAIT" end
 local grp = player:getGroup()
 if grp == nil then return "WAIT" end
 local playerName = player:getName()
-local lines = { playerName }
+local function withUnitId(line, unit)
+    local ok, id = pcall(function() return unit:getID() end)
+    if ok and type(id) == "number" and id > 0 and id < 2 ^ 53 and id % 1 == 0 then
+        return line .. "\t" .. string.format("%.0f", id)
+    end
+    return line
+end
+local lines = { withUnitId(playerName, player) }
 local units = {}
+local roster = {}
 for number, u in ipairs(grp:getUnits() or {}) do
     if u and u:isExist() and u:getName() ~= playerName then
         local nameOk, pname = pcall(function() return u:getPlayerName() end)
         local human = (nameOk and pname ~= nil) and "1" or "0"
         if human == "0" then units[number] = u:getName() end
-        lines[#lines + 1] = u:getName() .. "\t" .. tostring(u:getTypeName()) .. "\t" .. human .. "\t" .. tostring(number)
+        local line = u:getName() .. "\t" .. tostring(u:getTypeName()) .. "\t" .. human .. "\t" .. tostring(number)
+        lines[#lines + 1] = withUnitId(line, u)
+        roster[#roster + 1] = { name = u:getName(), human = human == "1", line = line }
     end
 end
 _G.PetrobrainFlight = {
-    units = units, steer = {}, sequence = petrobrainSequence, groupId = grp:getID(),
+    units = units, playerName = playerName, steer = {}, sequence = petrobrainSequence,
+    groupId = grp:getID(), roster = roster, withUnitId = withUnitId,
 }
+return table.concat(lines, "\n")
+]]
+
+--: Read only. Original rows preserve the numbers used by the steering map.
+local LIVE_ROSTER_CODE = [[
+local flight = _G.PetrobrainFlight
+if not flight then return "" end
+local player = world.getPlayer()
+local playerLine = flight.playerName
+if player and player:getName() == flight.playerName then
+    playerLine = flight.withUnitId(playerLine, player)
+end
+local lines = { playerLine }
+for _, member in ipairs(flight.roster) do
+    local unit = Unit.getByName(member.name)
+    if unit and unit:isExist() and unit:getLife() > 0
+        and (member.human or unit:getPlayerName() == nil) then
+        lines[#lines + 1] = flight.withUnitId(member.line, unit)
+    end
+end
 return table.concat(lines, "\n")
 ]]
 
@@ -145,7 +176,11 @@ return table.concat(lines, "\n")
 --: `MISSION_FN` is WB-1's proven one-point `Mission` task; `alt_type`
 --: `RADIO` is above ground, `BARO` above sea level.
 local MISSION_FN = [[
-local function mission(ctrl, x, z, speed, alt, agl)
+local function finite(value)
+    return type(value) == "number" and value > -math.huge and value < math.huge
+end
+
+local function mission(ctrl, x, z, speed, alt, agl, tasks)
     ctrl:setTask({
         id = "Mission",
         params = {
@@ -161,7 +196,7 @@ local function mission(ctrl, x, z, speed, alt, agl)
                         action = "Turning Point",
                         speed = speed,
                         speed_locked = true,
-                        task = { id = "ComboTask", params = { tasks = {} } },
+                        task = { id = "ComboTask", params = { tasks = tasks or {} } },
                     },
                 },
             },
@@ -200,7 +235,7 @@ local function altitude(m, agl)
     if heli then return clamp(m, 0, 6000) end
     return clamp(m, 0, 15000)
 end
-f.steer[n] = nil
+local previousSteer = f.steer[n]
 ]]
 
 --: Splices: grid heading deg, speed km/h, altitude m, agl 0/1. The steering
@@ -235,6 +270,31 @@ if heli then params.speed = 0 end
 ctrl:resetTask()
 ctrl:pushTask({ id = "Orbit", params = params })
 return "hold"
+]]
+
+local HOLD_POSITION_BODY = [[
+if not u:inAir() then error("unit on ground", 0) end
+local v = u:getVelocity()
+if not p or not v or not finite(p.x) or not finite(p.y) or not finite(p.z)
+    or not finite(v.x) or not finite(v.z) then
+    error("bad hold position sample", 0)
+end
+local kmh = 3.6 * math.sqrt(v.x * v.x + v.z * v.z)
+if not finite(kmh) then error("bad hold position speed", 0) end
+local speed = speedMps(kmh)
+local alt = altitude(p.y, 0)
+mission(ctrl, p.x, p.z, speed, alt, 0, {
+    {
+        id = "Orbit", enabled = true, auto = false, number = 1,
+        params = {
+            pattern = AI.Task.OrbitPattern.CIRCLE,
+            point = { x = p.x, y = p.z },
+            altitude = alt, speed = speed,
+        },
+    },
+})
+f.steer[n] = nil
+return "hold_position"
 ]]
 
 --: WB-6 attack (`plans/wb-6-attack/plan.md`). Splices: the target's unit
@@ -318,32 +378,118 @@ ctrl:resetTask()
 return "rejoin"
 ]]
 
---: Moves each steering point 1.5 km ahead again once the wingman is
---: within 800 m of it (WB-1's continuous steering). No splice.
-local STEER_CODE = MISSION_FN .. [[
+--: A lease carries a fixed leader-local offset. The steering tick resolves
+--: both identities afresh and releases the active task if the geometry is lost.
+local FOLLOW_BODY = [[
+local heliCode, airplaneCode = %d, %d
+if (heli and heliCode == 0) or (not heli and airplaneCode == 0) then
+    ctrl:resetTask()
+    error("formation unavailable for this category", 0)
+end
+f.steer[n] = {
+    leader = %d, forward = %d, right = %d, heli = heli,
+    active = %d == 1
+        or (previousSteer ~= nil and (not previousSteer.leader or previousSteer.active)),
+}
+return "follow"
+]]
+
+local FOLLOW_FN = [[
+local function follow(f, u, s)
+    local name = s.leader == 1 and f.playerName or f.units[s.leader]
+    local lead = name and Unit.getByName(name)
+    local leadGroup = lead and lead:isExist() and lead:getGroup()
+    local group = u:getGroup()
+    if not leadGroup or not group or group:getID() ~= f.groupId
+        or leadGroup:getID() ~= f.groupId or not lead:inAir() or not u:inAir() then
+        return false
+    end
+    local orientation = lead:getPosition()
+    local ahead = orientation and orientation.x
+    local velocity, p, lp = lead:getVelocity(), u:getPoint(), lead:getPoint()
+    if not ahead or not velocity or not p or not lp then return false end
+    local values = {ahead.x, ahead.z, velocity.x, velocity.z, p.x, p.z, lp.x, lp.y, lp.z}
+    for i = 1, 9 do
+        if not finite(values[i]) then return false end
+    end
+    local minSpeed = s.heli and 40 / 3.6 or 200 / 3.6
+    local maxSpeed = s.heli and 320 / 3.6 or 1100 / 3.6
+    local leadSpeed = math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z)
+    local norm = math.sqrt(ahead.x * ahead.x + ahead.z * ahead.z)
+    if norm < 0.1 or leadSpeed < minSpeed or leadSpeed > maxSpeed then return false end
+    local fx, fz = ahead.x / norm, ahead.z / norm
+    local dx = lp.x + s.forward * fx - s.right * fz - p.x
+    local dz = lp.z + s.forward * fz + s.right * fx - p.z
+    local errorDistance = math.sqrt(dx * dx + dz * dz)
+    local gain = math.min(0.2, 20 / math.max(errorDistance, 1))
+    local vx, vz = velocity.x + gain * dx, velocity.z + gain * dz
+    local requested = math.sqrt(vx * vx + vz * vz)
+    if not finite(requested) then return false end
+    local hx, hz = fx, fz
+    if requested >= 1 then hx, hz = vx / requested, vz / requested end
+    local speed = math.max(minSpeed, math.min(maxSpeed, requested))
+    local alt = math.max(0, math.min(s.heli and 6000 or 15000, lp.y))
+    local x, z = p.x + 1500 * hx, p.z + 1500 * hz
+    if not s.x or (s.x - p.x)^2 + (s.z - p.z)^2 < 800^2
+        or (s.hx - hx)^2 + (s.hz - hz)^2 >= 0.02
+        or math.abs(s.speed - speed) >= 3 or math.abs(s.alt - alt) >= 20 then
+        mission(u:getController(), x, z, speed, alt, 0)
+        s.x, s.z, s.hx, s.hz = x, z, hx, hz
+        s.speed, s.alt, s.active = speed, alt, true
+    end
+    return true
+end
+]]
+
+--: Only leases confirmed active by the hook may move waypoints. The
+--: caller prefixes a list of the corresponding validated flight numbers.
+local STEER_CODE = MISSION_FN .. FOLLOW_FN .. [[
 local f = _G.PetrobrainFlight
 if f == nil then return "OK|0" end
 local moved = 0
-for n, s in pairs(f.steer) do
-    local u = Unit.getByName(f.units[n] or "")
-    if u == nil or not u:isExist() then
-        f.steer[n] = nil
-    else
-        local p = u:getPoint()
-        local dx, dz = s.x - p.x, s.z - p.z
-        if dx * dx + dz * dz < 800 * 800 then
-            s.x, s.z = p.x + 1500 * math.cos(s.h), p.z + 1500 * math.sin(s.h)
-            mission(u:getController(), s.x, s.z, s.speed, s.alt, s.agl)
-            moved = moved + 1
+for _, n in ipairs(active) do
+    local s = f.steer[n]
+    if s ~= nil then
+        local u = Unit.getByName(f.units[n] or "")
+        if u == nil or not u:isExist() then
+            f.steer[n] = nil
+        elseif s.leader then
+            local ok, available = pcall(follow, f, u, s)
+            if (not ok or not available) and s.active then
+                local released = pcall(function() u:getController():resetTask() end)
+                if released then
+                    s.active, s.x = false, nil
+                end
+            end
+        else
+            local p = u:getPoint()
+            local dx, dz = s.x - p.x, s.z - p.z
+            if dx * dx + dz * dz < 800 * 800 then
+                s.x, s.z = p.x + 1500 * math.cos(s.h), p.z + 1500 * math.sin(s.h)
+                mission(u:getController(), s.x, s.z, s.speed, s.alt, s.agl)
+                moved = moved + 1
+            end
         end
     end
 end
 return "OK|" .. moved
 ]]
 
-local function goalChunk(number, body)
+--: A missing unit has no task to release. Clear its steering record too.
+local RELEASE_CODE = [[
+local f = _G.PetrobrainFlight
+if f == nil then return "OK|rejoin" end
+local n = %d
+local u = Unit.getByName(f.units[n] or "")
+if u and u:isExist() then u:getController():resetTask() end
+f.steer[n] = nil
+return "OK|rejoin"
+]]
+
+local function goalChunk(number, body, keepSteerUntilApplied)
     return "local ok, msg = pcall(function()\n"
         .. string.format(GOAL_PRELUDE, number)
+        .. (keepSteerUntilApplied and "" or "f.steer[n] = nil\n")
         .. body
         .. "\nend)\nreturn (ok and \"OK|\" or \"ERR|\") .. tostring(msg)\n"
 end
@@ -351,6 +497,7 @@ end
 --: Census retry interval, wall clock: model time stands still in the
 --: briefing, where the census already answers.
 local CENSUS_RETRY_S = 1.0
+local RECOVERY_INTERVAL_S = 1.0
 
 --: Loopback UDP port `collector.mission_start_receiver.DEFAULT_PORT`
 --: listens on -- must match exactly.
@@ -395,6 +542,9 @@ local sendSocket = nil
 local censusPending = false
 local nextCensusAt = 0
 local censusWaitLogged = false
+local missionStart = nil
+local rosterCategory = nil
+local nextRecoveryAt = 0
 local listenSocket = nil
 --: Per flight number: `{ goalId, kind, lastSeen }` of the goal last applied;
 --: `lastSeen` is real time (`DCS.getRealTime`).
@@ -497,15 +647,20 @@ local function send(seq, message)
     end
 end
 
-local function sendMissionStart(seq, theatre, qnh, atmosphereType, missionPath, tempMissionPath)
-    send(seq, {
-        sequence = seq,
-        theatre = theatre,
-        qnh = qnh,
-        atmosphere_type = atmosphereType,
-        mission_path = missionPath,
-        temp_mission_path = tempMissionPath,
-    })
+local function replayMissionState(now)
+    if missionStart == nil or now < nextRecoveryAt then return end
+    nextRecoveryAt = now + RECOVERY_INTERVAL_S
+    local replay = { replay = true }
+    for key, value in pairs(missionStart) do replay[key] = value end
+    send(sequence, replay)
+    if censusPending then return end
+    local ok, roster = dostring("scripting", LIVE_ROSTER_CODE)
+    if ok and type(roster) == "string" and roster ~= "" then
+        send(sequence, {
+            kind = "roster", sequence = sequence, payload = roster,
+            category = rosterCategory, replay = true,
+        })
+    end
 end
 
 --: One census attempt. Sends the roster and returns true once the player
@@ -519,7 +674,20 @@ local function tryCensus()
         end
         return false
     end
-    send(sequence, { kind = "roster", sequence = sequence, payload = result })
+    local _, category = dostring("scripting", [[
+        local player = world.getPlayer()
+        local group = player and player:getGroup()
+        if not group or group:getID() ~= _G.PetrobrainFlight.groupId then return "" end
+        local category = group:getCategory()
+        if category == Group.Category.HELICOPTER then return "helicopter" end
+        if category == Group.Category.AIRPLANE then return "airplane" end
+        return ""
+    ]])
+    rosterCategory = (category == "helicopter" or category == "airplane") and category or nil
+    send(sequence, {
+        kind = "roster", sequence = sequence, payload = result,
+        category = rosterCategory,
+    })
     logi("census sent sequence=" .. tostring(sequence) .. " lines=" .. tostring(select(2, result:gsub("\n", "")) + 1))
     return true
 end
@@ -569,8 +737,22 @@ local function weaponOrder(weapons)
 end
 
 --: The bridged chunk for one decoded command, or `nil` and a reason.
-local function buildGoal(number, decoded)
+local function buildGoal(number, decoded, current)
     local kind = decoded.kind
+    if kind == "follow" then
+        local leader = strictInt(decoded.leader, 1, 3)
+        local forward = strictInt(decoded.forward_m, -3000, 3000)
+        local right = strictInt(decoded.right_m, -3000, 3000)
+        local shape = FORMATIONS[decoded.formation]
+        if not ((leader == 1 and (number == 2 or number == 3))
+            or (leader == 3 and number == 4)) or forward == nil or right == nil
+            or shape == nil then
+            return nil, "bad follow slot"
+        end
+        local replace = current and current.kind ~= "rejoin" and current.kind ~= "follow"
+        return goalChunk(number,
+            string.format(FOLLOW_BODY, shape[1], shape[2], leader, forward, right, replace and 1 or 0))
+    end
     if kind == "attack" then
         local target = decoded.target
         if type(target) ~= "string" or #target < 1 or #target > MAX_TARGET_BYTES
@@ -583,6 +765,9 @@ local function buildGoal(number, decoded)
     end
     if kind == "rejoin" then
         return goalChunk(number, REJOIN_BODY)
+    end
+    if kind == "hold_position" then
+        return goalChunk(number, HOLD_POSITION_BODY, true)
     end
     if kind == "hold" then
         if decoded.x == nil and decoded.z == nil then
@@ -626,18 +811,27 @@ local function applyWingman(decoded, now)
         return
     end
     local current = goals[number]
-    if current ~= nil and current.goalId == goalId then
+    if current ~= nil and current.goalId == goalId and not current.releasing then
         current.lastSeen = now
         return
     end
-    local chunk, reason = buildGoal(number, decoded)
+    local chunk, reason = buildGoal(number, decoded, current)
     if chunk == nil then
         logi("wingman " .. tostring(number) .. " goal " .. tostring(goalId) .. " dropped: " .. reason)
         return
     end
     local ok, result = dostring("scripting", chunk)
-    goals[number] = { goalId = goalId, kind = decoded.kind, lastSeen = now }
     logi("wingman " .. tostring(number) .. " goal " .. tostring(goalId) .. ": " .. tostring(ok) .. " " .. tostring(result))
+    -- These goals earn a lease only after the scripting state installs them.
+    if (decoded.kind == "follow" or decoded.kind == "hold_position")
+        and (not ok or result ~= "OK|" .. decoded.kind) then
+        return
+    end
+    -- A failed replacement leaves a pending release responsible for the old task.
+    if current and current.releasing and (not ok or type(result) ~= "string" or result:sub(1, 3) ~= "OK|") then
+        return
+    end
+    goals[number] = { goalId = goalId, kind = decoded.kind, lastSeen = now }
 end
 
 --: BL-B182: shows one checked text message; a bad one is dropped.
@@ -662,6 +856,7 @@ local function pollWingmanCommands(now)
     local latest = {}
     local formation = nil
     local message = nil
+    local recoveryRequested = false
     for _ = 1, MAX_WINGMAN_DATAGRAMS_PER_FRAME do
         local data = listenSocket:receivefrom()
         if data == nil then
@@ -681,6 +876,8 @@ local function pollWingmanCommands(now)
             end
         elseif decodeOk and type(decoded) == "table" and decoded.op == "message" then
             message = decoded
+        elseif decodeOk and type(decoded) == "table" and decoded.op == "mission_state" then
+            recoveryRequested = true
         end
     end
     for _, decoded in pairs(latest) do
@@ -694,6 +891,7 @@ local function pollWingmanCommands(now)
     if message ~= nil then
         showMessage(message.text)
     end
+    if recoveryRequested then replayMissionState(now) end
 end
 
 --: Once a second of model time: release goals body-layer stopped resending
@@ -703,18 +901,24 @@ local function steerAndRelease(modelNow, realNow)
         return
     end
     nextSteerAt = modelNow + STEER_INTERVAL_S
-    local steering = false
+    local active = {}
     for number, goal in pairs(goals) do
         if goal.kind ~= "rejoin" and realNow - goal.lastSeen >= GOAL_RELEASE_S then
-            local ok, result = dostring("scripting", goalChunk(number, REJOIN_BODY))
-            goals[number] = nil
-            logi("wingman " .. tostring(number) .. " released: " .. tostring(ok) .. " " .. tostring(result))
-        elseif goal.kind == "fly" then
-            steering = true
+            goal.releasing = true
+            local ok, result = dostring("scripting", string.format(RELEASE_CODE, number))
+            if ok and result == "OK|rejoin" then
+                goals[number] = nil
+                logi("wingman " .. tostring(number) .. " released")
+            else
+                logi("wingman " .. tostring(number) .. " release failed: " .. tostring(result))
+            end
+        elseif goal.kind == "fly" or goal.kind == "follow" then
+            active[#active + 1] = tostring(number)
         end
     end
-    if steering then
-        local ok, result = dostring("scripting", STEER_CODE)
+    if #active > 0 then
+        local chunk = "local active = {" .. table.concat(active, ",") .. "}\n" .. STEER_CODE
+        local ok, result = dostring("scripting", chunk)
         if not ok or type(result) ~= "string" or result:sub(1, 3) ~= "OK|" then
             logi("steer failed: " .. tostring(ok) .. " " .. tostring(result))
         end
@@ -772,6 +976,8 @@ end
 
 function petrobrainMissionStart.onSimulationStop()
     censusPending = false
+    missionStart = nil
+    rosterCategory = nil
     goals = {}
     closeListener()
     logi("onSimulationStop sequence=" .. tostring(sequence))
@@ -801,15 +1007,17 @@ function petrobrainMissionStart.onSimulationStart()
             .. " mission_path=" .. tostring(resolvedMissionPath)
             .. " temp_mission_path=" .. tostring(resolvedTempMissionPath)
     )
-    local ok, err = pcall(
-        sendMissionStart,
-        sequence,
-        resolvedTheatre,
-        resolvedQnh,
-        resolvedAtmosphereType,
-        resolvedMissionPath,
-        resolvedTempMissionPath
-    )
+    missionStart = {
+        sequence = sequence,
+        theatre = resolvedTheatre,
+        qnh = resolvedQnh,
+        atmosphere_type = resolvedAtmosphereType,
+        mission_path = resolvedMissionPath,
+        temp_mission_path = resolvedTempMissionPath,
+    }
+    rosterCategory = nil
+    nextRecoveryAt = 0
+    local ok, err = pcall(send, sequence, missionStart)
     if not ok then
         logi("sendMissionStart failed: " .. tostring(err))
     end

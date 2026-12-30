@@ -11,7 +11,7 @@ trace fields. Bit-identical to code at `158027108` with `one_law.cyclic_hold=0` 
 bit-for-bit, retrim and 30/90 deg turn bench cases). Turn bank lowered 30 -> 22
 (`MAX_TURN_BANK_DEG_BY_TYPE`).
 
-## Take guard: a direct trim estimate (point 10, third correction, implemented unreviewed)
+## Take guard: a direct trim estimate (point 10, third correction)
 
 Deleted: the two-point fit, `trustworthy`, the mismatch guard, the release allowance and their
 constants/profile keys, `learn_write_bias`'s fast branches -- one continuous estimator replaces

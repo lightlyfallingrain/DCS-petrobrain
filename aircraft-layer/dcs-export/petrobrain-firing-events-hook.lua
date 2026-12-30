@@ -1,103 +1,13 @@
 --[[
-Aircraft Layer -- production firing-events Hook script.
+Deploy to Saved Games/DCS/Scripts/Hooks. The mission bridge requires the
+autoexec.cfg opt-in documented in aircraft-layer/WORKFLOW.md.
 
-Deploy: copy this file to `Saved Games\DCS\Scripts\Hooks\` on the Windows
-box, alongside every other Petrobrain Hook script. This is the canonical,
-version-controlled copy; the deployed copy is not tracked by this repo,
-same discipline as every other Hook-state script.
+The handler captures event-time observations. The collector owns emitter
+retention. PB_ACTIVE_FIRING_UNITS is updated immediately so the LOS hook
+can prioritize firing units under its sightline cap.
 
-**Separate from `petrobrain-damage-events-probe-hook.lua`, not a promoted
-probe** -- a probe Hook left deployed taxes every sortie, so this is a
-purpose-built file: only the event kinds this feature needs
-(`S_EVENT_SHOOTING_START`/`_END`, `S_EVENT_SHOT`, `S_EVENT_DEAD`,
-`S_EVENT_CRASH`), a real UDP sender (the probe only writes to `dcs.log`),
-and `targets_ownship`/position resolution.
-
-**REQUIRES the same `autoexec.cfg` opt-in as every other `dostring_in`-
-using Hook script** -- see `aircraft-layer/WORKFLOW.md`. Without it,
-`dostring_in` silently returns `("Invalid state name", false)` every poll
-and this script is a no-op -- watch `dcs.log` for `PetrobrainFiringEvents`
-lines to confirm.
-
-**Feasibility evidence**: the probe
-(`docs/acceptance/2026-09-24-damage-and-firing-probes.md`) logged
-`register: ok=true` and a ground gun unit's `SHOOTING_START` naming the
-player as its `target`. This file's event handler and registration/poll
-split extend that probe's own `EVENT_REGISTER_CODE`/`EVENT_POLL_CODE`.
-
-**The latch and the watchdog are NOT this file's job.** This Hook
-accumulates raw events and drains them once a second, like every other
-`dostring_in`-based feed in this codebase -- "who is currently firing, for
-how much longer" is a stateful question the *collector* owns
-(`collector.firing_receiver.EmitterTracker`): body-layer's perception is
-deliberately recomputed-per-poll and stateless, so a latch/watchdog machine
-does not belong there either, and definitely not in this Lua state, which
-has no persistent-state discipline worth trusting a timer to.
-
-**`PB_ACTIVE_FIRING_UNITS` is the one piece of state this file DOES own,
-and it exists for a different reason: the 128-sightline-cap mitigation.**
-`petrobrain-line-of-sight-hook.lua`'s own cap
-(`MAX_SIGHTLINES_PER_CALL = 128`, nearest-first) truncates the *far*
-candidates first -- exactly the distant emitters this feature exists to
-admit. Both this file and that one run their own `dostring_in` calls into
-the *same* `"scripting"` mission state, which shares one set of globals
-across calls. So this file maintains a small, real-time-updated name set
-(`PB_ACTIVE_FIRING_UNITS[name] = true` on `SHOOTING_START`, cleared on
-`SHOOTING_END`/`DEAD`/`CRASH`) directly inside its own event handler -- no
-1 Hz poll latency, no collector round trip -- and the LOS Hook's own
-`LOS_CODE` reads it (`PB_ACTIVE_FIRING_UNITS or {}`, a true no-op when
-this file is not loaded) to splice currently-firing units ahead of the
-nearest-first sort, so they are never truncated by the cap. This is a
-second, independent purpose from the collector-side latch/watchdog above:
-that one decides how long a *body-layer-facing* sighting persists; this
-one decides whether the *engine-facing* sightline query ever drops the
-candidate in the first place. Keeping it in Lua is deliberate -- a
-collector round trip would add exactly the latency the splice exists to
-avoid, and the real-time engine event already has the answer for free.
-
-**Idempotent registration** (`PB_FIRING_HANDLER_REGISTERED`) -- a second
-`onSimulationStart` within one mission-scripting-state lifetime cannot
-install a second handler and double every event.
-
-**Event-name resolution by reversing `world.event`, never a hardcoded
-id** -- so a wire `kind` string is always one DCS actually names, not a
-number this project guessed at.
-
-**`targets_ownship` is resolved once, Hook-side, per `SHOOTING_START`
-event** -- `world.getPlayer()`'s own id/name, compared against
-`event.target`'s. The wire carries only the resulting `0`/`1`, never the
-raw target identity (see `schema.firing`'s own module docstring on why
-crossing more than that one bit would be more than this feature needs).
-
-**`S_EVENT_SHOT`'s initiator position is resolved once, at event time,
-and never re-read** -- `BL-B74`'s seam (the SAM launch position must be
-frozen at the moment of launch, never the launcher's current position),
-built here because this Hook's own event handler already has the
-initiator object in hand for the `Unit:getPosition()` call; re-deriving
-it collector-side later would need a second, separate position query this
-project has no channel for.
-
-Wire format (this script -> collector), UDP, one JSON object per poll
-(matches `schema.firing.FiringEventBatch.from_wire`):
-    {"payload": "<count>|<dcs_model_time_s>|<entries>|<own_entries>", "bridge_call_ms": <float>,
-     "mission_clock": "<abs_time_s>|<year>|<month>|<day>"}
-`entries` is `"<kind>:<t>:<initiator>:<targets_ownship01>:<x>:<z>;..."`.
-`<own_entries>` is `"<OWN_SHOT|OWN_GONE entry>;..."` --
-`"OWN_SHOT:<t>:<seq>:<type>:<category>:<guidance>:<exists01>"` (queued by
-the event handler, `EVENT_REGISTER_CODE`'s own `isPlayerShot` branch) or
-`"OWN_GONE:<t>:<seq>"` (queued by this poll's own drain, below). See
-`schema.firing`'s own module docstring for the full shape and the
-independent parser-side bound on `<type>`.
-`mission_clock` carries either `"<abs_time_s>|<year>|<month>|<day>"` or
-the literal sentinel `"unavailable"` (the guarded `timer.getAbsTime()`/
-`env.mission.date` read failed this poll --
-`schema.firing.MissionClockSample.from_wire` parses that sentinel to
-`None`, not an error). The key is omitted entirely only in the defensive
-case where `EVENT_POLL_CODE`'s own `\1` split could not be found at all.
-A collector that does not know the key ignores it.
-
-Reuses DCS's own shipped JSON encoder (`Scripts\JSON.lua`) and LuaSocket's
-`package.path`/`cpath` extension, mirroring every other Hook script here.
+See schema.firing.FiringEventBatch and collector.firing_records for the
+two UDP payload contracts.
 --]]
 
 log.write("PetrobrainFiringEvents", log.INFO, "Loading - Petrobrain firing events")
@@ -113,58 +23,18 @@ local DCS = require("DCS")
 
 local JSON = loadfile("Scripts\\JSON.lua")()
 
---: Loopback UDP port `collector.firing_receiver.DEFAULT_PORT` listens on --
---: must match exactly. An eighth, distinct loopback port from every other
---: channel in this codebase (see that module's own docstring for the full
---: list).
+-- Must match collector.firing_receiver.DEFAULT_PORT.
 local FIRING_SEND_HOST = "127.0.0.1"
 local FIRING_SEND_PORT = 7798
 
---: 1 Hz -- same cadence every other `dostring_in`-based feed in this
---: codebase polls at.
 local POLL_INTERVAL_S = 1.0
 
---: Registers a `world.addEventHandler` inside the `"scripting"` state,
---: idempotently (guarded by `PB_FIRING_HANDLER_REGISTERED`). The handler
---: itself:
---:
---:   * resolves each event's numeric id back to its name via the reversed
---:     `world.event` enumerator, built once at registration time -- never
---:     a hardcoded id;
---:   * filters to the five kinds this feature needs
---:     (`S_EVENT_SHOOTING_START`/`_END`, `S_EVENT_SHOT`, `S_EVENT_DEAD`,
---:     `S_EVENT_CRASH`) -- every other kind (a sortie carries a dozen more:
---:     `BDA`, `HUMAN_FAILURE`, `SIMULATION_FREEZE`, ...) is dropped at the
---:     handler, not forwarded and filtered collector-side, so the queue and
---:     the wire never carry traffic nothing here will ever read;
---:   * resolves `targets_ownship` once, Hook-side, for `SHOOTING_START`
---:     only -- `world.getPlayer()`'s id/name against `event.target`'s,
---:     `pcall`-guarded throughout (a unit that died in the same frame as
---:     the event can raise on `getName()`/`getID()`);
---:   * resolves `x`/`z` once, Hook-side, for `S_EVENT_SHOT` only -- the
---:     initiator's position *at event time* (`BL-B74`'s seam; the
---:     collector does not act on it yet);
---:   * maintains `PB_ACTIVE_FIRING_UNITS`, the real-time name set the LOS
---:     Hook's own sort-key splice reads (file header) -- added on
---:     `SHOOTING_START`, removed on `SHOOTING_END`/`DEAD`/`CRASH`, kept in
---:     lock-step with the queue entries below rather than derived from
---:     them later, since a unit's own `initiator:getName()` is already in
---:     hand at the exact point each queue entry is built.
---:
---: Every field read off `event`/`event.initiator`/`event.target` is
---: `pcall`-guarded: a handler that raises on a bad field would silently
---: stop reporting for the rest of the sortie, which is the one failure
---: mode worse than a missing field.
+-- Register once per mission scripting state.
 local EVENT_REGISTER_CODE = [[
 if not PB_FIRING_HANDLER_REGISTERED then
     PB_FIRING_EVENT_QUEUE = {}
     PB_ACTIVE_FIRING_UNITS = PB_ACTIVE_FIRING_UNITS or {}
-    -- Our own in-flight weapon objects, kept across polls in this same
-    -- scripting state (file header's own "one set of globals across calls"
-    -- note). `PB_OWN_WEAPON_SEQ` is a monotonically increasing counter,
-    -- never a DCS object id -- the wire-local key
-    -- `OwnWeaponLedger`/`OwnWeaponTracker` (collector and body-layer sides)
-    -- key every own-weapon entry by.
+    -- Own-weapon sequence keys are independent of DCS object IDs.
     PB_OWN_WEAPONS = PB_OWN_WEAPONS or {}
     PB_OWN_WEAPON_SEQ = PB_OWN_WEAPON_SEQ or 0
     PB_OWN_WEAPON_QUEUE = PB_OWN_WEAPON_QUEUE or {}
@@ -200,11 +70,6 @@ if not PB_FIRING_HANDLER_REGISTERED then
         if not okPos or pos == nil or pos.p == nil then return nil, nil end
         return pos.p.x, pos.p.z
     end
-    -- `initiator == world.getPlayer()`, the same name comparison
-    -- `targetsOwnship` above makes against `event.target`. `pcall`-guarded
-    -- throughout, same defensive posture as every other field read here (a
-    -- unit that died in the same frame as the event can raise on
-    -- `getName()`/`getID()`).
     local function isPlayerShot(initiator)
         if initiator == nil then return false end
         local okP, player = pcall(world.getPlayer)
@@ -214,11 +79,7 @@ if not PB_FIRING_HANDLER_REGISTERED then
         if playerName == nil or initName == nil then return false end
         return playerName == initName
     end
-    -- One own-weapon entry string, sanitised before it ever reaches the
-    -- queue (truncated to 48 characters, `:;|` replaced --
-    -- `schema.firing`'s own independent parser-side bound checks this
-    -- again, never trusting that this truncation happened, per that
-    -- module's docstring).
+    -- Reserve the wire delimiters and bound the weapon name.
     local function sanitizeTypeName(raw)
         if raw == nil then return "nil" end
         local s = tostring(raw)
@@ -226,11 +87,209 @@ if not PB_FIRING_HANDLER_REGISTERED then
         s = s:gsub("[:;|]", "_")
         return s
     end
+    local records, bursts, shots, recentBursts = {}, {}, {}, {}
+    local sequence = 0
+    local outcomeGrace = 10
+    local bubbleRadiusSquared = 10000 * 10000 -- Same radius as the LOS hook.
+
+    local function id(obj)
+        local ok, value = pcall(function() return obj:getID() end)
+        if ok then return tonumber(value) end
+    end
+
+    local function weaponKey(weapon)
+        -- Weapon objects expose a runtime ID through the handle's id_ field.
+        local ok, value = pcall(function() return weapon.id_ end)
+        if ok and tonumber(value) then return tonumber(value) end
+        return weapon
+    end
+
+    local function point(obj)
+        local ok, value = pcall(function() return obj:getPoint() end)
+        if ok then return value end
+    end
+
+    local function weaponIsShell(weapon)
+        local ok, desc = pcall(function() return weapon:getDesc() end)
+        return ok and type(desc) == "table" and Weapon and Weapon.Category
+            and desc.category == Weapon.Category.SHELL
+    end
+
+    local function objectClass(obj)
+        local ok, desc = pcall(function() return obj:getDesc() end)
+        if not ok or type(desc) ~= "table" then return nil end
+        local a = desc.attributes or {}
+        if a.Air or a.Planes or a.Helicopters then return "aircraft" end
+        if a.Ships then return "ship" end
+        if a.Infantry then return "infantry" end
+        if a.AAA then return "AAA" end
+        if a.SAM or a["SAM elements"] then return "SAM" end
+        if a["Armored vehicles"] or a.Tanks or a.IFV or a.APC then return "armor" end
+        if a["Ground Units"] then return "ground" end
+        local okCategory, category = pcall(function() return obj:getCategory() end)
+        if okCategory and Object and Object.Category and category == Object.Category.UNIT then
+            local unitCategory = Unit.Category
+            if desc.category == unitCategory.AIRPLANE or desc.category == unitCategory.HELICOPTER then
+                return "aircraft"
+            end
+            if desc.category == unitCategory.SHIP then return "ship" end
+            if desc.category == unitCategory.GROUND_UNIT then return "ground" end
+        end
+    end
+
+    local function inBubble(p, player)
+        if not p or not player then return false end
+        local dx, dz = p.x - player.x, p.z - player.z
+        return dx * dx + dz * dz <= bubbleRadiusSquared
+    end
+
+    local function weaponName(event)
+        local name = event.weapon_name
+        if type(name) ~= "string" then
+            local ok, value = pcall(function() return event.weapon:getTypeName() end)
+            if ok then name = value end
+        end
+        if type(name) == "string" then
+            -- Encode bytes to keep DCS names independent of wire delimiters.
+            return (name:sub(1, 128):gsub(".", function(c)
+                return string.format("%02x", string.byte(c))
+            end))
+        end
+    end
+
+    local function enqueue(kind, record, t)
+        records[#records + 1] = kind .. ":" .. record.seq .. ":" .. tostring(t)
+    end
+
+    local function finish(record, t)
+        if record and not record.ended then
+            record.ended = t
+            if record.seq then enqueue("E", record, t) end
+        end
+    end
+
+    local function start(event, kind, initiator)
+        local target = event.target
+        if not target and event.weapon and kind == "S_EVENT_SHOT" then
+            local ok, value = pcall(function() return event.weapon:getTarget() end)
+            if ok then target = value end
+        end
+        local t = event.time
+        if kind == "S_EVENT_SHOOTING_START" then
+            local previous = bursts[initiator]
+            if previous then
+                finish(previous, t)
+                recentBursts[#recentBursts + 1] = previous
+                bursts[initiator] = nil
+            end
+        end
+        local pos, targetPos = point(event.initiator), point(target)
+        local ok, player = pcall(world.getPlayer)
+        local playerPos = ok and point(player)
+        local targetId = id(target)
+        local record = {target = targetId, initiator = initiator, started = t}
+        if kind == "S_EVENT_SHOOTING_START" then
+            -- Excluded bursts can still make a later hit ambiguous.
+            bursts[initiator] = record
+        end
+        if not inBubble(pos, playerPos) and not inBubble(targetPos, playerPos) then return end
+        sequence = sequence + 1
+        record.seq = sequence
+        local parts = {
+            "S", sequence, t, initiator, objectClass(event.initiator) or "",
+            pos and pos.x or "", pos and pos.z or "", targetId or "",
+            objectClass(target) or "", targetPos and targetPos.x or "",
+            targetPos and targetPos.z or "", weaponName(event) or "",
+        }
+        records[#records + 1] = table.concat(parts, ":")
+        if kind == "S_EVENT_SHOT" then
+            -- Without a handle the launch has no observable end.
+            local weaponId = weaponKey(event.weapon)
+            if weaponId then
+                finish(shots[weaponId], t)
+                record.weapon = event.weapon
+                shots[weaponId] = record
+            end
+        end
+    end
+
+    local function trackFiring(event, kind)
+        local initiator = id(event.initiator)
+        if kind == "S_EVENT_HIT" then
+            local weaponId = weaponKey(event.weapon)
+            local targetId = id(event.target)
+            local record = weaponId and shots[weaponId]
+            if record and initiator and record.initiator ~= initiator then return end
+            if not record and initiator and (not event.weapon or weaponIsShell(event.weapon)) then
+                local function compatible(burst)
+                    return burst and burst.initiator == initiator
+                        and event.time >= burst.started
+                        and (not burst.target or burst.target == targetId)
+                        and (not burst.ended or event.time <= burst.ended + outcomeGrace)
+                end
+                local burst = bursts[initiator]
+                if compatible(burst) then record = burst end
+                for _, recent in ipairs(recentBursts) do
+                    if compatible(recent) then
+                        if record then return end -- Ambiguous burst attribution.
+                        record = recent
+                    end
+                end
+            end
+            if record and record.seq and not record.hit then
+                record.hit = true
+                enqueue("H", record, event.time)
+            end
+        elseif initiator then
+            if kind == "S_EVENT_SHOT" or kind == "S_EVENT_SHOOTING_START" then
+                start(event, kind, initiator)
+            else
+                finish(bursts[initiator], event.time)
+            end
+        end
+    end
+
+    PB_DRAIN_FIRING_RECORDS = function(now)
+        for weaponId, record in pairs(shots) do
+            if not record.ended then
+                local ok, exists = pcall(function() return record.weapon:isExist() end)
+                if not ok or not exists then
+                    finish(record, now)
+                    record.weapon = nil
+                end
+            end
+            if record.ended and now > record.ended + outcomeGrace then
+                shots[weaponId] = nil
+            end
+        end
+        for initiator, record in pairs(bursts) do
+            if record.ended and now > record.ended + outcomeGrace then
+                bursts[initiator] = nil
+            end
+        end
+        local recent = {}
+        for _, record in ipairs(recentBursts) do
+            if now <= record.ended + outcomeGrace then
+                recent[#recent + 1] = record
+            end
+        end
+        recentBursts = recent
+        local payload = table.concat(records, ";")
+        records = {}
+        return payload
+    end
+
     local handler = {}
     function handler:onEvent(event)
         if event == nil or event.id == nil then return end
         local kind = eventNames[event.id]
+        if type(event.time) ~= "number" then return end
+        if kind == "S_EVENT_HIT" then
+            trackFiring(event, kind)
+            return
+        end
         if kind == nil or not ALLOWED_KINDS[kind] then return end
+        trackFiring(event, kind)
         local initName = safeName(event.initiator)
         if initName == nil then return end
 
@@ -261,10 +320,7 @@ if not PB_FIRING_HANDLER_REGISTERED then
             .. ":" .. xStr
             .. ":" .. zStr
 
-        -- Our own `S_EVENT_SHOT` only. Every field read off `event.weapon`
-        -- is its own `pcall`, so one bad field (e.g. `getDesc()` raising
-        -- on an exotic weapon type) degrades that one field to "nil"
-        -- rather than losing the whole own-weapon entry.
+        -- Guard each weapon field independently to preserve partial observations.
         if kind == "S_EVENT_SHOT" and isPlayerShot(event.initiator) then
             PB_OWN_WEAPON_SEQ = PB_OWN_WEAPON_SEQ + 1
             local seq = PB_OWN_WEAPON_SEQ
@@ -282,10 +338,7 @@ if not PB_FIRING_HANDLER_REGISTERED then
                 guidance = desc.guidance
             end
             if exists then
-                -- Capped at 8 (the run never has more than one in flight)
-                -- -- the oldest tracked weapon is dropped first, same
-                -- "drop the oldest" rule `OwnWeaponLedger`'s own retention
-                -- cap uses, kept in lock-step rather than derived later.
+                -- Match the collector ledger cap by evicting the oldest launch.
                 local count = 0
                 local oldestSeq, oldestAt = nil, nil
                 for s, w in pairs(PB_OWN_WEAPONS) do
@@ -318,31 +371,13 @@ end
 return "already-registered"
 ]]
 
---: Drains `PB_FIRING_EVENT_QUEUE`, mirroring every other registration/poll
---: Hook script's own drain-and-clear snippet. Also reads the mission's own
---: wall clock -- `timer.getAbsTime()` (seconds since 00:00 of the
---: mission's start day, still climbing past 86400 across midnight) and
---: `env.mission.date` (`{Year, Month, Day}`) -- so body-layer can derive
---: sun elevation without a second DCS read or a `.miz` date thread through
---: Mission Interpreter. Both reads are `pcall`-guarded independently of
---: the event drain above: a failure here must not lose this poll's firing
---: events, and the clock reading must not raise even if the scripting
---: state cannot answer it. The clock sub-string rides after a `\1`
---: separator (same device `petrobrain-line-of-sight-hook.lua`'s own
---: `probes` key uses to keep an old collector/new Hook pairing, and the
---: reverse, both working) so the `<count>|<t>|<entries>` shape this poll
---: returns is untouched.
+-- Sample the mission clock independently of the event drain.
 local EVENT_POLL_CODE = [[
 local queue = PB_FIRING_EVENT_QUEUE or {}
 local out = {}
 for i = 1, #queue do out[i] = queue[i] end
 PB_FIRING_EVENT_QUEUE = {}
--- Drains `PB_OWN_WEAPON_QUEUE` (this poll's own `OWN_SHOT` entries, queued
--- by the event handler above) and checks every still-kept
--- `PB_OWN_WEAPONS` entry's `isExist()`, queuing `OWN_GONE` and dropping it
--- the poll it turns false. `pcall`-guarded -- a weapon object can itself
--- raise on `isExist()` once sufficiently gone, same defensive posture as
--- every other DCS API call in this file.
+-- A weapon handle can raise after it disappears.
 local ownOut = {}
 local ownQueue = PB_OWN_WEAPON_QUEUE or {}
 for i = 1, #ownQueue do ownOut[#ownOut + 1] = ownQueue[i] end
@@ -357,7 +392,8 @@ for seq, entry in pairs(PB_OWN_WEAPONS or {}) do
     end
 end
 PB_OWN_WEAPONS = stillTracked
-local payload = tostring(#out) .. "|" .. tostring(timer.getTime()) .. "|"
+local now = timer.getTime()
+local payload = tostring(#out) .. "|" .. tostring(now) .. "|"
     .. table.concat(out, ";") .. "|" .. table.concat(ownOut, ";")
 local absOk, absTime = pcall(timer.getAbsTime)
 local dateOk, date = pcall(function() return env.mission.date end)
@@ -367,7 +403,8 @@ if absOk and dateOk and type(date) == "table"
     clockStr = tostring(absTime) .. "|" .. tostring(date.Year)
         .. "|" .. tostring(date.Month) .. "|" .. tostring(date.Day)
 end
-return payload .. "\1" .. clockStr
+local firingRecords = PB_DRAIN_FIRING_RECORDS and PB_DRAIN_FIRING_RECORDS(now) or ""
+return payload .. "\1" .. clockStr .. "\1" .. firingRecords
 ]]
 
 local petrobrainFiringEvents = {}
@@ -376,12 +413,13 @@ local simulationRunning = false
 local nextPollAt = 0
 local registered = false
 local sendSocket = nil
+local missionSequence = 0
+local mission = ""
 
 local function logi(message)
     log.write("PetrobrainFiringEvents", log.INFO, message)
 end
 
--- Mirrors every other Hook script's own `dostring_in` wrapper exactly.
 local function dostring(state, code)
     local callOk, result, success = pcall(net.dostring_in, state, code)
     if not callOk then
@@ -398,18 +436,9 @@ local function tryRegister()
     end
 end
 
---: `missionClock` rides as its own JSON key, never folded into
---: `payload` -- mirrors the LOS Hook's own `probes` key exactly (see
---: `EVENT_POLL_CODE`'s own comment above). Omitted entirely when empty,
---: so an old collector reading this new Hook's envelope sees nothing it
---: does not already expect.
-local function sendPayload(payload, bridgeCallMs, missionClock)
+local function sendEnvelope(envelope)
     if sendSocket == nil then
         sendSocket = socket.udp()
-    end
-    local envelope = { payload = payload, bridge_call_ms = bridgeCallMs }
-    if missionClock ~= nil and missionClock ~= "" then
-        envelope.mission_clock = missionClock
     end
     local encoded = JSON:encode(envelope)
     local ok, err = sendSocket:sendto(encoded, FIRING_SEND_HOST, FIRING_SEND_PORT)
@@ -426,26 +455,34 @@ local function pollAndSend()
         logi("event poll failed: ok=" .. tostring(ok) .. " result=" .. tostring(result))
         return
     end
-    -- Split the firing payload from the mission-clock sub-string on the
-    -- `\1` separator `EVENT_POLL_CODE` appends -- same split shape the
-    -- LOS Hook's own `probesPayload` match uses. A `result` with no `\1`
-    -- at all (an old deployed Export... no, an old EVENT_POLL_CODE this
-    -- Hook never sent) falls back to treating the whole string as the
-    -- firing payload with no clock, rather than failing the poll.
-    local firingPayload, clockPayload = result:match("^(.*)\1(.*)$")
-    if firingPayload == nil then
-        firingPayload = result
-        clockPayload = ""
+    local firingPayload, clockPayload, records = result:match("^([^\1]*)\1([^\1]*)\1(.*)$")
+    if firingPayload == nil then return end
+    local modelTime = tonumber(firingPayload:match("^%d+|([^|]+)|"))
+    if modelTime == nil then return end
+
+    -- Bound each UDP datagram without truncating records from busy polls.
+    local chunk, bytes = {}, 0
+    for record in records:gmatch("[^;]+") do
+        if bytes + #record > 8000 then
+            sendEnvelope({ firing_records = table.concat(chunk, ";"), model_time_s = modelTime, mission = mission })
+            chunk, bytes = {}, 0
+        end
+        chunk[#chunk + 1] = record
+        bytes = bytes + #record + 1
     end
-    local count = firingPayload:match("^(%d+)|") or "?"
-    if count ~= "0" and count ~= "?" then
-        logi("firing events poll: n=" .. count .. " bridge_call_ms=" .. string.format("%.2f", bridgeCallMs))
-    end
-    sendPayload(firingPayload, bridgeCallMs, clockPayload)
+    sendEnvelope({
+        firing_records = table.concat(chunk, ";"),
+        model_time_s = modelTime,
+        mission = mission,
+        poll_complete = true,
+    })
+    sendEnvelope({ payload = firingPayload, bridge_call_ms = bridgeCallMs, mission_clock = clockPayload })
 end
 
 function petrobrainFiringEvents.onSimulationStart()
     logi("onSimulationStart")
+    missionSequence = missionSequence + 1
+    mission = tostring(os.time()) .. ":" .. tostring(DCS.getRealTime()) .. ":" .. missionSequence
     simulationRunning = true
     registered = false
     nextPollAt = 0

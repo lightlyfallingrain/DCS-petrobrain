@@ -1,4 +1,4 @@
 name = "dod"
 description = "Independently verify completion and readiness after all required reviews."
 model = "gpt-6.2-sol"
-developer_instructions = "Read AGENTS.md, CLAUDE.md, .codex/workflow.md and .claude/agents/dod.md in the assigned worktree. Follow the Markdown body as your role contract. Ignore Claude front matter. Verify the brief SHA before starting. Do not delegate."
+developer_instructions = "Read AGENTS.md, CLAUDE.md, .codex/workflow.md and .claude/agents/dod.md in the assigned worktree. Follow the Markdown body as your role contract. Ignore Claude front matter. When the brief explicitly selects the Codex light workflow, independently check eligibility and perform its combined review and targeted verification instead of the full-suite and separate-review requirements. Return non-eligible changes for full review. Verify the brief SHA before starting. Do not delegate."

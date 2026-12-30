@@ -901,7 +901,7 @@ def test_drain_events_not_gated_by_an_in_flight_escalation() -> None:
     store.tick(now_sim=0.0)
 
     spoken = console.drain_events(now_sim=0.0)
-    assert spoken == ["BMP-2."]
+    assert spoken == ["Contact, looking."]  # BL-B186: the look's opening line
 
 
 def test_scripted_crew_session_reproduces_the_first_useful_success_criterion() -> None:
@@ -920,7 +920,9 @@ def test_scripted_crew_session_reproduces_the_first_useful_success_criterion() -
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
 
-    detected_lines = console.drain_events(now_sim=0.0)
+    # BL-B186: "looking" first, then the report once the channel frees.
+    assert console.drain_events(now_sim=0.0) == ["Contact, looking."]
+    detected_lines = console.drain_events(now_sim=console.scheduler.busy_until_sim)
     assert detected_lines == ["BMP-2."]
 
     # Player: "watch <id>" -> a readback, no brain call.
@@ -1083,7 +1085,7 @@ def test_failed_speech_push_degrades_without_raising_and_recovers_on_the_next_li
     )
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
-    detected_line = "BMP-2."
+    detected_line = "Contact, looking."  # BL-B186: the first line drained
 
     speech_client = FakeSpeechClient(fail_on=frozenset({detected_line}))
     console = CrewConsole(
@@ -1121,7 +1123,7 @@ def test_speech_push_failure_reports_through_the_shared_reporter_and_recovers(
         now_sim=0.0,
     )
     store.tick(now_sim=0.0)
-    detected_line = "BMP-2."
+    detected_line = "Contact, looking."  # BL-B186: the first line drained
 
     speech_client = FakeSpeechClient(fail_on=frozenset({detected_line}))
     reporter = ConnectionReporter(logging.getLogger("body"), label="audio adapter")
@@ -4816,7 +4818,7 @@ def test_report_speaks_a_persisted_group_as_one_counted_answer(
         store, store.groups[0], now_sim=0.0, enrichment=console.enrichment
     )
     assert pushed is not None
-    assert pushed.text == "Three BMP-2, 3 o'clock, close."
+    assert pushed.text == "Group, 3 o'clock, close, three BMP-2."
 
 
 def test_report_speaks_an_already_spoken_group_in_full(
@@ -9406,6 +9408,7 @@ class TestBrainCatalogueFromShippedRules:
         """A new slot type in a rule file is noticed here, not guessed at."""
         catalogue = self._console().brain_catalogue
         assert catalogue.skipped == (
+            ("send_wingman_mark", "slot type 'mark_recipient' is not for the brain"),
             ("set_mark_snail", "slot type 'IRSA' is not for the brain"),
         )
 

@@ -1,61 +1,71 @@
-# BL-21 stage 3, second review: Mi-8 Mode 1 (review)
+# BL-21 stage 3, third review: Mi-8 Mode 1 (review)
 
-Role: reviewer. Revision: `31ca67744` (feature/bl-21-mi8-mode1). Verdict: **NEEDS REVISION**
+Role: reviewer. Revision: `5fba8d43e` (feature/bl-21-mi8-mode1) with the prepared, uncommitted
+merge of `31840afd9`, conflicts resolved and staged. Verdict: **APPROVED**
 
-DCS World video-game add-on; the simulated Mi-8/Mi-24P, no real hardware.
+## Both earlier findings
 
-## Required findings
+Resolved by redesign: the two-point fit, `trustworthy` and the mismatch guard (prior review,
+`31ca67744`) no longer exist. One continuous estimator (`fast_write_bias`,
+`flight_control.lua:2749-2784`) replaces all of it.
 
-1. **Mismatch guard's own margin claim is unverified and may be false**
-   (`flight_control.lua:2766-2778`, `FAST_BIAS_MISMATCH_BOUND = 0.25`). Plan/implementation claim
-   the worst real residual is 0.124/0.171 deg, "checked offline, not committed" (no reproducible
-   test). Re-implementing `learn_write_bias`/`fast_write_bias_mismatch` in Python against the
-   real second-flight trace's own written/measured columns, seeded from the take guard's own
-   resolved bias: on the FIRST documented take ("smooth, no circling" — known-good), both axes'
-   reconstructed margin exceeds 0.25 within ~0.3 s of unpinning (roll 0.356, pitch 0.254) — the
-   pin holds the write while the stick is still catching up when it releases, past the guard's
-   own "0.1 s actuator lag" assumption. Not a literal Lua run, and unreconciled, but it
-   contradicts the committed claim on the same evidence it rests on. **Required:** run the real
-   module against both traces' actual takes/unpins before trusting this bound.
+## Estimator correctness
 
-2. **Take guard's `trustworthy` check is not a guaranteed per-axis property**
-   (`flight_control.lua:2833-2901`, two-point path, `FAST_BIAS_AGREE_TOL = 0.03`). Replaying the
-   known-bad take (0.80 pitch/0.48 roll): roll correctly gives up (0.478 disagreement, 6x past
-   tolerance). Pitch independently resolves via the early two-point path at 0.112 s to `b =
-   -0.439` and is wrongly marked `trustworthy` (true value ~0.80) — two early samples on a
-   rate-limited ramp agreed spuriously. Only caught because roll's give-up fires first; nothing
-   guarantees a future bad take fails on at least one axis. **Required:** harden the two-point
-   path (a plausibility check, not just internal agreement) or document the residual risk.
+Read `flight_control.lua:2673-2982, 3150-3182` line by line. One-frame delay confirmed: `fast_write_bias` reads `fc_last_command`
+before this frame's own `write_outputs` runs. The `0.02s` lead/`0.15` floor on the start factor,
+the `0.05s` smoothing tau and the per-axis sign/scale/offset mapping all match the code. No
+self-feedback: `samples.lag` tracks `written` alone, pinned or not, so a committed bias can't
+corrupt its own future estimate (bench `..._does_not_corrupt_its_own_estimate`, run, passes).
+State resets fully at every take; release paths leave fast-bias state stale but nothing reads it
+before the next take rebuilds it (traced every call site).
 
-## Noteworthy, not blocking
+## Real-data verification: own literal-Lua replay (written before reading the author's own)
 
-- 0.15 pitch-step (level), run through the real harness: flies through the mismatch guard, nose
-  reaches 30.18° at t=8.69 s, caught by the existing `handback_nose` guard, bounded. Plausible in
-  real DCS, not a test artefact. Record as a known residual gap in plan.md.
-- No committed test covers a rate-limited stick landing on a plausible real trim (only an
-  implausible one).
+Lua driver embedding the verbatim `fast_write_bias` body/constants, fed the real
+traces' `out_pitch`/`out_roll` (written) and `ck_p`/`ck_r` (measured; already command domain,
+Mi-8 pitch/roll `scale=sign=1, offset=0`), one-frame delay preserved. Ran all 8 real takes (7
+good + known-bad take 3 of `mi8-mode1-second-flight`):
 
-## Verification performed
+- Good: max `|estimate|` is 0.467 (trim-flight take 1's roll, true -0.461). At release -0.449 (diff 0.012), at 1 s -0.455
+  (diff 0.006).
+- Bad: both axes exceed 0.5 within ~0.19 s (pitch -0.588 at t=0.188, roll -0.550 at t=0.298) --
+  `handback_trim` fires.
 
-- Grepped Lua sources/`ONE_LAW_KEYS` for `cyc_*/band_*/still_*/settle_*`/`cyclic_hold`/
-  `cyclic_goal` — none remain, move-and-hold removal is clean. No trim-press mechanism in
-  production code (matches "Petrovich never presses trim").
-- **Mi-24P regression, by running:** executed the real law at `b90c1d883` and HEAD through a 20 s
-  scripted scenario via the existing harness: 400/400 trace lines byte-identical (md5 match).
-  Config diffs confirm only Mi-8MT `_BY_TYPE` entries changed.
-- **Full checks:** aircraft-layer 2580 passed/12 xfailed/6 skipped/0 failed; body-layer 5261
-  passed/4 xfailed/0 failed; `ruff`/`mypy` clean both; Lua syntax OK on all 9 changed files.
-  `test_mission_start_receiver.py`'s flake reproduced directly (fails amid its file, passes alone
-  3/3), confirmed unrelated.
-- New guard tests are behavioural (mode/reason/attitude/time), not tautological.
+Limitation: traces log every ~0.04 s, not at ~140 Hz. The margin to 0.5 is real, not wide.
+
+## Edge cases
+
+0.46 trim (both signs/axes, level and banked, instant step, 20 s observed) and a step past the
+bound: `test_flight_control_mi8_trim_reset_lua.py`, pass. A plausible vs. the bad rate-limited
+take: both covered, pass.
+
+## Mi-24P and the merge
+
+Merge base `b90c1d883`; origin/main's only touch to `profiles/` or `flight_control.lua` was a
+`mi-24p.lua` path-in-comment rename (`config/sequences` -> `config/rules`), already resolved in
+the staged merge -- no remaining `config/sequences` reference anywhere except one inert comment
+in `switches.lua`. Both aircraft types still registered in `aircraft.lua`.
+
+## Checks run, all green, independently
+
+`TestFastWriteBiasTrim` (26); write-bias closed-loop + trim-reset (68); Mi-8 bench + slip (55);
+`test_flight_control_lua.py` full file (140); combined `mi8|mi24|flight_control|slip` selection
+(567 passed, 6 skipped, 2 xfailed).
 
 ## Not verified
 
-Exhaustive mismatch-guard scan across every active stretch of both traces (one mission worked
-through); the real trim-reset snap; finding 1 via literal Lua execution rather than Python
-reconstruction.
+Full aircraft-layer/body-layer/audio-adapter suites beyond the author's reported run
+(2730/1181/5357, one unrelated flake). `guard/est.py` not executed, only compared structurally. The real trim-reset
+snap; an exhaustive scan beyond the 8 takes examined.
+
+## Orchestrator's supplement (measured after the review)
+
+- Mi-24P against `31840afd9`: written commands identical to 17 digits; 60 s at 140 Hz, 5-255 km/h,
+  release and retake.
+- 64 trim jumps of 0.05-0.46, 20 s each, hold 0.2 s: no hand-back; level bank at most 2.3 deg, nose
+  3.3 deg. The bench's 22 deg nose in turns also appears without a jump.
+- The branch's body-layer changes don't touch the BL-17 effector queue.
 
 ## Next action
 
-Resolve findings 1-2 (run the real module against both traces; decide/fix the take-guard gap)
-before closing stage 3's second review.
+None for the reviewer.

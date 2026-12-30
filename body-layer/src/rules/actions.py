@@ -111,6 +111,7 @@ class MarkActionOps:
     add: Callable[[int, int, str | None], dict[str, object]] | None = None
     get: Callable[[int], dict[str, object]] | None = None
     count: Callable[[], dict[str, object]] | None = None
+    send_to: Callable[[int, str], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -147,6 +148,8 @@ class WingmanScope:
     addressed: list[int] = field(default_factory=list)
 
     recipients: frozenset[int] | None = None
+    #: None for calls that do not carry the explicit address to the element lead.
+    four_heard_element_order: bool | None = None
     contact_matcher: Callable[[ContactStore, str, float], bool] | None = None
 
     def begin(
@@ -155,10 +158,12 @@ class WingmanScope:
         *,
         lost: bool = False,
         recipients: frozenset[int] | None = None,
+        four_heard_element_order: bool | None = None,
     ) -> None:
         self.number = number
         self.lost = lost
         self.recipients = recipients
+        self.four_heard_element_order = four_heard_element_order
         self.addressed = []
         self.contact_matcher = None
 
@@ -241,6 +246,10 @@ class ActionContext:
     #: checks the command and queues it for the poll thread. `None` (a bare
     #: context) answers `"NOT_READY"`.
     wingman_command: Callable[[dict[str, object]], dict[str, object]] | None = None
+    wingman_radio_command: (
+        Callable[[dict[str, object], frozenset[int], bool | None], dict[str, object]]
+        | None
+    ) = None
     #: `[[WB-4]]`: the wingman a dispatch runs for and the wingmen it reached.
     #: Rule view includes earlier queued selections in the current crew poll.
     wingman_view: Callable[[], tuple[dict[str, object], ...]] = tuple
@@ -249,6 +258,9 @@ class ActionContext:
         lambda _n, _cid, _now: False
     )
     wingman_scope: WingmanScope = field(default_factory=WingmanScope)
+    flight_unit_ids: Callable[[], tuple[int | None, tuple[tuple[int, int], ...]]] = (
+        lambda: (None, ())
+    )
 
 
 @dataclass(frozen=True)
@@ -965,6 +977,17 @@ def _mark_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
     return ctx.mark_ops.count()
 
 
+def _mark_send_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    recipient = args["recipient"]
+    assert isinstance(recipient, str)
+    if ctx.mark_ops is None or ctx.mark_ops.send_to is None:
+        return {"ok": True, "text": "Unable, radio unavailable."}
+    return {
+        "ok": True,
+        "text": ctx.mark_ops.send_to(_int_arg(args, "index"), recipient),
+    }
+
+
 #: `mark.*` -- the pilot-pinned,
 #: numbered crew reference point ("mark N" / "unable, <why>"). Every
 #: action delegates to `ActionContext.mark_ops`'s closures (built in
@@ -983,6 +1006,14 @@ def _mark_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
 #: actual backstop regardless of this ceiling.
 MARK_ACTIONS: tuple[Action, ...] = (
     Action(name="here", params=(), invoke=_mark_here),
+    Action(
+        name="send_to",
+        params=(
+            ActionParam(name="index", lo=1, hi=9999),
+            ActionParam(name="recipient", kind="str"),
+        ),
+        invoke=_mark_send_to,
+    ),
     Action(
         name="add",
         params=(
@@ -1687,6 +1718,14 @@ def _param_wingman(ctx: ActionContext) -> int | None:
     return ctx.wingman_scope.number
 
 
+def _param_player_unit_id(ctx: ActionContext) -> int | None:
+    return ctx.flight_unit_ids()[0]
+
+
+def _param_wingbrain_unit_ids(ctx: ActionContext) -> dict[int, int]:
+    return dict(ctx.flight_unit_ids()[1])
+
+
 def _param_waypoint_reached(ctx: ActionContext) -> int | None:
     """`param.waypoint_reached()`: the last index reached on the waypoint
     list he holds (`waypoint.get`'s numbering), or `nil`."""
@@ -1704,9 +1743,11 @@ def _param_light(ctx: ActionContext) -> str | None:
 
 
 #: `param.<name>()` -- read-only state a rule branches on (the start of
-#: `[[BL-B94]]`'s catalogue). Petrovich's belief only, never DCS truth he could not
-#: have perceived.
-PARAMS: dict[str, Callable[[ActionContext], str | int | bool | None]] = {
+#: `[[BL-B94]]`'s catalogue). Own-flight roster identities are separate from
+#: crew belief and contact data.
+PARAMS: dict[
+    str, Callable[[ActionContext], str | int | bool | dict[int, int] | None]
+] = {
     "flying": _param_flying,
     "flight_mode": _param_flight_mode,
     "player_seat": _param_player_seat,
@@ -1718,6 +1759,8 @@ PARAMS: dict[str, Callable[[ActionContext], str | int | bool | None]] = {
     "mission_phase": _param_mission_phase,
     "waypoint_reached": _param_waypoint_reached,
     "wingman": _param_wingman,
+    "player_unit_id": _param_player_unit_id,
+    "wingbrain_unit_ids": _param_wingbrain_unit_ids,
     "light": _param_light,
 }
 
@@ -1822,7 +1865,13 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                 data["contact"] = selected
                 if "weapon" in data:
                     data["weapon"] = SPOKEN_WEAPONS[str(data["weapon"])]
-        if scope.recipients is None:
+        if scope.recipients is not None and ctx.wingman_radio_command is not None:
+            result = dict(
+                ctx.wingman_radio_command(
+                    data, scope.recipients, scope.four_heard_element_order
+                )
+            )
+        elif scope.recipients is None:
             result = dict(ctx.wingman_command(data))
         else:
             result = {"ok": False, "reason": "NO_WINGMAN"}
@@ -1892,6 +1941,7 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
         _optional_int("z", -_COORD_LIMIT_M, _COORD_LIMIT_M),
         _WINGMAN,
     ),
+    _wingman_action("hold_position", _WINGMAN),
     _wingman_action("rejoin", _WINGMAN),
 )
 

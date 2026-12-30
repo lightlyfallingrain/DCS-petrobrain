@@ -10,6 +10,7 @@ kind's chunk never disturbs another kind's rows or coverage (the plan's
 
 import datetime
 import json
+import math
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
@@ -24,6 +25,7 @@ from .schema import (
     PROBE_SPACING_M,
     check_probe_schema_version,
     create_probe_schema,
+    identity_matches,
     migrate_probe_schema,
 )
 
@@ -81,7 +83,7 @@ def open_probe_store(
     mismatches = {
         key: (stored.get(key), requested[key])
         for key in IDENTITY_META_KEYS
-        if stored.get(key) != requested[key]
+        if not identity_matches(key, stored.get(key), requested[key])
     }
     if mismatches:
         conn.close()
@@ -261,40 +263,87 @@ def replace_chunk_features(
                 f"replace_chunk_features(kind={kind!r}, ...) received a "
                 f"feature of kind={feature.kind!r}"
             )
-        if not feature.geometry:
-            raise ValueError(
-                f"Cannot insert feature (kind={feature.kind!r}, "
-                f"name={feature.name!r}) with empty geometry"
-            )
-        cursor = conn.execute(
-            "INSERT INTO feature "
-            "(kind, chunk_ix, chunk_iz, geom_type, geom_json, name, subtype, "
-            " tags_json, source_id, source_ref, provenance_json, "
-            " confidence_json, position_uncertainty_m) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                feature.kind,
-                chunk_ix,
-                chunk_iz,
-                feature.geom_type,
-                json.dumps([list(p) for p in feature.geometry]),
-                feature.name,
-                feature.subtype,
-                json.dumps(feature.tags),
-                feature.source_id,
-                feature.source_ref,
-                json.dumps(feature.provenance),
-                json.dumps(feature.confidence),
-                feature.position_uncertainty_m,
-            ),
-        )
-        feature_id = cursor.lastrowid
-        assert feature_id is not None
-
-        min_x, max_x, min_z, max_z = bbox_of(feature.geometry)
-        conn.execute(
-            "INSERT INTO feature_bbox (id, min_x, max_x, min_z, max_z) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (feature_id, min_x, max_x, min_z, max_z),
-        )
+        _insert_feature(conn, feature, chunk_ix, chunk_iz)
     conn.commit()
+
+
+def replace_cell_features(
+    conn: sqlite3.Connection,
+    kind: str,
+    cell: str,
+    features: list[StoredFeature],
+) -> None:
+    """Replace every `feature` row of `kind` gathered for snail cell `cell`
+    (`source_ref == cell`) with `features`, and record the cell covered
+    for `kind` (with data, or void when `features` is empty), in one
+    transaction (WM-M14). Each row's chunk is the one its first point
+    falls in."""
+    if any(feature.kind != kind or feature.source_ref != cell for feature in features):
+        raise ValueError(f"replace_cell_features({kind!r}, {cell!r}): foreign feature")
+    stale = [
+        (row[0],)
+        for row in conn.execute(
+            "SELECT id FROM feature WHERE kind = ? AND source_ref = ?", (kind, cell)
+        )
+    ]
+    conn.executemany("DELETE FROM feature_bbox WHERE id = ?", stale)
+    conn.executemany("DELETE FROM feature WHERE id = ?", stale)
+    for feature in features:
+        x, z = feature.geometry[0] if feature.geometry else (0.0, 0.0)
+        _insert_feature(
+            conn,
+            feature,
+            math.floor(x / CHUNK_SIZE_M),
+            math.floor(z / CHUNK_SIZE_M),
+        )
+    status = ChunkStatus.QUERIED_WITH_DATA if features else ChunkStatus.QUERIED_VOID
+    conn.execute(
+        "INSERT OR REPLACE INTO cell_coverage (kind, cell, status, updated_at) "
+        "VALUES (?, ?, ?, ?)",
+        (kind, cell, status.value, datetime.datetime.now(datetime.UTC).isoformat()),
+    )
+    conn.commit()
+
+
+def _insert_feature(
+    conn: sqlite3.Connection,
+    feature: StoredFeature,
+    chunk_ix: int,
+    chunk_iz: int,
+) -> None:
+    """One `feature` row and its `feature_bbox` row; no commit."""
+    if not feature.geometry:
+        raise ValueError(
+            f"Cannot insert feature (kind={feature.kind!r}, "
+            f"name={feature.name!r}) with empty geometry"
+        )
+    cursor = conn.execute(
+        "INSERT INTO feature "
+        "(kind, chunk_ix, chunk_iz, geom_type, geom_json, name, subtype, "
+        " tags_json, source_id, source_ref, provenance_json, "
+        " confidence_json, position_uncertainty_m) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            feature.kind,
+            chunk_ix,
+            chunk_iz,
+            feature.geom_type,
+            json.dumps([list(p) for p in feature.geometry]),
+            feature.name,
+            feature.subtype,
+            json.dumps(feature.tags),
+            feature.source_id,
+            feature.source_ref,
+            json.dumps(feature.provenance),
+            json.dumps(feature.confidence),
+            feature.position_uncertainty_m,
+        ),
+    )
+    feature_id = cursor.lastrowid
+    assert feature_id is not None
+    min_x, max_x, min_z, max_z = bbox_of(feature.geometry)
+    conn.execute(
+        "INSERT INTO feature_bbox (id, min_x, max_x, min_z, max_z) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (feature_id, min_x, max_x, min_z, max_z),
+    )

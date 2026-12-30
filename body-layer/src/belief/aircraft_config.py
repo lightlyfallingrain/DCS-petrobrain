@@ -1,6 +1,6 @@
 """The player aircraft's body-layer configuration (BL-18,
 `plans/bl-18-aircraft-gating/plan.md`): which crew equipment the aircraft
-carries, loaded from `config/sequences/<aircraft-dir>/aircraft.toml` and
+carries, loaded from `config/rules/<aircraft-dir>/aircraft.toml` and
 latched once per mission from the ownship line's DCS type name.
 
 An aircraft without an `aircraft.toml` is a valid, known state, not an
@@ -21,7 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from belief.effector_registry import DEFAULT_SEQUENCES_DIR, aircraft_dir_name
+from belief.effector_registry import aircraft_dir_name
+from rules import RULES_CONFIG_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ class AircraftConfig:
 
 
 def load_aircraft_config(
-    type_name: str, sequences_dir: Path = DEFAULT_SEQUENCES_DIR
+    type_name: str, config_dir: Path = RULES_CONFIG_DIR
 ) -> AircraftConfig:
     """The configuration for `type_name`; never raises. No file: no
     equipment. A malformed file: logged as an error, no equipment."""
@@ -65,7 +66,7 @@ def load_aircraft_config(
             type_name,
         )
         return bare
-    path = sequences_dir / aircraft_dir_name(type_name) / AIRCRAFT_FILE_NAME
+    path = config_dir / aircraft_dir_name(type_name) / AIRCRAFT_FILE_NAME
     if not path.is_file():
         logger.info(
             "aircraft config: no %s for %s -- naked eye and binoculars only",
@@ -126,7 +127,7 @@ def _declared_type(aircraft_dir: Path) -> str | None:
 
 def equipment_in_dir(aircraft_dir: Path) -> frozenset[str]:
     """The equipment of the aircraft whose config directory is
-    `aircraft_dir` (`config/sequences/<dir>/`), read from its
+    `aircraft_dir` (`config/rules/<dir>/`), read from its
     `aircraft.toml`'s own `type`; empty without one."""
     declared = _declared_type(aircraft_dir)
     if declared is None:
@@ -134,13 +135,13 @@ def equipment_in_dir(aircraft_dir: Path) -> frozenset[str]:
     return load_aircraft_config(declared, aircraft_dir.parent).equipment
 
 
-def known_aircraft_types(sequences_dir: Path = DEFAULT_SEQUENCES_DIR) -> frozenset[str]:
+def known_aircraft_types(config_dir: Path = RULES_CONFIG_DIR) -> frozenset[str]:
     """Every aircraft type with a configuration directory: the names a
     rule's `aircraft` option may use."""
-    if not sequences_dir.is_dir():
+    if not config_dir.is_dir():
         return frozenset()
     return frozenset(
         declared
-        for child in sequences_dir.iterdir()
+        for child in config_dir.iterdir()
         if child.is_dir() and (declared := _declared_type(child)) is not None
     )

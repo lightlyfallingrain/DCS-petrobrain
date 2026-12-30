@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from rules import RULES_CONFIG_DIR
 from rules.sandbox import (
     RuleBudgetExceeded,
     RuleCompileError,
@@ -25,12 +26,7 @@ from rules.sandbox import (
     RuleSandbox,
 )
 
-#: `config/rules/` -- always-on default (`--rules-dir`'s own default,
-#: `body.py`), mirroring `belief.effector_registry.DEFAULT_SEQUENCES_DIR`'s
-#: shape exactly.
-DEFAULT_RULES_DIR: Path = (
-    Path(__file__).resolve().parent.parent.parent / "config" / "rules"
-)
+DEFAULT_RULES_DIR = RULES_CONFIG_DIR
 
 
 @dataclass(frozen=True)
@@ -74,9 +70,8 @@ class RawRegistration:
 @dataclass(frozen=True)
 class RawTriggerBinding:
     """One `when.trigger(trigger, role, handler)` call that ran cleanly.
-    `trigger` is a trigger name and
-    `role` one of `pilot`/`copilot`/`any`, both already validated by
-    `engine.py`. Collected through the same per-file sink as
+    Name membership is checked after all files have loaded.
+    Collected through the same per-file sink as
     `RawRegistration`, so a file that fails to load drops its bindings
     too."""
 
@@ -88,15 +83,17 @@ class RawTriggerBinding:
     aircraft: frozenset[str] | None = None
 
 
-#: What `engine.py` passes in: given this file's own label plus the two
-#: sinks this load should append into, build and return a restricted
-#: `_ENV` table (based on `RuleSandbox.base_env()`) whose `when.speech`/
-#: `when.trigger` globals append a `RawRegistration`/`RawTriggerBinding`/
-#: `RuleLoadError` into the matching sink for every call the file makes
-#: while it runs.
-EnvBuilder = Callable[
-    [str, list[RawRegistration | RawTriggerBinding], list[RuleLoadError]], Any
-]
+@dataclass(frozen=True)
+class RawTriggerDeclaration:
+    """One custom trigger declared by a rule file."""
+
+    name: str
+
+
+Registration = RawRegistration | RawTriggerBinding | RawTriggerDeclaration
+
+#: Build a separate Lua environment and registration transaction for each file.
+EnvBuilder = Callable[[str, list[Registration], list[RuleLoadError]], Any]
 
 
 def load_rules(
@@ -104,20 +101,20 @@ def load_rules(
     sandbox: RuleSandbox,
     env_builder: EnvBuilder,
     instruction_budget: int,
-) -> tuple[list[RawRegistration | RawTriggerBinding], list[RuleLoadError]]:
+) -> tuple[list[Registration], list[RuleLoadError]]:
     """Loads every `*.lua` file directly under `rules_dir`, sorted by
     filename for a deterministic load order (and so a second run with no
     file changes always produces the same `RuleSet.version`). A missing
     `rules_dir` loads as zero files, zero failures -- no rules behaves
     exactly like an empty directory, not a reportable error; `--rules-dir`'s own
     default always points at a real, committed directory."""
-    registrations: list[RawRegistration | RawTriggerBinding] = []
+    registrations: list[Registration] = []
     failures: list[RuleLoadError] = []
     if not rules_dir.is_dir():
         return registrations, failures
     for path in sorted(rules_dir.glob("*.lua")):
         file_label = path.name
-        file_registrations: list[RawRegistration | RawTriggerBinding] = []
+        file_registrations: list[Registration] = []
         file_failures: list[RuleLoadError] = []
         env = env_builder(file_label, file_registrations, file_failures)
         try:

@@ -44,7 +44,11 @@ body-layer's job.
   {"abs_time_s", "year", "month", "day"} | null, "own_weapons": ...}`.
   Never JSON `null`: there is no "cache empty" state distinct from
   "nothing is firing right now". `mission_clock` is `null` whenever the
-  most recent poll's own read was unavailable.
+  most recent poll's own read was unavailable. The optional
+  `firing_records_available` flag signals an available raw record page.
+- `GET /firing/records` returns a bounded page keyed by initiator ID.
+  `POST /firing/records` with `{"ack": [...tokens...]}` releases the
+  acknowledged final records. Repeated acknowledgements are safe.
 - `GET /watched_args/latest` -- the continuous cockpit-arg readback (a
   small, `polled.toml`-driven set `Export.lua` polls at 5 Hz and sends on
   change).
@@ -76,6 +80,20 @@ swallow) -- except the audio paths, below.
 - `POST /command/gather` `{"seq", "runs"}` -- world-model's world data
   gathering request (`schema.gather`), another op on the LOS Hook
   listener; the answer is `GET /gather/latest`.
+- `POST /command/scenery` `{"seq", "x0", "y0", "z0", "x1", "y1", "z1"}` -- world-model's
+  scenery search in one box (`schema.scenery`, WM-M14); the answer is
+  `GET /scenery/latest`.
+- `POST /command/roads` `{"seq", "runs"}` -- road snapping on `gather`'s
+  lattice runs (`schema.roads_airbases`, WM-M15); the answer is
+  `GET /roads/latest`.
+- `POST /command/airbases` `{"seq"}` -- `world.getAirbases()` once
+  (WM-M15); the answer is `GET /airbases/latest`.
+- `GET /dcs_files/` -- `{"terrains": [...]}`, the installed terrain
+  folders (WM-M17). `GET /dcs_files/<theatre>/towns.lua` (named places) and
+  `beacons.lua` (navaids, WM-M15) -- read from the DCS install
+  (`collector.dcs_files`, read-only), with an `ETag`; `304` when
+  `If-None-Match` names it; `404` when not served or missing, `503`
+  without `--dcs-install`.
 - `POST /command/wingman` -- one WB-3 wingman goal (`schema.wingman_command`)
   to the mission-start Hook's listener.
 - `POST /command/message` `{"text"}` -- one DCS on-screen text message
@@ -125,8 +143,10 @@ import json
 import logging
 import math
 import re
+import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 from urllib.parse import parse_qs, urlparse
@@ -162,8 +182,15 @@ from collector.command_sender import (
     SearchMode,
     WingmanSender,
 )
+from collector.dcs_files import (
+    DcsFileUnavailable,
+    list_terrains,
+    read_terrain_file,
+    terrain_file_etag,
+)
 from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import EmitterTracker
+from collector.firing_records import PAGE_SIZE as FIRING_RECORDS_PAGE_SIZE
 from collector.mission_file import MissionFileCache
 from collector.radio_cache import RadioCache
 from schema import MAX_WATCHED_ARG_NUMBER, MAX_WATCHED_ARGS
@@ -175,6 +202,8 @@ from schema.line_of_sight import (
     WINGMAN_RAY_COORD_MAX,
     WINGMAN_RAY_MAX_ID,
 )
+from schema.roads_airbases import AirbasesRequestError, validate_airbases_request
+from schema.scenery import SceneryRequestError, validate_scenery_request
 from schema.screen_message import ScreenMessageError, parse_screen_message
 from schema.wingman_command import WingmanCommandError, parse_wingman_command
 
@@ -189,10 +218,15 @@ _WORLD_OBJECTS_LATEST_PATH = "/world_objects/latest"
 _UNIT_VELOCITY_LATEST_PATH = "/unit_velocity/latest"
 _LINE_OF_SIGHT_LATEST_PATH = "/line_of_sight/latest"
 _GATHER_LATEST_PATH = "/gather/latest"
+_SCENERY_LATEST_PATH = "/scenery/latest"
+_ROADS_LATEST_PATH = "/roads/latest"
+_AIRBASES_LATEST_PATH = "/airbases/latest"
+_DCS_FILES_PREFIX = "/dcs_files/"
 _MISSION_START_LATEST_PATH = "/mission_start/latest"
 _MISSION_START_MIZ_PATH = "/mission_start/miz"
 _FLIGHT_ROSTER_LATEST_PATH = "/flight_roster/latest"
 _FIRING_LATEST_PATH = "/firing/latest"
+_FIRING_RECORDS_PATH = "/firing/records"
 _PTT_STATE_PATH = "/ptt/state"
 _SPU8_STATE_PATH = "/spu8/state"
 _WATCHED_ARGS_LATEST_PATH = "/watched_args/latest"
@@ -212,6 +246,11 @@ _COMMAND_TERRAIN_POINTS_PATH = "/command/terrain_points"
 _COMMAND_GATHER_PATH = "/command/gather"
 #: 32 runs of three 6-digit integers fit in well under 2 KiB.
 _GATHER_MAX_BODY_BYTES = 4096
+_COMMAND_SCENERY_PATH = "/command/scenery"
+_COMMAND_ROADS_PATH = "/command/roads"
+_COMMAND_AIRBASES_PATH = "/command/airbases"
+_AIRBASES_MAX_BODY_BYTES = 256
+_SCENERY_MAX_BODY_BYTES = 1024
 _COMMAND_WINGMAN_SIGHTLINES_PATH = "/command/wingman_sightlines"
 _COMMAND_COVER_ME_PATH = "/command/cover_me"
 _COMMAND_COCKPIT_SWITCH_PATH = "/command/cockpit_switch"
@@ -477,8 +516,13 @@ def _handle_world_objects_latest(
 def _handle_unit_velocity_latest(
     cache: UnitVelocityCache,
 ) -> dict[str, Any] | None:
-    snapshot = cache.latest()
-    return None if snapshot is None else snapshot.to_dict()
+    record = cache.latest_with_receipt()
+    if record is None:
+        return None
+    snapshot, received_monotonic_s = record
+    payload = snapshot.to_dict()
+    payload["observation_age_s"] = time.monotonic() - received_monotonic_s
+    return payload
 
 
 def _handle_line_of_sight_latest(
@@ -698,6 +742,7 @@ def _make_handler(
     debug_buffer: DebugBuffer | None = None,
     wingman_sender: WingmanSender | None = None,
     radio_cache: RadioCache | None = None,
+    dcs_install: Path | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     radio_state = radio_cache if radio_cache is not None else RadioCache()
 
@@ -732,6 +777,23 @@ def _make_handler(
                 answer = line_of_sight_cache.latest_gather()
                 self._respond_json(200, None if answer is None else answer.to_dict())
                 return
+            if path == _ROADS_LATEST_PATH:
+                roads = line_of_sight_cache.latest_roads()
+                self._respond_json(200, None if roads is None else roads.to_dict())
+                return
+            if path == _AIRBASES_LATEST_PATH:
+                airbases = line_of_sight_cache.latest_airbases()
+                self._respond_json(
+                    200, None if airbases is None else airbases.to_dict()
+                )
+                return
+            if path == _SCENERY_LATEST_PATH:
+                scenery = line_of_sight_cache.latest_scenery()
+                self._respond_json(200, None if scenery is None else scenery.to_dict())
+                return
+            if path.startswith(_DCS_FILES_PREFIX):
+                self._handle_dcs_file(path[len(_DCS_FILES_PREFIX) :])
+                return
             if path == _MISSION_START_LATEST_PATH:
                 self._respond_json(
                     200, _handle_mission_start_latest(mission_start_cache)
@@ -756,7 +818,13 @@ def _make_handler(
                     )
                 return
             if path == _FIRING_LATEST_PATH:
-                self._respond_json(200, _handle_firing_latest(emitter_tracker))
+                firing = _handle_firing_latest(emitter_tracker)
+                if emitter_tracker.firing_records.available():
+                    firing["firing_records_available"] = True
+                self._respond_json(200, firing)
+                return
+            if path == _FIRING_RECORDS_PATH:
+                self._respond_json(200, emitter_tracker.firing_records.snapshot())
                 return
             if path == _PTT_STATE_PATH:
                 self._respond_json(200, _handle_ptt_state(ptt_cache, spu8_cache))
@@ -806,6 +874,9 @@ def _make_handler(
 
         def do_POST(self) -> None:
             path = urlparse(self.path).path
+            if path == _FIRING_RECORDS_PATH:
+                self._handle_firing_acknowledgement()
+                return
             if debug_buffer is not None and path.startswith("/debug/"):
                 length = int(self.headers.get("Content-Length", "0") or "0")
                 raw_body = self.rfile.read(length) if length > 0 else b""
@@ -835,6 +906,15 @@ def _make_handler(
                 return
             if path == _COMMAND_GATHER_PATH:
                 self._handle_command_gather()
+                return
+            if path == _COMMAND_SCENERY_PATH:
+                self._handle_command_scenery()
+                return
+            if path == _COMMAND_ROADS_PATH:
+                self._handle_command_gather(roads=True)
+                return
+            if path == _COMMAND_AIRBASES_PATH:
+                self._handle_command_airbases()
                 return
             if path == _AUDIO_PLAY_PATH:
                 self._handle_audio_play()
@@ -1152,9 +1232,11 @@ def _make_handler(
                 return
             self._respond_json(200, {"ok": True})
 
-        def _handle_command_gather(self) -> None:
+        def _handle_command_gather(self, roads: bool = False) -> None:
             """`POST /command/gather` -- validated by `schema.gather`,
-            relayed to the LOS Hook listener (WM-M12)."""
+            relayed to the LOS Hook listener (WM-M12). With `roads`,
+            `POST /command/roads`: the same runs, relayed as the `roads` op
+            (WM-M15)."""
             if look_direction_sender is None:
                 self._respond_json(503, {"error": "look direction not configured"})
                 return
@@ -1176,11 +1258,104 @@ def _make_handler(
                 self._respond_json(400, {"error": str(exc)})
                 return
             try:
-                look_direction_sender.send_gather(seq, runs)
+                if roads:
+                    look_direction_sender.send_roads(seq, runs)
+                else:
+                    look_direction_sender.send_gather(seq, runs)
             except CommandSendError as exc:
                 self._respond_json(500, {"error": str(exc)})
                 return
             self._respond_json(200, {"ok": True})
+
+        def _handle_command_airbases(self) -> None:
+            """`POST /command/airbases` -- `{"seq"}`, relayed to the LOS Hook
+            listener (WM-M15)."""
+            if look_direction_sender is None:
+                self._respond_json(503, {"error": "look direction not configured"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                length = -1
+            if not 0 <= length <= _AIRBASES_MAX_BODY_BYTES:
+                self._respond_json(400, {"error": "bad Content-Length"})
+                return
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                seq = validate_airbases_request(json.loads(raw_body.decode("utf-8")))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            except AirbasesRequestError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+            try:
+                look_direction_sender.send_airbases(seq)
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
+
+        def _handle_command_scenery(self) -> None:
+            """`POST /command/scenery` -- validated by `schema.scenery`,
+            relayed to the LOS Hook listener (WM-M14)."""
+            if look_direction_sender is None:
+                self._respond_json(503, {"error": "look direction not configured"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                length = -1
+            if not 0 <= length <= _SCENERY_MAX_BODY_BYTES:
+                self._respond_json(400, {"error": "bad Content-Length"})
+                return
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                request = validate_scenery_request(json.loads(raw_body.decode("utf-8")))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._respond_json(400, {"error": "body must be valid JSON"})
+                return
+            except SceneryRequestError as exc:
+                self._respond_json(400, {"error": str(exc)})
+                return
+            try:
+                look_direction_sender.send_scenery(request)
+            except CommandSendError as exc:
+                self._respond_json(500, {"error": str(exc)})
+                return
+            self._respond_json(200, {"ok": True})
+
+        def _handle_dcs_file(self, rest: str) -> None:
+            """`GET /dcs_files/` (installed terrains) and
+            `GET /dcs_files/<theatre>/<name>` with an `ETag`, `304` when
+            `If-None-Match` names it -- see `collector.dcs_files`."""
+            if dcs_install is None:
+                self._respond_json(503, {"error": "DCS install not configured"})
+                return
+            if rest == "":
+                self._respond_json(200, {"terrains": list_terrains(dcs_install)})
+                return
+            theatre, sep, name = rest.partition("/")
+            if not sep:
+                self._respond_json(404, {"error": "not found"})
+                return
+            try:
+                etag = terrain_file_etag(dcs_install, theatre, name)
+                if self.headers.get("If-None-Match") == etag:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.end_headers()
+                    return
+                body = read_terrain_file(dcs_install, theatre, name)
+            except DcsFileUnavailable as exc:
+                self._respond_json(404, {"error": str(exc)})
+                return
+            self._respond_bytes(
+                200,
+                "text/plain; charset=utf-8",
+                body,
+                {"ETag": etag},
+            )
 
         def _handle_command_terrain_points(self) -> None:
             """`POST /command/terrain_points` -- a sibling op of
@@ -2205,6 +2380,30 @@ def _make_handler(
             audio_sender.interrupt()
             self._respond_json(200, {"ok": True})
 
+        def _handle_firing_acknowledgement(self) -> None:
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= FIRING_RECORDS_PAGE_SIZE * 36 + 32:
+                    raise ValueError("invalid body length")
+                body = json.loads(self.rfile.read(size))
+                tokens = body.get("ack") if isinstance(body, dict) else None
+                if (
+                    not isinstance(tokens, list)
+                    or len(tokens) > FIRING_RECORDS_PAGE_SIZE
+                    or any(
+                        not isinstance(token, str)
+                        or len(token) != 32
+                        or any(c not in "0123456789abcdef" for c in token)
+                        for token in tokens
+                    )
+                ):
+                    raise ValueError("invalid acknowledgement")
+            except (ValueError, RecursionError):
+                self._respond_json(400, {"error": "invalid firing acknowledgement"})
+                return
+            emitter_tracker.firing_records.acknowledge(tokens)
+            self._respond_json(200, {"ok": True})
+
         def _respond_json(self, status: int, body: Any) -> None:
             payload = json.dumps(body).encode("utf-8")
             self.send_response(status)
@@ -2213,13 +2412,20 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(payload)
 
-        def _respond_bytes(self, status: int, content_type: str, body: bytes) -> None:
-            """`GET /mission_start/miz`'s own response shape -- the one
-            endpoint on this API that serves raw bytes rather than JSON
-            (`_respond_json` above)."""
+        def _respond_bytes(
+            self,
+            status: int,
+            content_type: str,
+            body: bytes,
+            headers: dict[str, str] | None = None,
+        ) -> None:
+            """Raw bytes rather than JSON (`_respond_json` above):
+            `GET /mission_start/miz` and `GET /dcs_files/...`."""
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -2260,6 +2466,7 @@ class TelemetryAPIServer:
         debug_buffer: DebugBuffer | None = None,
         wingman_sender: WingmanSender | None = None,
         radio_cache: RadioCache | None = None,
+        dcs_install: Path | None = None,
     ) -> None:
         # `world_objects_cache`/`petrovich_indication_cache`/
         # `petrovich_wheel_cache`/`unit_velocity_cache`/`spu8_cache`
@@ -2352,6 +2559,7 @@ class TelemetryAPIServer:
         self._radio_cache = radio_cache
         self._look_direction_sender = look_direction_sender
         self._wingman_sender = wingman_sender
+        self._dcs_install = dcs_install
         self._host = host
         self._port = port
         self._httpd: ThreadingHTTPServer | None = None
@@ -2404,6 +2612,7 @@ class TelemetryAPIServer:
                 self._debug_buffer,
                 self._wingman_sender,
                 self._radio_cache,
+                self._dcs_install,
             ),
         )
         logger.info("telemetry API listening on %s:%d", self._host, self.port)

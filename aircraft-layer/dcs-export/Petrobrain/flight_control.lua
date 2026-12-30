@@ -2708,8 +2708,7 @@ local function learn_write_bias(axis, b, t, dt, profile)
     return law_clamp(b + k * (observed - b), -profile.write_bias_bound, profile.write_bias_bound)
 end
 
--- A `write_bias_fast_axes` member's own trim estimator (BL-21 stage 3;
--- replaces an earlier settle-fit-and-freeze design, review 2026-12-30):
+-- A `write_bias_fast_axes` member's own trim estimator (BL-21 stage 3):
 -- the measured argument tracks `written` (`fc_last_command`, what is
 -- actually sent, after rate limit, clamp and commit) through a first-
 -- order lag of time constant `FAST_BIAS_TAU_S` (both real flights' own

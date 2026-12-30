@@ -1257,15 +1257,17 @@ def _dragonfly_address(
 
 def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchResult:
     """Read the flight address, then match the radio rules as heard or
-    as their likely template (`_match_rules`). None of the intercom's
+    as their likely template (`_match_rules`). Recognize the bare repeat
+    request directly. None of the intercom's
     routing, legacy commands, sound phrases or template picks apply -- those
     are Petrovich's, and a radio call is for the wingmen. Nothing matched is
     a plain miss: body-layer drops it."""
     if text.lstrip().casefold().startswith(FIXED_CALLSIGN_NAME):
         text = re.sub(r"([,.:!?])(?=[A-Za-z])", r"\1 ", text)
-    words = strip_filler(
-        normalize_for_match(text), preserve=_RULE_FILLER_PRESERVE
-    ).split()
+    normalized = normalize_for_match(text)
+    if normalized.split() == ["say", "again"]:
+        return MatchResult("radio_say_again", 1.0, True)
+    words = strip_filler(normalized, preserve=_RULE_FILLER_PRESERVE).split()
     miss = MatchResult(token=None, match_ratio=0.0, verb_anchored=False)
     if not words:
         return miss
@@ -1288,6 +1290,10 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
         addressee = int(first)
     elif _radio_address_word(first):
         return miss
+    elif first.isalpha() and (digit := resolve_digit_word(first)) is not None:
+        if digit == "0":
+            return miss
+        addressee = int(digit)
     if (
         isinstance(addressee, int)
         and not first.startswith(FIXED_CALLSIGN_NAME)
@@ -1295,6 +1301,10 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
     ):
         return miss
     if addressee is not None and tail and _radio_address_word(tail[0]):
+        return miss
+    if addressee is not None and tail == ["say", "again"]:
+        if isinstance(addressee, int):
+            return MatchResult("radio_say_again", 1.0, True, radio_addressee=addressee)
         return miss
     command = tail if addressee is not None else words
     match = _match_rules(rules, command) if rules and command else None
@@ -1304,6 +1314,11 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
             ("roger",),
             ("copy", "bingo", "fuel"),
             ("roger", "bingo", "fuel"),
+        ):
+            return miss
+        # A hover order must never be repaired into a circle order.
+        if match.token == "wingman_hold_position" and (
+            match.match_step != "exact" or match.match_ratio != 1.0
         ):
             return miss
         if match.token == "wingman_radio_channel" and not _literal_channel_value(text):

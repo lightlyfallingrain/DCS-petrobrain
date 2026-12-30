@@ -325,7 +325,7 @@ def merge_echo_or_beside_lost_target(
 
 # --- The look's own verdict --------------------------------------------
 
-#: `land.isVisible`'s own answer for one probed point: `True` (clear),
+#: The Hook's answer for one probed point (terrain and buildings): `True` (clear),
 #: `False` (blocked), or `None` ("cannot look" -- no answer, a stale
 #: answer, or the Hook's own pcall failed). Matches `aircraft-layer`'s
 #: `ProbeAnswer.clear` exactly.
@@ -358,10 +358,12 @@ def area_visibility(
     - `within_binocular_presence_range`: A's believed type is within
       binocular presence range at A's believed range (`perception.
       visibility.tier_ranges`, evaluated by the caller).
-    - `occluded`: forest or settlement landcover at A's believed point
+    - `occluded`: forest at A's believed point
       (`perception.forest.ForestOcclusion`, evaluated by the caller) --
-      `land.isVisible` is terrain-only, so a town or a wood reads
-      "cannot look" regardless of what the probes say.
+      trees are not DCS scenery objects, so the probes cannot see them
+      and a wood reads "cannot look" whatever the probes say. Buildings
+      need no clause: each probe answer already tests terrain and
+      buildings on its sightline.
     - `probe_seq_matches`/`probe_time_in_window`: the probe answer this
       check is reading is for *this* check's own outstanding request
       (`seq`), and its `dcs_model_time_s` falls inside [look start - 2s,

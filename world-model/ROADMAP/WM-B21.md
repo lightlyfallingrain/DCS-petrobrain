@@ -1,6 +1,8 @@
-# WM-B21 — Decide: reduce external data for setup and new theatres
+# WM-B21 — Decide: reduce external data for setup and new theatres — CLOSED
 
-- [ ] **WM-B21 — choose how far world-model moves off external SRTM/OSM data.** #status/open · raised
+**Closed 2026-12-30 (user):** decision B delivered as WM-M12–WM-M16, all closed.
+
+- [x] **WM-B21 — choose how far world-model moves off external SRTM/OSM data.** #status/done · raised
   2026-12-27 (user)
 
   Why: anyone who clones the public repo must download DEM tiles and Geofabrik extracts, then run a
@@ -24,5 +26,5 @@
   Architecture reviewed 2026-12-28 (user). Delivered as [[WM-M12]]–[[WM-M16]]; design in the
   [plan](../../plans/wm-b21/plan.md).
 
-  [[WM-M12]] done 2026-12-28. Next action: fly the P1 probe
-  (`docs/acceptance/2026-12-28-wm-b21-gather-probe.md`) to retune call size and rate; [[WM-M13]] next.
+  P1 flown 2026-12-28: 4 calls/s not felt, gatherer retuned
+  (`world-model/research/2026-12-28-wm-b21-p1-gather-probe.md`).

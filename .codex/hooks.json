@@ -10,31 +10,31 @@
           },
           {
             "type": "command",
-            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/destructive-command-gate.sh",
+            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/destructive-command-gate.sh",
             "timeout": 10,
             "statusMessage": "Checking for destructive commands..."
           },
           {
             "type": "command",
-            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/commit-quality-gate.sh",
+            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/commit-quality-gate.sh",
             "timeout": 180,
             "statusMessage": "Quality gate: per-subproject ruff format / ruff check / mypy / pytest..."
           },
           {
             "type": "command",
-            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/push-roadmap-gate.sh",
+            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/push-roadmap-gate.sh",
             "timeout": 30,
             "statusMessage": "Checking roadmap was updated alongside any feature merge..."
           },
           {
             "type": "command",
-            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/accepted-items-ledger.sh",
+            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/accepted-items-ledger.sh",
             "timeout": 20,
             "statusMessage": "Accepted-items ledger: every accepted plan decision accounted for in implementation.md..."
           },
           {
             "type": "command",
-            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/branch-delete-guard.sh"
+            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/branch-delete-guard.sh"
           }
         ]
       }
@@ -44,13 +44,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/session-start.sh",
+            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/session-start.sh",
             "timeout": 10,
             "statusMessage": "Checking session state..."
           },
           {
             "type": "command",
-            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/flight-feedback-gate.sh"
+            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/flight-feedback-gate.sh"
           }
         ]
       }
@@ -61,7 +61,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/flight-feedback-clear.sh || true"
+            "command": "export CLAUDE_PROJECT_DIR=\"$(git rev-parse --show-toplevel)\" && bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/flight-feedback-clear.sh || true"
           }
         ]
       }

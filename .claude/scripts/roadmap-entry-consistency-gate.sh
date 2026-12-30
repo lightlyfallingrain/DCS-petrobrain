@@ -20,7 +20,7 @@
 # on it. Otherwise checks 2 and 3 would skip it silently while check 1 went loud on its links --
 # and acting on the loud half would delete correct links.
 #   3. Every entry file appears in exactly one index (*-roadmap.md / *-backlog.md) in its
-#      directory, as a [[ID]] link -- an orphaned entry is as much a defect as a dangling link,
+#      directory, as a relative Markdown link or legacy [[ID]] link -- an orphaned entry is as much a defect as a dangling link,
 #      and an entry linked from two indexes in the same directory is a defect in the other
 #      direction: docs/DOC_CONVENTIONS.md says "exactly one." This check stays per-directory on
 #      purpose -- an index only ever lists entries from its own directory, so "exactly one" is a
@@ -117,13 +117,15 @@ for dir in $DIRS; do
     # gate-shaped no-op).
     while IFS= read -r target; do
         [ -n "$target" ] || continue
-        if ! printf '%s\n' "$ALL_IDS" | grep -qxF "$target"; then
+        # Feed grep directly so a successful early match cannot turn an
+        # upstream SIGPIPE into a failed lookup under pipefail.
+        if ! grep -qxF "$target" <<< "$ALL_IDS"; then
             FAIL=1
             echo "roadmap-entry-consistency-gate: $dir -- dangling link [[$target]], no $target.md in any converted directory" >&2
         fi
     done < <(printf '%s\n' "$links")
 
-    # Check 3: every entry ID appears as a [[ID]] link in exactly one index in this directory --
+    # Check 3: every entry has a relative Markdown link or legacy [[ID]] link in exactly one index in this directory --
     # zero is an orphan, more than one is a duplicate (both are defects).
     for id in $ids; do
         count=0
@@ -132,7 +134,9 @@ for dir in $DIRS; do
         # `todo-todo.md`/`todo.md` (basename collision in Obsidian's single-vault namespace).
         for idx in "$dir"/*-roadmap.md "$dir"/*-backlog.md "$dir"/*-tasks.md; do
             [ -f "$idx" ] || continue
-            grep -qF "[[$id]]" "$idx" && count=$((count + 1))
+            if grep -qF -e "($id.md)" -e "(./$id.md)" -e "[[$id]]" "$idx"; then
+                count=$((count + 1))
+            fi
         done
         if [ "$count" -eq 0 ]; then
             FAIL=1

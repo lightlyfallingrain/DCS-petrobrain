@@ -51,7 +51,7 @@ Evidence: the code, plus two throwaway bench scripts (extended toy plant, unmodi
    refuses the same way if the SAU is already off.
 7. **Mode 1 without a switch hold.** `mode1_switch_hold.py` self-gates on effector presence, a
    no-op for the Mi-8's registry (no SAU-off buttons). A new aircraft needs only additive data:
-   `profiles/mi-8mt.lua`, `PROFILES["Mi-8MT"]`, `config/sequences/mi-8mt/aircraft.toml`. Exception:
+   `profiles/mi-8mt.lua`, `PROFILES["Mi-8MT"]`, `config/rules/mi-8mt/aircraft.toml`. Exception:
    seats -- `ai_pilot_seat_from_camera` discriminates by forward offset only, and the Mi-8's seats
    share it, differing only laterally -- needs a small additive change (signed lateral
    projection), tested against Mi-24P fixtures.

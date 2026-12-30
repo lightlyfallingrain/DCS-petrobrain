@@ -4,6 +4,8 @@ from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.request import Request, urlopen
 
+from pytest import CaptureFixture
+
 from flight_radio.__main__ import make_handler
 from flight_radio.service import Radio
 
@@ -64,13 +66,16 @@ def test_stale_origin_does_not_transmit_on_retuned_frequency() -> None:
     assert spoken == [126_000_000]
 
 
-def test_unknown_player_radio_is_logged_without_routing() -> None:
+def test_unknown_player_radio_is_logged_without_routing(
+    capsys: CaptureFixture[str],
+) -> None:
     audit = io.StringIO()
     radio = Radio(lambda: None, lambda _text, _hz, _correlation: False, audit)
     radio.register("a", {"wingman-2": 125_000_000})
     assert radio.transmit("player", "Speed 200", {}, None)["recipients"] == []
     assert radio.receive("a", 0, None)["transmissions"] == []
     assert json.loads(audit.getvalue())["frequency_hz"] is None
+    assert capsys.readouterr().out == "Radio #1 'player': 'Speed 200'\n"
 
 
 def test_membership_replaced_and_new_epoch_resets_cursor() -> None:
@@ -83,7 +88,7 @@ def test_membership_replaced_and_new_epoch_resets_cursor() -> None:
     assert not radio.receive("a", 50, result["epoch"])["transmissions"]
 
 
-def test_http_member_transmit_and_receive() -> None:
+def test_http_member_transmit_and_receive(capsys: CaptureFixture[str]) -> None:
     radio = Radio(
         lambda: 125_000_000, lambda _text, _hz, correlation: correlation == "line-2"
     )
@@ -134,6 +139,11 @@ def test_http_member_transmit_and_receive() -> None:
             server.shutdown()
             thread.join()
 
+    assert capsys.readouterr().out.splitlines() == [
+        "Radio #1 'player': 'Speed 200'",
+        "Radio #2 'wingman-2': 'Two'",
+    ]
+
 
 def test_petrovich_speaks_on_the_cockpit_frequency() -> None:
     crew: list[tuple[str, int, str | None]] = []
@@ -167,3 +177,109 @@ def test_petrovich_speaks_on_the_cockpit_frequency() -> None:
             "correlation_id": "report-a",
         }
     ]
+
+
+def test_say_again_replays_radio_words_without_the_original_payload() -> None:
+    base_hz, other_hz = 125_000_000, 126_000_000
+    player_hz = base_hz
+    wingman = []
+    crew = []
+
+    def speak(text: str, hz: int, correlation: str | None) -> bool:
+        wingman.append((text, hz, correlation))
+        return True
+
+    def speak_petrovich(text: str, hz: int, correlation: str | None) -> bool:
+        crew.append((text, hz, correlation))
+        return True
+
+    radio = Radio(lambda: player_hz, speak, speak_petrovich=speak_petrovich)
+    radio.register("a", {"wingman-2": base_hz + 1_000, "wingman-3": base_hz})
+    radio.register("b", {"wingman-2": base_hz + 1_000, "wingman-4": other_hz})
+    epoch = radio.state()["epoch"]
+
+    def recall(after=0, service_epoch=epoch):
+        return radio.transmit(
+            "player",
+            "Say again.",
+            {"command": "radio_say_again", "epoch": service_epoch, "after": after},
+            "a",
+        )
+
+    assert recall()["frequency_hz"] is None
+    original = radio.transmit(
+        "wingman-2", "Two, speed one hundred.", {"kind": "readback"}, "a", "initial"
+    )
+    radio.transmit("wingman-3", "Three.", {"callsign_only": True}, "a")
+    radio.transmit("wingman-4", "Four, ready.", {}, "b")
+    assert recall(service_epoch="old")["frequency_hz"] is None
+    assert recall(after=original["seq"])["frequency_hz"] is None
+    assert recall()["frequency_hz"] == base_hz + 1_000
+    assert wingman[-1] == ("Two, speed one hundred.", base_hz + 1_000, None)
+    assert recall()["frequency_hz"] == base_hz + 1_000
+    assert wingman[-2:] == [("Two, speed one hundred.", base_hz + 1_000, None)] * 2
+
+    # An identically named member on another host cannot speak for the owner.
+    radio.register("a", {"wingman-2": other_hz, "wingman-3": base_hz})
+    assert recall()["frequency_hz"] is None
+    player_hz = other_hz
+    assert recall()["frequency_hz"] == other_hz
+    assert wingman[-1] == ("Four, ready.", other_hz, None)
+    radio.transmit("petrovich", "Target data.", {"kind": "target_report"}, "a", "key")
+    repeat = recall()
+    assert crew == [("Target data.", other_hz, "key"), ("Target data.", other_hz, None)]
+    assert radio.receive("b", repeat["seq"] - 1, None)["transmissions"] == [
+        {
+            "seq": repeat["seq"],
+            "from": "petrovich",
+            "speech": "Target data.",
+            "data": {"kind": "repeat"},
+            "frequency_hz": other_hz,
+            "recipients": ["wingman-4"],
+        }
+    ]
+
+
+def test_directed_recall_uses_only_the_named_member_of_the_requesting_host():
+    hz = 125_000_000
+    spoken = []
+
+    def speak(text, *_):
+        spoken.append(text)
+        return True
+
+    radio = Radio(lambda: hz, speak)
+    radio.register("a", {"wingman-3": hz, "wingman-4": hz, "wingman-5": hz})
+    radio.register("b", {"wingman-3": hz})
+    radio.transmit("wingman-3", "Three, ready.", {}, "a")
+    radio.transmit("wingman-3", "Other flight Three, ready.", {}, "b")
+    radio.transmit("wingman-3", "Three.", {"callsign_only": True}, "a")
+    radio.transmit("wingman-4", "Four, ready.", {}, "a")
+
+    command = {
+        "command": "radio_say_again",
+        "epoch": radio.state()["epoch"],
+        "after": 0,
+    }
+    assert (
+        radio.transmit("player", "Three, say again", {**command, "addressee": 3}, "a")[
+            "frequency_hz"
+        ]
+        == hz
+    )
+    assert spoken[-1] == "Three, ready."
+    for address in (None, "flight", "3", True, 17, 2, 5):
+        assert (
+            radio.transmit(
+                "player", "say again", {**command, "addressee": address}, "a"
+            )["frequency_hz"]
+            is None
+        )
+    assert (
+        radio.transmit("player", "Three, say again", {**command, "addressee": 3}, None)[
+            "frequency_hz"
+        ]
+        is None
+    )
+    radio.transmit("player", "say again", command, "a")
+    assert spoken[-1] == "Four, ready."

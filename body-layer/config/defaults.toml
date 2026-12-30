@@ -193,6 +193,12 @@ INTER_UTTERANCE_GAP_S = 0.75
 # source: belief/callouts.py:SPEECH_RATE_WPS
 SPEECH_RATE_WPS = 2.5
 
+[belief.contacts]
+# `[[BL-B186]]` U2 (user's choice): "Danger" is called when ownship is within a threat's max range plus this margin -- near its engagement range, not only inside it.
+# status: judgement | range: 0.0 .. 3000.0
+# source: belief/contacts.py:DANGER_NEAR_MARGIN_M
+DANGER_NEAR_MARGIN_M = 1000.0
+
 [belief.crew_console]
 # The tool loop's own round cap.
 # status: agreed-guess | range: 1.0 .. 8.0
@@ -241,12 +247,12 @@ LOST_THRESHOLD_S = 120.0
 POSITION_HALF_LIFE_S = 30.0
 
 [belief.effector_engine]
-# How long a run waits, per snapshot (once at run start, once again after each wait row), for `client.read_args` to succeed before giving up on the readback ever arriving and treating every arg as unknown -- long enough to survive a brief collector/Export.lua gap, short enough that a genuinely-down aircraft layer does not stall a sequence indefinitely.
+# Maximum simulated seconds to wait for one-shot cockpit readback before treating the switch position as unknown.
 # status: derived | range: 1.0 .. 30.0
 # source: belief/effector_engine.py:EFFECTOR_CONDITION_READBACK_WAIT_S
 EFFECTOR_CONDITION_READBACK_WAIT_S = 5.0
 
-# Minimum seconds between successive writes *within one trigger's own* sequence (the measured ~3-frame/~0.1s DCS switch-animation ramp plus margin).
+# Minimum seconds between writes within one table, overridable with `step_delay_s`.
 # status: derived | range: 0.5 .. 5.0
 # source: belief/effector_engine.py:EFFECTOR_SEQUENCE_STEP_DELAY_S
 EFFECTOR_SEQUENCE_STEP_DELAY_S = 1.0
@@ -411,6 +417,12 @@ IFF_MOVEMENT_FRONT_BAND_M = 10000.0
 # source: belief/iff.py:IFF_MOVEMENT_MIN_HEADING_CONFIDENCE
 IFF_MOVEMENT_MIN_HEADING_CONFIDENCE = 0.7
 
+[belief.mapping_look]
+# User's choice (BL-B186 U1): if the look never resolves, he reports what he has after this long.
+# status: judgement | range: 6.0 .. 30.0
+# source: belief/mapping_look.py:LOOK_CAP_S
+LOOK_CAP_S = 15.0
+
 [belief.mark_flight]
 # The closest-point-of-approach range (metres) below which the overflight is declared even if range is technically still falling (a mark passed very close abeam) -- the other declaration condition is range starting to *increase* (the pass has already happened).
 # status: agreed-guess | range: 10.0 .. 1000.0
@@ -573,6 +585,12 @@ SLEW_AZ_DPS = 20.0
 # status: derived | range: 2.0 .. 20.0
 # source: belief/sight_head.py:SLEW_EL_DPS
 SLEW_EL_DPS = 10.0
+
+[belief.speech]
+# BL-B186 U4 (user's choice): the fewest new members that make a doubled group news.
+# status: judgement | range: 1.0 .. 6.0
+# source: belief/speech.py:GROUP_GROWTH_MIN_NEW_MEMBERS
+GROUP_GROWTH_MIN_NEW_MEMBERS = 2
 
 [belief.target_choice]
 # How far from a mark a group may lie and still count for "<compass> of mark N" -- larger reaches groups well past the mark.
@@ -842,12 +860,22 @@ MEDRES_ANGULAR_RADIUS_RAD = 0.014
 # source: perception/wingman_source.py:ANGLE_HALF_RANGE_DEG
 ANGLE_HALF_RANGE_DEG = 60.0
 
+# Broad unaided looks before one binocular search and one closer-look slot.
+# status: judgement | range: 3.0 .. 8.0
+# source: perception/wingman_source.py:BROAD_LOOKS
+BROAD_LOOKS = 4
+
+# Maximum age of an estimate used to direct a closer look.
+# status: judgement | range: 5.0 .. 90.0
+# source: perception/wingman_source.py:FOLLOW_UP_MAX_AGE_S
+FOLLOW_UP_MAX_AGE_S = 18.0
+
 # Maximum exposure credited to a single scan after a polling gap.
 # status: judgement | range: 1.0 .. 10.0
 # source: perception/wingman_source.py:MAX_SCAN_ELAPSED_S
 MAX_SCAN_ELAPSED_S = 3.0
 
-# Detection rate at the near end of the unaided presence envelope.
+# Detection rate at the near end of an optic’s presence envelope.
 # status: judgement | range: 0.25 .. 10.0
 # source: perception/wingman_source.py:NEAR_DETECTION_RATE_HZ
 NEAR_DETECTION_RATE_HZ = 2.0
@@ -856,6 +884,11 @@ NEAR_DETECTION_RATE_HZ = 2.0
 # status: judgement | range: 0.25 .. 5.0
 # source: perception/wingman_source.py:SCAN_INTERVAL_S
 SCAN_INTERVAL_S = 1.0
+
+# Number of binocular sweep steps on each side of the heading.
+# status: judgement | range: 1.0 .. 8.0
+# source: perception/wingman_source.py:SWEEP_STEPS_PER_SIDE
+SWEEP_STEPS_PER_SIDE = 3
 
 # Visual search extent either side of the wingman’s heading.
 # status: judgement | range: 30.0 .. 150.0
@@ -872,6 +905,17 @@ BINGO_REPEAT_S = 20.0
 # status: judgement | range: 0.5 .. 10.0
 # source: wingbrain/auto_status.py:RETRY_S
 RETRY_S = 2.0
+
+[wingbrain.formation]
+# Controller selection where 0 keeps paired WB-B9 steering, 1 uses leased Wingbrain formation, and 2 uses native DCS formation.
+# status: judgement | range: 0.0 .. 2.0
+# source: wingbrain/formation.py:CONTROLLER
+CONTROLLER = 0
+
+# Normal nominal separation, before applying the formation geometry.
+# status: judgement | range: 150.0 .. 500.0
+# source: wingbrain/formation.py:SEPARATION_M
+SEPARATION_M = 300
 
 [wingbrain.manager]
 # How long the aircraft layer may be unreachable before every wingbrain stops.
@@ -951,6 +995,11 @@ REJOINED_M = 2000.0
 # status: judgement | range: 500.0 .. 20000.0
 # source: wingbrain/wingbrain.py:SEPARATED_M
 SEPARATED_M = 3000.0
+
+# Maximum climb or descent rate for steady use of the simulated wingman sight.
+# status: judgement | range: 0.25 .. 8.0
+# source: wingbrain/wingbrain.py:SIGHT_MAX_VERTICAL_SPEED_MPS
+SIGHT_MAX_VERTICAL_SPEED_MPS = 3.0
 
 # How long a wingman may be missing from a fresh unit-velocity feed (the feed lists only units that exist), or report no life, before its wingbrain counts it gone and stops.
 # status: judgement | range: 2.0 .. 60.0

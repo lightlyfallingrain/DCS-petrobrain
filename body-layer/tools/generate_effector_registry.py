@@ -27,6 +27,10 @@ from those declarations (`_parse_inline_helpers`), and their value rules
 are separate (`_inline_value_ranges`). It declares no `crew_member_access`,
 so every seat comes out as the unstated default.
 
+**The Gazelle** (BL-22, same build) is read the same way, except that its
+helpers are in `clickable_defs.lua`, its draw arguments are names from
+`arg_int.lua`, and its scripts sit directly in `Cockpit/`.
+
 **DCS-BIOS is never read by this tool** -- it is GPL-3.0 and this
 project's registry must stay DCS-native. DCS-BIOS is read by hand, by a
 human, when a curated entry's label is ambiguous -- never parsed here.
@@ -86,21 +90,36 @@ from typing import Final
 _BODY_LAYER_ROOT = Path(__file__).resolve().parent.parent
 
 
+_CLICKABLE_FILE: Final = "clickabledata.lua"
+
+
 @dataclass(frozen=True)
 class AircraftModule:
     """Where one aircraft's cockpit scripts are and how they are written."""
 
-    #: DCS's own type name; its lower-cased form names the output file
-    #: (`effector_registry.aircraft_dir_name`).
+    #: DCS's own type name, or the module's name where several types share one
+    #: cockpit; its lower-cased form names the output file.
     type_name: str
     #: The folder under `Mods/aircraft/`, which is not always the type name.
     module_dir: str
-    #: Whether `clickabledata.lua` declares its own helper functions.
-    inline_helpers: bool = False
+    #: The script that declares this module's helper functions, when they are
+    #: read from it rather than taken from `_HELPER_SIGNATURES`.
+    helpers_file: str | None = None
+    #: The script that names draw arguments (`arg_int.<name>`), if there is one.
+    arg_names_file: str | None = None
+    scripts_dir: str = "Cockpit/Scripts"
 
     @property
     def scripts_subpath(self) -> Path:
-        return Path("Mods") / "aircraft" / self.module_dir / "Cockpit" / "Scripts"
+        return Path("Mods") / "aircraft" / self.module_dir / self.scripts_dir
+
+    @property
+    def input_files(self) -> tuple[str, ...]:
+        files = ["devices.lua", "command_defs.lua", _CLICKABLE_FILE]
+        for extra in (self.helpers_file, self.arg_names_file):
+            if extra is not None and extra not in files:
+                files.append(extra)
+        return tuple(files)
 
     @property
     def out_path(self) -> Path:
@@ -109,8 +128,16 @@ class AircraftModule:
 
 
 MI_24P: Final = AircraftModule("Mi-24P", "Mi-24P")
-MI_8MT: Final = AircraftModule("Mi-8MT", "Mi-8MTV2", inline_helpers=True)
-AIRCRAFT_MODULES: Final = {m.type_name: m for m in (MI_24P, MI_8MT)}
+MI_8MT: Final = AircraftModule("Mi-8MT", "Mi-8MTV2", helpers_file=_CLICKABLE_FILE)
+#: One cockpit for the types SA342M, SA342L and SA342Minigun.
+SA342: Final = AircraftModule(
+    "SA342",
+    "SA342",
+    helpers_file="clickable_defs.lua",
+    arg_names_file="arg_int.lua",
+    scripts_dir="Cockpit",
+)
+AIRCRAFT_MODULES: Final = {m.type_name: m for m in (MI_24P, MI_8MT, SA342)}
 
 #: `clickable_defs.lua`'s 22 helper signatures, confirmed live 2026-10-23
 #: (`aircraft-layer/research/2026-10-23-mi24p-clickabledata-forms.md`
@@ -176,6 +203,10 @@ _LINEAR_LOOP_RE = re.compile(
     r"(?P<base>\w+)\s*\+\s*(?P=var)\s*;?\s*end\b",
     re.MULTILINE,
 )
+# -- command_defs.lua, Gazelle form: every entry offsets a named start number
+# (`Button_7 = start_command + 7;`).
+_TABLE_OPEN_RE = re.compile(r"^(\w+)\s*=\s*\{", re.MULTILINE)
+_LINEAR_ENTRY_RE = re.compile(r"(\w+)\s*=\s*([A-Za-z_]\w*)\s*\+\s*(\d+)")
 _COMMAND_NAME_RE = re.compile(
     r"^(\w+)[ \t]*=[ \t]*(\w+)\.(\w+)[ \t]*;?[ \t]*$", re.MULTILINE
 )
@@ -184,7 +215,12 @@ _COMMAND_OFFSET_RE = re.compile(r"^(\w+)(?:\s*\+\s*(\d+))?$")
 #: no Lua table can have.
 _MODULE_NAMES: Final = ""
 
-# -- clickabledata.lua, Mi-8 form: helper declarations.
+# -- arg_int.lua: `arg_int = { TA_PITOT=1, ..., ARG_MAX, }`.
+_ARG_TABLE_RE = re.compile(r"^arg_int\s*=\s*\{", re.MULTILINE)
+_ARG_ENTRY_RE = re.compile(r"(\w+)\s*=\s*(\d+)")
+_ARG_REF_RE = re.compile(r"^arg_int\.(\w+)$")
+
+# -- Helper declarations, in the module's `helpers_file`.
 _INLINE_HELPER_RE = re.compile(r"^function\s+(\w+)\s*\(([^)]*)\)", re.MULTILINE)
 _COMMAND_PARAM_RE = re.compile(r"^command_?\d?_?$")
 _ARG_PARAM_RE = re.compile(r"^arg_?\d?_?$")
@@ -647,7 +683,7 @@ def _value_range_for_helper(helper: str, args: list[str], arg_idx: int) -> Value
 
 @dataclass(frozen=True)
 class InlineHelper:
-    """A helper declared in `clickabledata.lua` itself, by its parameter names."""
+    """A helper read from the module's own `helpers_file`, by parameter names."""
 
     params: tuple[str, ...]
     command_idxs: tuple[int, ...]
@@ -686,10 +722,10 @@ def _stepped(lo: float, hi: float, step: float) -> list[float]:
 def _inline_value_ranges(
     helper: str, decl: InlineHelper, args: list[str]
 ) -> tuple[ValueRange, ...]:
-    """One `ValueRange` per draw argument of an inline-helper call, from the
-    Mi-8's own helper bodies (`clickabledata.lua`, DCS 2.9.32.30490).
-    Parameters are looked up by declared name, so a parameter ED moves still
-    resolves and one it removes becomes "unknown"."""
+    """One `ValueRange` per draw argument of an inline-helper call (per action
+    for `default_button_tumb`), from the Mi-8's and the Gazelle's own helper
+    bodies (DCS 2.9.32.30490). Parameters are looked up by declared name, so a
+    parameter ED moves still resolves and one it removes becomes "unknown"."""
 
     def text(param: str) -> str:
         if param not in decl.params:
@@ -726,6 +762,8 @@ def _inline_value_ranges(
         ):
             return (_discrete([0.0, 1.0], momentary=False),)
         if helper == "default_3_position_tumb":
+            if decl.params[4:] == ("cycled_", "inversed_"):  # Gazelle: fixed limits
+                return (_discrete([-1.0, 0.0, 1.0], momentary=False),)
             lo, hi = pair("arg_limit_", (-1.0, 1.0))
             step = abs(number("arg_value_", 1.0))
             return (_discrete(_stepped(lo, hi, step), momentary=False),)
@@ -738,6 +776,14 @@ def _inline_value_ranges(
                 raise _NotLiteral(f"{helper}'s count_ must be >= 1, got {count}")
             lo, delta = number("min_", 0.0), number("delta_", 0.5)
             return (_discrete([lo + k * delta for k in range(count)], momentary=False),)
+        if helper == "default_animated_lever":
+            return (_discrete(list(pair("arg_lim_", (0.0, 1.0))), momentary=False),)
+        if helper == "default_button_tumb":
+            # Classes BTN and TUMB over one argument, each on its own side of 0.
+            return (
+                _discrete([-1.0, 0.0], momentary=True),
+                _discrete([0.0, 1.0], momentary=False),
+            )
         if helper == "default_springloaded_tumb":
             return (_discrete([-1.0, 0.0, 1.0], momentary=True),)
         if helper == "springloaded_3_pos_tumb":
@@ -933,6 +979,10 @@ def _value_ranges_for_raw_literal(body: str, n_actions: int) -> list[ValueRange]
         else:
             result.append(_unknown_value(f"unhandled raw-literal class {kind!r}"))
     return result
+
+
+class ArgNamesParseError(ValueError):
+    """`arg_int.lua` is not the plain name-to-number table this parser reads."""
 
 
 class CommandDefsParseError(Exception):
@@ -1224,12 +1274,10 @@ def parse_command_defs(stripped_text: str) -> dict[str, dict[str, int]]:
 
 
 def _add_linear_tables(stripped_text: str, tables: dict[str, dict[str, int]]) -> None:
-    """Adds the Mi-8 forms (`_LINEAR_LOOP_RE`, `_COMMAND_NAME_RE`) to `tables`;
-    a file without them is left as it was."""
-    for loop in _LINEAR_LOOP_RE.finditer(stripped_text):
-        table, base = loop.group("table"), loop.group("base")
-        if table in tables:
-            raise DuplicateNameError(f'table "{table}" is declared more than once')
+    """Adds the Mi-8 and Gazelle forms (`_LINEAR_LOOP_RE`, `_LINEAR_ENTRY_RE`,
+    `_COMMAND_NAME_RE`) to `tables`; a file without them is left as it was."""
+
+    def start_number(table: str, base: str) -> int:
         starts = re.findall(
             rf"^{base}[ \t]*=[ \t]*(\d+)\b", stripped_text, re.MULTILINE
         )
@@ -1238,10 +1286,35 @@ def _add_linear_tables(stripped_text: str, tables: dict[str, dict[str, int]]) ->
                 f"table `{table}` counts from `{base}`, which has {len(starts)} "
                 "literal assignments, expected one"
             )
+        return int(starts[0])
+
+    for loop in _LINEAR_LOOP_RE.finditer(stripped_text):
+        table, base = loop.group("table"), loop.group("base")
+        if table in tables:
+            raise DuplicateNameError(f'table "{table}" is declared more than once')
+        start = start_number(table, base)
         numbers = range(int(loop.group("first")), int(loop.group("last")) + 1)
-        tables[table] = {
-            f"{loop.group('prefix')}{i}": int(starts[0]) + i for i in numbers
-        }
+        tables[table] = {f"{loop.group('prefix')}{i}": start + i for i in numbers}
+    for opening in _TABLE_OPEN_RE.finditer(stripped_text):
+        table = opening.group(1)
+        body = _extract_balanced(stripped_text, opening.end() - 1, "{", "}")
+        if _LINEAR_ENTRY_RE.search(body) is None:
+            continue
+        if table in tables:
+            raise DuplicateNameError(f'table "{table}" is declared more than once')
+        entries: dict[str, int] = {}
+        for text in filter(None, (e.strip() for e in re.split("[;,]", body))):
+            entry = _LINEAR_ENTRY_RE.fullmatch(text)
+            if entry is None:
+                raise CommandDefsParseError(
+                    f"table `{table}` has an entry that is not `name = start + n`: "
+                    f"{text}"
+                )
+            symbol, base, offset = entry.groups()
+            if symbol in entries:
+                raise DuplicateNameError(f'command "{table}.{symbol}" is set twice')
+            entries[symbol] = start_number(table, base) + int(offset)
+        tables[table] = entries
     names: dict[str, int] = {}
     for m in _COMMAND_NAME_RE.finditer(stripped_text):
         name, table, symbol = m.groups()
@@ -1254,6 +1327,29 @@ def _add_linear_tables(stripped_text: str, tables: dict[str, dict[str, int]]) ->
         names[name] = tables[table][symbol]
     if names:
         tables[_MODULE_NAMES] = names
+
+
+# --- arg_int.lua ----------------------------------------------------------
+
+
+def parse_arg_names(stripped_text: str) -> dict[str, int | None]:
+    """`arg_int`'s names. A bare name (the closing `ARG_MAX,`) carries no
+    number. A name given two different numbers maps to `None`."""
+    opening = _ARG_TABLE_RE.search(stripped_text)
+    if opening is None:
+        raise ArgNamesParseError("no `arg_int = {` table")
+    names: dict[str, int | None] = {}
+    body = _extract_balanced(stripped_text, opening.end() - 1, "{", "}")
+    for text in filter(None, (e.strip() for e in re.split("[;,]", body))):
+        if text.isidentifier():
+            continue
+        entry = _ARG_ENTRY_RE.fullmatch(text)
+        if entry is None:
+            raise ArgNamesParseError(f"entry is not `name = number`: {text}")
+        name, number = entry.group(1), int(entry.group(2))
+        if names.setdefault(name, number) != number:
+            names[name] = None
+    return names
 
 
 # --- clickabledata.lua ---------------------------------------------------
@@ -1314,8 +1410,9 @@ def _parse_inline_call(
     devices: dict[str, int],
     command_defs: dict[str, dict[str, int]],
     inline_helpers: dict[str, InlineHelper],
+    arg_names: dict[str, int | None],
 ) -> RawElement | UnhandledElement:
-    """`_parse_helper_call` for a module that declares its own helpers."""
+    """`_parse_helper_call` for a module whose helpers are read from its files."""
     decl = inline_helpers.get(helper)
     if decl is None:
         return UnhandledElement(name, f"unrecognised helper call: {helper}")
@@ -1360,11 +1457,20 @@ def _parse_inline_call(
 
     draw_args: list[int] = []
     for i in decl.arg_idxs:
+        named = _ARG_REF_RE.match(args[i])
+        if named is not None and arg_names:
+            # A name the table lacks is nil in Lua: the control has no argument.
+            number = arg_names.get(named.group(1), -1)
+            if number is None:
+                return UnhandledElement(name, f"{args[i]} is given two numbers")
+            if number >= 0:
+                draw_args.append(number)
+            continue
         if not _INT_RE.match(args[i]):
             return UnhandledElement(
                 name,
-                f"expected an integer draw argument as argument {i + 1} to {helper}, "
-                f"got: {args[i]}",
+                f"cannot resolve draw argument (argument {i + 1} to {helper}): "
+                f"{args[i]}",
             )
         draw_args.append(int(args[i]))
 
@@ -1592,6 +1698,7 @@ def _parse_element_at(
     devices: dict[str, int],
     command_defs: dict[str, dict[str, int]],
     inline_helpers: dict[str, InlineHelper] | None,
+    arg_names: dict[str, int | None],
 ) -> tuple[RawElement | UnhandledElement, int]:
     """Returns the parsed element (or an `UnhandledElement`) alongside the
     offset immediately after the value it consumed -- the closing `)`/`}`
@@ -1617,7 +1724,13 @@ def _parse_element_at(
         if inline_helpers is not None:
             return (
                 _parse_inline_call(
-                    name, helper, args, devices, command_defs, inline_helpers
+                    name,
+                    helper,
+                    args,
+                    devices,
+                    command_defs,
+                    inline_helpers,
+                    arg_names,
                 ),
                 close_pos,
             )
@@ -1690,7 +1803,8 @@ def scan_clickabledata(
     text: str,
     devices: dict[str, int],
     command_defs: dict[str, dict[str, int]],
-    module: AircraftModule = MI_24P,
+    helpers_text: str | None = None,
+    arg_names: dict[str, int | None] | None = None,
 ) -> tuple[
     int, dict[str, RawElement], list[UnhandledElement], int, list[tuple[int, str]]
 ]:
@@ -1710,9 +1824,16 @@ def scan_clickabledata(
     `heads == len(handled) + len(unhandled) + n_post_assigns` always
     holds; `main()` asserts it rather than trusting the construction.
     `ignored` is `_find_ignored_statements`'s result -- see its own
-    docstring; it plays no part in the completeness arithmetic above."""
+    docstring; it plays no part in the completeness arithmetic above.
+
+    `helpers_text` is the script that declares the module's helpers, for a
+    module that has one; `None` uses `_HELPER_SIGNATURES`."""
     stripped = _strip_lua_comments(text)
-    inline_helpers = _parse_inline_helpers(stripped) if module.inline_helpers else None
+    inline_helpers = (
+        _parse_inline_helpers(_strip_lua_comments(helpers_text))
+        if helpers_text is not None
+        else None
+    )
     heads = 0
     handled: dict[str, RawElement] = {}
     unhandled: list[UnhandledElement] = []
@@ -1761,7 +1882,13 @@ def scan_clickabledata(
             consumed_spans.append((ref.start(), _line_end(stripped, ref.start())))
             continue
         result, consumed_end = _parse_element_at(
-            stripped, name, def_match.end(), devices, command_defs, inline_helpers
+            stripped,
+            name,
+            def_match.end(),
+            devices,
+            command_defs,
+            inline_helpers,
+            arg_names or {},
         )
         consumed_spans.append((ref.start(), consumed_end))
         if isinstance(result, RawElement):
@@ -2023,7 +2150,7 @@ def main(argv: list[str] | None = None) -> int:
         "--aircraft",
         choices=sorted(AIRCRAFT_MODULES),
         default=MI_24P.type_name,
-        help="DCS type name (default %(default)s)",
+        help="aircraft module (default %(default)s)",
     )
     parser.add_argument(
         "--scripts-dir",
@@ -2067,7 +2194,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    required = ("devices.lua", "command_defs.lua", "clickabledata.lua")
+    required = module.input_files
     missing = [f for f in required if not (scripts_dir / f).exists()]
     if missing:
         print(
@@ -2075,27 +2202,41 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    devices_text = (scripts_dir / "devices.lua").read_text(encoding="utf-8")
-    command_defs_text = (scripts_dir / "command_defs.lua").read_text(encoding="utf-8")
-    clickable_text = (scripts_dir / "clickabledata.lua").read_text(encoding="utf-8")
+    texts = {f: (scripts_dir / f).read_text(encoding="utf-8") for f in required}
 
     try:
-        devices = parse_devices(_strip_lua_comments(devices_text))
+        devices = parse_devices(_strip_lua_comments(texts["devices.lua"]))
     except DuplicateNameError as exc:
         print(f"devices.lua: {exc}", file=sys.stderr)
         return 2
     try:
-        command_defs = parse_command_defs(_strip_lua_comments(command_defs_text))
+        command_defs = parse_command_defs(
+            _strip_lua_comments(texts["command_defs.lua"])
+        )
     except (CommandDefsParseError, DuplicateNameError) as exc:
         print(f"command_defs.lua: {exc}", file=sys.stderr)
         return 2
 
+    arg_names: dict[str, int | None] = {}
+    if module.arg_names_file is not None:
+        try:
+            arg_names = parse_arg_names(
+                _strip_lua_comments(texts[module.arg_names_file])
+            )
+        except ArgNamesParseError as exc:
+            print(f"{module.arg_names_file}: {exc}", file=sys.stderr)
+            return 2
+
     try:
         heads, handled, unhandled, n_post_assigns, ignored = scan_clickabledata(
-            clickable_text, devices, command_defs, module
+            texts[_CLICKABLE_FILE],
+            devices,
+            command_defs,
+            texts[module.helpers_file] if module.helpers_file else None,
+            arg_names,
         )
     except DuplicateNameError as exc:
-        print(f"clickabledata.lua: {exc}", file=sys.stderr)
+        print(f"{module.helpers_file or _CLICKABLE_FILE}: {exc}", file=sys.stderr)
         return 2
     assert heads == len(handled) + len(unhandled) + n_post_assigns, (
         heads,
@@ -2114,6 +2255,9 @@ def main(argv: list[str] | None = None) -> int:
         print("unhandled:")
         for u in unhandled:
             print(f"  {u.name}: {u.reason}")
+    without_arg = sorted(n for n, el in handled.items() if not el.args)
+    if without_arg:
+        print(f"no draw argument in the module's own files: {', '.join(without_arg)}")
     if unknown_value_ranges:
         print("value range unknown (element emitted, but with no settable-value data):")
         for name, action_idx, reason in unknown_value_ranges:

@@ -75,7 +75,7 @@ fi
 step "lint" ruff check $TARGETS
 step "types" sh -c "cd '$SUB' && mypy src"
 if [ -d "$SUB/tests" ]; then
-    step "tests (fast set)" "$TOP/.claude/scripts/fast-tests.sh" "$SUB" "$@"
+    step "tests (fast set)" bash "$TOP/.claude/scripts/fast-tests.sh" "$SUB" "$@"
 fi
 
 if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED ($SUB)"; else echo "CHECKS FAILED ($SUB)"; fi

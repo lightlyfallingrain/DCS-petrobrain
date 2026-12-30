@@ -93,6 +93,7 @@ sends only on change, installed by `set_watch_args` (`POST
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import urllib.error
@@ -100,12 +101,18 @@ import urllib.parse
 import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass
+from time import monotonic
 from typing import Any, Literal
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT_S = 2.0
 
 #: The crew poll may read LOS and send a new batch in the same tick.
 _WINGMAN_SIGHTLINES_TIMEOUT_S = 0.2
+
+#: The observational read and ACK share a tenth of the one-second crew tick.
+_FIRING_RECORDS_BUDGET_S = 0.1
 
 #: `get_mission_file`'s own size cap -- the collector's response is a
 #: trust boundary independent of its own 100 MB cap (a first cut, 6x the
@@ -134,6 +141,63 @@ class MissionFileStale(AircraftLayerError):
     longer matches the collector's cached event (a newer mission start
     has replaced it). The caller's own key check means this is never
     acted on as if it were the requested mission's data."""
+
+
+def _firing_number(value: object) -> bool:
+    return type(value) is int or (isinstance(value, float) and math.isfinite(value))
+
+
+def _firing_position(value: object) -> bool:
+    return value is None or (
+        isinstance(value, dict)
+        and _firing_number(value.get("x"))
+        and _firing_number(value.get("y"))
+    )
+
+
+def _valid_firing_record(record: object, initiator: str) -> bool:
+    if not isinstance(record, dict):
+        return False
+    if not {
+        "initiator",
+        "initiator_position",
+        "initiator_class",
+        "target",
+        "target_position",
+        "target_class",
+        "start_time",
+        "end_time",
+        "weapon",
+        "hit",
+        "ack",
+    }.issubset(record):
+        return False
+    end = record["end_time"]
+    target = record["target"]
+    token = record["ack"]
+    return (
+        type(record["initiator"]) is int
+        and str(record["initiator"]) == initiator
+        and type(record["hit"]) is bool
+        and (target is None or type(target) is int)
+        and _firing_position(record["initiator_position"])
+        and _firing_position(record["target_position"])
+        and all(
+            record[key] is None or isinstance(record[key], str)
+            for key in ("initiator_class", "target_class", "weapon")
+        )
+        and _firing_number(record["start_time"])
+        and (end is None or (_firing_number(end) and end >= record["start_time"]))
+        and (
+            token is None
+            or (
+                end is not None
+                and isinstance(token, str)
+                and len(token) == 32
+                and all(c in "0123456789abcdef" for c in token)
+            )
+        )
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,6 +335,32 @@ class AircraftLayerClient:
             raise AircraftLayerError(
                 f"expected a JSON object from /firing/latest, got {type(result).__name__}"
             )
+        return result
+
+    def read_firing_records(self) -> dict[str, list[dict[str, Any]]]:
+        """Return a validated page and attempt to acknowledge its final records."""
+        path = "/firing/records"
+        budget = min(self.timeout_s, _FIRING_RECORDS_BUDGET_S)
+        deadline = monotonic() + budget
+        result = self._get_json(path, timeout_s=budget)
+        if not isinstance(result, dict):
+            raise AircraftLayerError("expected firing records keyed by initiator")
+        tokens: list[str] = []
+        for initiator, records in result.items():
+            if not isinstance(records, list):
+                raise AircraftLayerError("expected a firing record list")
+            for record in records:
+                if not _valid_firing_record(record, initiator):
+                    raise AircraftLayerError("invalid firing record")
+                if record["ack"] is not None:
+                    tokens.append(record["ack"])
+        if tokens:
+            remaining = deadline - monotonic()
+            if remaining > 0:
+                try:
+                    self._post_json(path, {"ack": tokens}, timeout_s=remaining)
+                except AircraftLayerError:
+                    logger.debug("firing record acknowledgement unavailable this poll")
         return result
 
     def get_watched_args_latest(self) -> dict[str, Any] | None:

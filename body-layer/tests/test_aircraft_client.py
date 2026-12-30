@@ -11,12 +11,14 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
+import time
 import urllib.request
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+import aircraft_client
 from aircraft_client import (
     AircraftLayerClient,
     AircraftLayerError,
@@ -727,3 +729,115 @@ def test_wingman_sightline_requests_use_a_short_combined_timeout(
         ("GET", f"{base}/line_of_sight/latest", 3.0),
         ("POST", f"{base}/command/terrain_points", 3.0),
     ]
+
+
+def test_read_firing_records_acknowledges_only_final_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = AircraftLayerClient("http://127.0.0.1:1")
+    record = {
+        "initiator": 9,
+        "initiator_position": {"x": 1.0, "y": 2.0},
+        "initiator_class": "AAA",
+        "target": None,
+        "target_position": None,
+        "target_class": None,
+        "start_time": 11.0,
+        "end_time": None,
+        "weapon": "DCS Cannon",
+        "hit": False,
+        "ack": None,
+    }
+    final = {**record, "end_time": 18, "ack": "a" * 32}
+    payload = {"9": [record, final]}
+    acknowledged: list[dict[str, object]] = []
+
+    now = 0.0
+
+    def get(_client: AircraftLayerClient, path: str, *, timeout_s: float) -> object:
+        nonlocal now
+        assert path == "/firing/records"
+        assert timeout_s == pytest.approx(0.1)
+        now += 0.06
+        return payload
+
+    def post(
+        _client: AircraftLayerClient,
+        path: str,
+        data: dict[str, object],
+        *,
+        timeout_s: float,
+    ) -> None:
+        assert path == "/firing/records"
+        assert timeout_s == pytest.approx(0.04)
+        acknowledged.append(data)
+
+    monkeypatch.setattr(aircraft_client, "monotonic", lambda: now)
+    monkeypatch.setattr(AircraftLayerClient, "_get_json", get)
+    monkeypatch.setattr(AircraftLayerClient, "_post_json", post)
+    assert client.read_firing_records() == payload
+    assert acknowledged == [{"ack": ["a" * 32]}]
+
+    payload["9"].append({**record, "initiator": 10})
+    with pytest.raises(AircraftLayerError):
+        client.read_firing_records()
+    assert len(acknowledged) == 1
+
+
+@pytest.mark.parametrize("slow_method", ["GET", "POST"])
+def test_slow_firing_records_request_does_not_stall_the_crew_tick(
+    slow_method: str,
+) -> None:
+    release = threading.Event()
+    entered = threading.Event()
+    final = {
+        "initiator": 9,
+        "initiator_position": None,
+        "initiator_class": None,
+        "target": None,
+        "target_position": None,
+        "target_class": None,
+        "start_time": 11.0,
+        "end_time": 18.0,
+        "weapon": None,
+        "hit": False,
+        "ack": "a" * 32,
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.reply({"9": [final]})
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.reply({"ok": True})
+
+        def reply(self, body: dict[str, object]) -> None:
+            if self.command == slow_method:
+                entered.set()
+                if not release.wait(1.0):
+                    return
+            data = json.dumps(body).encode()
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = AircraftLayerClient(f"http://127.0.0.1:{server.server_port}")
+            started = time.monotonic()
+            if slow_method == "POST":
+                assert client.read_firing_records() == {"9": [final]}
+            else:
+                with pytest.raises(AircraftLayerError, match="timed out"):
+                    client.read_firing_records()
+            assert entered.is_set()
+            assert time.monotonic() - started < 0.5
+        finally:
+            release.set()
+            server.shutdown()
+            thread.join(timeout=5)

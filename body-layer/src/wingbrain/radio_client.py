@@ -13,11 +13,13 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from perception.radio_report import TargetReport
+from wingbrain.radio_mark import MarkReport
 
 logger = logging.getLogger(__name__)
 
 _REGISTER_INTERVAL_S = 5
 RADIO_CHECK_IN = "radio_check_in"
+RADIO_SAY_AGAIN = "radio_say_again"
 RADIO_MATCH_HZ = 1_000  # The radio service's same-frequency tolerance.
 RadioAddressee = int | Literal["flight"] | None
 
@@ -43,6 +45,8 @@ class RadioCommand:
     addressee: RadioAddressee = None
     transmission: tuple[str, int] | None = None
     frequency_hz: int | None = None
+    # Four may receive element steering through an order addressed to Three.
+    four_heard: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,7 +58,16 @@ class RadioContactCall:
     correlation_id: str | None
 
 
-RadioReception = RadioCommand | RadioContactCall
+@dataclass(frozen=True)
+class RadioMarkCall:
+    report: MarkReport
+    recipients: frozenset[int]
+    transmission: tuple[str, int]
+    frequency_hz: int
+    correlation_id: str
+
+
+RadioReception = RadioCommand | RadioContactCall | RadioMarkCall
 
 
 @dataclass(frozen=True)
@@ -66,20 +79,17 @@ class RadioTransmission:
 
 
 class RadioClient:
-    def __init__(self, base_url: str, frequency_hz: int) -> None:
+    def __init__(self, base_url: str) -> None:
         self._url = base_url.rstrip("/")
-        self._frequency_hz = frequency_hz
         self._host = uuid4().hex
         self._registered: tuple[tuple[int, int], ...] | None = None
         self._register_at = 0.0
         self._epoch: str | None = None
         self._after = 0
+        # Repeats may use only transmissions after the mission join cursor.
+        self._recall_floor: int | None = None
         self._mission: int | None = None
         self._skip_pending = False
-
-    @property
-    def initial_frequency_hz(self) -> int:
-        return self._frequency_hz
 
     @property
     def epoch(self) -> str | None:
@@ -150,8 +160,16 @@ class RadioClient:
             payload["correlation_id"] = correlation_id
         if expected_frequency_hz is not None:
             payload["expected_frequency_hz"] = expected_frequency_hz
+        recall = sender == "player" and data.get("command") == RADIO_SAY_AGAIN
+        if recall:
+            if epoch is None or self._recall_floor is None:
+                return None
+            payload["data"] = {**data, "epoch": epoch, "after": self._recall_floor}
         result = self._request(
-            "POST", "/transmit", payload, timeout=2 if sender == "player" else 12
+            "POST",
+            "/transmit",
+            payload,
+            timeout=12 if recall or sender != "player" else 2,
         )
         if result is None:
             logger.warning("radio transmission failed for %s", sender)
@@ -175,6 +193,8 @@ class RadioClient:
         mission_changed = mission != self._mission
         self._mission = mission
         self._skip_pending |= mission_changed
+        if mission_changed:
+            self._recall_floor = None
         now = monotonic()
         if members != self._registered or now >= self._register_at or mission_changed:
             response = self._request(
@@ -213,8 +233,10 @@ class RadioClient:
         if self._epoch is not None and epoch != self._epoch:
             # The next poll re-registers even if the regular refresh is not due.
             self._registered = None
+            self._recall_floor = 0
         self._epoch, self._after = epoch, seq
         if self._skip_pending:
+            self._recall_floor = seq
             self._skip_pending = False
             return []
 
@@ -239,11 +261,31 @@ class RadioClient:
             ):
                 continue
             if row["from"] == "petrovich":
-                report = TargetReport.from_wire(data)
                 correlation = row.get("correlation_id")
                 addressed = frozenset(
                     n for n, _ in members if member_id(n) in recipients
                 )
+                if data.get("kind") == "mark":
+                    mark = MarkReport.from_wire(data)
+                    if (
+                        mark is not None
+                        and isinstance(correlation, str)
+                        and len(correlation) == 32
+                    ):
+                        if isinstance(mark.addressee, int):
+                            addressed &= {mark.addressee}
+                        if addressed:
+                            commands.append(
+                                RadioMarkCall(
+                                    mark,
+                                    addressed,
+                                    (epoch, row_seq),
+                                    frequency_hz,
+                                    correlation,
+                                )
+                            )
+                    continue
+                report = TargetReport.from_wire(data)
                 if report is not None and addressed:
                     commands.append(
                         RadioContactCall(
@@ -261,6 +303,8 @@ class RadioClient:
             addressee = data.get("addressee")
             if not isinstance(token, str) or not valid_radio_addressee(addressee):
                 continue
+            if token == RADIO_SAY_AGAIN:
+                continue
             if token == RADIO_CHECK_IN and (addressee != "flight" or slots is not None):
                 continue
             if slots is not None and (
@@ -271,12 +315,10 @@ class RadioClient:
                 )
             ):
                 continue
-            addressed = frozenset(
-                number
-                for number, _ in members
-                if member_id(number) in recipients
-                and (type(addressee) is not int or number == addressee)
+            heard = frozenset(
+                number for number, _ in members if member_id(number) in recipients
             )
+            addressed = heard & {addressee} if isinstance(addressee, int) else heard
             if addressed:
                 commands.append(
                     RadioCommand(
@@ -287,6 +329,7 @@ class RadioClient:
                         addressee,
                         (epoch, row_seq),
                         frequency_hz,
+                        four_heard=addressee == 3 and 4 in heard,
                     )
                 )
         return commands

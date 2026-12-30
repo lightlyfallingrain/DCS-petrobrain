@@ -1,0 +1,9 @@
+# Curated effector registry for the Gazelle (SA342M, SA342L and SA342Minigun
+# share one cockpit): the friendly names a sequence file may use. Same format
+# as `config/rules/mi-24p/effectors.toml`; numbers are resolved from
+# `config/effectors-raw/sa342.toml` via `source_element`.
+#
+# `switch-reference.md` beside this file lists every control available. Empty
+# until a Gazelle sequence needs one.
+
+[effectors]

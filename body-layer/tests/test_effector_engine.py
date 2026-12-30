@@ -6,30 +6,31 @@ DCS/aircraft-layer needed -- every write and every read goes through a fake
 Real-poll-loop integration tests (the takeoff edge, mission restart,
 the startup-error banner/audio line) live in `test_body.py` instead --
 this file is only the engine's own transition logic against hand-built
-`SequenceFile`/`EffectorDef` fixtures, not markdown parsing or wiring."""
+`EffectorTable`/`EffectorDef` fixtures."""
 
 from __future__ import annotations
 
-from dataclasses import replace
-from pathlib import Path
 from typing import cast
 
 from aircraft_client import AircraftLayerClient, AircraftLayerError
 from belief.effector_engine import (
     EFFECTOR_CONDITION_READBACK_WAIT_S,
     EFFECTOR_SEQUENCE_STEP_DELAY_S,
-    PETROVICH_ROLE,
     EffectorRunState,
     EffectorTrigger,
     advance,
-    fire_trigger,
+    enqueue_table,
+    has_pending_trigger,
     request_write,
 )
-
-#: The aircraft the shipped sequences are written for (BL-18).
-AIRCRAFT = "Mi-24P"
 from belief.effector_registry import EffectorDef
-from belief.effector_sequences import Condition, SequenceFile, SwitchRow, WaitRow
+from belief.effector_sequences import (
+    EffectorTable,
+    Row,
+    SwitchRow,
+    WaitRow,
+    make_effector_table,
+)
 
 
 class _FakeAircraftClient:
@@ -160,159 +161,71 @@ _REGISTRY = {
 
 _TAKEOFF_ROWS = (
     SwitchRow(
-        condition=None,
         effector="missile_power",
         value="on",
-        petrovich_says="",
-        comment="",
     ),
+    SwitchRow(effector="cplr_distr", value="on"),
     SwitchRow(
-        condition=None, effector="cplr_distr", value="on", petrovich_says="", comment=""
-    ),
-    SwitchRow(
-        condition=None,
         effector="sight_power",
         value="on",
-        petrovich_says="",
-        comment="",
     ),
     SwitchRow(
-        condition=None,
         effector="scho_pwr_b1",
         value="on",
-        petrovich_says="",
-        comment="",
     ),
 )
 
 
-def _read_args_for(
-    rows: tuple[object, ...], registry: dict[str, EffectorDef]
-) -> frozenset[int]:
-    """Mirrors `effector_sequences._compute_read_args` for hand-built
-    fixtures in this file, so a fixture's `read_args` is never typed by
-    hand and drifting from its own rows."""
-    args: set[int] = set()
-    for row in rows:
-        if isinstance(row, SwitchRow):
-            args.add(registry[row.effector].arg)
-            if row.condition is not None:
-                args.add(registry[row.condition.effector].arg)
-    return frozenset(args)
-
-
 def _sequence(
     trigger: EffectorTrigger,
-    rows: tuple[object, ...],
+    rows: tuple[Row, ...],
     registry: dict[str, EffectorDef] = _REGISTRY,
     step_delay_s: float | None = None,
-) -> SequenceFile:
-    return SequenceFile(
-        aircraft=AIRCRAFT,
-        petrovich_role=PETROVICH_ROLE,
-        trigger=trigger.value,
-        rows=rows,  # type: ignore[arg-type]
-        source_path=Path("fake.md"),
-        read_args=_read_args_for(rows, registry),
-        step_delay_s=step_delay_s,
+) -> EffectorTable:
+    return make_effector_table(
+        list(rows), step_delay_s, "fake.lua", registry, origin=trigger
     )
 
 
 _SEQUENCES = {
-    (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.TAKEOFF.value): _sequence(
-        EffectorTrigger.TAKEOFF, _TAKEOFF_ROWS
-    ),
-    (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+    EffectorTrigger.TAKEOFF: _sequence(EffectorTrigger.TAKEOFF, _TAKEOFF_ROWS),
+    EffectorTrigger.OBSERV_ON: _sequence(
         EffectorTrigger.OBSERV_ON,
         (
             SwitchRow(
-                condition=None,
                 effector="observ",
                 value="on",
-                petrovich_says="",
-                comment="",
             ),
         ),
     ),
-    (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_OFF.value): _sequence(
+    EffectorTrigger.OBSERV_OFF: _sequence(
         EffectorTrigger.OBSERV_OFF,
         (
             SwitchRow(
-                condition=None,
                 effector="observ",
                 value="off",
-                petrovich_says="",
-                comment="",
             ),
         ),
     ),
-    (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.WEAPONS_ARM.value): _sequence(
+    EffectorTrigger.WEAPONS_ARM: _sequence(
         EffectorTrigger.WEAPONS_ARM,
         (
             SwitchRow(
-                condition=None,
                 effector="weapon_safety",
                 value="armed",
-                petrovich_says="",
-                comment="",
             ),
         ),
     ),
-    (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.WEAPONS_SAFE.value): _sequence(
+    EffectorTrigger.WEAPONS_SAFE: _sequence(
         EffectorTrigger.WEAPONS_SAFE,
         (
             SwitchRow(
-                condition=None,
                 effector="weapon_safety",
                 value="safe",
-                petrovich_says="",
-                comment="",
             ),
         ),
     ),
 }
-
-
-# --- fire_trigger ------------------------------------------------------------
-
-
-def test_fire_trigger_starts_immediately_when_idle() -> None:
-    state = EffectorRunState()
-    state = fire_trigger(state, EffectorTrigger.TAKEOFF, now_sim=10.0)
-
-    assert EffectorTrigger.TAKEOFF in state.runs
-    cursor = state.runs[EffectorTrigger.TAKEOFF]
-    assert cursor.row_index == 0
-    assert cursor.next_due_sim == 10.0
-    assert cursor.snapshot is None
-    assert state.fire_order == (EffectorTrigger.TAKEOFF,)
-
-
-def test_fire_trigger_marks_pending_when_already_running() -> None:
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=10.0)
-    state = fire_trigger(state, EffectorTrigger.TAKEOFF, now_sim=11.0)
-
-    assert state.pending[EffectorTrigger.TAKEOFF] is True
-    assert state.runs[EffectorTrigger.TAKEOFF].next_due_sim == 10.0
-
-
-def test_fire_trigger_second_pending_fire_is_a_noop() -> None:
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=10.0)
-    state = fire_trigger(state, EffectorTrigger.TAKEOFF, now_sim=11.0)
-    again = fire_trigger(state, EffectorTrigger.TAKEOFF, now_sim=12.0)
-
-    # The `.md` run is a no-op; the firing itself is still recorded for the
-    # rules bound to it.
-    assert replace(again, fired=state.fired) == state
-    assert again.fired == (*state.fired, EffectorTrigger.TAKEOFF)
-
-
-def test_different_triggers_queue_independently() -> None:
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=10.0)
-    state = fire_trigger(state, EffectorTrigger.OBSERV_ON, now_sim=10.0)
-
-    assert set(state.runs) == {EffectorTrigger.TAKEOFF, EffectorTrigger.OBSERV_ON}
-    assert state.fire_order == (EffectorTrigger.TAKEOFF, EffectorTrigger.OBSERV_ON)
 
 
 # --- E1: a read succeeds -> rows run the same poll ---------------------------
@@ -321,57 +234,23 @@ def test_different_triggers_queue_independently() -> None:
 def test_e1_successful_read_runs_rows_the_same_poll() -> None:
     client = _FakeAircraftClient()
     client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), _SEQUENCES[EffectorTrigger.TAKEOFF], 0.0)
 
-    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     # The first row's write lands the very same poll the read succeeded.
     assert client.writes == [(6, 3028, 1.0)]
     assert client.read_calls == [[761, 773, 885, 955]]
 
 
-def test_role_other_than_copilot_does_not_fire_a_copilot_sequence() -> None:
-    """`advance(role="pilot")` looks up `(AIRCRAFT, "pilot", trigger)`
-    instead of the default `(AIRCRAFT, PETROVICH_ROLE, trigger)`. Every
-    shipped (and this fixture's own) sequence file carries
-    `petrovich-role: copilot`, so passing `role="pilot"` correctly finds
-    nothing -- a true no-op, not a wrong-role write, over the exact same
-    fixture `test_cold_takeoff_writes_four_switches_in_order_with_spacing`
-    below exercises with the default role."""
-    client = _FakeAircraftClient()
-    client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
-
-    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY, role="pilot")
-
-    assert client.writes == []
-    # The trigger fired but found no matching sequence -- cleared, not
-    # left pending forever (same "no sequence file loaded" path a bad
-    # config takes).
-    assert EffectorTrigger.TAKEOFF not in state.runs
-
-
-def test_role_defaults_to_copilot_a_true_no_op() -> None:
-    """The companion positive case -- omitting `role` entirely must
-    still find and run the copilot sequence exactly as before this
-    parameter existed."""
-    client = _FakeAircraftClient()
-    client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
-
-    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY)
-
-    assert client.writes == [(6, 3028, 1.0)]
-
-
 def test_cold_takeoff_writes_four_switches_in_order_with_spacing() -> None:
     client = _FakeAircraftClient()
     client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), _SEQUENCES[EffectorTrigger.TAKEOFF], 0.0)
 
     now = 0.0
     for _ in range(4):
-        state = advance(state, now, _client(client), _SEQUENCES, _REGISTRY)
+        state = advance(state, now, _client(client), _REGISTRY)
         now += EFFECTOR_SEQUENCE_STEP_DELAY_S
 
     assert client.writes == [
@@ -380,7 +259,7 @@ def test_cold_takeoff_writes_four_switches_in_order_with_spacing() -> None:
         (7, 3001, 1.0),
         (6, 3030, 1.0),
     ]
-    assert EffectorTrigger.TAKEOFF not in state.runs
+    assert not has_pending_trigger(state, EffectorTrigger.TAKEOFF)
     assert state.commanded_values == {
         "missile_power": "on",
         "cplr_distr": "on",
@@ -403,13 +282,11 @@ def test_step_delay_s_override_writes_every_row_the_same_poll() -> None:
     client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
     no_gap_trigger = EffectorTrigger.OBSERV_ON
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, no_gap_trigger.value): _sequence(
-            no_gap_trigger, _TAKEOFF_ROWS, step_delay_s=0.0
-        )
+        no_gap_trigger: _sequence(no_gap_trigger, _TAKEOFF_ROWS, step_delay_s=0.0)
     }
-    state = fire_trigger(EffectorRunState(), no_gap_trigger, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[no_gap_trigger], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == [
         (6, 3028, 1.0),
@@ -417,7 +294,7 @@ def test_step_delay_s_override_writes_every_row_the_same_poll() -> None:
         (7, 3001, 1.0),
         (6, 3030, 1.0),
     ]
-    assert no_gap_trigger not in state.runs
+    assert not has_pending_trigger(state, no_gap_trigger)
 
 
 def test_other_sequences_keep_the_default_spacing_unaffected() -> None:
@@ -428,15 +305,15 @@ def test_other_sequences_keep_the_default_spacing_unaffected() -> None:
     added for the SAU rows did not change that default anywhere else."""
     client = _FakeAircraftClient()
     client.read_values = {773: 0.0, 761: 0.0, 885: 0.0, 955: 0.0}
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), _SEQUENCES[EffectorTrigger.TAKEOFF], 0.0)
 
-    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     # Only the first row's write landed this poll -- the other three are
     # still spaced EFFECTOR_SEQUENCE_STEP_DELAY_S apart, unaffected by
     # the override that exists for other files.
     assert client.writes == [(6, 3028, 1.0)]
-    assert EffectorTrigger.TAKEOFF in state.runs
+    assert has_pending_trigger(state, EffectorTrigger.TAKEOFF)
 
 
 # --- R12: implicit self-check -----------------------------------------------
@@ -447,12 +324,12 @@ def test_second_takeoff_with_everything_already_on_writes_nothing_one_read() -> 
     zero writes, nothing spoken."""
     client = _FakeAircraftClient()
     client.read_values = {773: 1.0, 761: 1.0, 885: 1.0, 955: 1.0}
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), _SEQUENCES[EffectorTrigger.TAKEOFF], 0.0)
 
-    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == []
-    assert EffectorTrigger.TAKEOFF not in state.runs
+    assert not has_pending_trigger(state, EffectorTrigger.TAKEOFF)
     assert state.commanded_values == {}
     assert client.read_calls == [[761, 773, 885, 955]]
 
@@ -460,15 +337,15 @@ def test_second_takeoff_with_everything_already_on_writes_nothing_one_read() -> 
 def test_one_switch_off_among_four_on_writes_exactly_one() -> None:
     client = _FakeAircraftClient()
     client.read_values = {773: 1.0, 761: 0.0, 885: 1.0, 955: 1.0}
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), _SEQUENCES[EffectorTrigger.TAKEOFF], 0.0)
 
     now = 0.0
     for _ in range(4):
-        state = advance(state, now, _client(client), _SEQUENCES, _REGISTRY)
+        state = advance(state, now, _client(client), _REGISTRY)
         now += EFFECTOR_SEQUENCE_STEP_DELAY_S
 
     assert client.writes == [(16, 3015, 1.0)]
-    assert EffectorTrigger.TAKEOFF not in state.runs
+    assert not has_pending_trigger(state, EffectorTrigger.TAKEOFF)
     assert state.commanded_values == {"cplr_distr": "on"}
 
 
@@ -478,20 +355,21 @@ def test_one_switch_off_among_four_on_writes_exactly_one() -> None:
 def test_e2_read_fails_then_succeeds_before_timeout_writes_once_it_arrives() -> None:
     client = _FakeAircraftClient()
     client.fail_reads = True
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=100.0)
+    state = enqueue_table(
+        EffectorRunState(), _SEQUENCES[EffectorTrigger.OBSERV_ON], 100.0
+    )
 
-    state = advance(state, 100.0, _client(client), _SEQUENCES, _REGISTRY)
+    state = advance(state, 100.0, _client(client), _REGISTRY)
     assert client.writes == []
 
     state = advance(
         state,
         100.0 + EFFECTOR_CONDITION_READBACK_WAIT_S - 1.0,
         _client(client),
-        _SEQUENCES,
         _REGISTRY,
     )
     assert client.writes == []
-    assert EffectorTrigger.OBSERV_ON in state.runs
+    assert has_pending_trigger(state, EffectorTrigger.OBSERV_ON)
 
     client.fail_reads = False
     client.read_values = {886: 0.0}
@@ -499,11 +377,10 @@ def test_e2_read_fails_then_succeeds_before_timeout_writes_once_it_arrives() -> 
         state,
         100.0 + EFFECTOR_CONDITION_READBACK_WAIT_S - 0.5,
         _client(client),
-        _SEQUENCES,
         _REGISTRY,
     )
     assert client.writes == [(7, 3002, 1.0)]
-    assert EffectorTrigger.OBSERV_ON not in state.runs
+    assert not has_pending_trigger(state, EffectorTrigger.OBSERV_ON)
 
 
 def test_e2_implicit_self_check_writes_absolute_after_timeout() -> None:
@@ -512,14 +389,15 @@ def test_e2_implicit_self_check_writes_absolute_after_timeout() -> None:
     the opposite outcome from an explicit `condition`'s timeout."""
     client = _FakeAircraftClient()
     client.fail_reads = True
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=100.0)
+    state = enqueue_table(
+        EffectorRunState(), _SEQUENCES[EffectorTrigger.OBSERV_ON], 100.0
+    )
 
-    state = advance(state, 100.0, _client(client), _SEQUENCES, _REGISTRY)
+    state = advance(state, 100.0, _client(client), _REGISTRY)
     state = advance(
         state,
         100.0 + EFFECTOR_CONDITION_READBACK_WAIT_S - 1.0,
         _client(client),
-        _SEQUENCES,
         _REGISTRY,
     )
     assert client.writes == []
@@ -528,47 +406,10 @@ def test_e2_implicit_self_check_writes_absolute_after_timeout() -> None:
         state,
         100.0 + EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0,
         _client(client),
-        _SEQUENCES,
         _REGISTRY,
     )
     assert client.writes == [(7, 3002, 1.0)]
-    assert EffectorTrigger.OBSERV_ON not in state.runs
-
-
-def test_e2_explicit_condition_unknown_readback_skips_on_timeout() -> None:
-    """Unlike the implicit self-check above, an explicit `condition`'s
-    unknown-readback timeout *skips* the row."""
-    client = _FakeAircraftClient()
-    client.fail_reads = True
-    gated_sequences = dict(_SEQUENCES)
-    gated_sequences[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value)] = (
-        _sequence(
-            EffectorTrigger.OBSERV_ON,
-            (
-                SwitchRow(
-                    condition=Condition(effector="sight_power", op="=", value="on"),
-                    effector="observ",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-        )
-    )
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
-
-    state = advance(state, 0.0, _client(client), gated_sequences, _REGISTRY)
-    state = advance(
-        state,
-        EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0,
-        _client(client),
-        gated_sequences,
-        _REGISTRY,
-    )
-
-    assert client.writes == []
-    assert EffectorTrigger.OBSERV_ON not in state.runs
-    assert state.commanded_values == {}
+    assert not has_pending_trigger(state, EffectorTrigger.OBSERV_ON)
 
 
 def test_e2_non_absolute_unknown_readback_skips_with_warning() -> None:
@@ -577,32 +418,25 @@ def test_e2_non_absolute_unknown_readback_skips_with_warning() -> None:
     client = _FakeAircraftClient()
     client.fail_reads = True
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="covered_button",
                     value="pressed",
-                    petrovich_says="",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
     state = advance(
-        state,
-        EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0,
-        _client(client),
-        sequences,
-        _REGISTRY,
+        state, EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0, _client(client), _REGISTRY
     )
 
     assert client.writes == []
-    assert EffectorTrigger.OBSERV_ON not in state.runs
+    assert not has_pending_trigger(state, EffectorTrigger.OBSERV_ON)
 
 
 def test_blind_write_writes_even_on_unknown_readback() -> None:
@@ -621,27 +455,24 @@ def test_blind_write_writes_even_on_unknown_readback() -> None:
     client = _FakeAircraftClient()
     client.fail_reads = True
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="blind_button",
                     value="on",
-                    petrovich_says="",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == [(10, 3007, 1.0)]
     assert client.read_calls == []  # never needed a read at all
     assert state.commanded_values == {"blind_button": "on"}
-    assert EffectorTrigger.OBSERV_ON not in state.runs
+    assert not has_pending_trigger(state, EffectorTrigger.OBSERV_ON)
 
 
 def test_blind_write_never_waits_on_a_failing_readback() -> None:
@@ -659,28 +490,25 @@ def test_blind_write_never_waits_on_a_failing_readback() -> None:
     client = _FakeAircraftClient()
     client.fail_reads = True
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="blind_button",
                     value="on",
-                    petrovich_says="",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
     for _ in range(50):
-        state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+        state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == [(10, 3007, 1.0)]
     assert client.read_calls == []
     assert state.commanded_values == {"blind_button": "on"}
-    assert EffectorTrigger.OBSERV_ON not in state.runs
+    assert not has_pending_trigger(state, EffectorTrigger.OBSERV_ON)
 
 
 def test_blind_write_press_then_release_survives_a_frozen_sim_clock() -> None:
@@ -699,23 +527,17 @@ def test_blind_write_press_then_release_survives_a_frozen_sim_clock() -> None:
     client = _FakeAircraftClient()
     client.fail_reads = True
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="blind_button",
                     value="on",
-                    petrovich_says="",
-                    comment="",
                 ),
                 WaitRow(wait_s=0.5),
                 SwitchRow(
-                    condition=None,
                     effector="blind_button",
                     value="off",
-                    petrovich_says="",
-                    comment="",
                 ),
             ),
             # `step-delay-s | 0`, matching the real `controls-to-player.md`/
@@ -726,19 +548,19 @@ def test_blind_write_press_then_release_survives_a_frozen_sim_clock() -> None:
             step_delay_s=0.0,
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
     assert client.writes == [(10, 3007, 1.0)]  # press landed immediately
 
     # The wait row is due at `now_sim=0.5` (it was scheduled, same call, right
     # after the press above) -- a poll at exactly that sim time is when the
     # real engine would next see the release row due.
-    state = advance(state, 0.5, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.5, _client(client), _REGISTRY)
     assert client.writes == [(10, 3007, 1.0), (10, 3007, 0.0)]  # release too
     assert client.read_calls == []
     assert state.commanded_values == {"blind_button": "off"}
-    assert EffectorTrigger.OBSERV_ON not in state.runs
+    assert not has_pending_trigger(state, EffectorTrigger.OBSERV_ON)
 
 
 def test_blind_write_writes_even_when_already_matching() -> None:
@@ -749,51 +571,22 @@ def test_blind_write_writes_even_when_already_matching() -> None:
     client.read_values = {236: 1.0}  # already "on" -- an ordinary
     # self-check would report `self_matched` and never write.
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="blind_button",
                     value="on",
-                    petrovich_says="",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == [(10, 3007, 1.0)]
     assert state.commanded_values == {"blind_button": "on"}
-
-
-def test_explicit_condition_known_false_skips_immediately_no_wait() -> None:
-    client = _FakeAircraftClient()
-    client.read_values = {886: 0.0, 885: 0.0}  # sight_power off -> condition false
-    gated_sequences = dict(_SEQUENCES)
-    gated_sequences[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value)] = (
-        _sequence(
-            EffectorTrigger.OBSERV_ON,
-            (
-                SwitchRow(
-                    condition=Condition(effector="sight_power", op="=", value="on"),
-                    effector="observ",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-        )
-    )
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
-
-    state = advance(state, 0.0, _client(client), gated_sequences, _REGISTRY)
-
-    assert client.writes == []
-    assert EffectorTrigger.OBSERV_ON not in state.runs
 
 
 # --- E3: a wait row -> a second read -----------------------------------------
@@ -803,49 +596,33 @@ def test_e3_wait_row_triggers_a_second_read() -> None:
     client = _FakeAircraftClient()
     client.read_values = {773: 0.0, 886: 0.0}
     waiting_sequences = dict(_SEQUENCES)
-    waiting_sequences[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.TAKEOFF.value)] = (
-        _sequence(
-            EffectorTrigger.TAKEOFF,
-            (
-                SwitchRow(
-                    condition=None,
-                    effector="missile_power",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
-                WaitRow(wait_s=3.0),
-                SwitchRow(
-                    condition=None,
-                    effector="observ",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
+    waiting_sequences[EffectorTrigger.TAKEOFF] = _sequence(
+        EffectorTrigger.TAKEOFF,
+        (
+            SwitchRow(
+                effector="missile_power",
+                value="on",
             ),
-        )
+            WaitRow(wait_s=3.0),
+            SwitchRow(
+                effector="observ",
+                value="on",
+            ),
+        ),
     )
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+    state = enqueue_table(
+        EffectorRunState(), waiting_sequences[EffectorTrigger.TAKEOFF], 0.0
+    )
 
-    state = advance(state, 0.0, _client(client), waiting_sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
     assert client.writes == [(6, 3028, 1.0)]
     assert client.read_calls == [[773, 886]]
 
-    state = advance(
-        state,
-        EFFECTOR_SEQUENCE_STEP_DELAY_S,
-        _client(client),
-        waiting_sequences,
-        _REGISTRY,
-    )
+    state = advance(state, EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), _REGISTRY)
     assert client.writes == [(6, 3028, 1.0)]  # still waiting out the WaitRow
 
     state = advance(
-        state,
-        EFFECTOR_SEQUENCE_STEP_DELAY_S + 3.0,
-        _client(client),
-        waiting_sequences,
-        _REGISTRY,
+        state, EFFECTOR_SEQUENCE_STEP_DELAY_S + 3.0, _client(client), _REGISTRY
     )
     assert client.writes == [(6, 3028, 1.0), (7, 3002, 1.0)]
     # A second, independent read after the wait row.
@@ -862,142 +639,39 @@ def test_e3_wait_row_old_snapshot_mutation_would_use_stale_state() -> None:
     client = _FakeAircraftClient()
     client.read_values = {773: 0.0, 886: 0.0}
     waiting_sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.TAKEOFF.value): _sequence(
+        EffectorTrigger.TAKEOFF: _sequence(
             EffectorTrigger.TAKEOFF,
             (
                 SwitchRow(
-                    condition=None,
                     effector="missile_power",
                     value="on",
-                    petrovich_says="",
-                    comment="",
                 ),
                 WaitRow(wait_s=1.0),
                 SwitchRow(
-                    condition=None,
                     effector="observ",
                     value="on",
-                    petrovich_says="",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+    state = enqueue_table(
+        EffectorRunState(), waiting_sequences[EffectorTrigger.TAKEOFF], 0.0
+    )
     # t=0: first read + write; next_due_sim=1.0 (the row's own step delay).
-    state = advance(state, 0.0, _client(client), waiting_sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
     # t=2.0: >= 1.0, so the WaitRow itself is now reached and processed
     # (resetting the snapshot, next_due_sim=2.0+1.0=3.0) -- no second
     # read yet, since the row *after* the wait has not been reached.
     state = advance(
-        state,
-        EFFECTOR_SEQUENCE_STEP_DELAY_S + 1.0,
-        _client(client),
-        waiting_sequences,
-        _REGISTRY,
+        state, EFFECTOR_SEQUENCE_STEP_DELAY_S + 1.0, _client(client), _REGISTRY
     )
     assert len(client.read_calls) == 1
     # t=3.0: the wait has elapsed; the post-wait row triggers the second
     # read.
     state = advance(
-        state,
-        2 * EFFECTOR_SEQUENCE_STEP_DELAY_S + 1.0,
-        _client(client),
-        waiting_sequences,
-        _REGISTRY,
+        state, 2 * EFFECTOR_SEQUENCE_STEP_DELAY_S + 1.0, _client(client), _REGISTRY
     )
     assert len(client.read_calls) == 2
-
-
-# --- E4: assumed_writes beats an older snapshot, loses to a newer one -------
-
-
-def test_e4_assumed_write_beats_older_snapshot_same_poll() -> None:
-    """Trigger A writes 886=1 and trigger B's read returns 886=0 in the
-    same poll; B must see 1 (the `>=` rule, not `>`)."""
-    client = _FakeAircraftClient()
-    client.read_values = {886: 0.0}
-
-    sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
-            EffectorTrigger.OBSERV_ON,
-            (
-                SwitchRow(
-                    condition=None,
-                    effector="observ",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-        ),
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_OFF.value): _sequence(
-            EffectorTrigger.OBSERV_OFF,
-            (
-                SwitchRow(
-                    # A genuine cross-switch dependency on the same arg,
-                    # purely to observe what B's own condition resolution
-                    # saw -- not a realistic sequence, a test probe.
-                    condition=Condition(effector="observ", op="=", value="on"),
-                    effector="weapon_safety",
-                    value="armed",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-        ),
-    }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
-    state = fire_trigger(state, EffectorTrigger.OBSERV_OFF, now_sim=0.0)
-
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
-
-    # A's write landed; B's condition (observ = on) sees A's assumed
-    # write, not its own stale snapshot (886=0.0) -> B's row proceeds.
-    assert (6, 3028, 1.0) not in client.writes  # sanity: not a missile_power test
-    assert client.writes == [(7, 3002, 1.0), (6, 3020, 1.0)]
-
-
-def test_e4_per_run_assumed_writes_mutation_would_isolate_them() -> None:
-    """*Mutation*: per-run (not engine-wide) `assumed_writes` -- a second
-    trigger would never see the first's write, and its condition would
-    read as unknown (skip) instead of satisfied. Demonstrated by the
-    same fixture as the test above: a per-run implementation is
-    falsified by `weapon_safety`'s row being skipped rather than
-    written."""
-    client = _FakeAircraftClient()
-    client.read_values = {886: 0.0}
-    sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
-            EffectorTrigger.OBSERV_ON,
-            (
-                SwitchRow(
-                    condition=None,
-                    effector="observ",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-        ),
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_OFF.value): _sequence(
-            EffectorTrigger.OBSERV_OFF,
-            (
-                SwitchRow(
-                    condition=Condition(effector="observ", op="=", value="on"),
-                    effector="weapon_safety",
-                    value="armed",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-        ),
-    }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
-    state = fire_trigger(state, EffectorTrigger.OBSERV_OFF, now_sim=0.0)
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
-    # The real (engine-wide) implementation writes both this poll.
-    assert len(client.writes) == 2
 
 
 # --- E5: a file writing the same switch twice ---------------------------------
@@ -1007,34 +681,26 @@ def test_e5_file_writing_the_same_switch_on_then_off_both_write() -> None:
     client = _FakeAircraftClient()
     client.read_values = {886: 0.0}
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="observ",
                     value="on",
-                    petrovich_says="",
-                    comment="",
                 ),
                 SwitchRow(
-                    condition=None,
                     effector="observ",
                     value="off",
-                    petrovich_says="",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
     assert client.writes == [(7, 3002, 1.0)]
 
-    state = advance(
-        state, EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), sequences, _REGISTRY
-    )
+    state = advance(state, EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), _REGISTRY)
     # The second row sees the first row's own write (1.0), not the
     # stale snapshot (0.0) -- so it correctly writes "off" rather than
     # skipping on a self-check that reads its own earlier write as the
@@ -1049,17 +715,17 @@ def test_e6_failed_write_leaves_assumed_writes_unchanged_retries_next_poll() -> 
     client = _FakeAircraftClient()
     client.read_values = {886: 0.0}
     client.fail_device_cmds.add((7, 3002))
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(
+        EffectorRunState(), _SEQUENCES[EffectorTrigger.OBSERV_ON], 0.0
+    )
 
-    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
     assert client.writes == []
     assert state.assumed_writes == {}
-    assert EffectorTrigger.OBSERV_ON in state.runs
+    assert has_pending_trigger(state, EffectorTrigger.OBSERV_ON)
 
     client.fail_device_cmds.clear()
-    state = advance(
-        state, EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), _SEQUENCES, _REGISTRY
-    )
+    state = advance(state, EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), _REGISTRY)
     assert client.writes == [(7, 3002, 1.0)]
     assert 886 in state.assumed_writes
 
@@ -1073,53 +739,31 @@ def test_d9_failed_on_then_off_ends_off() -> None:
     client.read_values = {886: 1.0}  # on, so the self-check does not skip "on"
     client.fail_device_cmds.add((7, 3002))
 
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
-    state = fire_trigger(state, EffectorTrigger.OBSERV_OFF, now_sim=0.0)
-    assert state.fire_order == (EffectorTrigger.OBSERV_ON, EffectorTrigger.OBSERV_OFF)
+    state = enqueue_table(
+        EffectorRunState(), _SEQUENCES[EffectorTrigger.OBSERV_ON], 0.0
+    )
+    state = enqueue_table(state, _SEQUENCES[EffectorTrigger.OBSERV_OFF], 0.0)
 
-    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
     assert client.writes == []
 
-    state = advance(
-        state, EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), _SEQUENCES, _REGISTRY
-    )
+    state = advance(state, EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), _REGISTRY)
     # OBSERV_ON's own self-check still reads "on" (1.0) from the fresh
     # snapshot, so it skips with no write at all; OBSERV_OFF's self-check
     # sees "on", differs, and attempts to write -- the failing client
     # blocks it.
     assert client.writes == []
-    assert EffectorTrigger.OBSERV_OFF in state.runs
+    assert has_pending_trigger(state, EffectorTrigger.OBSERV_OFF)
 
     client.fail_device_cmds.clear()
     state = advance(
-        state,
-        2 * EFFECTOR_SEQUENCE_STEP_DELAY_S,
-        _client(client),
-        _SEQUENCES,
-        _REGISTRY,
+        state, 2 * EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), _REGISTRY
     )
 
     assert client.writes == [(7, 3002, 0.0)]
     assert state.commanded_values["observ"] == "off"
-    assert EffectorTrigger.OBSERV_ON not in state.runs
-    assert EffectorTrigger.OBSERV_OFF not in state.runs
-
-
-# --- E7: SequenceFile.read_args includes condition effectors -----------------
-
-
-def test_e7_read_args_includes_condition_effector() -> None:
-    rows = (
-        SwitchRow(
-            condition=Condition(effector="sight_power", op="=", value="on"),
-            effector="observ",
-            value="on",
-            petrovich_says="",
-            comment="",
-        ),
-    )
-    seq = _sequence(EffectorTrigger.OBSERV_ON, rows)
-    assert seq.read_args == frozenset({885, 886})
+    assert not has_pending_trigger(state, EffectorTrigger.OBSERV_ON)
+    assert not has_pending_trigger(state, EffectorTrigger.OBSERV_OFF)
 
 
 # --- E8: absolute_write is true only for default_2_position_tumb ------------
@@ -1137,98 +781,42 @@ def test_wait_row_overrides_the_gap_for_one_transition() -> None:
     client = _FakeAircraftClient()
     client.read_values = {773: 0.0, 886: 0.0}
     waiting_sequences = dict(_SEQUENCES)
-    waiting_sequences[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.TAKEOFF.value)] = (
-        _sequence(
-            EffectorTrigger.TAKEOFF,
-            (
-                SwitchRow(
-                    condition=None,
-                    effector="missile_power",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
-                WaitRow(wait_s=3.0),
-                SwitchRow(
-                    condition=None,
-                    effector="observ",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
+    waiting_sequences[EffectorTrigger.TAKEOFF] = _sequence(
+        EffectorTrigger.TAKEOFF,
+        (
+            SwitchRow(
+                effector="missile_power",
+                value="on",
             ),
-        )
+            WaitRow(wait_s=3.0),
+            SwitchRow(
+                effector="observ",
+                value="on",
+            ),
+        ),
     )
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.TAKEOFF, now_sim=0.0)
+    state = enqueue_table(
+        EffectorRunState(), waiting_sequences[EffectorTrigger.TAKEOFF], 0.0
+    )
 
-    state = advance(state, 0.0, _client(client), waiting_sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
+    assert client.writes == [(6, 3028, 1.0)]
+
+    state = advance(state, EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), _REGISTRY)
     assert client.writes == [(6, 3028, 1.0)]
 
     state = advance(
-        state,
-        EFFECTOR_SEQUENCE_STEP_DELAY_S,
-        _client(client),
-        waiting_sequences,
-        _REGISTRY,
-    )
-    assert client.writes == [(6, 3028, 1.0)]
-
-    state = advance(
-        state,
-        EFFECTOR_SEQUENCE_STEP_DELAY_S + 2.9,
-        _client(client),
-        waiting_sequences,
-        _REGISTRY,
+        state, EFFECTOR_SEQUENCE_STEP_DELAY_S + 2.9, _client(client), _REGISTRY
     )
     assert client.writes == [(6, 3028, 1.0)]
 
     state = advance(
-        state,
-        EFFECTOR_SEQUENCE_STEP_DELAY_S + 3.0,
-        _client(client),
-        waiting_sequences,
-        _REGISTRY,
+        state, EFFECTOR_SEQUENCE_STEP_DELAY_S + 3.0, _client(client), _REGISTRY
     )
     assert client.writes == [(6, 3028, 1.0), (7, 3002, 1.0)]
 
 
-# --- pending restart re-evaluates immediately --------------------------------
-
-
-def test_pending_restart_may_execute_the_same_poll() -> None:
-    client = _FakeAircraftClient()
-    client.read_values = {886: 0.0}
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
-    state = fire_trigger(state, EffectorTrigger.OBSERV_ON, now_sim=0.0)
-    assert state.pending[EffectorTrigger.OBSERV_ON] is True
-
-    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY)
-
-    # The first run completed (one write) and the pending re-fire
-    # restarted and ran again, same poll -- but its own fresh read's
-    # `snapshot_sim` equals `now_sim` (both 0.0), so the first run's
-    # `assumed_writes` entry (also written at sim 0.0) wins over the
-    # fake client's unmoved `read_values` (`>=`, not `>`): the restarted
-    # run's own self-check sees the switch already on and skips. One
-    # write in total, not two -- "the same poll's advance may execute it"
-    # plus the self-check plus `assumed_writes` together collapse a
-    # same-poll restart into no additional write.
-    assert client.writes == [(7, 3002, 1.0)]
-    assert state.pending[EffectorTrigger.OBSERV_ON] is False
-    assert EffectorTrigger.OBSERV_ON not in state.runs
-
-
-# --- missing sequence file ----------------------------------------------------
-
-
-def test_trigger_with_no_loaded_sequence_fires_into_nothing() -> None:
-    client = _FakeAircraftClient()
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.WEAPONS_ARM, now_sim=0.0)
-
-    state = advance(state, 0.0, _client(client), {}, _REGISTRY)
-
-    assert client.writes == []
-    assert EffectorTrigger.WEAPONS_ARM not in state.runs
+# --- missing table ----------------------------------------------------
 
 
 # --- mission reset drops assumed_writes too ----------------------------------
@@ -1252,22 +840,20 @@ def test_bl_b119_written_row_reports_its_line_once() -> None:
     client = _FakeAircraftClient()
     client.read_values = {886: 0.0}
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="observ",
                     value="on",
                     petrovich_says="observ on",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == [(7, 3002, 1.0)]
     assert state.spoken == ("Observ on.",)
@@ -1280,22 +866,20 @@ def test_bl_b119_self_check_skip_still_reports_its_line() -> None:
     client = _FakeAircraftClient()
     client.read_values = {886: 1.0}
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="observ",
                     value="on",
                     petrovich_says="observ on",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == []
     assert state.spoken == ("Observ on.",)
@@ -1307,36 +891,13 @@ def test_bl_b119_empty_petrovich_says_cell_reports_nothing() -> None:
     but reports no line."""
     client = _FakeAircraftClient()
     client.read_values = {886: 0.0}
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(
+        EffectorRunState(), _SEQUENCES[EffectorTrigger.OBSERV_ON], 0.0
+    )
 
-    state = advance(state, 0.0, _client(client), _SEQUENCES, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == [(7, 3002, 1.0)]
-    assert state.spoken == ()
-
-
-def test_bl_b119_failed_explicit_condition_reports_nothing() -> None:
-    client = _FakeAircraftClient()
-    client.read_values = {885: 0.0, 886: 0.0}  # sight_power off -> condition false
-    sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
-            EffectorTrigger.OBSERV_ON,
-            (
-                SwitchRow(
-                    condition=Condition(effector="sight_power", op="=", value="on"),
-                    effector="observ",
-                    value="on",
-                    petrovich_says="observ on",
-                    comment="",
-                ),
-            ),
-        )
-    }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
-
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
-
-    assert client.writes == []
     assert state.spoken == ()
 
 
@@ -1348,28 +909,22 @@ def test_bl_b119_non_absolute_unknown_readback_reports_nothing() -> None:
     client = _FakeAircraftClient()
     client.fail_reads = True
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="covered_button",
                     value="pressed",
                     petrovich_says="button pressed",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
     state = advance(
-        state,
-        EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0,
-        _client(client),
-        sequences,
-        _REGISTRY,
+        state, EFFECTOR_CONDITION_READBACK_WAIT_S + 1.0, _client(client), _REGISTRY
     )
 
     assert client.writes == []
@@ -1381,69 +936,62 @@ def test_bl_b119_failed_write_reports_nothing_until_it_succeeds() -> None:
     client.read_values = {886: 0.0}
     client.fail_device_cmds.add((7, 3002))
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="observ",
                     value="on",
                     petrovich_says="observ on",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
     assert client.writes == []
     assert state.spoken == ()
 
     client.fail_device_cmds.clear()
-    state = advance(
-        state, EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), sequences, _REGISTRY
-    )
+    state = advance(state, EFFECTOR_SEQUENCE_STEP_DELAY_S, _client(client), _REGISTRY)
     assert client.writes == [(7, 3002, 1.0)]
     assert state.spoken == ("Observ on.",)
 
 
-def test_bl_b119_two_triggers_in_one_poll_report_in_fire_order() -> None:
+def test_two_tables_completed_in_one_poll_report_in_queue_order() -> None:
     client = _FakeAircraftClient()
     # Both effectors already at their own row's target -- a same-poll
     # self-check-skip "completion" for each, no write ordering to settle.
     client.read_values = {886: 1.0, 673: 1.0}
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="observ",
                     value="on",
                     petrovich_says="observ on",
-                    comment="",
                 ),
             ),
         ),
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.WEAPONS_ARM.value): _sequence(
+        EffectorTrigger.WEAPONS_ARM: _sequence(
             EffectorTrigger.WEAPONS_ARM,
             (
                 SwitchRow(
-                    condition=None,
                     effector="weapon_safety",
                     value="armed",
                     petrovich_says="weapons armed",
-                    comment="",
                 ),
             ),
         ),
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.WEAPONS_ARM, now_sim=0.0)
-    state = fire_trigger(state, EffectorTrigger.OBSERV_ON, now_sim=0.0)
-    assert state.fire_order == (EffectorTrigger.WEAPONS_ARM, EffectorTrigger.OBSERV_ON)
+    state = enqueue_table(
+        EffectorRunState(), sequences[EffectorTrigger.WEAPONS_ARM], 0.0
+    )
+    state = enqueue_table(state, sequences[EffectorTrigger.OBSERV_ON], 0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == []
     assert state.spoken == ("Weapons armed.", "Observ on.")
@@ -1451,7 +999,7 @@ def test_bl_b119_two_triggers_in_one_poll_report_in_fire_order() -> None:
 
 # -- `[[BL-17]]`: rule-originated ad hoc effector writes (`request_write`/
 # `EffectorRunState.ad_hoc_runs`), sharing `_execute_switch_row` with the
-# sequence-row passes above -- no sequence file involved in any of these.
+# sequence-row passes above -- no table involved in any of these.
 
 
 def test_request_write_enqueues_an_idle_ad_hoc_run() -> None:
@@ -1505,7 +1053,7 @@ def test_advance_ad_hoc_self_check_match_speaks_and_removes() -> None:
         EffectorRunState(), "req-1", "observ", "on", "Observ on.", now_sim=0.0
     )
 
-    state = advance(state, 0.0, _client(client), {}, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == []
     assert state.spoken == ("Observ on.",)
@@ -1519,7 +1067,7 @@ def test_advance_ad_hoc_real_write_succeeds_and_speaks() -> None:
         EffectorRunState(), "req-1", "observ", "on", "Observ on.", now_sim=0.0
     )
 
-    state = advance(state, 0.0, _client(client), {}, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == [(7, 3002, 1.0)]
     assert state.spoken == ("Observ on.",)
@@ -1538,7 +1086,7 @@ def test_advance_ad_hoc_no_says_speaks_nothing_on_success() -> None:
         EffectorRunState(), "req-1", "observ", "on", None, now_sim=0.0
     )
 
-    state = advance(state, 0.0, _client(client), {}, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert state.spoken == ()
     assert state.ad_hoc_runs == {}
@@ -1552,13 +1100,13 @@ def test_advance_ad_hoc_failed_write_retries_silently_then_succeeds() -> None:
         EffectorRunState(), "req-1", "observ", "on", "Observ on.", now_sim=0.0
     )
 
-    state = advance(state, 0.0, _client(client), {}, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
     assert client.writes == []
     assert state.spoken == ()
     assert state.ad_hoc_runs["req-1"].status == "failed_write"
 
     client.fail_device_cmds.clear()
-    state = advance(state, 1.0, _client(client), {}, _REGISTRY)
+    state = advance(state, 1.0, _client(client), _REGISTRY)
     assert client.writes == [(7, 3002, 1.0)]
     assert state.spoken == ("Observ on.",)
     assert state.ad_hoc_runs == {}
@@ -1583,9 +1131,9 @@ def test_advance_ad_hoc_unknown_readback_on_non_absolute_effector_retries_foreve
     )
 
     now_sim = 0.0
-    state = advance(state, now_sim, _client(client), {}, _REGISTRY)
+    state = advance(state, now_sim, _client(client), _REGISTRY)
     now_sim += EFFECTOR_CONDITION_READBACK_WAIT_S
-    state = advance(state, now_sim, _client(client), {}, _REGISTRY)
+    state = advance(state, now_sim, _client(client), _REGISTRY)
 
     assert client.writes == []
     assert state.spoken == ()
@@ -1604,23 +1152,21 @@ def test_advance_ad_hoc_and_sequence_row_same_poll_collision_shares_failed_effec
     client.read_values = {886: 0.0}
     client.fail_device_cmds.add((7, 3002))
     sequences = {
-        (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.OBSERV_ON.value): _sequence(
+        EffectorTrigger.OBSERV_ON: _sequence(
             EffectorTrigger.OBSERV_ON,
             (
                 SwitchRow(
-                    condition=None,
                     effector="observ",
                     value="on",
                     petrovich_says="observ on",
-                    comment="",
                 ),
             ),
         )
     }
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.OBSERV_ON, now_sim=0.0)
+    state = enqueue_table(EffectorRunState(), sequences[EffectorTrigger.OBSERV_ON], 0.0)
     state = request_write(state, "req-1", "observ", "on", "Observ on.", now_sim=0.0)
 
-    state = advance(state, 0.0, _client(client), sequences, _REGISTRY)
+    state = advance(state, 0.0, _client(client), _REGISTRY)
 
     assert client.writes == []
     assert state.spoken == ()

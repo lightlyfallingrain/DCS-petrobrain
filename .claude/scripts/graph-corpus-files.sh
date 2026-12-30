@@ -113,8 +113,8 @@ ACTIVE_PLAN="${GRAPH_ACTIVE_PLAN:-plans/inbound-speech}"
         # and silently dropping content is the one this script exists to prevent.
         case "$f" in
             *ROADMAP.md|*BACKLOG.md|todo/todo.md|todo/backlog.md)
-                if [ -x .claude/scripts/roadmap-source.sh ] \
-                   && .claude/scripts/roadmap-source.sh --is-pointer "$f" >/dev/null 2>&1; then
+                if [ -f .claude/scripts/roadmap-source.sh ] \
+                   && bash .claude/scripts/roadmap-source.sh --is-pointer "$f" >/dev/null 2>&1; then
                     continue
                 fi
                 ;;

@@ -94,7 +94,7 @@ def test_report_round_trip_and_original_order(
     with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()
-        worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}", _HZ))
+        worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}"))
         worker.open()
         clock = _Clock(monotonic())
         speech = _Speech()
@@ -139,7 +139,9 @@ def test_report_round_trip_and_original_order(
         def poll_until(predicate):
             deadline = monotonic() + 2.0
             while monotonic() < deadline:
-                calls = worker.poll(1, tuple(members), identities=members)
+                calls = worker.poll(
+                    1, tuple(members), initial_frequency_hz=_HZ, identities=members
+                )
                 if predicate(calls):
                     return calls
                 sleep(0.01)
@@ -195,7 +197,10 @@ def test_report_round_trip_and_original_order(
             assert isinstance(order, RadioCommand)
             assert order.recipients == {2, 3}
             assert not crew_radio.receive(order)
-            assert [(cmd.kind, cmd.number) for cmd, _ in manager._commands] == [
+            assert [
+                (entry.command.kind, entry.command.number)
+                for entry in manager._commands
+            ] == [
                 ("set_target", 3),
                 ("engage", 3),
             ]
@@ -262,7 +267,7 @@ def test_report_round_trip_and_original_order(
                 assert not crew_radio.receive(
                     RadioCommand("abort", "wingman_disengage", None, frozenset({2}))
                 )
-                assert manager._commands.popleft()[0].kind == "rejoin"
+                assert manager._commands.popleft().command.kind == "rejoin"
                 assert play_reply() == "Two."
             elif interruption == "binding":
                 members[2].radio_objects._bindings.clear()
@@ -289,8 +294,13 @@ def test_report_round_trip_and_original_order(
             )
             if resumes:
                 assert [
-                    (cmd.kind, cmd.number, cmd.contact, cmd.weapon)
-                    for cmd, _ in manager._commands
+                    (
+                        entry.command.kind,
+                        entry.command.number,
+                        entry.command.contact,
+                        entry.command.weapon,
+                    )
+                    for entry in manager._commands
                 ] == [
                     ("set_target", 2, contact.id, None),
                     ("engage", 2, contact.id, "cannon"),

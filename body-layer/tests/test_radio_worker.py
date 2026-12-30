@@ -27,6 +27,8 @@ class _Service:
     release_receive: Event = field(default_factory=Event)
     removed: Event = field(default_factory=Event)
     registered: int = 0
+    frequencies: dict[str, int] = field(default_factory=dict)
+    audience: tuple[str, ...] = ("wingman-2", "wingman-3")
     epoch: str = "test-run"
     rows: list[dict[str, object]] = field(default_factory=list)
 
@@ -48,7 +50,12 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
 
         def do_PUT(self) -> None:
             body = self._body()
-            if body["members"]:
+            members = body["members"]
+            assert isinstance(members, list)
+            state.frequencies = {
+                member["id"]: member["frequency_hz"] for member in members
+            }
+            if members:
                 state.registered += 1
                 state.register_started.set()
                 state.release_register.wait(2)
@@ -66,7 +73,7 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
                     "from": body["from"],
                     "speech": body["speech"],
                     "data": body["data"],
-                    "recipients": ["wingman-2", "wingman-3"],
+                    "recipients": state.audience,
                     "frequency_hz": 125_000_000,
                 }
             )
@@ -89,9 +96,7 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server_thread = Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
-        worker = RadioWorker(
-            RadioClient(f"http://127.0.0.1:{server.server_port}", 125_000_000)
-        )
+        worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}"))
         worker.open()
         try:
             yield worker, state
@@ -111,28 +116,80 @@ def _receive(
     received: list[RadioCommand] = []
     deadline = monotonic() + 2
     while len(received) < count and monotonic() < deadline:
-        received.extend(worker.poll(mission, numbers))
+        received.extend(worker.poll(mission, numbers, initial_frequency_hz=125_000_000))
         sleep(0.01)
     return received
+
+
+def test_delayed_preset_joins_flight_without_replaying_earlier_calls(
+    service: tuple[RadioWorker, _Service], caplog: pytest.LogCaptureFixture
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    state.release_send.set()
+
+    with caplog.at_level("WARNING", logger="wingbrain.radio_worker"):
+        worker.poll(1, (2,), initial_frequency_hz=None)
+        worker.poll(1, (2,), initial_frequency_hz=None)
+    assert (
+        caplog.messages.count(
+            "wingman radio waiting for mission R-863 channel 0 frequency"
+        )
+        == 1
+    )
+    assert state.removed.wait(1)
+    assert not worker.tuned(2, 125_000_000)
+    worker.transmit("Earlier flight call", RADIO_CHECK_IN, None, "flight")
+
+    worker.poll(1, (2,), initial_frequency_hz=125_000_000)
+    worker.transmit("Flight", RADIO_CHECK_IN, None, "flight")
+    assert [call.speech for call in _receive(worker, 1, 1)] == ["Flight"]
+    assert [row["speech"] for row in state.rows] == ["Flight"]
+    assert state.frequencies == {"wingman-2": 125_000_000}
+
+
+def test_mission_start_replaces_prior_tuning_with_new_mission_preset(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    worker.poll(1, (2,), initial_frequency_hz=125_000_000)
+    assert state.register_started.wait(1)
+    assert state.frequencies == {"wingman-2": 125_000_000}
+
+    worker.retune(2, 125_000_000, 126_000_000)
+    worker.poll(1, (2,), initial_frequency_hz=125_000_000)
+    assert worker.tuned(2, 126_000_000)
+
+    worker.poll(2, (2,), initial_frequency_hz=None)
+    assert state.removed.wait(1)
+    assert state.frequencies == {}
+    assert not worker.tuned(2, 126_000_000)
+
+    state.register_started.clear()
+    worker.poll(2, (2,), initial_frequency_hz=127_000_000)
+    assert state.register_started.wait(1)
+    assert state.frequencies == {"wingman-2": 127_000_000}
+    assert worker.tuned(2, 127_000_000)
 
 
 def test_slow_registration_and_player_send_do_not_block_crew(
     service: tuple[RadioWorker, _Service],
 ) -> None:
     worker, state = service
-    assert worker.poll(1, (2,)) == []
+    assert worker.poll(1, (2,), initial_frequency_hz=125_000_000) == []
     assert state.register_started.wait(1)
 
     start = monotonic()
     worker.transmit("Speed 200", "speed", {"speed_kmh": 200})
-    assert worker.poll(1, (2,)) == []
+    assert worker.poll(1, (2,), initial_frequency_hz=125_000_000) == []
     assert monotonic() - start < 0.5
     state.release_register.set()
 
     assert state.send_started.wait(1)
     start = monotonic()
     worker.transmit("Speed 210", "speed", {"speed_kmh": 210})
-    assert worker.poll(1, (2,)) == []
+    assert worker.poll(1, (2,), initial_frequency_hz=125_000_000) == []
     assert monotonic() - start < 0.5
     state.release_send.set()
 
@@ -149,7 +206,7 @@ def test_radio_addresses_intersect_frequency_audience_and_current_roster(
     active = (2, 4)
     state.release_register.set()
     state.release_send.set()
-    worker.poll(1, active)
+    worker.poll(1, active, initial_frequency_hz=125_000_000)
     worker.transmit("Three, speed 100", "speed", {"speed_kmh": 100}, 3)
     worker.transmit("Four, speed 100", "speed", {"speed_kmh": 100}, 4)
     worker.transmit("Two, speed 100", "speed", {"speed_kmh": 100}, 2)
@@ -182,7 +239,7 @@ def test_invalid_wire_origins_never_reach_crew_dispatch(
     worker, state = service
     state.release_register.set()
     state.release_send.set()
-    worker.poll(1, (2,))
+    worker.poll(1, (2,), initial_frequency_hz=125_000_000)
     worker.transmit("Speed 200", "speed", None)
     assert _receive(worker, 1, 1)[0].speech == "Speed 200"
 
@@ -212,11 +269,11 @@ def test_mission_change_drops_pending_player_calls(
     service: tuple[RadioWorker, _Service],
 ) -> None:
     worker, state = service
-    worker.poll(1, (2,))
+    worker.poll(1, (2,), initial_frequency_hz=125_000_000)
     assert state.register_started.wait(1)
 
     worker.transmit("Old", "speed", None)
-    worker.poll(2, (2,))
+    worker.poll(2, (2,), initial_frequency_hz=125_000_000)
     worker.transmit("New", "speed", None)
     state.release_register.set()
     state.release_send.set()
@@ -231,11 +288,11 @@ def test_slow_receive_does_not_block_crew(
     worker, state = service
     state.release_register.set()
     state.stall_receive.set()
-    worker.poll(1, (2,))
+    worker.poll(1, (2,), initial_frequency_hz=125_000_000)
     assert state.receive_started.wait(1)
 
     start = monotonic()
-    assert worker.poll(1, (2,)) == []
+    assert worker.poll(1, (2,), initial_frequency_hz=125_000_000) == []
     assert monotonic() - start < 0.5
 
 
@@ -244,11 +301,11 @@ def test_mission_change_discards_in_flight_player_result(
 ) -> None:
     worker, state = service
     state.release_register.set()
-    worker.poll(1, (2,))
+    worker.poll(1, (2,), initial_frequency_hz=125_000_000)
     worker.transmit("Old", "speed", None)
     assert state.send_started.wait(1)
 
-    worker.poll(2, (2,))
+    worker.poll(2, (2,), initial_frequency_hz=125_000_000)
     worker.transmit("New", "speed", None)
     state.release_send.set()
 
@@ -261,7 +318,7 @@ def test_service_restart_refreshes_membership_and_resets_receive_cursor(
     worker, state = service
     state.release_register.set()
     state.release_send.set()
-    worker.poll(1, (2,))
+    worker.poll(1, (2,), initial_frequency_hz=125_000_000)
     worker.transmit("Before restart", "speed", None)
     assert [cmd.speech for cmd in _receive(worker, 1, 1)] == ["Before restart"]
     prior_registrations = state.registered
@@ -270,9 +327,36 @@ def test_service_restart_refreshes_membership_and_resets_receive_cursor(
     state.rows.clear()
     deadline = monotonic() + 2
     while state.registered == prior_registrations and monotonic() < deadline:
-        worker.poll(1, (2,))
+        worker.poll(1, (2,), initial_frequency_hz=125_000_000)
         sleep(0.01)
     assert state.registered > prior_registrations
 
     worker.transmit("After restart", "speed", None)
     assert [cmd.speech for cmd in _receive(worker, 1, 1)] == ["After restart"]
+
+
+@pytest.mark.parametrize(
+    ("heard", "retuned", "eligible"),
+    [
+        (True, False, True),
+        (False, False, False),
+        (True, True, False),
+    ],
+)
+def test_three_retains_fours_delivery_and_current_radio_eligibility(
+    service: tuple[RadioWorker, _Service], heard: bool, retuned: bool, eligible: bool
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    state.release_send.set()
+    if heard:
+        state.audience = (*state.audience, "wingman-4")
+    active = (2, 3, 4)
+    worker.poll(1, active, initial_frequency_hz=125_000_000)
+    if retuned:
+        worker.retune(4, 125_000_000, 126_000_000)
+    worker.transmit("Three, heading 320", "wingman_heading", {"heading_deg": 320}, 3)
+    calls = _receive(worker, 1, 1, active)
+    assert len(calls) == 1
+    assert calls[0].recipients == frozenset({3})
+    assert calls[0].four_heard is eligible

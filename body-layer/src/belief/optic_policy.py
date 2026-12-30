@@ -982,6 +982,10 @@ class OpticState:
     #: an id `resolve_checks` is not still looking for). Empty by default, a
     #: true no-op.
     area_look_reports: dict[str, AreaLookReport] = field(default_factory=dict)
+    #: The running glass step is a deliberate look (`[[BL-B186]]`): it was
+    #: started for `deliberate_look_ids`, so its end resumes the paused
+    #: sector instead of advancing to the next one.
+    deliberate_look: bool = False
 
 
 @dataclass(frozen=True)
@@ -2079,6 +2083,7 @@ def _back_to_home(
                 pending_attempted_at_level={},
                 look_contact_id=None,
                 look_started_sim=None,
+                deliberate_look=False,
             ),
             OpticDecision(
                 optic=SIGHT_WIDE_OPTIC,
@@ -2101,6 +2106,7 @@ def _back_to_home(
             pending_attempted_at_level={},
             look_contact_id=None,
             look_started_sim=None,
+            deliberate_look=False,
             # OBSERV going off (home_phase leaving SIGHTING, the only
             # branch that reaches this `replace`) tears a bounded point
             # look down the same way it nulls the aim -- a true no-op
@@ -3187,6 +3193,7 @@ def _advance_sector(
         look_envelope_azimuth_deg=None,
         look_envelope_half_width_deg=None,
         look_contact_id=None,
+        deliberate_look=False,
     )
     return new_state, OpticDecision(optic=UNAIDED_OPTIC)
 
@@ -3198,6 +3205,7 @@ def _start_glass_look(
     worth_looking: Sequence[LookTarget],
     *,
     reset_step_clock: bool,
+    deliberate: bool = False,
 ) -> tuple[OpticState, OpticDecision]:
     """Start one binocular look at `chosen`, covering every target in
     `worth_looking` that falls in its own field of view -- shared by the
@@ -3275,6 +3283,7 @@ def _start_glass_look(
         guidance_optic=state.guidance_optic,
         guidance_optic_since_sim=state.guidance_optic_since_sim,
         area_look_reports=area_look_reports,
+        deliberate_look=deliberate or (state.deliberate_look and not reset_step_clock),
     )
     return (
         new_state,
@@ -3284,6 +3293,61 @@ def _start_glass_look(
             look_elevation_deg=first_elevation,
         ),
     )
+
+
+def _deliberate_candidates(
+    targets: Sequence[LookTarget],
+    state: OpticState,
+    now_sim: float,
+    contact_ids: frozenset[str],
+    *,
+    sun_elevation_deg: float | None,
+) -> list[LookTarget]:
+    """The `contact_ids` targets still worth a binocular look, by the same
+    test a glass step uses (`is_worth_a_look`)."""
+    if not contact_ids:
+        return []
+    return [
+        target
+        for target in targets
+        if target.contact_id in contact_ids
+        and is_worth_a_look(
+            target,
+            state,
+            now_sim,
+            can_improve=lambda t: _area_or_glass_can_improve(
+                t, sun_elevation_deg=sun_elevation_deg
+            ),
+            stall_cooldown_s=_EFFECTIVE_GLASS_STALL_COOLDOWN_S,
+        )
+    ]
+
+
+def deliberate_look_pending(
+    state: OpticState,
+    targets: Sequence[LookTarget],
+    contact_ids: frozenset[str],
+    now_sim: float,
+    *,
+    sun_elevation_deg: float | None = None,
+) -> frozenset[str]:
+    """The `contact_ids` the deliberate look (`[[BL-B186]]`) is not done
+    with: being looked at right now, or still worth a look. Empty means
+    nothing more can be learned, so the group is resolved. A contact with
+    no look target (no believed position) is never pending."""
+    pending = {
+        target.contact_id
+        for target in targets
+        if target.contact_id in contact_ids
+        and target.contact_id in state.pending_attempted_at_range_m
+    }
+    pending.update(
+        target.contact_id
+        for target in _deliberate_candidates(
+            targets, state, now_sim, contact_ids, sun_elevation_deg=sun_elevation_deg
+        )
+    )
+    return frozenset(pending)
 
 
 def _decide_without_guidance(
@@ -3308,6 +3372,7 @@ def _decide_without_guidance(
     sight_lock_head_free: bool = True,
     sight_lock_eye_seen: bool = False,
     sun_elevation_deg: float | None = None,
+    deliberate_look_ids: frozenset[str] = frozenset(),
 ) -> tuple[OpticState, OpticDecision]:
     """The ordinary phase-cycle dispatch; the public `decide` below
     post-processes its result through `_apply_guidance` without touching
@@ -3374,7 +3439,14 @@ def _decide_without_guidance(
     _area_or_glass_can_improve(...)` call sites below give `_area_or_
     glass_can_improve` a real value explicitly; its own keyword-only
     default stays `None` (same callback-contract reasoning that
-    function's own docstring gives)."""
+    function's own docstring gives).
+
+    `deliberate_look_ids` (`[[BL-B186]]`): the contacts Petrovich said
+    "looking" about. While any is worth a look, the scan pauses: a look
+    starts at once, without waiting for the sector to complete, without the
+    sector filter and without the glass budget (user: other sectors get
+    less attention meanwhile). Looks continue back to back on them; when
+    none is left, the paused sector restarts rather than being skipped."""
     if state.phase_started_sim is None:
         # First poll: start the cycle from this mission's own clock rather
         # than from zero, and scan before deciding anything. Home-aware
@@ -3425,6 +3497,12 @@ def _decide_without_guidance(
             # completes naturally); `n_sectors <= 1` (every commanded scan,
             # where `SEARCHING` has the identical gap) makes this a true
             # no-op there.
+            return _back_to_home(_mark_area_look_interrupted(state, now_sim), now_sim)
+        if state.deliberate_look and state.look_contact_id not in deliberate_look_ids:
+            # Released (`[[BL-B186]]`: the callouts' mapping look closed,
+            # e.g. at its cap): an interruption like the one above, not a
+            # natural end -- nothing is marked attempted, and the paused
+            # sector resumes.
             return _back_to_home(_mark_area_look_interrupted(state, now_sim), now_sim)
         # `glassing_state` rather than reassigning `state` itself: mypy's
         # narrowing of `state.phase_started_sim` (from the function's own
@@ -3519,6 +3597,43 @@ def _decide_without_guidance(
                 pending_attempted_at_level={},
                 area_look_reports=committed_area_look_reports,
             )
+            deliberate_next = _deliberate_candidates(
+                targets,
+                committed_state,
+                now_sim,
+                deliberate_look_ids,
+                sun_elevation_deg=sun_elevation_deg,
+            )
+            deliberate_chosen = choose_glass_look(deliberate_next)
+            if deliberate_chosen is not None:
+                return _start_glass_look(
+                    committed_state,
+                    now_sim,
+                    deliberate_chosen,
+                    deliberate_next,
+                    reset_step_clock=False,
+                    deliberate=True,
+                )
+            if committed_state.deliberate_look:
+                # The deliberate look is done: resume the paused sector
+                # from its start, not the next sector.
+                return (
+                    replace(
+                        committed_state,
+                        phase=OpticPhase.SCANNING,
+                        phase_started_sim=now_sim,
+                        glass_step_started_sim=None,
+                        look_azimuth_deg=None,
+                        look_elevation_deg=None,
+                        search_pattern_steps=(),
+                        search_step_index=0,
+                        look_envelope_azimuth_deg=None,
+                        look_envelope_half_width_deg=None,
+                        look_contact_id=None,
+                        deliberate_look=False,
+                    ),
+                    OpticDecision(optic=UNAIDED_OPTIC),
+                )
             # Several looks per step: another look may start within the
             # same glass step, back to back, if something else in this
             # sector is still worth it and the rolling budget admits a
@@ -3649,6 +3764,24 @@ def _decide_without_guidance(
     # structural property rather than a rule. `scan_cycle_period_s` is
     # this sector's own period (the function docstring's own note on the
     # name).
+    if steady:
+        deliberate = _deliberate_candidates(
+            targets,
+            state,
+            now_sim,
+            deliberate_look_ids,
+            sun_elevation_deg=sun_elevation_deg,
+        )
+        deliberate_chosen = choose_glass_look(deliberate)
+        if deliberate_chosen is not None:
+            return _start_glass_look(
+                state,
+                now_sim,
+                deliberate_chosen,
+                deliberate,
+                reset_step_clock=True,
+                deliberate=True,
+            )
     sector_complete = now_sim - state.phase_started_sim >= scan_cycle_period_s
     if not sector_complete or not steady:
         return state, OpticDecision(optic=UNAIDED_OPTIC)
@@ -3880,6 +4013,7 @@ def decide(
     sight_lock_eye_seen: bool = False,
     sun_elevation_deg: float | None = None,
     sight_usable: bool = True,
+    deliberate_look_ids: frozenset[str] = frozenset(),
 ) -> tuple[OpticState, OpticDecision]:
     """Advance the cycle one poll and say what to look through --
     `_decide_without_guidance`'s ordinary phase dispatch, then
@@ -3935,7 +4069,11 @@ def decide(
 
     `sun_elevation_deg` defaults to `None`, a true no-op. `body.py`'s poll
     loop supplies the real value; `_decide_without_guidance`'s own
-    parameter of the same name is where it is actually read."""
+    parameter of the same name is where it is actually read.
+
+    `deliberate_look_ids` (`[[BL-B186]]`) is `_decide_without_guidance`'s
+    own parameter, passed straight through; empty (the default) is a true
+    no-op."""
     mask_sight = (
         not sight_usable
         and state.home_phase is OpticPhase.SIGHTING
@@ -3965,6 +4103,7 @@ def decide(
         sight_lock_head_free=sight_lock_head_free,
         sight_lock_eye_seen=sight_lock_eye_seen,
         sun_elevation_deg=sun_elevation_deg,
+        deliberate_look_ids=deliberate_look_ids,
     )
     if mask_sight:
         new_state = replace(new_state, home_phase=OpticPhase.SIGHTING)

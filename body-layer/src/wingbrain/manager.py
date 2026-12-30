@@ -43,7 +43,15 @@ import tuning
 from aircraft_client import AircraftLayerError
 from perception.association import WorldObjectCandidate
 from perception.motion import MOTION_VELOCITY_MAX_SKEW_S
-from wingbrain.commands import WingmanCommand, WingmanCommandError, parse_command
+from wingbrain.commands import (
+    CannotFill,
+    Goal,
+    WingmanCommand,
+    WingmanCommandError,
+    parse_command,
+    resolve,
+)
+from wingbrain.formation import CONTROLLER, follow_goal, supports_shape, valid_formation
 from wingbrain.sightlines import SightlineFeeds, WingmanSightlines
 from wingbrain.status import nonnegative_number, status_report
 from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
@@ -102,6 +110,19 @@ class _PublishedFlight:
     members: tuple[Wingbrain, ...] = ()
 
 
+@dataclass(frozen=True)
+class _QueuedCommand:
+    command: WingmanCommand
+    recipients: tuple[Wingbrain, ...]
+    element: bool = False
+
+
+@dataclass(frozen=True)
+class _Element:
+    members: tuple[Wingbrain, ...]
+    goals: tuple[Goal, Goal]
+
+
 class FlightFeeds(Protocol):
     """The aircraft-layer reads the manager needs; `AircraftLayerClient`
     satisfies it. Each raises `AircraftLayerError` on failure."""
@@ -137,12 +158,22 @@ class WingbrainManager:
         self._link_down_since: float | None = None
         self._sequence: int | None = None
         self._unit_velocity: dict[str, Any] | None = None
-        self._commands: deque[tuple[WingmanCommand, tuple[Wingbrain, ...]]] = deque()
+        self._unit_velocity_request_started_s: float | None = None
+        self._commands: deque[_QueuedCommand] = deque()
+        self._four_ship = False
+        self._element: _Element | None = None
+        self._formation = ("wedge", "normal")
+        self._formation_category = ""
         self._command_lock = Lock()
         self._published = _PublishedFlight()
         self._candidate_key: tuple[str, float] | None = None
         self._candidates: tuple[WorldObjectCandidate, ...] = ()
         self._roster_started_at: float | None = None
+        self.player_number: int | None = None
+        # Rules on other threads read one snapshot with its mission sequence.
+        self._rule_unit_ids: (
+            tuple[int, int | None, tuple[tuple[int, int], ...]] | None
+        ) = None
         self._warned_goal: dict[str, int] = {}
         self._triggers: list[tuple[str, int]] = []
 
@@ -161,15 +192,25 @@ class WingbrainManager:
         published = self._published
         with self._command_lock:
             pending = {
-                brain: command.contact
-                for command, recipients in self._commands
-                if command.kind == "set_target"
-                for brain in recipients
+                brain: entry.command.contact
+                for entry in self._commands
+                if entry.command.kind == "set_target"
+                for brain in entry.recipients
             }
         return tuple(
             {**row, "target": pending[brain]} if brain in pending else row
             for row, brain in zip(published.rows, published.members, strict=True)
         )
+
+    def rule_unit_ids(
+        self, mission_sequence: int | None
+    ) -> tuple[int | None, tuple[tuple[int, int], ...]]:
+        """Player ID and active wingmen's (flight number, unit ID) pairs."""
+        snapshot = self._rule_unit_ids
+        if snapshot is None or snapshot[0] != mission_sequence:
+            return None, ()
+        _, player_unit_id, wingbrain_ids = snapshot
+        return player_unit_id, wingbrain_ids
 
     def belief(self, number: int) -> ContactStore | None:
         """The addressed wingman's store. Rule dispatch uses the poll thread."""
@@ -202,21 +243,45 @@ class WingbrainManager:
         """Latest usable own-aircraft telemetry for a current wingbrain."""
         snapshot = self._unit_velocity or {}
         sidecar = snapshot.get("wingman_status")
-        received = nonnegative_number(snapshot.get("received_wall_clock_s"))
         if (
             self._wingbrains.get(brain.unit_name) is not brain
             or self._sequence is None
             or not isinstance(sidecar, dict)
             or sidecar.get("sequence") != self._sequence
-            or received is None
-            or not 0 <= time.time() - received <= STATUS_MAX_AGE_S
+            or not self._status_snapshot_is_fresh(snapshot)
         ):
             return None
         wingmen = sidecar.get("wingmen")
         fields = wingmen.get(brain.unit_name) if isinstance(wingmen, dict) else None
         return fields if isinstance(fields, dict) else None
 
-    def submit(self, data: Mapping[str, object]) -> dict[str, object]:
+    def _status_snapshot_is_fresh(self, snapshot: dict[str, Any]) -> bool:
+        if "observation_age_s" not in snapshot:
+            received = nonnegative_number(snapshot.get("received_wall_clock_s"))
+            return (
+                received is not None and 0 <= time.time() - received <= STATUS_MAX_AGE_S
+            )
+
+        age = snapshot["observation_age_s"]
+        started = self._unit_velocity_request_started_s
+        if (
+            isinstance(age, bool)
+            or not isinstance(age, int | float)
+            or not 0 <= age <= STATUS_MAX_AGE_S
+            or started is None
+        ):
+            return False
+        # The full request interval conservatively bounds elapsed time since
+        # the collector measured the age and includes any delay before use.
+        elapsed = time.monotonic() - started
+        return 0 <= elapsed <= STATUS_MAX_AGE_S - age
+
+    def submit(
+        self,
+        data: Mapping[str, object],
+        *,
+        eligible: frozenset[int] | None = None,
+    ) -> dict[str, object]:
         """Queue one command. `{"ok": True, "numbers": [...]}` with the
         flight numbers it addresses, or `{"ok": False, "reason":
         "NO_WINGMAN" | "NO_SUCH_WINGMAN"}`; raises `WingmanCommandError` for
@@ -230,13 +295,63 @@ class WingbrainManager:
         if not members:
             return {"ok": False, "reason": "NO_WINGMAN"}
         recipients = tuple(
-            brain for brain in members if command.number in (None, brain.number)
+            brain
+            for brain in members
+            if command.number in (None, brain.number)
+            and (eligible is None or brain.number in eligible)
         )
         if not recipients:
             return {"ok": False, "reason": "NO_SUCH_WINGMAN"}
         with self._command_lock:
-            self._commands.append((command, recipients))
+            self._commands.append(_QueuedCommand(command, recipients))
         return {"ok": True, "numbers": sorted(brain.number for brain in recipients)}
+
+    def submit_radio(
+        self,
+        data: dict[str, object],
+        recipients: frozenset[int],
+        four_heard: bool | None,
+    ) -> dict[str, object]:
+        """Preserve the radio audience and queue one batch for one order."""
+        if (
+            four_heard is not None
+            and 3 in recipients
+            and data.get("number") in (None, 3)
+            and data.get("kind") in ("fly", "rejoin")
+            and self._four_ship
+        ):
+            element_order = {**data, "number": 3}
+            if CONTROLLER == 2:
+                return self.submit(element_order, eligible=recipients)
+            return self._submit_element(element_order, four_heard)
+        unavailable: dict[str, object] = {"ok": False, "reason": "NO_WINGMAN"}
+        if not recipients or ("number" in data and data["number"] not in recipients):
+            return unavailable
+        if len(recipients) == 1 and "number" not in data:
+            data = {**data, "number": next(iter(recipients))}
+        result = self.submit(data, eligible=recipients)
+        return result if result["ok"] else unavailable
+
+    def _submit_element(
+        self, data: Mapping[str, object], four_heard: bool
+    ) -> dict[str, object]:
+        """Queue paired steering from the radio/action boundary on the poll thread.
+
+        Failed pair admission does not fall back to Three alone.
+        """
+        command = parse_command(data)
+        three, four = self._for_number(3), self._for_number(4)
+        if (
+            not four_heard
+            or three is None
+            or four is None
+            or self._link_down_since is not None
+            or not self._element_ready((three, four), None)
+        ):
+            return {"ok": False, "reason": "ELEMENT_UNAVAILABLE"}
+        with self._command_lock:
+            self._commands.append(_QueuedCommand(command, (three, four), element=True))
+        return {"ok": True, "numbers": [3, 4]}
 
     def take_triggers(self) -> list[tuple[str, int]]:
         """The wingman triggers recorded since the last call, as `(trigger,
@@ -251,9 +366,13 @@ class WingbrainManager:
         mission-start sequence (`None` before any); `now` is
         `time.monotonic()`. `now_sim` is the current player telemetry clock."""
         self._unit_velocity = None
+        self._unit_velocity_request_started_s = None
+        if mission_sequence != self._sequence:
+            self.player_number = None
         try:
             roster = self._feeds.get_flight_roster_latest()
         except AircraftLayerError:
+            self._rule_unit_ids = None
             if self._link_down_since is None:
                 self._link_down_since = now
             elif now - self._link_down_since >= LINK_LOSS_STOP_S:
@@ -267,9 +386,16 @@ class WingbrainManager:
             self._candidates = ()
             self._roster_started_at = None
             self._finished.clear()
+            self._formation = ("wedge", "normal")
             self._finished_sequence = mission_sequence
         self._sequence = mission_sequence
         wanted, reason = _wanted_members(roster, mission_sequence)
+        self.player_number = _player_number(roster, mission_sequence)
+        self._four_ship = bool(wanted) and _player_leads_four_ship(roster)
+        category = (
+            roster.get("category") if self._four_ship and roster is not None else None
+        )
+        self._formation_category = category if isinstance(category, str) else ""
         if wanted and self._roster_started_at is None and roster is not None:
             self._roster_started_at = nonnegative_number(
                 roster.get("received_wall_clock_s")
@@ -294,15 +420,58 @@ class WingbrainManager:
                 logger.info("wingbrain started: %s (%s, #%d)", name, unit_type, number)
                 self._triggers.append((WINGMAN_START, number))
 
+        for brain in self._release_superseded_element():
+            self._send(brain)
         self._drain_commands(now_sim)
         if self._wingbrains:
             self._tick(now, now_sim)
         elif self._sightlines is not None:
             self._sightlines.reset()
         self._publish()
+        if (
+            mission_sequence is not None
+            and roster is not None
+            and roster.get("sequence") == mission_sequence
+            and roster.get("phase") == "roster"
+        ):
+            self._rule_unit_ids = (
+                mission_sequence,
+                _unit_id(roster.get("player_unit_id")),
+                self._active_member_ids(roster.get("members")),
+            )
+        else:
+            self._rule_unit_ids = None
+
+    def _active_member_ids(self, members: object) -> tuple[tuple[int, int], ...]:
+        if not isinstance(members, list):
+            return ()
+        ids = {}
+        for row in members:
+            if not isinstance(row, dict) or row.get("human") is not False:
+                continue
+            name = row.get("unit_name")
+            brain = self._wingbrains.get(name) if isinstance(name, str) else None
+            number = row.get("number")
+            unit_id = _unit_id(row.get("unit_id"))
+            if (
+                brain is not None
+                and type(number) is int
+                and brain.number == number
+                and brain.unit_type == row.get("unit_type")
+                and unit_id is not None
+            ):
+                ids[number] = unit_id
+        return tuple(ids.items())
 
     def stop_all(self, reason: str) -> None:
         self._unit_velocity = None
+        self._unit_velocity_request_started_s = None
+        self.player_number = None
+        self._rule_unit_ids = None
+        self._element = None
+        self._four_ship = False
+        with self._command_lock:
+            self._commands.clear()
         if self._sightlines is not None:
             self._sightlines.reset()
         for name in list(self._wingbrains):
@@ -323,7 +492,12 @@ class WingbrainManager:
             with self._command_lock:
                 if not self._commands:
                     return
-                command, recipients = self._commands.popleft()
+                entry = self._commands.popleft()
+            command, recipients = entry.command, entry.recipients
+            if entry.element:
+                self._apply_element(command, recipients, now_sim)
+                continue
+            changed = []
             for brain in recipients:
                 if self._wingbrains.get(brain.unit_name) is not brain:
                     continue
@@ -340,7 +514,70 @@ class WingbrainManager:
                     )
                     continue
                 if brain.command(command, now_sim):
-                    self._send(brain)
+                    changed.append(brain)
+            for brain in (*changed, *self._release_superseded_element()):
+                self._send(brain)
+
+    def _element_ready(
+        self, members: tuple[Wingbrain, ...], now_sim: float | None
+    ) -> bool:
+        for brain in members:
+            state = brain.state
+            if (
+                self._wingbrains.get(brain.unit_name) is not brain
+                or brain.gone
+                or state is None
+                or state.life is None
+                or not math.isfinite(state.life)
+                or state.life <= 0
+                or not _world_sample_matches_clock(now_sim, state.dcs_model_time_s)
+            ):
+                return False
+        return True
+
+    def _apply_element(
+        self,
+        command: WingmanCommand,
+        members: tuple[Wingbrain, ...],
+        now_sim: float | None,
+    ) -> None:
+        if not self._four_ship or not self._element_ready(members, now_sim):
+            logger.warning("second element %s dropped: pair unavailable", command.kind)
+            return
+        three = members[0]
+        try:
+            goal = resolve(command, three.goal, three.state)
+        except (CannotFill, OverflowError, ValueError) as exc:
+            logger.warning("second element %s dropped: %s", command.kind, exc)
+            return
+        four = members[1]
+        wing_goal = follow_goal(4, *self._formation) if CONTROLLER == 1 else goal
+        three.adopt_flight_goal(goal)
+        if wing_goal.kind != "follow" or wing_goal != four.goal:
+            four.adopt_flight_goal(wing_goal)
+        assert four.goal is not None
+        self._element = (
+            _Element(members, (goal, four.goal)) if goal.kind == "fly" else None
+        )
+        for brain in members:
+            self._send(brain)
+
+    def _release_superseded_element(self) -> tuple[Wingbrain, ...]:
+        """Retire only still-paired goals after a replacement or roster loss."""
+        element = self._element
+        if element is None:
+            return ()
+        remaining = tuple(
+            brain
+            for brain, goal in zip(element.members, element.goals, strict=True)
+            if self._wingbrains.get(brain.unit_name) is brain and brain.goal is goal
+        )
+        if self._four_ship and len(remaining) == len(element.members):
+            return ()
+        self._element = None
+        for brain in remaining:
+            brain.adopt_flight_goal(Goal(kind="rejoin"))
+        return remaining
 
     def _attitude_for(
         self, name: str, world_time: float | None
@@ -381,8 +618,12 @@ class WingbrainManager:
 
     def _tick(self, now: float, now_sim: float | None) -> None:
         world_objects = _degradable(self._feeds.get_world_objects_latest)
+        request_started_s = time.monotonic()
         unit_velocity = _degradable(self._feeds.get_unit_velocity_latest)
         self._unit_velocity = unit_velocity
+        self._unit_velocity_request_started_s = (
+            request_started_s if unit_velocity is not None else None
+        )
         theatre = self._theatre()
         world_payload = world_objects or {}
         world_time = nonnegative_number(world_payload.get("dcs_model_time_s"))
@@ -434,6 +675,8 @@ class WingbrainManager:
                 theatre,
                 candidates=candidates,
                 attitude_rad=self._attitude_for(name, world_time),
+                detached=self._element is not None
+                and brain is self._element.members[1],
                 belief_time=now_sim if now_sim is not None else world_time,
                 sightline=partial(sightlines.check, brain)
                 if sightlines is not None
@@ -446,21 +689,81 @@ class WingbrainManager:
                 self._finished.add(name)
                 self._stop(name, "wingman gone")
                 self._triggers.append((WINGMAN_LOST, brain.number))
-                continue
-            self._send(brain)
+        released = self._release_superseded_element()
+        if CONTROLLER == 1:
+            self._update_formation(now_sim)
+        for brain in due:
+            if not brain.gone:
+                self._send(brain)
+        for brain in released:
+            if brain not in due:
+                self._send(brain)
         if sightlines is not None:
             sightlines.send()
 
+    def _update_formation(self, now_sim: float | None) -> None:
+        three = self._for_number(3)
+        element = self._element
+        for brain in self.wingbrains:
+            if brain.number not in (2, 3, 4):
+                continue
+            current = brain.goal
+            if brain.engaging or (
+                current is not None and current.kind not in ("follow", "rejoin")
+            ):
+                continue
+            available = self._four_ship and self._element_ready((brain,), now_sim)
+            if brain.number == 4:
+                available = (
+                    available
+                    and three is not None
+                    and self._element_ready((three,), now_sim)
+                    and (
+                        element is not None
+                        or three.goal is None
+                        or three.goal.kind in ("follow", "rejoin")
+                    )
+                )
+            if not available:
+                if current is not None and current.kind == "follow":
+                    if element is not None and brain is element.members[1]:
+                        # Keep the paired lease while the mission hook checks the
+                        # live units. Roster loss is handled by paired release.
+                        continue
+                    brain.adopt_flight_goal(Goal(kind="rejoin"))
+                    self._send(brain)
+                continue
+            follow = follow_goal(brain.number, *self._formation)
+            if follow == current:
+                continue
+            brain.adopt_flight_goal(follow)
+            if element is not None and brain is element.members[1]:
+                self._element = _Element(element.members, (element.goals[0], follow))
+            self._send(brain)
+
     def request_formation(self, formation: str) -> bool:
-        """Send one group option for the current flight from the crew poll."""
-        if self._sequence is None or not self._wingbrains:
+        """Set the selected controller's formation from the crew poll."""
+        shape, _, spacing = formation.partition(":")
+        spacing = spacing or "normal"
+        if (
+            self._sequence is None
+            or not self._wingbrains
+            or not valid_formation(shape, spacing)
+        ):
+            return False
+        if CONTROLLER == 1 and self._four_ship:
+            if not supports_shape(self._formation_category, shape):
+                return False
+            self._formation = (shape, spacing)
+            return True
+        if spacing != "normal":
             return False
         try:
             self._feeds.post_wingman_goal(
                 {
                     "kind": "formation",
                     "sequence": self._sequence,
-                    "formation": formation,
+                    "formation": shape,
                 }
             )
         except AircraftLayerError as exc:
@@ -505,6 +808,71 @@ class WingbrainManager:
         brain = self._wingbrains.pop(name)
         self._warned_goal.pop(name, None)
         logger.info("wingbrain stopped: %s (%s)", brain.unit_name, reason)
+
+
+def _unit_id(value: object) -> int | None:
+    return value if type(value) is int and 0 < value < 1 << 53 else None
+
+
+def _player_number(
+    roster: dict[str, Any] | None, mission_sequence: int | None
+) -> int | None:
+    if (
+        roster is None
+        or mission_sequence is None
+        or roster.get("sequence") != mission_sequence
+        or roster.get("phase") != "roster"
+    ):
+        return None
+    player, members = roster.get("player_unit"), roster.get("members")
+    if not isinstance(player, str) or not player or not isinstance(members, list):
+        return None
+    slots = {
+        row["number"]
+        for row in members
+        if isinstance(row, dict)
+        and type(row.get("number")) is int
+        and isinstance(row.get("unit_name"), str)
+        and row["unit_name"]
+        and row["unit_name"] != player
+    }
+    if len(slots) != len(members) or len(members) >= 16:
+        return None
+    # The census keeps group slots for every other aircraft, including humans.
+    # A missing or duplicate slot beyond the player's one omission is ambiguous.
+    expected = set(range(1, len(members) + 2))
+    omitted = expected - slots
+    return omitted.pop() if len(omitted) == 1 else None
+
+
+def _player_leads_four_ship(roster: dict[str, Any] | None) -> bool:
+    if roster is None:
+        return False
+    members = roster.get("members")
+    player = roster.get("player_unit")
+    if (
+        not isinstance(members, list)
+        or len(members) != 3
+        or not isinstance(player, str)
+        or not player
+    ):
+        return False
+    # The census omits the player and retains the other aircraft's group slots.
+    # Three distinct other slots 2–4 identify a four-ship led by the player.
+    slots = {
+        row["number"]
+        for row in members
+        if isinstance(row, dict) and type(row.get("number")) is int
+    }
+    names = {
+        row["unit_name"]
+        for row in members
+        if isinstance(row, dict)
+        and isinstance(row.get("unit_name"), str)
+        and row["unit_name"]
+        and row["unit_name"] != player
+    }
+    return slots == {2, 3, 4} and len(names) == 3
 
 
 def _wanted_members(

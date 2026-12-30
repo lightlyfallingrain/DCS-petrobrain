@@ -204,8 +204,9 @@
   }
   .tabrail button[role="tab"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .shell > main { flex: 1 1 auto; min-width: 0; }
-  .map-panel { height: 100vh; display: flex; }
-  .map-panel iframe { flex: 1 1 auto; border: 0; width: 100%; height: 100%; }
+  .map-panel, .help-panel { height: 100vh; display: flex; }
+  .help-topic { flex: 1 1 auto; display: flex; min-width: 0; }
+  .map-panel iframe, .help-topic iframe { flex: 1 1 auto; border: 0; width: 100%; height: 100%; }
   .map-panel .empty { margin: 24px 16px; }
   /* Floating Navigation plan over the map (2026-12-10, user: "While Map
      tab is open, show Navigation Plan as a floating section on top of the
@@ -234,9 +235,10 @@
   <button type="button" id="error-close" aria-label="Close">×</button>
 </div>
 <div class="shell">
-<nav class="tabrail" role="tablist" aria-orientation="vertical" aria-label="Pages">
+<nav class="tabrail" id="page-tabs" role="tablist" aria-orientation="vertical" aria-label="Pages">
   <button role="tab" id="tab-briefing" aria-controls="panel-briefing" aria-selected="true" tabindex="0">Briefing</button>
   <button role="tab" id="tab-map" aria-controls="panel-map" aria-selected="false" tabindex="-1">Map</button>
+  <button role="tab" id="tab-help" aria-controls="panel-help" aria-selected="false" tabindex="-1">Help</button>
 </nav>
 <main>
 <section class="wrap" role="tabpanel" id="panel-briefing" aria-labelledby="tab-briefing">
@@ -259,6 +261,18 @@
   <p class="empty" id="map-note">Loading...</p>
   <div class="nav-float" id="nav-float"></div>
 </section>
+<section class="help-panel" role="tabpanel" id="panel-help" aria-labelledby="tab-help" hidden>
+  <nav class="tabrail" id="help-tabs" role="tablist" aria-orientation="vertical" aria-label="Help topics">
+    <button role="tab" id="tab-command-map" aria-controls="panel-command-map" aria-selected="true" tabindex="0">Command Map</button>
+    <button role="tab" id="tab-formation" aria-controls="panel-formation" aria-selected="false" tabindex="-1">Formation</button>
+  </nav>
+  <section class="help-topic" role="tabpanel" id="panel-command-map" aria-labelledby="tab-command-map">
+    <iframe title="Petrovich Command Map" data-src="/help/command-map" sandbox="allow-scripts"></iframe>
+  </section>
+  <section class="help-topic" role="tabpanel" id="panel-formation" aria-labelledby="tab-formation" hidden>
+    <iframe title="Wingbrain formations" data-src="/help/formation"></iframe>
+  </section>
+</section>
 </main>
 </div>
 <script src="edit-sync.js"></script>
@@ -273,21 +287,17 @@ document.getElementById("error-close").addEventListener("click", function () {
   document.getElementById("error").hidden = true;
 });
 
-// Tab switching for the left-edge tab panel: show the selected tab's
-// panel, hide the others; Up/Down/Home/End move between tabs.
-(function initTabs() {
-  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tabrail [role="tab"]'));
-  // Scroll position per tab (2026-12-10, user: "remember scroll position
-  // on Briefing tab so switching back to it it's in the same position").
-  // The window scrolls, not the panel, so save it on leaving a tab and
-  // restore it on returning.
+// Each vertical rail owns its buttons and keyboard navigation. The page
+// rail also saves window scroll when leaving Briefing.
+function initVerticalTabs(rail, onSelect, preserveScroll) {
+  var tabs = Array.prototype.slice.call(rail.querySelectorAll('[role="tab"]'));
   var scrollOf = {};
   function select(tab) {
-    var current = tabs.filter(function (t) {
+    var current = tabs.find(function (t) {
       return t.getAttribute("aria-selected") === "true";
-    })[0];
+    });
     if (current === tab) { tab.focus(); return; }
-    if (current) scrollOf[current.id] = window.scrollY;
+    if (preserveScroll && current) scrollOf[current.id] = window.scrollY;
     tabs.forEach(function (t) {
       var on = t === tab;
       t.setAttribute("aria-selected", on ? "true" : "false");
@@ -295,10 +305,35 @@ document.getElementById("error-close").addEventListener("click", function () {
       document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
     });
     tab.focus({ preventScroll: true });
-    window.scrollTo(0, scrollOf[tab.id] || 0);
+    if (preserveScroll) window.scrollTo(0, scrollOf[tab.id] || 0);
+    onSelect(tab);
+  }
+  tabs.forEach(function (tab, i) {
+    tab.addEventListener("click", function () { select(tab); });
+    tab.addEventListener("keydown", function (e) {
+      var j = null;
+      if (e.key === "ArrowDown") j = (i + 1) % tabs.length;
+      else if (e.key === "ArrowUp") j = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") j = 0;
+      else if (e.key === "End") j = tabs.length - 1;
+      if (j !== null) { e.preventDefault(); select(tabs[j]); }
+    });
+  });
+}
+
+(function initBriefingTabs() {
+  var helpTabs = document.getElementById("help-tabs");
+  function loadHelpTopic(tab) {
+    var frame = document.getElementById(tab.getAttribute("aria-controls")).querySelector("iframe");
+    if (!frame.hasAttribute("src")) frame.src = frame.dataset.src;
+  }
+  initVerticalTabs(helpTabs, loadHelpTopic, false);
+  initVerticalTabs(document.getElementById("page-tabs"), function (tab) {
     placeNavCard();
     if (tab.id === "tab-map") loadMap();
-  }
+    if (tab.id === "tab-help") loadHelpTopic(helpTabs.querySelector('[aria-selected="true"]'));
+  }, true);
+
   var mapLoaded = false;
   function loadMap() {
     if (mapLoaded) return;
@@ -324,17 +359,6 @@ document.getElementById("error-close").addEventListener("click", function () {
         note.textContent = "Could not read page config: " + String(err.message || err);
       });
   }
-  tabs.forEach(function (tab, i) {
-    tab.addEventListener("click", function () { select(tab); });
-    tab.addEventListener("keydown", function (e) {
-      var j = null;
-      if (e.key === "ArrowDown") j = (i + 1) % tabs.length;
-      else if (e.key === "ArrowUp") j = (i - 1 + tabs.length) % tabs.length;
-      else if (e.key === "Home") j = 0;
-      else if (e.key === "End") j = tabs.length - 1;
-      if (j !== null) { e.preventDefault(); select(tabs[j]); }
-    });
-  });
 })();
 
 function el(tag, attrs, children) {

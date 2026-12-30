@@ -26,7 +26,7 @@ MAIN=$(cd "$COMMON/.." && pwd)
 EXCLUDE="$COMMON/info/exclude"
 cd "$TOP" || exit 2
 
-subs_all() { "$TOP/.claude/scripts/subprojects.sh" --code; }
+subs_all() { bash "$TOP/.claude/scripts/subprojects.sh" --code; }
 
 exclude_line() {
     local line="/$1/.venv"

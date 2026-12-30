@@ -15,22 +15,33 @@ MEMORY_MAX_WORDS = 500
 MEMORY_NOTE_MAX_WORDS = 80
 BUDGETS = {"CLAUDE.md": 500, "AGENTS.md": 350}
 
-# Match a simple opening command with one literal heredoc. Restrict the
-# prefix so a delimiter inside shell quotes or an expansion cannot match.
+# Match a standalone simple command or a cat write with one quoted heredoc.
 LITERAL_HEREDOC = re.compile(
-    r"\A(?P<prefix>(?:[ \t]*(?:(?:git|set)[ \t]+[\w./-]+"
-    r"(?:[ \t]+[\w./-]+)*[ \t]*)?\n)*)"
-    r"(?P<command>[ \t]*[\w./-]+(?:[ \t]+[\w./-]+)*)"
+    r"^(?P<command>[ \t]*(?:cat[ \t]+>[ \t]*[\w./-]+"
+    r"|[\w./-]+(?:[ \t]+[\w./-]+)*))"
     r"[ \t]+<<(?P<tabs>-?)[ \t]*(?P<quote>['\"])(?P<end>[A-Za-z0-9_]+)"
     r"(?P=quote)[ \t]*\n",
-    re.ASCII,
+    re.ASCII | re.MULTILINE,
 )
 
 
 def literal_heredoc_command_lines(command):
-    match = LITERAL_HEREDOC.match(command)
+    match = LITERAL_HEREDOC.search(command)
     if match is None:
         return None
+    prefix = command[:match.start()]
+    if prefix.endswith("\\\n"):
+        return None
+    if prefix:
+        # A complete Bash prefix rules out starts inside an open quote,
+        # compound command or previous heredoc. Syntax checking runs no
+        # commands. Even a warning (such as an unfinished heredoc) matters.
+        parsed = subprocess.run(
+            ["/bin/bash", "--noprofile", "--norc", "-n"],
+            input=prefix, text=True, capture_output=True, env={},
+        )
+        if parsed.returncode or parsed.stderr:
+            return None
     body = command[match.end():]
     terminator = re.search(
         r"^" + (r"\t*" if match["tabs"] else "") + re.escape(match["end"]) + r"(?:\n|\Z)",
@@ -40,7 +51,7 @@ def literal_heredoc_command_lines(command):
     if terminator is None:
         raise ValueError("Unterminated quoted heredoc")
     return (
-        match["prefix"] + match["command"] + "\n" + body[terminator.end():]
+        prefix + match["command"] + "\n" + body[terminator.end():]
     ).split("\n")
 
 

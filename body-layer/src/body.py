@@ -115,6 +115,7 @@ import time
 import urllib.error
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal, TextIO, cast
@@ -190,9 +191,9 @@ from belief.effector_engine import advance as advance_effectors
 from belief.effector_engine import drain_fired as drain_fired_effector_triggers
 from belief.effector_engine import enqueue_table as enqueue_effector_table
 from belief.effector_engine import fire_trigger as fire_effector_trigger
+from belief.effector_engine import has_pending_trigger as has_pending_effector_trigger
 from belief.effector_engine import request_write as request_effector_write
 from belief.effector_registry import (
-    DEFAULT_SEQUENCES_DIR,
     EffectorDef,
     PolledSet,
     aircraft_dir_name,
@@ -202,10 +203,8 @@ from belief.effector_registry import (
 from belief.effector_sequences import (
     EffectorTable,
     Row,
-    SequenceFile,
     SwitchRow,
     WaitRow,
-    load_sequences,
     make_effector_table,
 )
 from belief.enrichment import EnrichmentContext, relative_geometry
@@ -238,7 +237,13 @@ from belief.flight_control import (
     flight_control_limits,
     goal_request_fields,
 )
-from belief.iff import Strength, evaluate_iff, iff_context, judge_seen
+from belief.iff import (
+    Strength,
+    briefed_callsigns,
+    evaluate_iff,
+    iff_context,
+    judge_seen,
+)
 from belief.mission_phase import (
     HeldWaypointReachedTracker,
     MissionPhaseInfo,
@@ -274,6 +279,7 @@ from belief.optic_policy import (
     advance_sight_aim,
     area_look_covers,
     boresight_sweep,
+    deliberate_look_pending,
     is_steady,
     look_target_for,
     lower_binoculars,
@@ -307,8 +313,8 @@ from belief.tool_api import (
 from belief.waypoints import WaypointList, waypoints_from_route
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
-from dcs_coords import dcs_to_wgs84
-from dcs_coords.projections import THEATRE_PROJECTIONS
+from dcs_coords import dcs_to_wgs84, has_projection
+from dcs_coords.snail import dcs_to_snail
 from debug_api import DEFAULT_PORT as DEBUG_API_DEFAULT_PORT
 from debug_api import DebugStateServer, SaidLog
 from detection_trace_writer import DetectionTraceWriter
@@ -403,7 +409,7 @@ from rules.actions import (
     TableRowSpec,
     WaypointActionOps,
 )
-from rules.engine import RuleSet, run_rule, run_trigger_handlers
+from rules.engine import FIRING_EVENTS_TRIGGER, RuleSet, run_rule, run_trigger_handlers
 from rules.gates import active_modes
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
@@ -411,19 +417,23 @@ from run_log_paths import per_run_log_path
 from sight_trace_writer import SightTraceWriter
 from speech_log import SpeechLogWriter
 from store.reader import load_only_region
+from store.theatre import is_theatre_name, same_theatre
 from tuning import render_print_tuning, render_startup_block, validate_against_defaults
 from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
 from wingbrain.auto_status import AutomaticStatus
 from wingbrain.contact_radio import ContactRadio
 from wingbrain.manager import WingbrainManager
+from wingbrain.mark_radio import MarkRadio
 from wingbrain.radio import WingmanRadio, WingmanSpeech, callsign
 from wingbrain.radio_client import (
     RADIO_CHECK_IN,
+    RADIO_SAY_AGAIN,
     RadioAddressee,
     RadioClient,
     valid_radio_addressee,
 )
+from wingbrain.radio_mark import SNAIL_DEPTH
 from wingbrain.radio_replies import WingmanReplies
 from wingbrain.radio_worker import RadioWorker
 
@@ -668,16 +678,12 @@ class ConsolePerceptionRunner:
     #: connection/cache instead, see that function's own docstring for why).
     enrichment: EnrichmentContext | None = None
     #: `belief.expected_area.area_visibility`'s `occluded` clause (forest
-    #: *or* settlement at A's believed point), built lazily alongside
-    #: `enrichment` above from the same `world_model_conn`/`theatre` (same
+    #: at A's believed point), built lazily alongside `enrichment` above
+    #: from the same `world_model_conn`/`theatre` (same
     #: lazy-build/invalidate-on-theatre-switch lifecycle; see `run_once`'s
-    #: own build site and `_enter_refusal_mode`). Two instances of the one
-    #: parameterised `ForestOcclusion` class (`perception.forest`'s own
-    #: docstring: "one class, two instances") -- `layers=("landcover",)`
-    #: default for forest, `layers=("settlement",)`/`class_tag=None` for
-    #: settlement.
+    #: own build site and `_enter_refusal_mode`). Buildings are not here:
+    #: the probe answers already test them.
     area_forest_occlusion: ForestOcclusion | None = None
-    area_settlement_occlusion: ForestOcclusion | None = None
     #: The mission-phase tracker, rebuilt by `_advance_mission_briefing`
     #: whenever the per-mission route/reading changes (there is no
     #: startup-time build), and shared as the *same* instance across the
@@ -755,6 +761,16 @@ class ConsolePerceptionRunner:
     #: mutated, so the decision stays a pure function and a replay
     #: reproduces it exactly.
     optic_state: OpticState = field(default_factory=OpticState)
+
+    #: `[[BL-B186]]`: the contacts Petrovich's open deliberate look covers,
+    #: set by the poll loop from `CalloutScheduler.look_contact_ids` after
+    #: each `drain_events`, read by the next poll's `decide_optic`.
+    deliberate_look_ids: frozenset[str] = frozenset()
+    #: Of those, the ones the optics are not done with after this poll's
+    #: decision (`deliberate_look_pending`), for the next `drain_events`.
+    #: `None` until the optics have decided once: a look then resolves at
+    #: once.
+    look_pending_ids: frozenset[str] | None = None
 
     #: The attack run's own phase, carried the same way `optic_state` is --
     #: replaced wholesale each poll, never mutated. `None` means "not
@@ -1049,8 +1065,7 @@ class ConsolePerceptionRunner:
     #: seem to run"* -- in the usual launch order, body-layer up, then the
     #: mission started, the first mission must fire too). An event already
     #: present at the first check -- body-layer started mid-mission -- still
-    #: baselines silently, so restarting body-layer in flight never throws
-    #: switches.
+    #: baselines silently, as does a first event marked as recovered.
     mission_start_absent_seen: bool = False
 
     #: Set together by `_check_for_new_mission` right after a genuine
@@ -1306,6 +1321,9 @@ class ConsolePerceptionRunner:
             self.store.pilot_iff,
             self.store.held_iff,
         )
+        callsigns = briefed_callsigns(
+            context, self.store.contacts, self.store.groups, beliefs
+        )
         self.enrichment.iff_facts = {
             contact_id: {
                 "verdict": belief.verdict,
@@ -1315,6 +1333,7 @@ class ConsolePerceptionRunner:
                 "hostile": belief.hostile,
                 "pilot_set": belief.pilot_set,
                 "contradicted_by": belief.contradicted_by,
+                "callsign": callsigns.get(contact_id),
             }
             for contact_id, belief in beliefs.items()
         }
@@ -1459,12 +1478,6 @@ class ConsolePerceptionRunner:
                 # `conn` to this same connection).
                 self.area_forest_occlusion = ForestOcclusion(
                     conn=self.world_model_conn, theatre=self.theatre
-                )
-                self.area_settlement_occlusion = ForestOcclusion(
-                    conn=self.world_model_conn,
-                    theatre=self.theatre,
-                    layers=("settlement",),
-                    class_tag=None,
                 )
             else:
                 self.enrichment.ownship = ownship
@@ -1649,15 +1662,16 @@ class ConsolePerceptionRunner:
             or bool(sight_wide_near or sight_wide_far or sight_narrow_far)
             or self.optic_state.bounded_look is not None
         )
+        look_targets = _look_targets(
+            self.store,
+            ownship,
+            self.enrichment.iff_facts if self.enrichment is not None else None,
+        )
         self.optic_state, optic_decision = decide_optic(
             self.optic_state,
             now_sim=ownship.t_sim,
             scan_cycle_period_s=sector_period_s,
-            targets=_look_targets(
-                self.store,
-                ownship,
-                self.enrichment.iff_facts if self.enrichment is not None else None,
-            ),
+            targets=look_targets,
             steady=is_steady(list(self.attitude_history)),
             search=_search_sweep(self.scan_plan, ownship),
             # This poll's swept sector (`_resolve_sector_scan`, above) --
@@ -1742,6 +1756,14 @@ class ConsolePerceptionRunner:
             # own call chain makes.
             sun_elevation_deg=sun_elevation_deg,
             sight_usable=sight_usable,
+            deliberate_look_ids=self.deliberate_look_ids,
+        )
+        self.look_pending_ids = deliberate_look_pending(
+            self.optic_state,
+            look_targets,
+            self.deliberate_look_ids,
+            ownship.t_sim,
+            sun_elevation_deg=sun_elevation_deg,
         )
         # `[[BL-B80]]`: Petrovich must not perceive through the sight
         # while the simulated head is not `free` yet -- capped to
@@ -2498,10 +2520,6 @@ def _resolve_expected_area_checks(
         occluded = False
         if runner.area_forest_occlusion is not None:
             occluded = runner.area_forest_occlusion.occluded(a.position.x, a.position.z)
-        if not occluded and runner.area_settlement_occlusion is not None:
-            occluded = runner.area_settlement_occlusion.occluded(
-                a.position.x, a.position.z
-            )
 
         base = index * PROBE_POINTS_PER_CHECK
         if probes is not None and isinstance(probes, dict) and report is not None:
@@ -4176,7 +4194,6 @@ def _enter_refusal_mode(
     # Same staleness `runner.enrichment` above is cleared for: both hold a
     # `conn` to the connection just closed.
     runner.area_forest_occlusion = None
-    runner.area_settlement_occlusion = None
     runner.sources = []
     if crew_console is not None:
         crew_console.refused = True
@@ -4455,7 +4472,6 @@ def _fire_route_progress_triggers(runner: ConsolePerceptionRunner) -> None:
         runner.effector_state = fire_effector_trigger(
             runner.effector_state,
             EffectorTrigger.MISSION_PHASE_CHANGE,
-            runner.last_t_sim,
         )
     runner.trigger_seen_mission_phase = phase
     reached = runner.held_waypoint_tracker.reached()
@@ -4463,7 +4479,6 @@ def _fire_route_progress_triggers(runner: ConsolePerceptionRunner) -> None:
         runner.effector_state = fire_effector_trigger(
             runner.effector_state,
             EffectorTrigger.WAYPOINT_REACHED,
-            runner.last_t_sim,
         )
     runner.trigger_seen_waypoint_reached = reached
 
@@ -4499,7 +4514,7 @@ def _maybe_switch_theatre(
     `--world-model-dir` was not given.
 
     **Security ordering, same as `main()`'s own startup guard**: the
-    `THEATRE_PROJECTIONS` membership check runs *before* `world_model_dir /
+    theatre-name check (`store.theatre.is_theatre_name`) runs *before* `world_model_dir /
     f"{theatre.lower()}-full.sqlite"` is ever built, and before
     `open_world_model` is ever called on it -- an externally-sourced
     `theatre` string (from a DCS Hook read of the live mission, exactly as
@@ -4538,12 +4553,11 @@ def _maybe_switch_theatre(
         return
     # Security (carried over from main()'s own startup guard, see this
     # function's docstring): membership check before any path is built.
-    if event_theatre not in THEATRE_PROJECTIONS:
+    if not is_theatre_name(event_theatre):
         logger.error(
-            "mission theatre %r is not a known theatre -- no entry in "
-            "dcs_coords.projections.THEATRE_PROJECTIONS; refusing player "
+            "mission theatre %r is not a theatre name; refusing player "
             "commands until the next mission (re)start",
-            event_theatre,
+            event_theatre[:64],
         )
         _enter_refusal_mode(runner, crew_console)
         return
@@ -4584,7 +4598,9 @@ def _maybe_switch_theatre(
         )
         _enter_refusal_mode(runner, crew_console)
         return
-    if built_region is not None and built_region.theatre != event_theatre:
+    if built_region is not None and not same_theatre(
+        built_region.theatre, event_theatre
+    ):
         new_conn.close()
         logger.error(
             "world model %s was built for theatre %r, but the mission "
@@ -4593,6 +4609,16 @@ def _maybe_switch_theatre(
             candidate_db,
             built_region.theatre,
             event_theatre,
+        )
+        _enter_refusal_mode(runner, crew_console)
+        return
+    if not has_projection(event_theatre):
+        new_conn.close()
+        logger.error(
+            "theatre %r has no projection: not registered and none in %s; "
+            "refusing player commands until the next mission (re)start",
+            event_theatre,
+            candidate_db,
         )
         _enter_refusal_mode(runner, crew_console)
         return
@@ -5603,12 +5629,14 @@ def _check_for_new_mission(
     via `_maybe_switch_theatre` -- the event is the live mission's, and
     `--world-model-dir` alone has no other source for one.
 
-    **An event that appears after the collector reported none is a real
-    mission start, and fires** (`runner.mission_start_absent_seen`, user's
-    rule): in the usual launch order -- body-layer up, then the mission
-    started -- the first mission must fire `mission-start`/
+    **A start push that appears after the collector reported none fires**
+    (`runner.mission_start_absent_seen`). In the usual launch order,
+    body-layer starts first and the first mission must fire `mission-start`/
     `mission-start-in-air` too, not only a restart. That path resolves the
-    theatre like any other mission start.
+    theatre like any other mission start. A recovered first event adopts
+    the already-running mission even if the collector previously reported
+    none. With an established sequence, recovery follows the normal
+    sequence comparison.
 
     **`runner.last_mission_start_sequence` is re-assigned *after*
     `_reset_mission_state` returns, not before.** That field is not in
@@ -5659,9 +5687,8 @@ def _check_for_new_mission(
         logger.warning("mission-start event missing/invalid 'sequence': %r", event)
         return False
 
-    if (
-        runner.last_mission_start_sequence is None
-        and not runner.mission_start_absent_seen
+    if runner.last_mission_start_sequence is None and (
+        not runner.mission_start_absent_seen or event.get("recovered") is True
     ):
         runner.last_mission_start_sequence = sequence
         # No reset (the process has just started with clean state), but
@@ -5989,7 +6016,10 @@ def _mark_position_xz(memory: MissionMemory, index: int) -> tuple[float, float] 
 
 
 def _mark_ops_fn(
-    memory: MissionMemory, runner: ConsolePerceptionRunner, console: CrewConsole
+    memory: MissionMemory,
+    runner: ConsolePerceptionRunner,
+    console: CrewConsole,
+    mark_radio: MarkRadio | None = None,
 ) -> MarkActionOps:
     """Builds `ActionContext.mark_ops` -- the closures
     `rules.actions.MARK_ACTIONS` calls, over the live
@@ -6242,6 +6272,35 @@ def _mark_ops_fn(
         }
         return {"ok": True, "count": len(indices)}
 
+    def send_to(index: int, recipient: str) -> str:
+        theatre = runner.theatre
+        if mark_radio is None:
+            return "Unable, radio unavailable."
+        position = _mark_position_xz(memory, index)
+        if position is None:
+            return f"Unable, no mark {index}."
+        if theatre is None:
+            return "Unable, no grid reference."
+        try:
+            snail = dcs_to_snail(theatre, *position, SNAIL_DEPTH)
+        except ValueError:
+            return "Unable, no grid reference."
+        reading = runner.mission_reading
+        artifact = reading.compact_artifact if reading is not None else None
+        tagged = artifact.get("briefing_facts") if artifact is not None else None
+        facts = tagged.get("value") if isinstance(tagged, Mapping) else None
+        own_name = facts.get("own_callsign") if isinstance(facts, Mapping) else None
+        send, reply = mark_radio.prepare(
+            runner.last_mission_start_sequence,
+            index,
+            snail,
+            recipient,
+            own_name if isinstance(own_name, str) else None,
+        )
+        if send is not None and not console.stage_mark_send(send):
+            return "Unable, radio unavailable."
+        return reply
+
     return MarkActionOps(
         here=here,
         target=target,
@@ -6255,6 +6314,7 @@ def _mark_ops_fn(
         add=add,
         get=get,
         count=count,
+        send_to=send_to,
     )
 
 
@@ -6824,7 +6884,7 @@ def _dispatch_transcripts(
                 continue
             logger.info('radio -> "%s", confidence %.2f', transcript, float(confidence))
             if crew_console.radio_rule_runner is None:
-                logger.info("radio: no wingmen wired, dropped")
+                logger.info("radio: simulated radio is disabled, dropped")
             elif crew_console.radio_rule_runner(
                 transcript, token, ambiguous, slots, addressee
             ):
@@ -6896,42 +6956,14 @@ def watch_args_due(
 
 
 def _load_effector_config(
-    sequences_dir: Path = DEFAULT_SEQUENCES_DIR,
+    config_dir: Path = DEFAULT_RULES_DIR,
 ) -> tuple[
-    dict[tuple[str, str, str], SequenceFile],
     dict[str, dict[str, EffectorDef]],
     bool,
     dict[str, PolledSet],
 ]:
-    """Loads the effector registry/sequence/polled files of every aircraft
-    directory under `config/sequences/` (BL-18): registries and polled sets
-    are returned keyed by aircraft directory (`aircraft_dir_name`); the
-    poll loop uses the latched aircraft's (`ConsolePerceptionRunner.
-    aircraft_config`), and an aircraft without a directory has none. The
-    9K113's required polled args (`REQUIRED_POLLED_ARGS`) join only the
-    polled set of an aircraft whose `aircraft.toml` lists the 9K113. Called
-    once at `main()` startup, before `_run_crew_text_poll_loop` ever runs.
-
-    Every loader underneath is itself non-fatal on bad content (`belief.
-    effector_registry.load_registry`/`belief.effector_sequences.
-    load_sequences` both collect errors rather than raise); this
-    function's own job is only to aggregate **both** loaders' error lists
-    (so the root cause is visible) into one unmissable console banner plus
-    a `logger.error` per finding, and tell the caller whether
-    `CrewConsole.config_error_pending` should be set.
-
-    `load_registries_by_aircraft` loads every aircraft directory under
-    `config/sequences/`, not only this runtime's own -- a stray second
-    aircraft directory's bad registry cannot affect this one (each is
-    loaded fully independently), but its errors are still surfaced here
-    for visibility rather than silently dropped. The registry this function
-    *returns*, however, is only this runtime's own aircraft's (`"mi-24p"`)
-    -- a missing directory for it is its own synthetic error, the same
-    severity as an unreadable file.
-
-    `sequences_dir` is only ever overridden by tests, which load a frozen
-    copy so that editing the shipped sequences cannot break them."""
-    registries_by_aircraft = load_registries_by_aircraft(sequences_dir)
+    """Load each aircraft's registry and polled args, reporting invalid entries."""
+    registries_by_aircraft = load_registries_by_aircraft(config_dir)
 
     banner_lines: list[str] = []
     for aircraft_dir_name_, (_, reg_errors) in sorted(registries_by_aircraft.items()):
@@ -6944,21 +6976,10 @@ def _load_effector_config(
     registries_only = {
         name: registry for name, (registry, _) in registries_by_aircraft.items()
     }
-    sequences_by_key, sequence_errors = load_sequences(sequences_dir, registries_only)
-    for seq_err in sequence_errors:
-        where = f":{seq_err.line}" if seq_err.line is not None else ""
-        banner_lines.append(f"sequence[{seq_err.file}{where}]: {seq_err.reason}")
-
-    # The continuous feed's own arg set, required-args-union-`polled.toml`.
-    # A bad `polled.toml` entry joins the same banner/`config_error_pending`
-    # posture as a bad registry/sequence file, so it is folded into
-    # `banner_lines` before the one banner below is built. `polled_warnings`
-    # (an omitted-required-arg) do **not** join the banner -- the behaviour
-    # is already correct, so that one is logged separately, below.
     polled_by_aircraft: dict[str, PolledSet] = {}
     polled_warnings: list[str] = []
     for dir_name, registry in sorted(registries_only.items()):
-        equipment = equipment_in_dir(sequences_dir / dir_name)
+        equipment = equipment_in_dir(config_dir / dir_name)
         required: dict[int, str] = (
             dict(REQUIRED_POLLED_ARGS) if EQUIPMENT_9K113 in equipment else {}
         )
@@ -6967,7 +6988,7 @@ def _load_effector_config(
             for arg, reason in mode1_hold_polled_args(registry).items():
                 required.setdefault(arg, reason)
         polled, polled_errors, dir_warnings = load_polled_config(
-            sequences_dir / dir_name / "polled.toml", registry, required
+            config_dir / dir_name / "polled.toml", registry, required
         )
         polled_by_aircraft[dir_name] = polled
         polled_warnings.extend(f"[{dir_name}] {w}" for w in dir_warnings)
@@ -6982,7 +7003,7 @@ def _load_effector_config(
             [
                 "=" * 78,
                 (
-                    "EFFECTOR CONFIG ERROR -- one or more sequence/registry "
+                    "EFFECTOR CONFIG ERROR -- one or more registry/polled "
                     "files failed to load."
                 ),
                 "Petrobrain will continue, but some functionality may not work.",
@@ -7019,7 +7040,7 @@ def _load_effector_config(
             len(polled.args),
             ", ".join(f"{polled.names[a]}({a})" for a in polled.args),
         )
-    return sequences_by_key, registries_only, bool(banner_lines), polled_by_aircraft
+    return registries_only, bool(banner_lines), polled_by_aircraft
 
 
 @dataclass
@@ -7215,16 +7236,36 @@ def _fire_owed_mission_start(runner: ConsolePerceptionRunner) -> None:
             MISSION_START_CLOCK_WAIT_S,
         )
     runner.effector_state = fire_effector_trigger(
-        runner.effector_state, EffectorTrigger.MISSION_START, runner.last_t_sim
+        runner.effector_state,
+        EffectorTrigger.MISSION_START,
     )
     if runner.mission_start_in_air_owed:
         runner.effector_state = fire_effector_trigger(
             runner.effector_state,
             EffectorTrigger.MISSION_START_IN_AIR,
-            runner.last_t_sim,
         )
     runner.mission_start_awaiting = False
     runner.mission_start_in_air_owed = False
+
+
+# A concurrent speech dispatch must never inherit the poll thread's event.
+_effector_trigger_origin: ContextVar[EffectorTrigger | None] = ContextVar(
+    "effector_trigger_origin", default=None
+)
+
+
+def _make_rule_effector_table(
+    specs: list[TableRowSpec],
+    step_delay_s: float | None,
+    label: str,
+    registry: Mapping[str, EffectorDef],
+) -> EffectorTable:
+    rows: list[Row] = [
+        WaitRow(spec) if isinstance(spec, float) else SwitchRow(*spec) for spec in specs
+    ]
+    return make_effector_table(
+        rows, step_delay_s, label, registry, origin=_effector_trigger_origin.get()
+    )
 
 
 def _enqueue_mode1_hold(
@@ -7274,7 +7315,6 @@ def _run_crew_text_poll_loop(
     mission_memory_base: Path | None = None,
     slew_trace_path: Path | None = None,
     slew_trace_base: Path | None = None,
-    effector_sequences: Mapping[tuple[str, str, str], SequenceFile] | None = None,
     effector_registry: Mapping[str, Mapping[str, EffectorDef]] | None = None,
     polled_args: Mapping[str, Sequence[int]] | None = None,
     expected_area_log_base: Path | None = None,
@@ -7286,6 +7326,7 @@ def _run_crew_text_poll_loop(
     wingman_replies: WingmanReplies | None = None,
     automatic_status: AutomaticStatus | None = None,
     contact_radio: ContactRadio | None = None,
+    mark_radio: MarkRadio | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -7323,23 +7364,9 @@ def _run_crew_text_poll_loop(
     `main()`'s `ConsolePerceptionRunner` construction, not inside this
     function, the same split `group_trace_sink` has.
 
-    `effector_sequences`/`effector_registry` are `main()`'s own
-    `_load_effector_config()` result -- loaded once at startup, before this
-    thread exists, and passed in read-only rather than reloaded per poll or
-    per mission (nothing about them is per-mission state; the mission
-    reset is `effector_state`'s own job). `None` (a test that does not
-    exercise effector triggers) is treated as "nothing loaded" -- every
-    trigger fires into nothing, same as a genuinely empty sequence
-    directory.
-
-    `polled_args` is `main()`'s own `_load_effector_config()` result's
-    `PolledSet.args` -- the continuous feed's resolved set, computed once at
-    startup next to `effector_sequences`/`effector_registry` above and
-    passed in the same read-only way. `None`/empty is treated as "nothing
-    to watch" (the poll block below never sends an install, and
-    `refresh_cockpit_switch_readback` always sees `None`), same
-    degenerate-but-safe posture as `effector_sequences`/
-    `effector_registry`'s own `None` case.
+    `effector_registry` and `polled_args` hold the startup-loaded, per-aircraft
+    switch registry and continuous arg set. An aircraft without a registry
+    or polled args starts with neither cockpit writes nor a watch install.
 
     `rule_runtime` is `main()`'s own `RuleRuntime`, threaded through to
     `_check_for_new_mission` so a genuine mission (re)start reloads
@@ -7352,9 +7379,6 @@ def _run_crew_text_poll_loop(
     was given -- a true no-op then, same posture as every other optional
     collaborator here: the poll block's own `advance_briefing_state` call
     is skipped entirely."""
-    effector_sequences_by_key: Mapping[tuple[str, str, str], SequenceFile] = (
-        effector_sequences if effector_sequences is not None else {}
-    )
     # Per aircraft directory (BL-18); the poll uses the latched aircraft's,
     # and nothing before the latch or for an aircraft without one.
     effector_registries: Mapping[str, Mapping[str, EffectorDef]] = (
@@ -7411,7 +7435,9 @@ def _run_crew_text_poll_loop(
     # "<compass> of mark N" reads mark positions directly.
     crew_console.mark_position = functools.partial(_mark_position_xz, mission_memory)
     if rule_runtime is not None:
-        rule_runtime.ctx.mark_ops = _mark_ops_fn(mission_memory, runner, crew_console)
+        rule_runtime.ctx.mark_ops = _mark_ops_fn(
+            mission_memory, runner, crew_console, mark_radio
+        )
         rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner, crew_console)
     # Same seam, same reason: the brain's tool loop reaches `crew_console`
     # on the REPL/brain thread, and `belief.tool_api.ToolContext` needs a
@@ -7425,7 +7451,7 @@ def _run_crew_text_poll_loop(
     lost_contact_tracker = LostContactTracker()
     # `[[BL-B67]]` -- loaded once at startup, next to every other
     # per-aircraft config this loop loads read-only
-    # (`effector_sequences`/`effector_registry`/`polled_args`, all
+    # (`effector_registry`/`polled_args`, both
     # `main()`'s own doing). A bad/missing `atgm.toml` is never fatal
     # (`load_atgm_config`'s own docstring) -- `atgm_config` is always a
     # usable `AtgmConfig`, falling back to its own code defaults.
@@ -7609,10 +7635,19 @@ def _run_crew_text_poll_loop(
                     if wingman_replies is not None:
                         wingman_replies.refresh(mission, members)
                     calls = radio_worker.poll(
-                        mission, tuple(sorted(members)), identities=members
+                        mission,
+                        tuple(sorted(members)),
+                        initial_frequency_hz=runner.briefing_state.radio_preset_hz(
+                            "R-863", 0
+                        ),
+                        identities=members,
                     )
                     if contact_radio is not None:
                         contact_radio.refresh(mission, members)
+                    if mark_radio is not None:
+                        mark_radio.refresh(
+                            mission, members, wingbrain_manager.player_number
+                        )
                     for call in calls:
                         if wingman_radio.receive(call):
                             crew_console.action_file_error_pending = True
@@ -7637,6 +7672,8 @@ def _run_crew_text_poll_loop(
                         crew_console.action_file_error_pending = True
                 if contact_radio is not None:
                     contact_radio.poll()
+                if mark_radio is not None:
+                    mark_radio.poll()
                 if wingman_replies is not None:
                     wingman_replies.poll()
                 if automatic_status is not None:
@@ -7847,7 +7884,6 @@ def _run_crew_text_poll_loop(
                                 runner.effector_state = fire_effector_trigger(
                                     runner.effector_state,
                                     EffectorTrigger.LAUNCH_AUTHORIZED,
-                                    runner.last_t_sim,
                                 )
                         _resolve_command_reset(runner, crew_console, aircraft_client)
                         # `rules.gates`' own flight-category check reads
@@ -7989,7 +8025,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.CONTROLS_TO_PLAYER,
-                                runner.last_t_sim,
                             )
                             _enqueue_mode1_hold(
                                 runner,
@@ -8010,7 +8045,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.CONTROLS_TO_PETROVICH,
-                                runner.last_t_sim,
                             )
                             _enqueue_mode1_hold(
                                 runner,
@@ -8050,7 +8084,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.HOVER_STOP,
-                                runner.last_t_sim,
                             )
                         # A move up already running cannot climb on the
                         # right pedal left; the move itself keeps running,
@@ -8063,7 +8096,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.HOVER_PED_NOTICE,
-                                runner.last_t_sim,
                             )
                         # Carried-value lines (speech order: mode-change
                         # lines first, then these) -- the m2->m1 unpark
@@ -8263,7 +8295,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.TAKEOFF,
-                                runner.last_t_sim,
                             )
                             runner.brain_warm_pending = True
                         # The per-poll briefing advance, run every poll
@@ -8306,7 +8337,6 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.SEAT_PILOT
                                 if moved_to == "pilot"
                                 else EffectorTrigger.SEAT_COPILOT,
-                                runner.last_t_sim,
                             )
                         # Held back, not dropped, while a mission (re)start
                         # resolves: the first phase / WP0 then fires after
@@ -8424,7 +8454,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.OBSERV_ON,
-                                runner.last_t_sim,
                             )
                             crew_console.observ_transition = None
                         elif crew_console.observ_transition == "off":
@@ -8437,7 +8466,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.OBSERV_OFF,
-                                runner.last_t_sim,
                             )
                             crew_console.observ_transition = None
                         # The weapons safety bar (arg 673), same
@@ -8449,16 +8477,27 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.WEAPONS_ARM,
-                                runner.last_t_sim,
                             )
                             crew_console.weapon_safety_transition = None
                         elif crew_console.weapon_safety_transition == "safe":
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.WEAPONS_SAFE,
-                                runner.last_t_sim,
                             )
                             crew_console.weapon_safety_transition = None
+                        if rule_runtime is not None:
+                            config = runner.aircraft_config
+                            delayed = rule_runtime.rule_set.advance_delayed_triggers(
+                                runner.last_t_sim,
+                                rule_runtime.sandbox,
+                                config.type_name if config is not None else None,
+                            )
+                            if delayed.lines:
+                                crew_console.drain_effector_speech(
+                                    runner.last_t_sim, tuple(delayed.lines)
+                                )
+                            if delayed.error:
+                                crew_console.action_file_error_pending = True
                         # Every `effector.write` request queued since the
                         # last poll (`crew_console.pending_effector_
                         # writes`, appended to by `_request_effector_
@@ -8485,12 +8524,16 @@ def _run_crew_text_poll_loop(
                         )
                         if crew_console.trigger_rule_runner is not None:
                             for fired_trigger in fired_triggers:
-                                trigger_lines, trigger_error = (
-                                    crew_console.trigger_rule_runner(
-                                        fired_trigger.value,
-                                        crew_console.current_crew_state().seat,
+                                token = _effector_trigger_origin.set(fired_trigger)
+                                try:
+                                    trigger_lines, trigger_error = (
+                                        crew_console.trigger_rule_runner(
+                                            fired_trigger.value,
+                                            crew_console.current_crew_state().seat,
+                                        )
                                     )
-                                )
+                                finally:
+                                    _effector_trigger_origin.reset(token)
                                 crew_console.drain_effector_speech(
                                     runner.last_t_sim, tuple(trigger_lines)
                                 )
@@ -8516,37 +8559,13 @@ def _run_crew_text_poll_loop(
                                 pending_write.says,
                                 runner.last_t_sim,
                             )
-                        # Advances every currently-running trigger by at
-                        # most one write each, in fire order -- takeoff,
-                        # any of the four transitions fired above, and any
-                        # ad hoc write just registered all progress in this
-                        # one call. No `readback` argument -- each running
-                        # trigger makes its own one-shot `client.read_
-                        # args(...)` call internally.
-                        flown = runner.aircraft_config
                         runner.effector_state = advance_effectors(
                             runner.effector_state,
                             runner.last_t_sim,
                             aircraft_client,
-                            {
-                                key: sequence
-                                for key, sequence in effector_sequences_by_key.items()
-                                if flown is not None and key[0] == flown.type_name
-                            },
                             effector_registries.get(
                                 runner.flown_aircraft_dir() or "", {}
                             ),
-                            # A *fresh* read, not `_crew_state_before_poll`
-                            # above: that one is deliberately the previous
-                            # poll's seat (the `flying` clamp's own lag),
-                            # but the `SEAT_PILOT`/`SEAT_COPILOT` triggers
-                            # just fired a few lines up already reflect
-                            # *this* poll's own `parked_flight_state`
-                            # update, and the role lookup must agree with
-                            # them or a seat-change trigger fires the same
-                            # poll its own sequence file's role would not
-                            # yet match.
-                            role=crew_console.current_crew_state().seat,
                         )
                         # Whatever `advance_effectors` just reported as
                         # completed this poll (own rows written, or found
@@ -8709,7 +8728,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 attack_run_trigger,
-                                runner.last_t_sim,
                             )
                         # `[[BL-B67]]` -- every exit except mission restart
                         # fires atgm-run-end. Edge-detected against the
@@ -8726,7 +8744,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.ATGM_RUN_END,
-                                runner.last_t_sim,
                             )
                         # `[[BL-B67]]` -- the own-weapon channel's own
                         # per-poll tick: diffed against
@@ -8740,6 +8757,37 @@ def _run_crew_text_poll_loop(
                             firing_latest_for_atgm = aircraft_client.get_firing_latest()
                         except AircraftLayerError:
                             firing_latest_for_atgm = None
+                        if (
+                            firing_latest_for_atgm
+                            and firing_latest_for_atgm.get("firing_records_available")
+                            is True
+                        ):
+                            try:
+                                firing_records = aircraft_client.read_firing_records()
+                            except AircraftLayerError:
+                                logger.debug("firing records unavailable this poll")
+                            else:
+                                firing_events = [
+                                    record
+                                    for records in firing_records.values()
+                                    for record in records
+                                ]
+                                if firing_events and rule_runtime is not None:
+                                    outcome = run_trigger_handlers(
+                                        rule_runtime.rule_set,
+                                        FIRING_EVENTS_TRIGGER,
+                                        crew_console.current_crew_state().seat,
+                                        rule_runtime.sandbox,
+                                        runner.aircraft_config.type_name
+                                        if runner.aircraft_config is not None
+                                        else None,
+                                        firing_events=firing_events,
+                                    )
+                                    crew_console.drain_effector_speech(
+                                        runner.last_t_sim, tuple(outcome.lines)
+                                    )
+                                    if outcome.error:
+                                        crew_console.action_file_error_pending = True
                         own_weapon_events = own_weapon_tracker.poll(
                             firing_latest_for_atgm,
                             runner.last_t_sim,
@@ -8822,9 +8870,9 @@ def _run_crew_text_poll_loop(
                                         own_feed_fresh=(
                                             own_weapon_events.own_feed_fresh
                                         ),
-                                        impact_sequence_running=(
-                                            EffectorTrigger.ATGM_IMPACT
-                                            in runner.effector_state.runs
+                                        impact_sequence_running=has_pending_effector_trigger(
+                                            runner.effector_state,
+                                            EffectorTrigger.ATGM_IMPACT,
                                         ),
                                     ),
                                 )
@@ -8854,7 +8902,6 @@ def _run_crew_text_poll_loop(
                                     runner.effector_state = fire_effector_trigger(
                                         runner.effector_state,
                                         EffectorTrigger(atgm_action.trigger),
-                                        runner.last_t_sim,
                                     )
                                 elif isinstance(atgm_action, AtgmSelectStation):
                                     station_index = atgm_config.station_for_step(
@@ -8998,7 +9045,14 @@ def _run_crew_text_poll_loop(
                             fired_on_tracker,
                             lost_contact_tracker,
                         )
-                    crew_console.drain_events(runner.last_t_sim)
+                    crew_console.drain_events(
+                        runner.last_t_sim, look_pending_ids=runner.look_pending_ids
+                    )
+                    runner.deliberate_look_ids = (
+                        crew_console.scheduler.look_contact_ids(
+                            runner.store, runner.last_t_sim
+                        )
+                    )
                     # Speaks any positional readback deferred because the
                     # channel was modeled busy at command time, once it has
                     # cleared. Same per-poll hook point as `drain_events`/
@@ -9918,14 +9972,7 @@ def main() -> None:
         help=f"audio-event listener port (default: {AUDIO_EVENTS_DEFAULT_PORT})",
     )
     parser.add_argument("--radio-url", help="simulated radio service URL")
-    parser.add_argument(
-        "--wingman-frequency-hz", type=int, help="fixed wingman radio frequency in Hz"
-    )
     args = parser.parse_args()
-    if args.radio_url and (
-        args.wingman_frequency_hz is None or args.wingman_frequency_hz <= 0
-    ):
-        parser.error("--radio-url requires a positive --wingman-frequency-hz")
 
     # Validate the override file against the full config/defaults.toml
     # registry (independent of import order) and render the result --
@@ -10034,11 +10081,18 @@ def main() -> None:
             parser.error(f"world model for {theatre} not built: {world_model_db}")
         except ValueError as exc:
             parser.error(f"world model {world_model_db} is unusable: {exc}")
-        if built_region is not None and built_region.theatre != theatre:
+        if built_region is not None and (
+            theatre is None or not same_theatre(built_region.theatre, theatre)
+        ):
             parser.error(
                 f"--world-model-db {world_model_db} was built for theatre "
                 f"{built_region.theatre!r}, but the resolved theatre is "
                 f"{theatre!r}"
+            )
+        if theatre is None or not has_projection(theatre):
+            parser.error(
+                f"theatre {theatre!r} has no projection: not registered and "
+                f"none in {world_model_db}"
             )
 
     args.speech_log = _resolve_speech_log_path(
@@ -10198,11 +10252,10 @@ def main() -> None:
             audio_events, host=args.audio_events_host, port=args.audio_events_port
         ).open()
     # Loaded once here, before `CrewConsole` exists, so a bad
-    # registry/sequence file can set `config_error_pending` at
+    # registry/polled file can set `config_error_pending` at
     # construction time rather than needing a second mutation after the
     # fact.
     (
-        effector_sequences_by_key,
         effector_registries,
         had_config_errors,
         polled_by_aircraft,
@@ -10297,20 +10350,10 @@ def main() -> None:
     def _request_effector_table(
         specs: list[TableRowSpec], step_delay_s: float | None, label: str
     ) -> str | None:
-        rows: list[Row] = [
-            WaitRow(wait_s=spec)
-            if isinstance(spec, float)
-            else SwitchRow(
-                condition=None,
-                effector=spec[0],
-                value=spec[1],
-                petrovich_says=spec[2],
-                comment="",
-            )
-            for spec in specs
-        ]
         try:
-            table = make_effector_table(rows, step_delay_s, label, flown_registry())
+            table = _make_rule_effector_table(
+                specs, step_delay_s, label, flown_registry()
+            )
         except ValueError as exc:
             return f"effector.execute: {exc}"
         crew_console.queue_effector_table(table)
@@ -10339,9 +10382,13 @@ def main() -> None:
             else None
         ),
         wingman_command=wingbrain_manager.submit,
+        wingman_radio_command=wingbrain_manager.submit_radio,
         wingman_view=wingbrain_manager.rule_view,
         wingman_belief=wingbrain_manager.belief,
         wingman_has_target=wingbrain_manager.has_target,
+        flight_unit_ids=lambda: wingbrain_manager.rule_unit_ids(
+            crew_runner.last_mission_start_sequence
+        ),
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,
@@ -10370,6 +10417,7 @@ def main() -> None:
             slots,
             rule_runtime.sandbox,
             flown_type(),
+            role=crew_console.current_crew_state().seat,
         )
         return outcome.lines, outcome.error
 
@@ -10382,11 +10430,7 @@ def main() -> None:
         return outcome.lines, outcome.error
 
     crew_console.trigger_rule_runner = _run_trigger_rules
-    radio_client = (
-        RadioClient(args.radio_url, args.wingman_frequency_hz)
-        if args.radio_url
-        else None
-    )
+    radio_client = RadioClient(args.radio_url) if args.radio_url else None
     radio_worker = RadioWorker(radio_client) if radio_client is not None else None
     if radio_worker is not None:
         radio_worker.open()
@@ -10416,6 +10460,12 @@ def main() -> None:
         else None
     )
 
+    mark_radio = (
+        MarkRadio(radio_worker, wingman_replies)
+        if radio_worker is not None and wingman_replies is not None
+        else None
+    )
+
     def _radio_playback(
         correlation_id: str, received_at: float, finished: bool
     ) -> None:
@@ -10423,6 +10473,8 @@ def main() -> None:
             wingman_replies.playback_ended(correlation_id, received_at, finished)
         if contact_radio is not None:
             contact_radio.playback_ended(correlation_id, received_at, finished)
+        if mark_radio is not None:
+            mark_radio.playback_ended(correlation_id, received_at, finished)
 
     if contact_radio is not None:
         crew_console.wingman_share_contact = contact_radio.share
@@ -10449,6 +10501,7 @@ def main() -> None:
         request_formation=wingbrain_manager.request_formation,
         flight_numbers=lambda: (brain.number for brain in wingbrain_manager.wingbrains),
         contacts=contact_radio,
+        receive_mark=mark_radio.receive if mark_radio is not None else None,
         acknowledge_bingo=automatic_status.acknowledge
         if automatic_status is not None
         else None,
@@ -10461,6 +10514,15 @@ def main() -> None:
         slots: dict[str, int | str] | None,
         addressee: RadioAddressee,
     ) -> bool:
+        if token == RADIO_SAY_AGAIN:
+            if (
+                radio_worker is not None
+                and not ambiguous
+                and slots is None
+                and addressee != "flight"
+            ):
+                radio_worker.transmit(transcript, token, None, addressee)
+            return False
         token = wingman_radio.token_for(transcript, token, ambiguous)
         if token == RADIO_CHECK_IN and (addressee != "flight" or slots is not None):
             return False
@@ -10500,7 +10562,6 @@ def main() -> None:
             mission_memory_base,
             args.slew_trace,
             slew_trace_base,
-            effector_sequences_by_key,
             effector_registries,
             {name: polled.args for name, polled in polled_by_aircraft.items()},
             expected_area_log_base,
@@ -10512,6 +10573,7 @@ def main() -> None:
             wingman_replies,
             automatic_status,
             contact_radio,
+            mark_radio,
         ),
         daemon=True,
     )

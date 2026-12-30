@@ -21,7 +21,13 @@ from aircraft_client import AircraftLayerError
 from belief.ptt_hold import PttHoldGate
 from belief.speech_worker import SpeechWorker
 from rules.actions import WingmanScope
-from rules.engine import RuleSet, run_rule, run_trigger_handlers
+from rules.engine import (
+    DelayedDelivery,
+    RuleSet,
+    TriggerOutcome,
+    run_rule,
+    run_trigger_handlers,
+)
 from rules.gates import RADIO_CATEGORIES
 from rules.sandbox import RuleSandbox
 from wingbrain.auto_status import Claim, Complete
@@ -30,6 +36,7 @@ from wingbrain.radio_client import (
     RadioClient,
     RadioCommand,
     RadioContactCall,
+    RadioMarkCall,
     RadioReception,
     member_id,
 )
@@ -101,6 +108,13 @@ def readback(numbers: list[int], lines: list[str]) -> list[str]:
     return out
 
 
+def _speech_data(number: int, text: str, kind: str) -> dict[str, object]:
+    data: dict[str, object] = {"kind": kind}
+    if text.strip().removesuffix(".") == callsign(number):
+        data["callsign_only"] = True
+    return data
+
+
 class WingmanSpeech:
     """Deliver queued wingman transmissions after the player releases PTT."""
 
@@ -152,14 +166,14 @@ class WingmanSpeech:
                     playback_queued = self._client.transmit(
                         member_id(number),
                         text,
-                        {"kind": kind},
+                        _speech_data(number, text, kind),
                         correlation_id=correlation_id if kind == "trigger" else None,
                     )
                 else:
                     sent = self._client.send(
                         member_id(number),
                         text,
-                        {"kind": kind},
+                        _speech_data(number, text, kind),
                         correlation_id=correlation_id,
                         require_epoch=True,
                     )
@@ -238,7 +252,7 @@ class WingmanSpeech:
                     result = self._client.transmit(
                         member_id(number),
                         text,
-                        {"kind": "readback"},
+                        _speech_data(number, text, "readback"),
                         correlation_id=correlation_id,
                         expected_frequency_hz=expected_frequency_hz,
                     )
@@ -269,6 +283,7 @@ class WingmanRadio:
         contacts: ContactRadio | None = None,
         request_formation: Callable[[str], bool] | None = None,
         request_cover_me: Callable[[], None] | None = None,
+        receive_mark: Callable[[RadioMarkCall], None] | None = None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -284,8 +299,13 @@ class WingmanRadio:
         self._contacts = contacts
         self._request_formation = request_formation
         self._request_cover_me = request_cover_me
+        self._receive_mark = receive_mark
 
     def receive(self, call: RadioReception) -> bool:
+        if isinstance(call, RadioMarkCall):
+            if self._receive_mark is not None:
+                self._receive_mark(call)
+            return False
         if isinstance(call, RadioContactCall):
             if self._contacts is not None:
                 self._contacts.receive(call)
@@ -357,10 +377,27 @@ class WingmanRadio:
             return False
         if token in _TARGET_RULES:
             return self._target_command(token, slots, recipients, received)
-        self._scope.begin(recipients=recipients)
+        # Disengage uses a rejoin goal to stop an individual attack.
+        four_heard = (
+            received.four_heard
+            if received is not None
+            and received.addressee == 3
+            and token != "wingman_disengage"
+            else None
+        )
+        self._scope.begin(
+            recipients=recipients,
+            four_heard_element_order=four_heard,
+        )
         try:
             outcome = run_rule(
-                self._rule_set(), token, slots, self._sandbox, self._aircraft_type()
+                self._rule_set(),
+                token,
+                slots,
+                self._sandbox,
+                self._aircraft_type(),
+                role="wingman",
+                deliver_delayed=self._delayed_delivery(),
             )
         finally:
             numbers = self._scope.end()
@@ -371,7 +408,12 @@ class WingmanRadio:
             self._contacts.supersede(numbers)
         if not numbers:
             logger.info("radio: %s reached no wingman, nobody answers", token)
-        self._respond(numbers, outcome.lines, received)
+        replies = (
+            [number for number in numbers if number == 3]
+            if four_heard is not None
+            else numbers
+        )
+        self._respond(replies, outcome.lines, received)
         return False
 
     def _cover_me_command(
@@ -408,16 +450,24 @@ class WingmanRadio:
         if not addressed:
             return
         formation = (slots or {}).get("formation")
+        name, _, spacing = (
+            formation.partition(":") if isinstance(formation, str) else ("", "", "")
+        )
         if addressed != flight or (
             received is not None and received.addressee not in (None, "flight")
         ):
             line = "Call the whole flight for formation."
-        elif not isinstance(formation, str) or formation not in _FORMATIONS:
+        elif (
+            not isinstance(formation, str)
+            or name not in _FORMATIONS
+            or spacing not in ("", "tight", "normal", "spread")
+        ):
             line = "Say again formation."
         elif self._request_formation is None or not self._request_formation(formation):
             line = "Unable to send formation request."
         else:
-            line = f"Requested {formation} formation."
+            suffix = f", {spacing} spacing" if spacing else ""
+            line = f"Requested {name} formation{suffix}."
         self._respond(sorted(addressed), [line], received)
 
     def _target_command(
@@ -439,7 +489,13 @@ class WingmanRadio:
             self._scope.begin(number, recipients=frozenset({number}))
             try:
                 outcome = run_rule(
-                    self._rule_set(), token, slots, self._sandbox, self._aircraft_type()
+                    self._rule_set(),
+                    token,
+                    slots,
+                    self._sandbox,
+                    self._aircraft_type(),
+                    role="wingman",
+                    deliver_delayed=self._delayed_delivery(),
                 )
             finally:
                 matcher = self._scope.contact_matcher
@@ -525,6 +581,36 @@ class WingmanRadio:
         for number, text in zip(numbers, readback(numbers, lines), strict=True):
             self._say(number, text, "readback")
 
+    def _delayed_delivery(self, *, triggered: bool = False) -> DelayedDelivery:
+        number = self._scope.number
+        lost = self._scope.lost
+        recipients = self._scope.recipients
+        four_heard = self._scope.four_heard_element_order
+
+        def deliver(run: Callable[[], TriggerOutcome]) -> TriggerOutcome:
+            self._scope.begin(
+                number,
+                lost=lost,
+                recipients=recipients,
+                four_heard_element_order=four_heard,
+            )
+            try:
+                outcome = run()
+            finally:
+                addressed = self._scope.end()
+            if lost:
+                return outcome
+            if outcome.lines:
+                if triggered and number is not None:
+                    for text in readback([number], outcome.lines):
+                        self._say(number, text, "trigger")
+                else:
+                    replies = [n for n in addressed if four_heard is None or n == 3]
+                    self._respond(replies, outcome.lines, None)
+            return TriggerOutcome([], outcome.error)
+
+        return deliver
+
     def trigger(self, trigger: str, number: int) -> tuple[list[str], bool]:
         """Runs the `wingman`-role rules bound to `trigger` for wingman
         `number`; that wingman speaks their lines. Returns the lines
@@ -539,6 +625,7 @@ class WingmanRadio:
                 "wingman",
                 self._sandbox,
                 self._aircraft_type(),
+                deliver_delayed=self._delayed_delivery(triggered=True),
             )
         finally:
             self._scope.end()

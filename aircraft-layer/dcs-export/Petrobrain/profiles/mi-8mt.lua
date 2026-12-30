@@ -12,7 +12,7 @@ plan's. A module that reads one of those tables from this profile reads
 `nil` and (same nil-safe posture every `configure` here already has)
 self-disables for this aircraft rather than erring.
 
-`equipment` must equal the list in `body-layer/config/sequences/mi-8mt/
+`equipment` must equal the list in `body-layer/config/rules/mi-8mt/
 aircraft.toml` (`body-layer/tests/test_aircraft_config.py`).
 --]]
 

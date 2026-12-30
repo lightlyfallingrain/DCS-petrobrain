@@ -40,6 +40,7 @@ change-gated ones (PTT, SPU-8, payload, watched args).
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -62,6 +63,8 @@ from schema import (
     WorldObjectsSnapshot,
 )
 from schema.gather import GatherAnswer
+from schema.roads_airbases import AirbasesAnswer, RoadsAnswer
+from schema.scenery import SceneryAnswer
 
 
 class TelemetryCache:
@@ -208,18 +211,29 @@ class Spu8Cache:
 
 
 class UnitVelocityCache:
-    """Holds the latest `UnitVelocitySnapshot`, fed by
-    `unit_velocity_receiver` (not `collector.server`)."""
+    """Holds the latest velocity snapshot with its collector receipt time."""
 
     def __init__(self) -> None:
-        self._latest: UnitVelocitySnapshot | None = None
+        self._latest: tuple[UnitVelocitySnapshot, float] | None = None
 
-    def push(self, snapshot: UnitVelocitySnapshot) -> None:
-        """Record a newly-received snapshot as the current latest state."""
-        self._latest = snapshot
+    def push(
+        self,
+        snapshot: UnitVelocitySnapshot,
+        *,
+        received_monotonic_s: float | None = None,
+    ) -> None:
+        """Publish the snapshot and receipt time together for concurrent readers."""
+        if received_monotonic_s is None:
+            received_monotonic_s = time.monotonic()
+        self._latest = (snapshot, received_monotonic_s)
 
     def latest(self) -> UnitVelocitySnapshot | None:
-        """Return the most recently pushed snapshot, or `None` if empty."""
+        """Return the most recently pushed snapshot, or None if empty."""
+        record = self._latest
+        return None if record is None else record[0]
+
+    def latest_with_receipt(self) -> tuple[UnitVelocitySnapshot, float] | None:
+        """Return the snapshot paired with its collector-local monotonic time."""
         return self._latest
 
 
@@ -229,6 +243,9 @@ class LineOfSightCache:
     def __init__(self) -> None:
         self._latest: LineOfSightSnapshot | None = None
         self._latest_gather: GatherAnswer | None = None
+        self._latest_scenery: SceneryAnswer | None = None
+        self._latest_roads: RoadsAnswer | None = None
+        self._latest_airbases: AirbasesAnswer | None = None
 
     def push_gather(self, answer: GatherAnswer) -> None:
         """Record the latest served `gather` request (WM-M12)."""
@@ -237,6 +254,30 @@ class LineOfSightCache:
     def latest_gather(self) -> GatherAnswer | None:
         """The latest `gather` answer, or `None` before the first."""
         return self._latest_gather
+
+    def push_scenery(self, answer: SceneryAnswer) -> None:
+        """Record the latest served `scenery` request (WM-M14)."""
+        self._latest_scenery = answer
+
+    def latest_scenery(self) -> SceneryAnswer | None:
+        """The latest `scenery` answer, or `None` before the first."""
+        return self._latest_scenery
+
+    def push_roads(self, answer: RoadsAnswer) -> None:
+        """Record the latest served `roads` request (WM-M15)."""
+        self._latest_roads = answer
+
+    def latest_roads(self) -> RoadsAnswer | None:
+        """The latest `roads` answer, or `None` before the first."""
+        return self._latest_roads
+
+    def push_airbases(self, answer: AirbasesAnswer) -> None:
+        """Record the latest served `airbases` request (WM-M15)."""
+        self._latest_airbases = answer
+
+    def latest_airbases(self) -> AirbasesAnswer | None:
+        """The latest `airbases` answer, or `None` before the first."""
+        return self._latest_airbases
 
     def push(self, snapshot: LineOfSightSnapshot) -> None:
         """Record a newly-received snapshot as the current latest state."""

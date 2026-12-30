@@ -8,6 +8,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from fake_terrain import TerrainFilesMixin, make_theatre_store
 
 from dcs_coords import wgs84_to_dcs
 from dcs_coords.snail import canonical_snail_ref, dcs_to_snail
@@ -204,7 +205,7 @@ def test_version_one_store_gains_cell_coverage(tmp_path: Path) -> None:
 # --- the loop against a fake collector -----------------------------------------
 
 
-class _FakeCollector:
+class _FakeCollector(TerrainFilesMixin):
     """Answers each gather request with heights from a simple slope, as
     the Hook would, once the request has been 'served'."""
 
@@ -260,13 +261,18 @@ class _Clock:
 
 
 def _gatherer(
-    tmp_path: Path, collector: _FakeCollector, trace: GatherTrace | None = None
+    tmp_path: Path,
+    collector: _FakeCollector,
+    trace: GatherTrace | None = None,
+    store: bool = True,
 ) -> Gatherer:
     clock = _Clock()
+    if store:
+        make_theatre_store(tmp_path, "Syria")
     return Gatherer(
         collector,  # type: ignore[arg-type]
         tmp_path,
-        GatherSettings(planner=SETTINGS),
+        GatherSettings(planner=SETTINGS, scenery=False, roads=False, airfields=False),
         clock=clock,
         sleep=clock.sleep,
         trace=trace,
@@ -286,8 +292,16 @@ def test_trace_records_a_served_cell(tmp_path: Path) -> None:
     gatherer.close()
     trace.close()
     records = _records(log)
-    assert [r["event"] for r in records] == ["session", "plan", "request", "answer"]
-    plan, request, answer = records[1:]
+    assert [r["event"] for r in records] == [
+        "terrains",
+        "session",
+        "towns",
+        "beacons",
+        "plan",
+        "request",
+        "answer",
+    ]
+    plan, request, answer = records[4:]
     assert plan["speed_mps"] == 0.0 and plan["lead_m"] == 0.0
     assert plan["head"][0] == _leaf(X0, Z0)  # type: ignore[index]
     assert request["cell"] == answer["cell"] == _leaf(X0, Z0)
@@ -308,7 +322,17 @@ def test_trace_records_timeouts_and_collapses_repeated_idles(tmp_path: Path) -> 
     silent.close()
     trace.close()
     events = [r["event"] for r in _records(log)]
-    assert events == ["idle", "session", "plan", "request", "timeout"]
+    assert events == [
+        "terrains",
+        "idle",
+        "terrains",
+        "session",
+        "towns",
+        "beacons",
+        "plan",
+        "request",
+        "timeout",
+    ]
     timeout = _records(log)[-1]
     assert timeout["latest_seq"] is None and timeout["wait_s"] >= 3.0  # type: ignore[operator]
 
@@ -403,9 +427,11 @@ def test_loop_moves_on_from_a_cell_with_a_failed_point(tmp_path: Path) -> None:
 
 
 def test_loop_waits_for_a_known_theatre(tmp_path: Path) -> None:
+    """No theatre, a name no store path may be built from, and a terrain
+    whose files the collector does not serve (no store can be made)."""
     for theatre in (None, "../../etc", "NotATheatre"):
         collector = _FakeCollector(theatre=theatre)
-        gatherer = _gatherer(tmp_path, collector)
+        gatherer = _gatherer(tmp_path, collector, store=False)
         assert gatherer.step() is None
         assert collector.requests == []
     assert list(tmp_path.iterdir()) == []

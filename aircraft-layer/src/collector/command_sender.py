@@ -22,6 +22,8 @@ import socket
 from types import TracebackType
 from typing import Literal, Self
 
+from schema.scenery import SceneryRequest
+
 logger = logging.getLogger(__name__)
 
 
@@ -702,6 +704,61 @@ class LookDirectionSender:
         except OSError as exc:
             logger.warning("gather command send failed: seq=%r", seq, exc_info=True)
             raise CommandSendError(f"failed to send gather seq={seq!r}: {exc}") from exc
+
+    def send_roads(self, seq: int, runs: list[tuple[int, int, int]]) -> None:
+        """Send `{"op": "roads", "seq", "runs"}` to the same inbound listener
+        (WM-M15); the runs are `gather`'s, validated the same way first.
+        Raises `CommandSendError` on send failure."""
+        self._send_op("roads", seq, {"runs": [list(r) for r in runs]})
+
+    def send_airbases(self, seq: int) -> None:
+        """Send `{"op": "airbases", "seq"}` to the same inbound listener
+        (WM-M15). Raises `CommandSendError` on send failure."""
+        self._send_op("airbases", seq, {})
+
+    def _send_op(self, op: str, seq: int, fields: dict[str, object]) -> None:
+        if self._socket is None:
+            self.open()
+        sock = self._socket
+        assert sock is not None  # `open()` above always sets it
+        payload = json.dumps({"op": op, "seq": seq, **fields}).encode("utf-8")
+        try:
+            sock.sendto(payload, (self._host, self._port))
+        except OSError as exc:
+            logger.warning("%s command send failed: seq=%r", op, seq, exc_info=True)
+            raise CommandSendError(f"failed to send {op} seq={seq!r}: {exc}") from exc
+
+    def send_scenery(self, request: SceneryRequest) -> None:
+        """Send `{"op": "scenery", "seq", "x0", "y0", "z0", "x1", "y1", "z1"}` to the same
+        inbound listener (WM-M14). The API validates first
+        (`schema.scenery.validate_scenery_request`) and the Hook checks
+        again. Raises `CommandSendError` on send failure."""
+        if self._socket is None:
+            self.open()
+        sock = self._socket
+        assert sock is not None  # `open()` above always sets it
+
+        payload = json.dumps(
+            {
+                "op": "scenery",
+                "seq": request.seq,
+                "x0": request.x0,
+                "y0": request.y0,
+                "z0": request.z0,
+                "x1": request.x1,
+                "y1": request.y1,
+                "z1": request.z1,
+            }
+        ).encode("utf-8")
+        try:
+            sock.sendto(payload, (self._host, self._port))
+        except OSError as exc:
+            logger.warning(
+                "scenery command send failed: seq=%r", request.seq, exc_info=True
+            )
+            raise CommandSendError(
+                f"failed to send scenery seq={request.seq!r}: {exc}"
+            ) from exc
 
     def send_terrain_points(self, seq: int, points: list[tuple[int, int]]) -> None:
         """Send `{"op": "terrain_points", "seq": seq, "points": [[x, z],

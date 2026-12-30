@@ -2,6 +2,18 @@
 -- reference point. Five spoken forms, one readback ("mark N") and one
 -- failure split ("say again" / "unable, <why>"), per D2/D9.
 
+when.speech("send_wingman_mark", "send mark <index:quantity> to <recipient:mark_recipient>", "always", function(s)
+  if not s.index or s.index < 1 or s.index > 9999 then
+    say("Unable, invalid mark number.")
+    return
+  end
+  if not s.recipient then
+    say("Say again recipient.")
+    return
+  end
+  say(mark.send_to(s.index, s.recipient).text)
+end)
+
 when.speech(
   "mark_here",
   { "mark here", "mark this position", "remember this location", "mark current position" },

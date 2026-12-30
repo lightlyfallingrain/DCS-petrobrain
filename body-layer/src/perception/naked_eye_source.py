@@ -564,7 +564,7 @@ class NakedEyePerceptionSource:
     #: only: nothing finds our own missile by name, this only keeps it
     #: from becoming a phantom contact. Default empty (a true no-op) --
     #: `body.py` wires this from `belief.atgm_config.AtgmConfig.
-    #: own_weapon_object_names` (`config/sequences/<aircraft-dir>/atgm.toml`'s
+    #: own_weapon_object_names` (`config/rules/<aircraft-dir>/atgm.toml`'s
     #: `[exclusion]` table) at startup, same per-aircraft-data posture as
     #: `optic`/`scan_plan`.
     own_weapon_object_names: frozenset[str] = field(default_factory=frozenset)

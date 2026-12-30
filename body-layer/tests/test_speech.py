@@ -17,7 +17,6 @@ import pytest
 from belief import enrichment as enrichment_module
 from belief import speech as speech_module
 from belief.classification import (
-    AIR_DEFENSE_OP_CLASSES,
     SpecificityLevel,
     new_classification_belief,
 )
@@ -42,12 +41,13 @@ from belief.speech import (
     _contact_report_text,
     _format_range_km,
     _group_composition_clause,
-    _is_air_defence,
     _landmark_speech_text,
     _plural_unit_type_display,
+    _render_full_group_composition,
     _respell_for_tts,
     _strip_trailing_distance,
     _unit_type_display,
+    group_grew_a_lot,
     group_membership_state,
     render_attack_run_off,
     render_clear,
@@ -2763,8 +2763,7 @@ def test_group_composition_clause_folds_op_groupsomething_into_undifferentiated(
 
 
 def test_render_group_disclosure_undifferentiated_group_says_bare_group() -> None:
-    """Worked example row 1: all members still at `presence` level says
-    the bare word, no composition detail to give yet."""
+    """All members still at `presence` level: the bare count of contacts."""
     store, group = _cohering_group_store(
         [("Ural truck", 1), ("Ural truck", 1), ("Ural truck", 1)]
     )
@@ -2772,12 +2771,11 @@ def test_render_group_disclosure_undifferentiated_group_says_bare_group() -> Non
     speech = render_group_disclosure(store, group, now_sim=0.0)
 
     assert speech is not None
-    assert speech.text == "Group."
+    assert speech.text == "Group, three contacts."
 
 
 def test_render_group_disclosure_differentiated_group_gives_composition() -> None:
-    """Row 2's shape: no threat-capable member, but classification has
-    refined past `presence` -- the composition clause leads, capitalised."""
+    """Where first, then the composition (BL-B186)."""
     store, group = _cohering_group_store(
         [
             ("OP_ARMORED", 2),
@@ -2789,13 +2787,12 @@ def test_render_group_disclosure_differentiated_group_gives_composition() -> Non
     speech = render_group_disclosure(store, group, now_sim=0.0)
 
     assert speech is not None
-    assert speech.text == "Two armor and truck."
+    assert speech.text == "Group, two armor and truck."
 
 
-def test_render_group_disclosure_threat_capable_member_leads_the_line() -> None:
-    """Row 3's shape: one member resolves to a real threat envelope
-    (`belief.threat.envelope_for`) and leads with "Danger, <type>." -- the
-    rest of the group follows as its own composition clause."""
+def test_render_group_disclosure_names_air_defence_in_the_composition() -> None:
+    """Air defence is named in the composition, never a "Danger" lead: a
+    close one gets its own danger line (BL-B186)."""
     store, group = _cohering_group_store(
         [
             ("ZSU-23-4 Shilka", 3),
@@ -2807,7 +2804,7 @@ def test_render_group_disclosure_threat_capable_member_leads_the_line() -> None:
     speech = render_group_disclosure(store, group, now_sim=0.0)
 
     assert speech is not None
-    assert speech.text == "Danger, ZSU-23-4 Shilka. Also two armor."
+    assert speech.text == "Group, two armor and ZSU-23-4 Shilka."
 
 
 def test_render_group_disclosure_appends_clock_range_from_nearest_member(
@@ -2822,7 +2819,7 @@ def test_render_group_disclosure_appends_clock_range_from_nearest_member(
 
     assert speech is not None
     assert speech.text.startswith("Group, ")
-    assert speech.text.endswith("o'clock, very close.")
+    assert speech.text.endswith("o'clock, very close, three contacts.")
 
 
 def test_render_group_disclosure_content_signature_excludes_clock_range(
@@ -2867,10 +2864,11 @@ def test_render_group_disclosure_content_signature_excludes_clock_range(
 
     assert far is not None
     assert far.text != near.text
-    assert far.content_signature == near.content_signature == "Group."
+    assert far.content_signature == near.content_signature == "Group, three contacts."
 
 
-def test_render_group_disclosure_appends_watched_when_any_member_is_watched() -> None:
+def test_render_group_disclosure_does_not_speak_the_watched_marker() -> None:
+    """BL-B186: the whole report is where and what; no "watched" marker."""
     store, group = _cohering_group_store(
         [("Ural truck", 1), ("Ural truck", 1), ("Ural truck", 1)]
     )
@@ -2882,42 +2880,27 @@ def test_render_group_disclosure_appends_watched_when_any_member_is_watched() ->
     speech = render_group_disclosure(store, group, now_sim=0.0)
 
     assert speech is not None
-    assert speech.text == "Group, watched."
+    assert speech.text == "Group, three contacts."
 
 
-def test_render_group_disclosure_undifferentiated_pair_says_couple() -> None:
-    """A two-member group, still undifferentiated, is worded with the
-    hedged form of the word (user's choice) -- `_cardinality_phrase(2, 2)`'s
-    own bare-stem hedge, `"couple"`, the identical register call a single
-    contact's own count clause uses for a lo-2-hi-3 interval; here it is
-    the same word for the same reason (nothing precise is known yet),
-    just counting distinct members instead. Three-or-more undifferentiated
-    members are unaffected, still the bare `"Group"`
-    (`test_render_group_disclosure_undifferentiated_group_says_bare_group`,
-    above)."""
+def test_render_group_disclosure_undifferentiated_pair_counts_contacts() -> None:
+    """A two-member group, still undifferentiated, is counted as contacts."""
     store, group = _cohering_group_store([("Ural truck", 1), ("Ural truck", 1)])
 
     speech = render_group_disclosure(store, group, now_sim=0.0)
 
     assert speech is not None
-    assert speech.text == "Couple contacts."
+    assert speech.text == "Group, two contacts."
 
 
-def test_render_group_disclosure_homogeneous_pair_says_pair_of() -> None:
-    """A two-member group sharing one real classification speaks the exact
-    form of the word -- `"Pair of {plural}"` -- earned because the
-    classification itself is exact, the same "count precision tracks
-    classification specificity" rule a single contact's cardinality
-    follows, extended to a group's own member count. `T-72` is
-    `type`-level, which `_plural_unit_type_display` deliberately never
-    pluralizes (`_group_composition_clause`'s own accepted quirk) --
-    `"Pair of T-72"`, not `"...T-72s"`."""
+def test_render_group_disclosure_homogeneous_pair_counts_the_type() -> None:
+    """A pair sharing one type is counted like any other composition."""
     store, group = _cohering_group_store([("T-72", 3), ("T-72", 3)])
 
     speech = render_group_disclosure(store, group, now_sim=0.0)
 
     assert speech is not None
-    assert speech.text == "Pair of T-72."
+    assert speech.text == "Group, two T-72."
 
 
 def test_render_group_disclosure_mixed_pair_uses_the_composition_clause() -> None:
@@ -2935,7 +2918,7 @@ def test_render_group_disclosure_mixed_pair_uses_the_composition_clause() -> Non
     speech = render_group_disclosure(store, group, now_sim=0.0)
 
     assert speech is not None
-    assert speech.text == "Armor and truck."
+    assert speech.text == "Group, armor and truck."
 
 
 def test_render_group_disclosure_returns_none_when_membership_has_collapsed() -> None:
@@ -2976,13 +2959,11 @@ def test_render_group_disclosure_all_members_already_reported_is_silent() -> Non
     assert speech is None
 
 
-def test_render_group_disclosure_one_unreported_member_speaks_only_the_new_part() -> (
+def test_render_group_disclosure_one_unreported_member_reports_the_whole_group() -> (
     None
 ):
-    """Two members already reported, one never-reported truck -- the
-    opening line names only the truck, through the identical
-    "worth-announcing" filter a later arrival already goes through
-    (branch 4), not the whole five-word roster."""
+    """Two members already reported, one never reported: the group is still
+    reported whole (BL-B186: one whole report, no drip-feed)."""
     store, group = _cohering_group_store(
         [("OP_ARMORED", 2), ("OP_ARMORED", 2), ("OP_TRUCK", 2)]
     )
@@ -2996,56 +2977,7 @@ def test_render_group_disclosure_one_unreported_member_speaks_only_the_new_part(
     )
 
     assert speech is not None
-    assert speech.text == "Truck, in the group."
-
-
-def test_render_group_disclosure_already_reported_set_ignored_once_group_has_spoken() -> (
-    None
-):
-    """`already_reported_contact_ids` only ever gates branch 1 (never
-    spoken) -- scope to the first disclosure. A group that has already
-    spoken once and now sees a genuinely new arrival still speaks that
-    arrival's own delta exactly as before (same fixture/geometry as
-    `test_render_group_disclosure_new_class_arrival_is_a_delta`), even if
-    the caller passes a (here, nonsensical) already-reported set covering
-    every current member alongside it."""
-    store = _store_with_direct_contacts(
-        [
-            _direct_contact(
-                "CONTACT_1",
-                0.0,
-                0.0,
-                class_raw="OP_TRUCK",
-                level=SpecificityLevel.CLASS,
-            ),
-            _direct_contact(
-                "CONTACT_2",
-                10.0,
-                0.0,
-                class_raw="OP_TRUCK",
-                level=SpecificityLevel.CLASS,
-            ),
-        ]
-    )
-    group = store.groups[0]
-    _mark_spoken_as_rendered(store, group, now_sim=0.0)
-
-    new_armor = _direct_contact(
-        "CONTACT_3", 20.0, 0.0, class_raw="OP_ARMORED", level=SpecificityLevel.CLASS
-    )
-    store._contacts[new_armor.id] = new_armor  # type: ignore[attr-defined]
-    store._groups.reconcile(list(store._contacts.values()), now_sim=1.0)  # type: ignore[attr-defined]
-    group = store.groups[0]
-
-    speech = render_group_disclosure(
-        store,
-        group,
-        now_sim=1.0,
-        already_reported_contact_ids=frozenset(group.member_contact_ids),
-    )
-
-    assert speech is not None
-    assert speech.text == "Armor, in the group."
+    assert speech.text == "Group, two armor and truck."
 
 
 def test_render_group_disclosure_no_members_already_reported_still_speaks_in_full() -> (
@@ -3064,7 +2996,7 @@ def test_render_group_disclosure_no_members_already_reported_still_speaks_in_ful
     )
 
     assert speech is not None
-    assert speech.text == "Two armor and truck."
+    assert speech.text == "Group, two armor and truck."
 
 
 # --- render_group_disclosure's delta taxonomy ----------------------------------
@@ -3124,76 +3056,6 @@ def _add_observation_and_tick(
     store.tick(now_sim=now_sim)
 
 
-def test_render_group_disclosure_leader_change_speaks_a_delta_not_full_restatement() -> (
-    None
-):
-    """Once a group has already spoken, a *new* leading threat is
-    announced as its own short clause, never by re-speaking the whole
-    roster."""
-    store, group = _cohering_group_store([("OP_TRUCK", 2), ("OP_TRUCK", 2)])
-    _mark_spoken_as_rendered(store, group, now_sim=0.0)
-
-    _add_observation_and_tick(
-        store,
-        obs_id="OBS_LEADER",
-        bearing_deg=2.0,
-        classification_raw="ZSU-23-4 Shilka",
-        classification_level=3,
-        now_sim=1.0,
-    )
-    group = store.groups[0]
-
-    speech = render_group_disclosure(store, group, now_sim=1.0)
-
-    assert speech is not None
-    assert speech.text == "Now leading: ZSU-23-4 Shilka."
-
-
-def test_render_group_disclosure_first_differentiation_is_full_once() -> None:
-    """A group that has already spoken while undifferentiated, and now has
-    its first real classification, still gets a full disclosure -- not a
-    delta, because there was nothing to diff against yet.
-
-    Asserts the actual rendered string, not just the absence of other
-    branches' markers -- an absence check (`"in" not in speech.text or
-    ...`, `not speech.text.startswith(...)`) cannot fail on nonsense output
-    such as `"A ground and a truck."` for this exact scenario (one
-    differentiated, one still-`presence` member). `_group_composition_
-    clause` aggregates undifferentiated members instead of treating
-    `_unit_type_display`'s `"ground"` fallback as a real noun phrase."""
-    store, group = _cohering_group_store([("Ural truck", 1), ("Ural truck", 1)])
-    _mark_spoken_as_rendered(store, group, now_sim=0.0)
-    assert group.last_spoken_differentiated is False
-
-    # One member differentiates -- still a 2-member group (whether the
-    # differentiating observation refines an existing contact or founds a
-    # new one at this bearing is an `association_over_time` detail this
-    # test does not depend on; what matters is that *some* member is now
-    # past `presence` while the group's own `last_spoken_differentiated`
-    # is still `False`).
-    _add_observation_and_tick(
-        store,
-        obs_id="OBS_REFINE",
-        bearing_deg=0.0,
-        classification_raw="OP_TRUCK",
-        classification_level=2,
-        now_sim=1.0,
-    )
-    group = store.groups[0]
-    assert len(group.member_contact_ids) == 2
-    assert group.last_spoken_differentiated is False  # not updated until re-marked
-
-    speech = render_group_disclosure(store, group, now_sim=1.0)
-
-    assert speech is not None
-    # Full composition, not a delta clause -- the one differentiated
-    # member leads, the still-undifferentiated member is "something"
-    # (matching the user's own "SAM and something" example), not a
-    # counted noun phrase of its own. No indefinite article on "truck"
-    # either.
-    assert speech.text == "Truck and something."
-
-
 def _direct_contact(
     contact_id: str, x: float, z: float, *, class_raw: str, level: SpecificityLevel
 ) -> Contact:
@@ -3232,13 +3094,9 @@ def _store_with_direct_contacts(contacts: list[Contact]) -> ContactStore:
     return store
 
 
-def test_render_group_disclosure_new_class_arrival_is_a_delta() -> None:
-    """A newly arrived, differentiated member whose class was not already
-    known among the group's continuing members is always news -- composed
-    via `_group_composition_clause` over just the new arrival(s), suffixed
-    with the "in {clock} o'clock group" disambiguation (falling back to "in
-    the group" when no `EnrichmentContext`/`relative_now` exists to give a
-    clock position, as in this test)."""
+def test_render_group_disclosure_new_class_arrival_after_the_report_is_silent() -> None:
+    """A member of a new class arriving after the report is not news
+    (BL-B186): silent until the group grows a lot."""
     store = _store_with_direct_contacts(
         [
             _direct_contact(
@@ -3269,237 +3127,6 @@ def test_render_group_disclosure_new_class_arrival_is_a_delta() -> None:
 
     speech = render_group_disclosure(store, group, now_sim=1.0)
 
-    assert speech is not None
-    assert speech.text == "Armor, in the group."
-
-
-def _classified_facts(value: str, level: SpecificityLevel) -> dict[str, object]:
-    """The minimal `facts` shape `_is_air_defence` reads -- just the
-    `classification` sub-dict, since that is the only key it touches."""
-    return {"classification": {"value": value, "level": int(level)}}
-
-
-@pytest.mark.parametrize("op_class", sorted(AIR_DEFENSE_OP_CLASSES))
-def test_is_air_defence_recognises_a_class_level_belief(op_class: str) -> None:
-    """A belief held at *class* level carries the `OP_*` string itself,
-    which is what a contact holds before it is identified to type -- at
-    range, most of the time.
-
-    Resolving through `object_model.profile_for` (which keyword-matches
-    *type* designations) would put four of these five in the default
-    bucket -- `profile_for("OP_SRSAM")` and `profile_for("OP_LRSAM")` are
-    both `OP_GROUPSOMETHING`; only `OP_ZU23` passes, by accident (the
-    literal string matches `perception.object_model`'s own `"zu23"`
-    keyword entry). `_is_air_defence` must resolve through the lattice.
-
-    Parametrised over `AIR_DEFENSE_OP_CLASSES` itself rather than a
-    hand-copied list, so a class added to that set is covered here
-    without anyone remembering to add it."""
-    assert _is_air_defence(_classified_facts(op_class, SpecificityLevel.CLASS)) is True
-
-
-@pytest.mark.parametrize(
-    "type_name",
-    ["SA-6 Kub LN", "ZSU-23-4 Shilka", "Osa 9A33 ln", "S-300PS 40B6M tr"],
-)
-def test_is_air_defence_still_recognises_a_type_level_belief(type_name: str) -> None:
-    """Type-designation coverage, pinned so resolving through the lattice
-    cannot be a trade. `parent_class_of` delegates to `profile_for` for
-    anything that is not an `OP_*` string, so these resolve by keyword
-    match.
-
-    Every designation here is a real entry in `perception.object_model`'s
-    own keyword table, not a plausible-looking DCS type name -- a
-    fabricated one would answer `False` and read as a gap in the
-    predicate rather than as a bad fixture.
-
-    Enumerated rather than argued, over 1060 distinct candidate values --
-    all 10 declared `op_class` values, all 131 keyword entries in
-    `perception.object_model` (`_KEYWORD_PROFILES` 70 +
-    `_REPORTING_NAME_KEYWORD_PROFILES` 61), and all 595 real DCS type names
-    in `perception.reporting_names`' mapping plus its reporting-name
-    values: resolving through the lattice loses 0 air-defence verdicts
-    against `profile_for` and gains 4."""
-    assert _is_air_defence(_classified_facts(type_name, SpecificityLevel.TYPE)) is True
-
-
-@pytest.mark.parametrize(
-    ("value", "level"),
-    [
-        ("OP_TRUCK", SpecificityLevel.CLASS),
-        ("OP_ARMORED", SpecificityLevel.CLASS),
-        ("OP_INFANTRY", SpecificityLevel.CLASS),
-        ("BMP-2", SpecificityLevel.TYPE),
-        ("OP_GROUPSOMETHING", SpecificityLevel.CLASS),
-        ("ground", SpecificityLevel.PRESENCE),
-        ("unknown", SpecificityLevel.UNKNOWN),
-        ("Slava cruiser is not a ground unit", SpecificityLevel.TYPE),
-    ],
-)
-def test_is_air_defence_rejects_a_non_air_defence_belief(
-    value: str, level: SpecificityLevel
-) -> None:
-    """The negative half of the bar. A widened predicate that answered
-    `True` for everything would pass every test above, so the gain is only
-    meaningful alongside these: the default bucket, the unresolvable free
-    text, and the three non-air-defence classes all still answer `False`.
-
-    `"OP_GROUPSOMETHING"` is the interesting one -- `parent_class_of`
-    early-returns a non-default `OP_*` string, so the default bucket's own
-    name has to be excluded explicitly rather than falling out of the
-    `OP_` prefix test."""
-    assert _is_air_defence(_classified_facts(value, level)) is False
-
-
-def test_is_air_defence_answers_false_for_facts_without_a_classification() -> None:
-    """The one behavioural side effect of routing through `_summary_op_
-    class`: a `facts` dict with no (or a non-dict) `classification` now
-    answers `False` where it used to raise `KeyError`/`AssertionError`.
-
-    Strictly more lenient, and no caller relies on the raise -- both
-    push-path call sites check `_classification_level(facts)` first, which
-    would raise there instead. Pinned so the leniency is a recorded
-    decision rather than an accident of delegation."""
-    assert _is_air_defence({}) is False
-    assert _is_air_defence({"classification": None}) is False
-    assert _is_air_defence({"classification": {}}) is False
-    assert _is_air_defence({"classification": {"value": ""}}) is False
-
-
-def test_render_group_disclosure_air_defence_repeat_arrival_is_a_delta() -> None:
-    """ "More air defence is always news" (Correction 2) -- a second instance
-    of an *already-known* air-defence class still speaks a delta, unlike an
-    ordinary repeat."""
-    store = _store_with_direct_contacts(
-        [
-            _direct_contact(
-                "CONTACT_1",
-                0.0,
-                0.0,
-                class_raw="ZSU-23-4 Shilka",
-                level=SpecificityLevel.TYPE,
-            ),
-            _direct_contact(
-                "CONTACT_2",
-                10.0,
-                0.0,
-                class_raw="OP_TRUCK",
-                level=SpecificityLevel.CLASS,
-            ),
-        ]
-    )
-    group = store.groups[0]
-    _mark_spoken_as_rendered(store, group, now_sim=0.0)
-
-    new_shilka = _direct_contact(
-        "CONTACT_3", 20.0, 0.0, class_raw="ZSU-23-4 Shilka", level=SpecificityLevel.TYPE
-    )
-    store._contacts[new_shilka.id] = new_shilka  # type: ignore[attr-defined]
-    store._groups.reconcile(list(store._contacts.values()), now_sim=1.0)  # type: ignore[attr-defined]
-    group = store.groups[0]
-
-    speech = render_group_disclosure(store, group, now_sim=1.0)
-
-    assert speech is not None
-    # Bare type noun, no article -- matches the user's own "Shilka and
-    # zsu" worked example.
-    assert speech.text == "ZSU-23-4 Shilka, in the group."
-
-
-def test_render_group_disclosure_class_level_air_defence_repeat_arrival_is_a_delta() -> (
-    None
-):
-    """**Class-level air defence on the push path, call site 1 of 2** (the
-    new-arrival branch). Identical in shape to the type-level test above,
-    which is the point: `"ZSU-23-4 Shilka"` is a *type* designation
-    `object_model.profile_for` matches.
-
-    Hold the same belief at *class* level and a `profile_for`-based
-    predicate would see `OP_SRSAM` fall into the default bucket, so
-    `is_air_defence_repeat` would be `False`, so a second SAM joining a
-    group that already had one would be **silent** -- the exact scene
-    "more air defence is always news" exists to speak, in the state a
-    contact is actually in before it is identified to type."""
-    store = _store_with_direct_contacts(
-        [
-            _direct_contact(
-                "CONTACT_1",
-                0.0,
-                0.0,
-                class_raw="OP_SRSAM",
-                level=SpecificityLevel.CLASS,
-            ),
-            _direct_contact(
-                "CONTACT_2",
-                10.0,
-                0.0,
-                class_raw="OP_TRUCK",
-                level=SpecificityLevel.CLASS,
-            ),
-        ]
-    )
-    group = store.groups[0]
-    _mark_spoken_as_rendered(store, group, now_sim=0.0)
-
-    new_sam = _direct_contact(
-        "CONTACT_3", 20.0, 0.0, class_raw="OP_SRSAM", level=SpecificityLevel.CLASS
-    )
-    store._contacts[new_sam.id] = new_sam  # type: ignore[attr-defined]
-    store._groups.reconcile(list(store._contacts.values()), now_sim=1.0)  # type: ignore[attr-defined]
-    group = store.groups[0]
-    assert new_sam.id in group.member_contact_ids
-
-    speech = render_group_disclosure(store, group, now_sim=1.0)
-
-    assert speech is not None
-    assert speech.text == "Short range SAM, in the group."
-
-
-def test_render_group_disclosure_class_level_air_defence_among_unreported_is_a_delta() -> (
-    None
-):
-    """**Class-level air defence on the push path, call site 2 of 2** (the
-    `never_spoken_partially_covered` branch -- a group whose members were
-    each announced individually, so the grouping itself is not news).
-
-    Two SAMs already reported, a third never reported. Its class is
-    already known among the reported pair, so only `is_air_defence_repeat`
-    can carry it -- a `profile_for`-based predicate would make the whole
-    call return `None`. Tested separately because the two branches build
-    `known_classes` from different member sets and a fix to one would not
-    show up in the other."""
-    store, group = _cohering_group_store(
-        [("OP_SRSAM", 2), ("OP_SRSAM", 2), ("OP_SRSAM", 2)]
-    )
-    member_ids = sorted(group.member_contact_ids)
-    already_reported = frozenset(member_ids[:2])
-
-    speech = render_group_disclosure(
-        store, group, now_sim=0.0, already_reported_contact_ids=already_reported
-    )
-
-    assert speech is not None
-    assert speech.text == "Short range SAM, in the group."
-
-
-def test_render_group_disclosure_non_air_defence_among_unreported_is_silent() -> None:
-    """The bound on the call site above. Same shape, same branch, a
-    non-air-defence class: three trucks, two already reported, so the
-    third's class is already known and nothing carries it. Silent --
-    "one more truck makes no difference" still holds.
-
-    Without this, call site 2's air-defence test would also pass under a
-    predicate that answered `True` for everything."""
-    store, group = _cohering_group_store(
-        [("OP_TRUCK", 2), ("OP_TRUCK", 2), ("OP_TRUCK", 2)]
-    )
-    member_ids = sorted(group.member_contact_ids)
-    already_reported = frozenset(member_ids[:2])
-
-    speech = render_group_disclosure(
-        store, group, now_sim=0.0, already_reported_contact_ids=already_reported
-    )
-
     assert speech is None
 
 
@@ -3521,6 +3148,139 @@ def test_render_group_disclosure_non_air_defence_repeat_arrival_is_silent() -> N
     group = store.groups[0]
 
     assert render_group_disclosure(store, group, now_sim=1.0) is None
+
+
+def test_render_group_disclosure_re_reports_a_group_that_grew_a_lot() -> None:
+    """BL-B186 U4: a reported pair that doubles to four is reported whole
+    again."""
+    store = _store_with_direct_contacts(
+        [
+            _direct_contact(
+                f"CONTACT_{i}",
+                10.0 * i,
+                0.0,
+                class_raw="OP_TRUCK",
+                level=SpecificityLevel.CLASS,
+            )
+            for i in (1, 2)
+        ]
+    )
+    _mark_spoken_as_rendered(store, store.groups[0], now_sim=0.0)
+    for i in (3, 4):
+        contact = _direct_contact(
+            f"CONTACT_{i}",
+            10.0 * i,
+            0.0,
+            class_raw="OP_TRUCK",
+            level=SpecificityLevel.CLASS,
+        )
+        store._contacts[contact.id] = contact  # type: ignore[attr-defined]
+    store._groups.reconcile(list(store._contacts.values()), now_sim=1.0)  # type: ignore[attr-defined]
+
+    speech = render_group_disclosure(store, store.groups[0], now_sim=1.0)
+
+    assert speech is not None
+    assert speech.text == "Group, four trucks."
+
+
+@pytest.mark.parametrize(
+    ("reported", "current", "expected"),
+    [
+        (2, 4, True),
+        (2, 3, False),
+        (3, 6, True),
+        (6, 8, False),
+        (1, 2, False),
+        (1, 3, True),
+    ],
+)
+def test_group_grew_a_lot_needs_double_and_two_more(
+    reported: int, current: int, expected: bool
+) -> None:
+    assert group_grew_a_lot(reported, current) is expected
+
+
+def _report_facts(
+    value: str, level: str, iff: dict[str, object] | None
+) -> dict[str, object]:
+    facts: dict[str, object] = {
+        "id": value,
+        "classification": {"value": value, "level": level},
+        "relative_now": {"clock_position": 2, "range_m": 1500.0},
+    }
+    if iff is not None:
+        facts["iff"] = iff
+    return facts
+
+
+_FRIENDLY = {"verdict": "friendly", "strength": "plain"}
+
+
+@pytest.mark.parametrize(
+    ("members", "iff", "expected"),
+    [
+        (
+            [("OP_ARMORED", "class"), ("BMP-2", "type")],
+            _FRIENDLY,
+            "Friendly group, 2 o'clock, close, armor.",
+        ),
+        (
+            [("OP_INFANTRY", "class"), ("OP_INFANTRY", "class")],
+            _FRIENDLY,
+            "Friendly group, 2 o'clock, close, infantry.",
+        ),
+        (
+            [("OP_ARMORED", "class"), ("OP_TRUCK", "class")],
+            _FRIENDLY,
+            "Friendly group, 2 o'clock, close, vehicles.",
+        ),
+        (
+            [("ground", "presence"), ("ground", "presence")],
+            _FRIENDLY,
+            "Friendly group, 2 o'clock, close.",
+        ),
+        (
+            [("OP_ARMORED", "class"), ("OP_ARMORED", "class")],
+            {"verdict": "friendly", "strength": "suspected"},
+            "Probably friendly group, 2 o'clock, close, armor.",
+        ),
+        (
+            [("OP_ARMORED", "class"), ("OP_ARMORED", "class")],
+            {**_FRIENDLY, "callsign": "Dagger"},
+            "Friendly group, 2 o'clock, close, that's Dagger.",
+        ),
+        (
+            [("OP_ARMORED", "class"), ("OP_TRUCK", "class")],
+            {"verdict": "enemy", "strength": "plain"},
+            "Enemy group, 2 o'clock, close, armor and truck.",
+        ),
+        (
+            [("OP_ARMORED", "class"), ("OP_TRUCK", "class")],
+            None,
+            "Group, 2 o'clock, close, armor and truck.",
+        ),
+    ],
+)
+def test_whole_group_report_wording(
+    members: list[tuple[str, str]], iff: dict[str, object] | None, expected: str
+) -> None:
+    """BL-B186's report table: where first; a friendly group gets a broad
+    kind or its briefed callsign, never a per-unit breakdown; U5 keeps the
+    enemy word."""
+    _, group = _cohering_group_store(
+        [("Ural truck", 1), ("Ural truck", 1), ("Ural truck", 1)]
+    )
+    member_facts = [_report_facts(value, level, iff) for value, level in members]
+    differentiated = any(level not in ("presence", "unknown") for _, level in members)
+
+    text, signature = _render_full_group_composition(
+        member_facts,
+        differentiated,
+        group,  # type: ignore[arg-type]
+    )
+
+    assert text == expected
+    assert "o'clock" not in signature
 
 
 def test_render_group_disclosure_departure_only_is_silent() -> None:
@@ -3586,7 +3346,7 @@ def test_render_group_disclosure_speaks_moving_direction_when_established() -> N
     speech = render_group_disclosure(store, group, now_sim=0.0)
 
     assert speech is not None
-    assert speech.text == "Group, moving north."
+    assert speech.text == "Group, three contacts, moving north."
 
 
 def test_render_group_disclosure_moving_direction_combines_with_clock_range(
@@ -3674,7 +3434,7 @@ def test_render_group_disclosure_extent_guard_suppresses_the_clock_range_clause_
     assert speech is not None
     assert "o'clock" not in speech.text
     assert "moving" not in speech.text
-    assert speech.text == "Group."
+    assert speech.text == "Group, three contacts."
 
 
 def test_render_group_disclosure_stopped_group_speaks_no_direction() -> None:
