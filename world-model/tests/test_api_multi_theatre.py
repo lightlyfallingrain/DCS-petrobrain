@@ -125,6 +125,18 @@ def test_describe_position_swaps_store_per_request_theatre(
     assert syria_body["lat"] != afghanistan_body["lat"]
 
 
+def test_case_variants_of_a_theatre_share_one_connection(
+    running_server: WorldModelAPIServer,
+) -> None:
+    for theatre in (_SYRIA, _SYRIA.upper(), _SYRIA.lower()):
+        status, _body = _get(
+            running_server, f"/describe_position?x=0&z=0&theatre={theatre}"
+        )
+        assert status == 200
+    cache = running_server._theatre_cache
+    assert cache is not None and len(cache._connections) == 1
+
+
 def test_find_place_by_name_swaps_store_per_request_theatre(
     running_server: WorldModelAPIServer,
 ) -> None:

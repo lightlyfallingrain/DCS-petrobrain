@@ -308,3 +308,22 @@ def test_a_refresh_replaces_the_full_builds_rows_and_keeps_others(
     assert count_kind(path, "named_place") == 1 + 1
     assert count_kind(path, "navaid") == 9
     assert count_kind(path, "airfield") == 1
+
+
+def test_an_existing_probe_store_serves_its_terrain_in_another_case(
+    tmp_path: Path,
+) -> None:
+    """A probe store gathered as "Syria" reopens for a mission's "syria":
+    terrain files are refreshed and gathering goes on."""
+    first = _serving(_GatherCollector(theatre="Syria"))
+    gatherer = _gatherer(tmp_path, first, store=False)  # type: ignore[arg-type]
+    gatherer.step()
+    gatherer.close()
+    second = _serving(_GatherCollector(theatre="syria"))
+    gatherer = _gatherer(tmp_path, second, store=False)  # type: ignore[arg-type]
+    gatherer.step()
+    gatherer.close()
+    assert len(second.requests) == 1  # type: ignore[attr-defined]
+    store = sqlite3.connect(theatre_store_path(tmp_path, "Syria"))
+    assert file_version(store, "towns.lua") == "v1"
+    store.close()

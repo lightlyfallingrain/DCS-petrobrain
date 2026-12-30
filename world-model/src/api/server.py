@@ -169,7 +169,7 @@ def _require_theatre(params: dict[str, str], bound_theatre: str) -> None:
     theatre = params.get("theatre")
     if theatre is None:
         raise ValueError("missing required query param 'theatre'")
-    if theatre != bound_theatre:
+    if not same_theatre(theatre, bound_theatre):
         raise ValueError(
             f"theatre {theatre!r} does not match this server's bound theatre "
             f"{bound_theatre!r}"
@@ -337,12 +337,13 @@ class _TheatreConnectionCache:
         self._connections: dict[str, sqlite3.Connection] = {}
 
     def resolve(self, theatre: str) -> sqlite3.Connection | str:
-        cached = self._connections.get(theatre)
-        if cached is not None:
-            return cached
-
         if not is_theatre_name(theatre):
             return f"theatre {theatre[:64]!r} is not a theatre name"
+        # One connection per terrain, whatever case a request spells it in.
+        key = theatre.casefold()
+        cached = self._connections.get(key)
+        if cached is not None:
+            return cached
 
         db_path = self._world_model_dir / f"{theatre.lower()}-full.sqlite"
         try:
@@ -377,7 +378,7 @@ class _TheatreConnectionCache:
             conn.close()
             return f"theatre {theatre!r} has no projection: not registered, none in {db_path}"
 
-        self._connections[theatre] = conn
+        self._connections[key] = conn
         return conn
 
     def probe_path(self, theatre: str) -> Path:

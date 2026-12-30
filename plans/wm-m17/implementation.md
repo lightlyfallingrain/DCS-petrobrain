@@ -3,8 +3,8 @@
 Petrobrain is a single-player DCS World video game add-on; nothing controls real hardware.
 
 - Role: implementer. Branch `feature/wm-m17`; revision is the commit holding this file.
-- Status: findings of the review (`85c67207`) and re-review (`8c5b1069`) addressed; re-review
-  requested.
+- Status: findings of the review (`85c67207`) and re-reviews (`8c5b1069`, `766a91a4`) addressed;
+  re-review requested.
 
 ## Coverage
 
@@ -27,6 +27,9 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
 | P3 name identity | Case: theatre names compare ignoring case wherever read: collector folder lookup, `dcs_coords` registry (`projection_for`, `known_good_projection`), store-region checks in body-layer and the API (`store.theatre.same_theatre`). No store is rewritten, so nothing depends on gather seeing the mission first. Other spelling: not resolved, see limits | `test_a_terrain_spelled_in_another_case_is_one_terrain` (fitted + registered), `test_maybe_switch_theatre_takes_a_store_spelling_its_terrain_in_another_case` (before gather), `test_theatre_names_match_ignoring_case`, API `ELSEWHERE` case, `test_dcs_files_route_lists_terrains_and_answers_unchanged_files` |
 | R1 first-mission race (re-review) | Superseded rename removed; body-layer accepts the folder-spelled store at once | as P3 |
 | R2 registered alias (re-review) | Registry lookup ignores case, so `syria` keeps Syria's known-good projection | `test_a_terrain_spelled_in_another_case_is_one_terrain[Syria-syria]` |
+| R3 probe store case (re-review 2) | Probe identity compares the theatre ignoring case on write and read (`probe_store.schema.identity_matches`); chunk size and spacing stay exact | `test_an_existing_probe_store_serves_its_terrain_in_another_case` (fails without the fix), `test_open_probe_store_accepts_its_theatre_in_another_case`, `test_describe_position_probe_store_answers_for_its_theatre_in_another_case` |
+| R4 API connection per case (re-review 2) | Cache keyed by the case-folded name, after the name check | `test_case_variants_of_a_theatre_share_one_connection` |
+| R5 single-theatre API (re-review 2) | `_require_theatre` uses `same_theatre` | `test_describe_position_accepts_the_bound_theatre_in_another_case` |
 | P4 same-second change | `ETag` = nanosecond mtime + size replaces whole-second `Last-Modified` | same aircraft-layer test (0.8 s apart within one second) |
 
 ## Deviations from plan
@@ -39,7 +42,7 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
 
 - dcs-coords 80 passed (ruff, mypy clean). `--verify` PASS: world-model, aircraft-layer,
   body-layer, mission-interpreter.
-- Full suites: world-model 746, body-layer 5299, mission-interpreter 624 passed; aircraft-layer
+- Full suites: world-model 751, body-layer 5299, mission-interpreter 624 passed; aircraft-layer
   2497 passed, 1 failure that also fails on `main` (`test_flight_control_one_law_gate`, 1e-12
   float drift; untouched here).
 

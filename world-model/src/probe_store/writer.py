@@ -25,6 +25,7 @@ from .schema import (
     PROBE_SPACING_M,
     check_probe_schema_version,
     create_probe_schema,
+    identity_matches,
     migrate_probe_schema,
 )
 
@@ -82,7 +83,7 @@ def open_probe_store(
     mismatches = {
         key: (stored.get(key), requested[key])
         for key in IDENTITY_META_KEYS
-        if stored.get(key) != requested[key]
+        if not identity_matches(key, stored.get(key), requested[key])
     }
     if mismatches:
         conn.close()
