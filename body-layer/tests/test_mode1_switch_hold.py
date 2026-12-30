@@ -28,7 +28,7 @@ from belief.mode1_switch_hold import (
 
 @pytest.fixture(scope="module")
 def registry() -> Mapping[str, EffectorDef]:
-    _sequences, registries, had_errors, _polled = body_module._load_effector_config()
+    registries, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
     return registries["mi-24p"]
 
@@ -161,9 +161,7 @@ def test_only_the_operator_damper_on(registry: Mapping[str, EffectorDef]) -> Non
 def test_a_queued_hold_table_is_found(registry: Mapping[str, EffectorDef]) -> None:
     state = EffectorRunState()
     assert not hold_table_queued(state)
-    other = make_effector_table(
-        [SwitchRow(None, "observ", "on", "", "")], None, "rule", registry
-    )
+    other = make_effector_table([SwitchRow("observ", "on")], None, "rule", registry)
     state = enqueue_table(state, other, 1.0)
     assert not hold_table_queued(state)
     state = enqueue_table(

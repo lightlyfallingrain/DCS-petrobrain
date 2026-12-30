@@ -102,7 +102,7 @@ def test_effector_write_rule_runs_end_to_end_through_the_real_sandbox(
     # 2. `advance` processes the ad hoc run -- a real write, since the
     # fake client reports "observ" currently off.
     client = _FakeAircraftClient(read_values={886: 0.0})
-    engine_state = advance(engine_state, 0.0, _client(client), {}, _REGISTRY)
+    engine_state = advance(engine_state, 0.0, _client(client), _REGISTRY)
     assert client.writes == [(7, 3002, 1.0)]
     assert engine_state.spoken == ("Observ on.",)
     assert engine_state.ad_hoc_runs == {}
@@ -337,7 +337,7 @@ def test_a_write_that_never_gets_a_readback_is_silently_retried(
     assert outcome.lines == []
 
     client = cast(AircraftLayerClient, _AlwaysFailsClient())
-    engine_state = advance(engine_state, 0.0, client, {}, _REGISTRY)
+    engine_state = advance(engine_state, 0.0, client, _REGISTRY)
     assert engine_state.spoken == ()
     assert engine_state.ad_hoc_runs["req-1"].status == "failed_write"
 

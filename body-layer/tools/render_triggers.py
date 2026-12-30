@@ -1,13 +1,7 @@
-"""Renders `body-layer/config/sequences/triggers.md`, the list of every
-effector-sequence trigger a `*.md` sequence file's `run-on-trigger`
-header cell may name -- user: *"add a file which lists (and short
-description) of the available triggers. It must be kept up to date as
-triggers are added (or removed)."*
+"""Render the built-in cockpit events available to Lua trigger rules.
 
-Triggers are a code enumeration, not a per-aircraft thing (every
-aircraft's sequence files draw from the same `EffectorTrigger`), so this
-file sits at `config/sequences/` root, one level above the per-aircraft
-directories `render_switch_reference.py` writes into.
+The catalog lives at `config/sequences/triggers.md` alongside the
+per-aircraft registry and reference directories.
 
 **Single source of truth**: `belief.effector_sequences.EffectorTrigger`
 and `TRIGGER_INFO`. This tool imports them directly rather than
@@ -61,28 +55,14 @@ def render_markdown() -> str:
         ),
         "Regenerate with: `python tools/render_triggers.py --write`",
         "",
-        "Every trigger a sequence file's `run-on-trigger` header cell may name,",
-        "one row per trigger. A trigger fires on the **transition** into the",
-        "state it names, never while that state merely holds -- `takeoff` fires",
-        "the instant the aircraft leaves the ground, not for every poll it stays",
-        "airborne. Sequences for one trigger queue per trigger (firing a",
-        "trigger that is already running queues a re-run; it never runs two",
-        "copies at once, and never collides with a different trigger's own",
-        "queue). A sequence file naming a trigger not listed here is a bad",
-        "file -- see `belief.effector_sequences.load_sequences`.",
+        "Bind an event with `when.trigger(trigger, role, handler)`. Each bound",
+        "handler runs once per delivered firing for the current crew role.",
+        "The `aircraft` option limits a rule to the matching aircraft.",
         "",
-        "A file's own switches (and any condition's) are read once when its",
-        "trigger fires, and again after each `wait_s(...)` row -- never on a",
-        "standing per-poll feed (`plans/effector-sequences/plan.md` Stage 4).",
-        "",
-        "Rule files bind these same names with `when.trigger(<trigger>,",
-        "<role>, handler)` -- every bound handler runs once per firing; see",
-        '`config/rules/README.md`, "Trigger rules and effector tables".',
-        "",
-        "Sequence files are per aircraft (`config/sequences/<type>/`): a",
-        "trigger runs only the flown aircraft's own files, and none before",
-        "the mission's aircraft is known -- `mission-start` waits for it.",
-        "A rule with the `aircraft` option runs only on its aircraft.",
+        "Effector tables from the handlers join the shared queue in order.",
+        "The engine reads their switches once before a row needs the snapshot,",
+        "then again after a wait if another row needs a snapshot.",
+        "See [Trigger rules and effector tables](../rules/README.md#trigger-rules-and-effector-tables).",
         "",
         "| Trigger | Fires when | Cardinality |",
         "| --- | --- | --- |",

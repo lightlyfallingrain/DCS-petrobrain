@@ -43,11 +43,15 @@ from belief.crew_console import CONFIG_ERROR_LINE, CrewConsole
 from belief.crew_state import CrewState
 from belief.effector_engine import (
     EFFECTOR_SEQUENCE_STEP_DELAY_S,
-    PETROVICH_ROLE,
     EffectorTrigger,
 )
-from belief.effector_registry import EffectorDef, RegistryError
-from belief.effector_sequences import SequenceError, SequenceFile, SwitchRow, WaitRow
+from belief.effector_registry import EffectorDef, PolledSet, RegistryError
+from belief.effector_sequences import (
+    EffectorTable,
+    SwitchRow,
+    WaitRow,
+    make_effector_table,
+)
 from belief.mission_phase import (
     CompactRoutePoint,
     MissionPhaseTracker,
@@ -819,38 +823,72 @@ class FakeConsoleAircraftClient:
         self.reset_writes.append(epoch)
 
 
-#: A frozen copy of `config/sequences/` (one `mi-24p/` subdirectory).
-#: Tests that pin which switches a sequence writes use this rather than the
-#: shipped files, so the user can keep editing the shipped sequences and
-#: effectors without breaking them -- user's rule: "My sequence edits must
-#: not break tests." Only `test_shipped_effector_config_loads_without_errors`
-#: reads the real files.
 _FIXTURE_SEQUENCES_DIR = Path(__file__).parent / "fixtures" / "effector_config"
-
-_fixture_effector_config_cache: (
-    tuple[dict[tuple[str, str, str], Any], dict[str, Any]] | None
-) = None
+PETROVICH_ROLE = "copilot"
 
 
 def _fixture_effector_config() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
-    """The frozen fixture copy of the `config/sequences/mi-24p/`
-    sequences + registry -- loaded once and cached (module-level, not an
-    `lru_cache`, so it stays a plain dict a test can pass straight into
-    `_run_crew_text_poll_loop`'s own `effector_sequences`/
-    `effector_registry` kwargs). Every poll-loop test that exercises a real
-    effector write needs this -- passing neither leaves the engine with
-    nothing loaded, so every trigger fires into nothing and a test
-    asserting "zero writes" would pass for the wrong reason."""
-    global _fixture_effector_config_cache
-    if _fixture_effector_config_cache is None:
-        sequences, registries, had_errors, _polled = body_module._load_effector_config(
-            _FIXTURE_SEQUENCES_DIR
-        )
-        assert not had_errors, "the fixture effector config has load errors"
-        _fixture_effector_config_cache = (sequences, registries["mi-24p"])
-    return _fixture_effector_config_cache
+    """Frozen cockpit payloads keep loop tests independent of shipped rule edits."""
+    registries, had_errors, _polled = body_module._load_effector_config(
+        _FIXTURE_SEQUENCES_DIR
+    )
+    assert not had_errors, "the fixture effector config has load errors"
+    registry = registries["mi-24p"]
+    rows_by_binding = {
+        ("Mi-24P", "copilot", "observ-off"): ([SwitchRow("observ", "off", "")], None),
+        ("Mi-24P", "copilot", "observ-on"): ([SwitchRow("observ", "on", "")], None),
+        ("Mi-24P", "copilot", "takeoff"): (
+            [
+                SwitchRow("missile_power", "on", ""),
+                SwitchRow("cplr_distr", "on", ""),
+                SwitchRow("sight_power", "on", ""),
+                SwitchRow("scho_pwr_b1", "on", ""),
+            ],
+            None,
+        ),
+        ("Mi-24P", "copilot", "weapons-arm"): (
+            [SwitchRow("weapon_safety", "armed", "")],
+            None,
+        ),
+        ("Mi-24P", "copilot", "weapons-safe"): (
+            [SwitchRow("weapon_safety", "safe", "")],
+            None,
+        ),
+        ("Mi-24P", "copilot", "mission-start-in-air"): (
+            [
+                SwitchRow("rwr_signal", "off", ""),
+                SwitchRow("sight_grid_brightness", "third", ""),
+                SwitchRow("intercom_1", "on", ""),
+                SwitchRow("intercom_2", "on", ""),
+            ],
+            None,
+        ),
+    }
+    tables = {
+        key: make_effector_table(rows, step, "fixture.lua", registry)
+        for key, (rows, step) in rows_by_binding.items()
+    }
+    return tables, registry
+
+
+def _bind_effector_tables(
+    runner: ConsolePerceptionRunner,
+    console: CrewConsole,
+    tables: dict[tuple[str, str, str], EffectorTable],
+) -> None:
+    def dispatch(trigger: str, role: str) -> tuple[list[str], bool]:
+        config = runner.aircraft_config
+        if config is not None:
+            table = tables.get((config.type_name, role, trigger))
+            if table is not None:
+                console.queue_effector_table(
+                    replace(table, origin=EffectorTrigger(trigger))
+                )
+        return [], False
+
+    console.trigger_rule_runner = dispatch
 
 
 @pytest.fixture(autouse=True)
@@ -6167,6 +6205,7 @@ def test_takeoff_runs_the_guidance_unit_power_up_sequence_through_the_real_poll_
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     crew_console.output = io.StringIO()
     effector_sequences, effector_registry = _fixture_effector_config()
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -6181,7 +6220,6 @@ def test_takeoff_runs_the_guidance_unit_power_up_sequence_through_the_real_poll_
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -6317,6 +6355,7 @@ def test_guidance_unit_ready_is_silent_on_a_warm_air_start_through_the_real_poll
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     crew_console.output = io.StringIO()
     effector_sequences, effector_registry = _fixture_effector_config()
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -6331,7 +6370,6 @@ def test_guidance_unit_ready_is_silent_on_a_warm_air_start_through_the_real_poll
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -6402,6 +6440,7 @@ def test_guidance_unit_ready_speaks_again_after_a_power_cycle_through_the_real_p
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     crew_console.output = io.StringIO()
     effector_sequences, effector_registry = _fixture_effector_config()
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -6416,7 +6455,6 @@ def test_guidance_unit_ready_speaks_again_after_a_power_cycle_through_the_real_p
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -6506,6 +6544,7 @@ def test_second_takeoff_in_the_same_mission_does_not_rerun_the_power_up(
     )
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     effector_sequences, effector_registry = _fixture_effector_config()
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -6520,7 +6559,6 @@ def test_second_takeoff_in_the_same_mission_does_not_rerun_the_power_up(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -6603,6 +6641,7 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
     # this state before the sequence is set up to complete.
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     effector_sequences, effector_registry = _fixture_effector_config()
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -6617,7 +6656,6 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -6700,31 +6738,23 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
 
 
 def _effector_config_with_speaking_weapons_arm() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
-    """The real committed registry/sequences, plus a `weapons-arm` row
-    that carries a `petrovich-says` cell -- unlike
-    `_fixture_effector_config`'s own frozen copy, whose rows carry none. A
-    fresh dict copy, same shape as
-    `_effector_config_with_mission_start_sequences`."""
-    sequences, registry = _fixture_effector_config()
-    merged = dict(sequences)
+    """Isolate a speaking row from unrelated startup tables."""
+    _tables, registry = _fixture_effector_config()
+    merged = {}
     merged[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.WEAPONS_ARM.value)] = (
-        SequenceFile(
-            aircraft=AIRCRAFT,
-            petrovich_role=PETROVICH_ROLE,
-            trigger=EffectorTrigger.WEAPONS_ARM.value,
+        EffectorTable(
             rows=(
                 SwitchRow(
-                    condition=None,
                     effector="weapon_safety",
                     value="armed",
                     petrovich_says="weapons armed",
-                    comment="",
                 ),
             ),
-            source_path=Path("fake-weapons-arm.md"),
             read_args=frozenset({673}),
+            step_delay_s=None,
+            label="fake-weapons-arm.lua",
         )
     )
     return merged, registry
@@ -6741,8 +6771,7 @@ def test_weapons_armed_sequence_row_speaks_through_the_real_poll_loop(
     above), the line comes from the engine. Spoken exactly once even after
     several more polls once the row has already completed -- the command
     fires the trigger once, the completed run leaves
-    `EffectorTrigger.WEAPONS_ARM` out of `state.runs`, and `advance` never
-    re-reports a line for a trigger that is not currently running."""
+    no pending table, and `advance` does not report its line again."""
     db_path = tmp_path / "region.sqlite"
     conn = open_for_build(db_path)
     conn.close()
@@ -6758,6 +6787,7 @@ def test_weapons_armed_sequence_row_speaks_through_the_real_poll_loop(
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     crew_console.output = io.StringIO()
     effector_sequences, effector_registry = _effector_config_with_speaking_weapons_arm()
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -6772,7 +6802,6 @@ def test_weapons_armed_sequence_row_speaks_through_the_real_poll_loop(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -6834,7 +6863,7 @@ def test_weapons_armed_sequence_row_speaks_through_the_real_poll_loop(
 
 
 def _effector_config_with_mission_start_sequences() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
     """The real committed registry/takeoff/OBSERV/weapons files, plus one
     synthetic one-row sequence each for `MISSION_START` (writes `observ`)
@@ -6845,39 +6874,19 @@ def _effector_config_with_mission_start_sequences() -> tuple[
     sequences, registry = _fixture_effector_config()
     merged = dict(sequences)
     merged[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.MISSION_START.value)] = (
-        SequenceFile(
-            aircraft=AIRCRAFT,
-            petrovich_role=PETROVICH_ROLE,
-            trigger=EffectorTrigger.MISSION_START.value,
-            rows=(
-                SwitchRow(
-                    condition=None,
-                    effector="observ",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-            source_path=Path("fake-mission-start.md"),
+        EffectorTable(
+            rows=(SwitchRow(effector="observ", value="on"),),
             read_args=frozenset({886}),
+            step_delay_s=None,
+            label="fake-mission-start.lua",
         )
     )
     merged[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.MISSION_START_IN_AIR.value)] = (
-        SequenceFile(
-            aircraft=AIRCRAFT,
-            petrovich_role=PETROVICH_ROLE,
-            trigger=EffectorTrigger.MISSION_START_IN_AIR.value,
-            rows=(
-                SwitchRow(
-                    condition=None,
-                    effector="weapon_safety",
-                    value="armed",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-            source_path=Path("fake-mission-start-in-air.md"),
+        EffectorTable(
+            rows=(SwitchRow(effector="weapon_safety", value="armed"),),
             read_args=frozenset({673}),
+            step_delay_s=None,
+            label="fake-mission-start-in-air.lua",
         )
     )
     return merged, registry
@@ -6939,6 +6948,7 @@ def test_ground_mission_start_fires_mission_start_only(tmp_path: Path) -> None:
     effector_sequences, effector_registry = (
         _effector_config_with_mission_start_sequences()
     )
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -6953,7 +6963,6 @@ def test_ground_mission_start_fires_mission_start_only(tmp_path: Path) -> None:
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -7025,6 +7034,7 @@ def test_air_mission_start_fires_both_mission_start_triggers_not_takeoff(
     effector_sequences, effector_registry = (
         _effector_config_with_mission_start_sequences()
     )
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -7039,7 +7049,6 @@ def test_air_mission_start_fires_both_mission_start_triggers_not_takeoff(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -7099,6 +7108,7 @@ def test_air_start_then_land_then_takeoff_fires_takeoff_once(tmp_path: Path) -> 
     effector_sequences, effector_registry = (
         _effector_config_with_mission_start_sequences()
     )
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -7113,7 +7123,6 @@ def test_air_start_then_land_then_takeoff_fires_takeoff_once(tmp_path: Path) -> 
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -7207,6 +7216,7 @@ def test_brain_warms_at_once_on_an_air_start_and_again_on_takeoff(
     effector_sequences, effector_registry = (
         _effector_config_with_mission_start_sequences()
     )
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -7221,7 +7231,6 @@ def test_brain_warms_at_once_on_an_air_start_and_again_on_takeoff(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -7387,6 +7396,7 @@ def test_body_layer_start_mid_mission_fires_neither_mission_start_trigger(
     effector_sequences, effector_registry = (
         _effector_config_with_mission_start_sequences()
     )
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -7401,7 +7411,6 @@ def test_body_layer_start_mid_mission_fires_neither_mission_start_trigger(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -7445,6 +7454,7 @@ def test_second_mission_restart_fires_both_triggers_again(tmp_path: Path) -> Non
     effector_sequences, effector_registry = (
         _effector_config_with_mission_start_sequences()
     )
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -7459,7 +7469,6 @@ def test_second_mission_restart_fires_both_triggers_again(tmp_path: Path) -> Non
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -7536,6 +7545,7 @@ def test_stale_telemetry_at_mission_restart_does_not_decide_airborne(
     effector_sequences, effector_registry = (
         _effector_config_with_mission_start_sequences()
     )
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -7550,7 +7560,6 @@ def test_stale_telemetry_at_mission_restart_does_not_decide_airborne(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -7673,6 +7682,7 @@ def test_baseline_collision_resolves_via_bounded_fallback(tmp_path: Path) -> Non
     effector_sequences, effector_registry = (
         _effector_config_with_mission_start_sequences()
     )
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -7687,7 +7697,6 @@ def test_baseline_collision_resolves_via_bounded_fallback(tmp_path: Path) -> Non
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -7788,6 +7797,7 @@ def test_no_fresh_sample_fallback_fires_mission_start_only_then_real_takeoff(
     effector_sequences, effector_registry = (
         _effector_config_with_mission_start_sequences()
     )
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -7802,7 +7812,6 @@ def test_no_fresh_sample_fallback_fires_mission_start_only_then_real_takeoff(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -7932,6 +7941,7 @@ def test_takeoff_suppression_ends_cleanly_after_no_fresh_sample_fallback(
     effector_sequences, effector_registry = (
         _effector_config_with_mission_start_sequences()
     )
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -7946,7 +7956,6 @@ def test_takeoff_suppression_ends_cleanly_after_no_fresh_sample_fallback(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -8064,7 +8073,7 @@ def test_shipped_effector_config_loads_without_errors() -> None:
     a sequence or adding an effector does not break it; a malformed row
     or a misspelt effector name does, since in flight that drops the
     whole sequence file."""
-    _sequences, _registry, had_errors, _polled = body_module._load_effector_config()
+    _registry, had_errors, _polled = body_module._load_effector_config()
 
     assert had_errors is False
 
@@ -8080,7 +8089,7 @@ def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:
     toggle, not `blind_write`, since blind-writing a 2-position switch
     could land it the wrong way, a risk a momentary press does not
     carry."""
-    _sequences, registries, had_errors, _polled = body_module._load_effector_config()
+    registries, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
     registry = registries["mi-24p"]
 
@@ -8100,7 +8109,7 @@ def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:
 
 
 def test_load_effector_config_round_trips_the_fixture_files() -> None:
-    sequences, registries, had_errors, _polled = body_module._load_effector_config(
+    registries, had_errors, _polled = body_module._load_effector_config(
         _FIXTURE_SEQUENCES_DIR
     )
     registry = registries["mi-24p"]
@@ -8118,14 +8127,6 @@ def test_load_effector_config_round_trips_the_fixture_files() -> None:
         "intercom_1",
         "intercom_2",
     }
-    assert set(sequences) == {
-        ("Mi-24P", "copilot", "takeoff"),
-        ("Mi-24P", "copilot", "observ-on"),
-        ("Mi-24P", "copilot", "observ-off"),
-        ("Mi-24P", "copilot", "weapons-arm"),
-        ("Mi-24P", "copilot", "weapons-safe"),
-        ("Mi-24P", "copilot", "mission-start-in-air"),
-    }
 
 
 def test_load_effector_config_logs_the_unverified_effector(
@@ -8134,8 +8135,8 @@ def test_load_effector_config_logs_the_unverified_effector(
     """`EffectorDef.unverified` (`cplr_distr`) is surfaced as one startup
     `INFO` line."""
     with caplog.at_level(logging.INFO, logger="body"):
-        _sequences, registries, _had_errors, _polled = (
-            body_module._load_effector_config(_FIXTURE_SEQUENCES_DIR)
+        registries, _had_errors, _polled = body_module._load_effector_config(
+            _FIXTURE_SEQUENCES_DIR
         )
         registry = registries["mi-24p"]
 
@@ -8149,10 +8150,7 @@ def test_load_effector_config_logs_the_unverified_effector(
 def test_load_effector_config_aggregates_errors_from_both_loaders(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Rule "pulling from BOTH load_registry's and load_sequences' error lists so
-    the root cause is visible" -- a registry-level error and a
-    sequence-level error, from two unrelated loaders, both land in the one
-    console banner and both produce a `logger.error` line."""
+    """Registry and polled-arg errors both reach the startup banner."""
     fake_registry = {
         "observ": EffectorDef(
             name="observ",
@@ -8177,22 +8175,22 @@ def test_load_effector_config_aggregates_errors_from_both_loaders(
     )
     monkeypatch.setattr(
         body_module,
-        "load_sequences",
+        "load_polled_config",
         lambda *_args, **_kwargs: (
-            {},
-            [SequenceError(file="bad.md", line=3, reason="boom-sequence")],
+            PolledSet(args=(), names={}),
+            [RegistryError(scope="entry", name="bad_one", reason="boom-polled")],
+            [],
         ),
     )
 
-    sequences, registries, had_errors, _polled = body_module._load_effector_config()
+    registries, had_errors, _polled = body_module._load_effector_config()
 
     assert had_errors is True
     assert registries == {"mi-24p": fake_registry}
-    assert sequences == {}
     captured = capsys.readouterr()
     assert "EFFECTOR CONFIG ERROR" in captured.err
     assert "boom-registry" in captured.err
-    assert "boom-sequence" in captured.err
+    assert "boom-polled" in captured.err
 
 
 def test_load_effector_config_with_no_aircraft_directory_is_not_an_error(
@@ -8201,16 +8199,12 @@ def test_load_effector_config_with_no_aircraft_directory_is_not_an_error(
     """BL-18: an aircraft without a config directory is a valid state (no
     effectors), so an empty `config/sequences/` is not an error."""
     monkeypatch.setattr(body_module, "load_registries_by_aircraft", lambda *_args: {})
-    monkeypatch.setattr(
-        body_module, "load_sequences", lambda *_args, **_kwargs: ({}, [])
-    )
 
-    sequences, registries, had_errors, polled = body_module._load_effector_config()
+    registries, had_errors, polled = body_module._load_effector_config()
 
     assert had_errors is False
     assert registries == {}
     assert polled == {}
-    assert sequences == {}
     assert "EFFECTOR CONFIG ERROR" not in capsys.readouterr().err
 
 
@@ -8237,6 +8231,7 @@ def test_config_error_held_while_silenced_and_intercom_closed_then_speaks_once(
     crew_console.output = io.StringIO()
     crew_console.silenced = True
     effector_sequences, effector_registry = _fixture_effector_config()
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -8251,7 +8246,6 @@ def test_config_error_held_while_silenced_and_intercom_closed_then_speaks_once(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -8317,6 +8311,7 @@ def test_no_spu8_poll_when_config_error_not_pending(tmp_path: Path) -> None:
     crew_console.output = io.StringIO()
     assert crew_console.config_error_pending is False
     effector_sequences, effector_registry = _fixture_effector_config()
+    _bind_effector_tables(runner, crew_console, effector_sequences)
 
     stop_event = threading.Event()
     poll_thread = threading.Thread(
@@ -8331,7 +8326,6 @@ def test_no_spu8_poll_when_config_error_not_pending(tmp_path: Path) -> None:
             stop_event,
         ),
         kwargs={
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -8376,7 +8370,7 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
     conn.close()
 
     telemetry = _console_telemetry_dict()
-    telemetry["altitude_agl_m"] = 500.0  # airborne; no takeoff edge to chase
+    telemetry["altitude_agl_m"] = 500.0
     sim_t = 100.0
     telemetry["dcs_model_time_s"] = sim_t
 
@@ -8387,12 +8381,18 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
         ready_observed=True,
         guidance_unit_ready_prev_observed=True,
     )
-    # OBSERV known-off so the write below lands immediately rather than
-    # waiting on `EFFECTOR_CONDITION_READBACK_WAIT_S` of *sim* time, which
-    # this test's early polling loops never advance.
-    aircraft_client.raw_args = {"886": 0.0}
+    # The guidance unit is already powered, so the startup takeoff table
+    # can self-check and clear ahead of the OBSERV request in the FIFO.
+    aircraft_client.raw_args = {
+        "886": 0.0,
+        "773": 1.0,
+        "761": 1.0,
+        "885": 1.0,
+        "955": 1.0,
+    }
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     effector_sequences, effector_registry = _fixture_effector_config()
+    _bind_effector_tables(runner, crew_console, effector_sequences)
     slew_trace_path = tmp_path / "slew.jsonl"
 
     stop_event = threading.Event()
@@ -8409,7 +8409,6 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
         ),
         kwargs={
             "slew_trace_path": slew_trace_path,
-            "effector_sequences": effector_sequences,
             "effector_registry": {"mi-24p": effector_registry},
         },
     )
@@ -9128,7 +9127,7 @@ class TestResolveExpectedAreaChecks:
 
 
 def _effector_config_with_seat_sequences() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
     sequences, registry = _fixture_effector_config()
     merged = dict(sequences)
@@ -9136,21 +9135,11 @@ def _effector_config_with_seat_sequences() -> tuple[
         (EffectorTrigger.SEAT_COPILOT, "pilot", "observ", "on", 886),
         (EffectorTrigger.SEAT_PILOT, PETROVICH_ROLE, "weapon_safety", "armed", 673),
     ):
-        merged[(AIRCRAFT, role, trigger.value)] = SequenceFile(
-            aircraft=AIRCRAFT,
-            petrovich_role=role,
-            trigger=trigger.value,
-            rows=(
-                SwitchRow(
-                    condition=None,
-                    effector=effector,
-                    value=value,
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-            source_path=Path(f"fake-{trigger.value}.md"),
+        merged[(AIRCRAFT, role, trigger.value)] = EffectorTable(
+            rows=(SwitchRow(effector=effector, value=value),),
             read_args=frozenset({arg}),
+            step_delay_s=None,
+            label=f"fake-{trigger.value}.lua",
         )
     return merged, registry
 
@@ -9194,7 +9183,9 @@ def _start_seat_poll_loop(
 
 def _start_effector_poll_loop(
     tmp_path: Path,
-    effector_config: tuple[dict[tuple[str, str, str], Any], dict[str, Any]],
+    effector_config: tuple[
+        dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
+    ],
     aircraft_type: str = "Mi-24P",
     *,
     setup_rules: Callable[
@@ -9221,6 +9212,7 @@ def _start_effector_poll_loop(
     runner = _settled_mission_start_runner(aircraft_client)
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     sequences, registry = effector_config
+    _bind_effector_tables(runner, crew_console, sequences)
     stop_event = threading.Event()
     poll_thread = threading.Thread(
         target=_run_crew_text_poll_loop,
@@ -9235,7 +9227,6 @@ def _start_effector_poll_loop(
         ),
         kwargs={
             "rule_runtime": setup_rules(runner, crew_console) if setup_rules else None,
-            "effector_sequences": sequences,
             "effector_registry": {"mi-24p": registry},
         },
     )
@@ -9244,7 +9235,8 @@ def _start_effector_poll_loop(
     # before the caller acts; on failure the thread is stopped, not leaked.
     settled = _wait_for(
         lambda: (
-            runner.aircraft_config is not None
+            runner.last_t_sim is not None
+            and runner.aircraft_config is not None
             and (
                 runner.parked_flight_state.player_seat == "pilot"
                 or not runner.aircraft_config.has("ai_pilot_wheel")
@@ -9345,26 +9337,16 @@ def test_a_seat_read_across_a_mission_restart_fires_nothing(tmp_path: Path) -> N
 
 
 def _effector_config_with_controls_to_player_sequence() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
     sequences, registry = _fixture_effector_config()
     merged = dict(sequences)
     merged[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.CONTROLS_TO_PLAYER.value)] = (
-        SequenceFile(
-            aircraft=AIRCRAFT,
-            petrovich_role=PETROVICH_ROLE,
-            trigger=EffectorTrigger.CONTROLS_TO_PLAYER.value,
-            rows=(
-                SwitchRow(
-                    condition=None,
-                    effector="observ",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-            source_path=Path("fake-controls-to-player.md"),
+        EffectorTable(
+            rows=(SwitchRow(effector="observ", value="on"),),
             read_args=frozenset({886}),
+            step_delay_s=None,
+            label="fake-controls-to-player.lua",
         )
     )
     return merged, registry
@@ -9442,7 +9424,7 @@ def test_a_take_edge_does_not_fire_the_sau_handover(tmp_path: Path) -> None:
 
 
 def _effector_config_with_controls_to_player_sau_on_sequence() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
     sequences, registry = _fixture_effector_config()
     merged_registry = dict(registry)
@@ -9479,36 +9461,15 @@ def _effector_config_with_controls_to_player_sau_on_sequence() -> tuple[
     merged_sequences = dict(sequences)
     merged_sequences[
         (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.CONTROLS_TO_PLAYER.value)
-    ] = SequenceFile(
-        aircraft=AIRCRAFT,
-        petrovich_role=PETROVICH_ROLE,
-        trigger=EffectorTrigger.CONTROLS_TO_PLAYER.value,
+    ] = EffectorTable(
         rows=(
-            SwitchRow(
-                condition=None,
-                effector="sau_h_on_momentary",
-                value="on",
-                petrovich_says="",
-                comment="",
-            ),
-            SwitchRow(
-                condition=None,
-                effector="sau_k_on_momentary",
-                value="on",
-                petrovich_says="",
-                comment="",
-            ),
-            SwitchRow(
-                condition=None,
-                effector="sau_t_on_momentary",
-                value="on",
-                petrovich_says="",
-                comment="",
-            ),
+            SwitchRow(effector="sau_h_on_momentary", value="on"),
+            SwitchRow(effector="sau_k_on_momentary", value="on"),
+            SwitchRow(effector="sau_t_on_momentary", value="on"),
         ),
-        source_path=Path("fake-controls-to-player-sau-on.md"),
         read_args=frozenset({237, 243, 249}),
-        step_delay_s=0.0,  # matches the real shipped controls-to-player.md's own header
+        step_delay_s=0.0,
+        label="fake-controls-to-player-sau-on.lua",
     )
     return merged_sequences, merged_registry
 
@@ -9571,26 +9532,16 @@ def test_hand_back_presses_sau_on_through_a_readback_timeout(tmp_path: Path) -> 
 
 
 def _effector_config_with_controls_to_petrovich_sequence() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
     sequences, registry = _fixture_effector_config()
     merged = dict(sequences)
     merged[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.CONTROLS_TO_PETROVICH.value)] = (
-        SequenceFile(
-            aircraft=AIRCRAFT,
-            petrovich_role=PETROVICH_ROLE,
-            trigger=EffectorTrigger.CONTROLS_TO_PETROVICH.value,
-            rows=(
-                SwitchRow(
-                    condition=None,
-                    effector="observ",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-            source_path=Path("fake-controls-to-petrovich.md"),
+        EffectorTable(
+            rows=(SwitchRow(effector="observ", value="on"),),
             read_args=frozenset({886}),
+            step_delay_s=None,
+            label="fake-controls-to-petrovich.lua",
         )
     )
     return merged, registry
@@ -9600,7 +9551,7 @@ _CONTROLS_TO_PETROVICH_WRITE = (7, 3002, 1.0)  # observ on
 
 
 def _effector_config_with_momentary_controls_to_petrovich_sequence() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
     """Same shape as `_effector_config_with_controls_to_petrovich_sequence`
     above, but the stand-in effector is a *momentary* button
@@ -9627,30 +9578,17 @@ def _effector_config_with_momentary_controls_to_petrovich_sequence() -> tuple[
     merged_sequences = dict(sequences)
     merged_sequences[
         (AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.CONTROLS_TO_PETROVICH.value)
-    ] = SequenceFile(
-        aircraft=AIRCRAFT,
-        petrovich_role=PETROVICH_ROLE,
-        trigger=EffectorTrigger.CONTROLS_TO_PETROVICH.value,
+    ] = EffectorTable(
         rows=(
-            SwitchRow(
-                condition=None,
-                effector="sau_off_momentary",
-                value="on",
-                petrovich_says="",
-                comment="",
-            ),
+            SwitchRow(effector="sau_off_momentary", value="on"),
             WaitRow(wait_s=0.5),
-            SwitchRow(
-                condition=None,
-                effector="sau_off_momentary",
-                value="off",
-                petrovich_says="",
-                comment="",
-            ),
+            SwitchRow(effector="sau_off_momentary", value="off"),
         ),
-        source_path=Path("fake-controls-to-petrovich-momentary.md"),
         read_args=frozenset({236}),
-        step_delay_s=0.0,  # matches the real shipped file's own header
+        step_delay_s=0.0,
+        label=str(Path("fake-controls-to-petrovich-momentary.md")).replace(
+            ".md", ".lua"
+        ),
     )
     return merged_sequences, merged_registry
 
@@ -9737,26 +9675,16 @@ def test_a_voice_take_into_m1_fires_controls_to_petrovich(tmp_path: Path) -> Non
 
 
 def _effector_config_with_launch_authorized_sequence() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
     sequences, registry = _fixture_effector_config()
     merged = dict(sequences)
     merged[(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.LAUNCH_AUTHORIZED.value)] = (
-        SequenceFile(
-            aircraft=AIRCRAFT,
-            petrovich_role=PETROVICH_ROLE,
-            trigger=EffectorTrigger.LAUNCH_AUTHORIZED.value,
-            rows=(
-                SwitchRow(
-                    condition=None,
-                    effector="observ",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-            source_path=Path("fake-launch-authorized.md"),
+        EffectorTable(
+            rows=(SwitchRow(effector="observ", value="on"),),
             read_args=frozenset({886}),
+            step_delay_s=None,
+            label="fake-launch-authorized.lua",
         )
     )
     return merged, registry
@@ -9953,7 +9881,7 @@ def test_a_run_that_starts_and_ends_in_one_poll_fires_start_then_stop() -> None:
 
 
 def _effector_config_with_attack_run_sequences() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
     sequences, registry = _fixture_effector_config()
     merged = dict(sequences)
@@ -9961,21 +9889,11 @@ def _effector_config_with_attack_run_sequences() -> tuple[
         (EffectorTrigger.ATTACK_RUN_START, "observ", "on", 886),
         (EffectorTrigger.ATTACK_RUN_STOP, "weapon_safety", "armed", 673),
     ):
-        merged[(AIRCRAFT, PETROVICH_ROLE, trigger.value)] = SequenceFile(
-            aircraft=AIRCRAFT,
-            petrovich_role=PETROVICH_ROLE,
-            trigger=trigger.value,
-            rows=(
-                SwitchRow(
-                    condition=None,
-                    effector=effector,
-                    value=value,
-                    petrovich_says="",
-                    comment="",
-                ),
-            ),
-            source_path=Path(f"fake-{trigger.value}.md"),
+        merged[(AIRCRAFT, PETROVICH_ROLE, trigger.value)] = EffectorTable(
+            rows=(SwitchRow(effector=effector, value=value),),
             read_args=frozenset({arg}),
+            step_delay_s=None,
+            label=f"fake-{trigger.value}.lua",
         )
     return merged, registry
 
@@ -10841,9 +10759,9 @@ _HOLD_ALL_ON_ARGS = {
 
 
 def _shipped_mi24p_effector_config() -> tuple[
-    dict[tuple[str, str, str], Any], dict[str, Any]
+    dict[tuple[str, str, str], EffectorTable], dict[str, EffectorDef]
 ]:
-    _sequences, registries, had_errors, _polled = body_module._load_effector_config()
+    registries, had_errors, _polled = body_module._load_effector_config()
     assert had_errors is False
     return {}, dict(registries["mi-24p"])
 
@@ -11021,6 +10939,7 @@ def _start_mission_restart_loop(
     runner = _settled_mission_start_runner(aircraft_client)
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     sequences, registry = _effector_config_with_mission_start_sequences()
+    _bind_effector_tables(runner, crew_console, sequences)
     stop_event = threading.Event()
     poll_thread = threading.Thread(
         target=_run_crew_text_poll_loop,
@@ -11034,7 +10953,6 @@ def _start_mission_restart_loop(
             stop_event,
         ),
         kwargs={
-            "effector_sequences": sequences,
             "effector_registry": {"mi-24p": registry},
         },
     )

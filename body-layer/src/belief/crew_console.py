@@ -1354,7 +1354,7 @@ BRAIN_MAX_TOOL_ROUNDS: Final[int] = tuning.whole(
 #: text, overlay) hears exactly the same words each time.
 WORLD_MODEL_NOT_LOADED_REFUSAL: Final[str] = "system error, world model not loaded"
 
-#: The one-shot spoken line for "at least one effector sequence/registry
+#: The one-shot spoken line for "at least one effector registry/polled config
 #: file failed to load at startup," held until the SPU-8 intercom gate
 #: reads open (`drain_config_error`). Same "verbatim user wording" posture
 #: as `WORLD_MODEL_NOT_LOADED_REFUSAL`; the console banner (`body.py`'s
@@ -1383,7 +1383,7 @@ ALTIMETER_QNH_TIMEOUT_LINE: Final[str] = "Unable, altimeter pressure not set."
 #: file error'"* -- one fixed phrase, not a per-cause description; the
 #: stderr banner/log line `body.py` writes alongside it is the actual
 #: file/reason detail, same split `CONFIG_ERROR_LINE`'s own docstring
-#: describes for sequence files.
+#: describes for cockpit config.
 ACTION_FILE_ERROR_LINE: Final[str] = "Action file error."
 
 #: `body._resolve_command_reset`'s own one-shot spoken line for "the
@@ -2255,7 +2255,7 @@ class CrewConsole:
     )
 
     #: Set at startup (by `body.py`'s config-loading step) when at least
-    #: one effector registry/sequence file failed to load; drained by
+    #: one effector registry or polled config file failed to load; drained by
     #: `drain_config_error` the first poll the SPU-8 intercom gate reads
     #: open. Passed through `reset_for_new_mission` deliberately ("a
     #: mission restart does not clear it"), since it describes this
@@ -2474,9 +2474,8 @@ class CrewConsole:
         path (the field's own default is `None`). Check this list
         field-by-field against the class's own fields when adding one.
 
-        **`rule_runner` survives** -- the closure itself is built once by
-        `body.py` at process start, wrapping a holder that reload updates in
-        place, so nothing needs to rebuild it per mission.
+        Speech and trigger runners survive. Both are wired once by
+        `body.py` against the runtime whose rule set reloads each mission.
         `enabled_rule_ids` **and `rule_categories`** deliberately reset to
         their declared defaults (empty) and are **not** passed through --
         unlike `rule_runner`, they name *which* rules are currently enabled
@@ -2506,6 +2505,7 @@ class CrewConsole:
             config_error_pending=self.config_error_pending,
             command_reset_slow_pending=self.command_reset_slow_pending,
             rule_runner=self.rule_runner,
+            trigger_rule_runner=self.trigger_rule_runner,
             # Radio callbacks are process wiring. Their owners expire
             # mission state against the new roster.
             radio_rule_runner=self.radio_rule_runner,
@@ -6138,7 +6138,7 @@ class CrewConsole:
         to gate it, not a new branch inside `decide()`.
 
         **Returns success on acceptance** -- "Observ on." is the `observ-on`
-        sequence file's own `petrovich-says` cell, spoken by
+        rule's switch row, spoken by
         `belief.effector_engine.advance` when its row completes, drained by
         `body.py`'s `CrewConsole.drain_effector_speech` call, not this
         handler. The readiness refusal never reaches the sequence at all.
@@ -6162,8 +6162,7 @@ class CrewConsole:
         pilot-commanded path only; the manoeuvre path never calls it. **No
         readiness gate** (OBSERV OFF needs no gating and no sequence).
         **Returns success**, same shape as `_handle_observ_on` -- "Observ
-        off." is the `observ-off` sequence file's own `petrovich-says`
-        cell.
+        off." is the `observ-off` rule's switch row.
 
         **Seat-gated too**: when Petrovich is pilot the player sits in the
         copilot seat, so OBSERV is under the player's own hand -- no
@@ -6186,8 +6185,7 @@ class CrewConsole:
         already armed is a harmless re-write, never a conflicting state
         (and therefore "weapons armed" is spoken on that path too: the
         engine does not care which caller fired the trigger). **Returns
-        success** -- "Weapons armed." is the `weapons-arm` sequence file's own
-        `petrovich-says` cell, not a fixed string returned here.
+        success** -- "Weapons armed." is the `weapons-arm` rule's switch row, not a fixed string returned here.
         **Deliberately "weapons armed", never "weapons on"** (user's rule:
         "weapons armed/safe")."""
         if self.lacks(EQUIPMENT_9K113):
@@ -6201,7 +6199,7 @@ class CrewConsole:
         safes itself on a timer or on egress -- this handler is the only
         path that sets `weapon_safety_transition = "safe"`. **Returns
         success**, same shape as `_handle_weapons_armed` -- "Weapons safe." is
-        the `weapons-safe` sequence file's own `petrovich-says` cell."""
+        the `weapons-safe` rule's switch row."""
         if self.lacks(EQUIPMENT_9K113):
             return {"ok": False, "reason": "NO_EQUIPMENT"}
         self.weapon_safety_transition = "safe"

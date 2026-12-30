@@ -258,9 +258,12 @@ and the exposed `string`, `table` and `math` library functions.
 
 ## Trigger rules and effector tables
 
-A rule can also run when an effector trigger fires (`config/sequences/triggers.md` lists them),
-and build a switch table in Lua that the effector-table engine runs exactly as it runs a `.md`
-sequence file — readback, self-check, `says` lines, waits, step delay.
+Bind a handler to one of the [built-in cockpit events](../sequences/triggers.md).
+A handler can enqueue a switch table with its own waits, step delay and row
+readbacks. Tables execute in queue order. The engine reads the simulated
+switches before it needs them and after waits, skips writes for switches
+already in position, and delivers row speech when the requested value is
+confirmed or the write succeeds.
 
 ```lua
 local function sau_channels(t, which)            -- reuse is a plain Lua function
@@ -295,8 +298,27 @@ for arguments and return values.
   | `wingman-target-destroyed` | the last live member of an engaged contact is gone and the wingman rejoins |
   | `wingman-target-lost` | a queued engagement or the next attack cannot resolve its contact |
   | `wingman-lost` | its unit is destroyed or removed, not at mission end. Petrovich speaks the lines, and `wingman.*` without a number goes to every remaining wingman |
-Use Lua `if` for sequence conditions. Lua tables and Markdown sequence files can both
-run on the same trigger, so check both when editing a trigger’s behavior.
+### Port a custom Markdown sequence
+
+Body-layer loads cockpit procedures from Lua. Move a custom sequence into a
+`.lua` file in this directory:
+
+- Use the old `run-on-trigger` and `petrovich-role` as the first two arguments
+  to `when.trigger`. Set `aircraft` in the options to the old aircraft type.
+- Create a table with `effector.sequence()`. Use
+  `effector.sequence{ step_delay_s = seconds }` if the old header set a delay.
+- Add the switch rows in order with `t.row(name, value, says)`. Omit the
+  optional speech argument for silent rows. Use `t.wait(seconds)` for a wait.
+- Express conditional behavior with Lua logic using the state documented in
+  the [rule API](API.md). A handler evaluates its conditions before the
+  table runs. Former switch-value conditions can only read the state
+  available through the documented `param` functions.
+- Call `effector.execute(t)` to submit the table. The rule's role is checked
+  when the event is delivered. A submitted table can finish through a crew
+  seat change.
+
+The per-aircraft `effectors.toml` registry, `polled.toml` and switch reference
+stay in `config/sequences/<type>/`. Restart the mission to reload rule files.
 
 `check_rules.py` dry-runs every trigger handler with you in each seat, for each of you flying,
 Petrovich in mode 1 and Petrovich in mode 2; a `wingman`-role handler once, for wingman 2.

@@ -1,9 +1,7 @@
 """Renders `body-layer/config/sequences/<aircraft>/switch-reference.md`, a
 human-readable reference of every control the generated raw dump
 (`config/effectors-raw/<aircraft>.toml`) knows about, for someone writing or
-editing a sequence file in `config/sequences/<aircraft>/*.md` -- user: *"build
-a full list of switches that are available. Save to file so I can
-reference it when building/modifying sequence files."*
+editing a cockpit procedure under `config/rules/`.
 
 Covers every aircraft in `AIRCRAFT_TYPES`; adding one is an entry there.
 
@@ -220,8 +218,7 @@ def render_markdown(
         "",
         "The **Curated as** column names the friendly name(s)",
         f"`config/sequences/{key}/effectors.toml` already exposes for that control, if any --",
-        "blank means it is not yet in the curated registry and a sequence file",
-        "cannot reference it until it is.",
+        "blank means it still needs a curated name before a rule can use it.",
         "",
         "**Values** is what the control can be set to. `0/1` or `-1/0/1` is a short",
         "discrete list, spelled out in full; `0.0 to 1.0 (11 steps)` is a longer",
@@ -238,9 +235,7 @@ def render_markdown(
         "(regenerate it). Values are computed by `generate_effector_registry.py`,",
         "not by this tool.",
         "",
-        "For the triggers a sequence file's own `run-on-trigger` header cell may",
-        "name, see `config/sequences/triggers.md` (generated separately, from code",
-        "rather than from this dump).",
+        "See the [cockpit event catalog](../triggers.md) and the [Lua rules guide](../../rules/README.md#trigger-rules-and-effector-tables).",
         "",
     ]
 

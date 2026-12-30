@@ -247,12 +247,12 @@ LOST_THRESHOLD_S = 120.0
 POSITION_HALF_LIFE_S = 30.0
 
 [belief.effector_engine]
-# How long a run waits, per snapshot (once at run start, once again after each wait row), for `client.read_args` to succeed before giving up on the readback ever arriving and treating every arg as unknown -- long enough to survive a brief collector/Export.lua gap, short enough that a genuinely-down aircraft layer does not stall a sequence indefinitely.
+# Maximum simulated seconds to wait for one-shot cockpit readback before treating the switch position as unknown.
 # status: derived | range: 1.0 .. 30.0
 # source: belief/effector_engine.py:EFFECTOR_CONDITION_READBACK_WAIT_S
 EFFECTOR_CONDITION_READBACK_WAIT_S = 5.0
 
-# Minimum seconds between successive writes *within one trigger's own* sequence (the measured ~3-frame/~0.1s DCS switch-animation ramp plus margin).
+# Minimum seconds between writes within one table, overridable with `step_delay_s`.
 # status: derived | range: 0.5 .. 5.0
 # source: belief/effector_engine.py:EFFECTOR_SEQUENCE_STEP_DELAY_S
 EFFECTOR_SEQUENCE_STEP_DELAY_S = 1.0

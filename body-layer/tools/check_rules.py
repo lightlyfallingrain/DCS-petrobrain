@@ -444,9 +444,7 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
         specs: list[TableRowSpec], step: float | None, label: str
     ) -> str | None:
         rows: list[Row] = [
-            WaitRow(wait_s=spec)
-            if isinstance(spec, float)
-            else SwitchRow(None, spec[0], spec[1], spec[2], "")
+            WaitRow(wait_s=spec) if isinstance(spec, float) else SwitchRow(*spec)
             for spec in specs
         ]
         try:

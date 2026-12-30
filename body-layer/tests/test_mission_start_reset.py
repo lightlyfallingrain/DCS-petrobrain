@@ -271,6 +271,7 @@ _CREW_CONSOLE_PRESERVE = {
     # are re-populated synchronously by `body.py`'s own mission-restart
     # handler (see those two fields' own docstrings).
     "rule_runner",
+    "trigger_rule_runner",
     "radio_rule_runner",
     "wingman_trigger_runner",
     "wingman_share_contact",
@@ -284,6 +285,7 @@ def test_crew_console_reset_preserves_declared_fields_and_resets_rest() -> None:
     crew_console = CrewConsole(
         store=store,
         silenced=True,
+        trigger_rule_runner=lambda *_: ([], False),
         radio_rule_runner=lambda *_: False,
         wingman_trigger_runner=lambda *_: ([], False),
         wingman_share_contact=lambda *_: False,

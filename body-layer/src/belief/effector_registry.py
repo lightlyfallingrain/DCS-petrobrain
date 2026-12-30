@@ -4,31 +4,22 @@ effectors.toml`) against the generated raw dump (`config/effectors-raw/
 
 **Pure, startup-time loading. No engine, no poll-loop wiring** (that is
 `belief.effector_engine`) -- this module's only job is to turn two TOML
-files into a `dict[str, EffectorDef]` a sequence file or the engine can
+files into a `dict[str, EffectorDef]` rule actions and the engine can
 look a friendly name up in.
 
 **A bad curated entry is never fatal**: it drops that entry, and any
-sequence file using it becomes a bad file in turn.
+rule action using it refuses the unknown name.
 `load_registry` never raises on bad *content* -- a missing
 `source_element`, an unresolved join, or a bad `values` table each drop
 *that* entry and are reported as one `RegistryError` each, while every
 other entry still loads. The one case that is not entry-scoped is a
 raw-dump or curated file that cannot be read or parsed as TOML at
-all -- that returns an *empty* registry with one file-level
-`RegistryError`, which is deliberately the same shape as "every entry
-was individually bad": a sequence file that references any effector
-will fail its own "unknown effector" check against the empty dict and be
-dropped in turn by `effector_sequences.load_sequences` -- every sequence
-disabled, with no separate fatal-file flag.
+all -- that returns an empty registry with one file-level `RegistryError`.
+Effectors absent from the registry are refused by rule actions.
 
-**Per-aircraft (user's rule: effectors are aircraft-specific)**: `load_registries_by_
-aircraft` discovers one registry per subdirectory of `config/sequences/`,
-each loaded independently via `load_registry` against `config/
-effectors-raw/<dirname>.toml` -- a bad registry in one aircraft directory
-disables only that aircraft's sequences, never another's. `aircraft_dir_
-name` is the single place a sequence file's `aircraft` header value
-(e.g. `"Mi-24P"`) is mapped to its directory name (`"mi-24p"`) --
-`effector_sequences.py` imports it rather than lower-casing its own copy.
+`load_registries_by_aircraft` discovers one registry per aircraft directory
+in `config/sequences/`. It validates each against its own raw dump under
+`config/effectors-raw/`.
 
 **Collision rule: first wins (user's rule).** When two curated entries in
 the same registry resolve to the same `(device, cmd, arg)` triple, the one
@@ -55,21 +46,14 @@ DEFAULT_RAW_DUMP_DIR = (
     Path(__file__).resolve().parent.parent.parent / "config" / "effectors-raw"
 )
 
-#: Where the per-aircraft curated/sequence directories live
-#: (`config/sequences/<aircraft-dir>/`) -- moved here from a flat
-#: `config/sequences/` by R13. `aircraft_dir_name(aircraft)` gives the
-#: subdirectory name for a given sequence file's `aircraft` header value.
+#: Root of the per-aircraft cockpit config directories.
 DEFAULT_SEQUENCES_DIR = (
     Path(__file__).resolve().parent.parent.parent / "config" / "sequences"
 )
 
 
 def aircraft_dir_name(aircraft: str) -> str:
-    """The one place a sequence file's `aircraft` header value (e.g.
-    `"Mi-24P"`) is mapped to its config-directory name (`"mi-24p"`) --
-    lower-casing, nothing else (R13: "use what the sequence header
-    already says ... mapped to the directory ... by lower-casing").
-    `effector_sequences.py` imports this rather than re-deriving it."""
+    """Map an aircraft type to its per-aircraft config directory name."""
     return aircraft.lower()
 
 
@@ -133,7 +117,7 @@ class EffectorDef:
     @property
     def absolute_write(self) -> bool:
         """`True` only for a shape confirmed live as an absolute set -- a
-        fail-safe for sequence files that may name *any*
+        fail-safe for rules that may name *any*
         switch, not new reach: sequencing a non-absolute control (press +
         release) is not designed here. See `_ABSOLUTE_WRITE_SHAPES`."""
         return self.shape in _ABSOLUTE_WRITE_SHAPES
@@ -389,7 +373,7 @@ def load_registries_by_aircraft(
 
 
 #: `load_polled_config`'s own cap: required ∪ config, max 64 in total --
-#: the same wire bound `watch_args`/`SequenceFile.read_args`
+#: the same wire bound `watch_args` and effector snapshots
 #: use, stated again here rather than imported (no shared constant across
 #: these three load-time call sites in this file's own module, by the
 #: project's "no reinventing the wheel" rule's own exception clause: each

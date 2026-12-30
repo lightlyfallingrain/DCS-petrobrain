@@ -10,8 +10,7 @@ including a leading space, when a row shows one -- into
 
 The **Curated as** column names the friendly name(s)
 `config/sequences/mi-24p/effectors.toml` already exposes for that control, if any --
-blank means it is not yet in the curated registry and a sequence file
-cannot reference it until it is.
+blank means it still needs a curated name before a rule can use it.
 
 **Values** is what the control can be set to. `0/1` or `-1/0/1` is a short
 discrete list, spelled out in full; `0.0 to 1.0 (11 steps)` is a longer
@@ -28,9 +27,7 @@ guessing -- a blank cell means the raw dump predates this column entirely
 (regenerate it). Values are computed by `generate_effector_registry.py`,
 not by this tool.
 
-For the triggers a sequence file's own `run-on-trigger` header cell may
-name, see `config/sequences/triggers.md` (generated separately, from code
-rather than from this dump).
+See the [cockpit event catalog](../triggers.md) and the [Lua rules guide](../../rules/README.md#trigger-rules-and-effector-tables).
 
 ## Device 1 -- ELEC_INTERFACE
 

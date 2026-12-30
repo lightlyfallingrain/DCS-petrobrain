@@ -5,31 +5,25 @@ against a fake aircraft client, same posture as
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import cast
 
 import pytest
 
-from aircraft_client import AircraftLayerClient
+from aircraft_client import AircraftLayerClient, AircraftLayerError
 from belief.effector_engine import (
     EFFECTOR_SEQUENCE_STEP_DELAY_S,
-    PETROVICH_ROLE,
     EffectorRunState,
     EffectorTrigger,
     advance,
     drain_fired,
     enqueue_table,
     fire_trigger,
+    has_pending_trigger,
 )
-
-#: The aircraft the shipped sequences are written for (BL-18).
-AIRCRAFT = "Mi-24P"
 from belief.effector_registry import EffectorDef
 from belief.effector_sequences import (
-    Condition,
     EffectorTable,
     Row,
-    SequenceFile,
     SwitchRow,
     WaitRow,
     make_effector_table,
@@ -40,8 +34,11 @@ class _FakeClient:
     def __init__(self) -> None:
         self.writes: list[tuple[int, int, float]] = []
         self.read_values: dict[int, float] = {}
+        self.fail_writes = False
 
     def write_cockpit_switch(self, device: int, cmd: int, value: float) -> None:
+        if self.fail_writes:
+            raise AircraftLayerError("simulated write failure")
         self.writes.append((device, cmd, value))
 
     def read_args(self, args: list[int]) -> dict[str, float]:
@@ -80,9 +77,7 @@ _REGISTRY = {"stops": _STOPS, "damper": _DAMPER, "sau_button": _SAU_BUTTON}
 
 
 def _row(effector: str, value: str, says: str = "") -> SwitchRow:
-    return SwitchRow(
-        condition=None, effector=effector, value=value, petrovich_says=says, comment=""
-    )
+    return SwitchRow(effector, value, says)
 
 
 def _table(rows: list[Row], step: float | None = None) -> EffectorTable:
@@ -93,13 +88,11 @@ def _advance(
     state: EffectorRunState,
     now: float,
     client: _FakeClient,
-    sequences: dict[tuple[str, str, str], SequenceFile] | None = None,
 ) -> EffectorRunState:
     return advance(
         state,
         now,
         cast(AircraftLayerClient, client),
-        sequences or {},
         _REGISTRY,
     )
 
@@ -187,27 +180,6 @@ def test_two_tables_run_one_after_the_other() -> None:
     assert state.table_queue == ()
 
 
-def test_table_and_md_run_both_progress() -> None:
-    client = _FakeClient()
-    sequence = SequenceFile(
-        aircraft=AIRCRAFT,
-        petrovich_role=PETROVICH_ROLE,
-        trigger=EffectorTrigger.SEAT_PILOT.value,
-        rows=(_row("damper", "on"),),
-        source_path=Path("seat-pilot.md"),
-        read_args=frozenset({_DAMPER.arg}),
-    )
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.SEAT_PILOT, now_sim=0.0)
-    state = enqueue_table(state, _table([_row("stops", "on")]), now_sim=0.0)
-    state = _advance(
-        state,
-        0.0,
-        client,
-        {(AIRCRAFT, PETROVICH_ROLE, EffectorTrigger.SEAT_PILOT.value): sequence},
-    )
-    assert sorted(client.writes) == [(1, 3001, 1.0), (1, 3002, 1.0)]
-
-
 def test_empty_table_is_not_queued() -> None:
     state = enqueue_table(EffectorRunState(), _table([]), now_sim=0.0)
     assert state.table_queue == ()
@@ -223,12 +195,11 @@ def test_mission_reset_drops_the_queue() -> None:
 
 
 def test_fired_records_every_call_in_order_and_drains() -> None:
-    state = fire_trigger(EffectorRunState(), EffectorTrigger.SEAT_PILOT, 0.0)
-    # A second fire while the run is still live: run is pending, but the
-    # rules still see a second firing (alignment E1).
-    state = fire_trigger(state, EffectorTrigger.SEAT_PILOT, 0.1)
-    state = fire_trigger(state, EffectorTrigger.SEAT_PILOT, 0.2)
-    state = fire_trigger(state, EffectorTrigger.CONTROLS_TO_PLAYER, 0.2)
+    state = fire_trigger(EffectorRunState(), EffectorTrigger.SEAT_PILOT)
+    # Every firing is recorded even before the first one has been delivered.
+    state = fire_trigger(state, EffectorTrigger.SEAT_PILOT)
+    state = fire_trigger(state, EffectorTrigger.SEAT_PILOT)
+    state = fire_trigger(state, EffectorTrigger.CONTROLS_TO_PLAYER)
 
     state, fired = drain_fired(state)
     assert fired == (
@@ -246,21 +217,9 @@ def test_fired_records_every_call_in_order_and_drains() -> None:
     [
         ([_row("nope", "on")], "unknown effector"),
         ([_row("stops", "maybe")], "has no value"),
-        (
-            [
-                SwitchRow(
-                    condition=Condition(effector="stops", op="=", value="on"),
-                    effector="damper",
-                    value="on",
-                    petrovich_says="",
-                    comment="",
-                )
-            ],
-            "no condition",
-        ),
     ],
 )
-def test_make_effector_table_rejects_what_a_md_file_would(
+def test_make_effector_table_rejects_invalid_switch_rows(
     rows: list[Row], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
@@ -270,3 +229,58 @@ def test_make_effector_table_rejects_what_a_md_file_would(
 def test_make_effector_table_computes_read_args() -> None:
     table = _table([_row("stops", "on"), WaitRow(wait_s=0.5), _row("damper", "off")])
     assert table.read_args == frozenset({_STOPS.arg, _DAMPER.arg})
+
+
+def test_pending_work_tracks_its_own_trigger_through_the_queue() -> None:
+    trigger = EffectorTrigger.ATGM_IMPACT
+    state = fire_trigger(EffectorRunState(), trigger)
+    assert has_pending_trigger(state, trigger)
+    state, _ = drain_fired(state)
+    assert not has_pending_trigger(state, trigger)
+
+    state = enqueue_table(state, _table([WaitRow(2.0), _row("stops", "on")]), 0.0)
+    impact = make_effector_table(
+        [_row("sau_button", "on"), WaitRow(1.0), _row("sau_button", "off")],
+        0.0,
+        "test.lua",
+        _REGISTRY,
+        origin=trigger,
+    )
+    state = enqueue_table(state, impact, 0.0)
+    state = enqueue_table(state, _table([WaitRow(5.0), _row("damper", "on")]), 0.0)
+    client = _FakeClient()
+
+    state = _advance(state, 0.0, client)
+    assert has_pending_trigger(state, trigger)
+    assert client.writes == []
+
+    state = _advance(state, 2.0, client)
+    assert has_pending_trigger(state, trigger)
+    assert client.writes[-1] == (2, 3003, 1.0)
+
+    client.fail_writes = True
+    state = _advance(state, 3.0, client)
+    assert has_pending_trigger(state, trigger)
+    assert client.writes[-1] == (2, 3003, 1.0)
+
+    client.fail_writes = False
+    state = _advance(state, 4.0, client)
+    assert not has_pending_trigger(state, trigger)
+    assert state.table_queue
+    assert client.writes[-1] == (2, 3003, 0.0)
+
+
+def test_repeated_firings_allow_two_tables_with_the_same_origin() -> None:
+    trigger = EffectorTrigger.SEAT_PILOT
+    state = fire_trigger(fire_trigger(EffectorRunState(), trigger), trigger)
+    state, fired = drain_fired(state)
+    for origin in fired:
+        table = make_effector_table(
+            [_row("sau_button", "on")], 0.0, "test.lua", _REGISTRY, origin=origin
+        )
+        state = enqueue_table(state, table, 0.0)
+
+    client = _FakeClient()
+    state = _advance(state, 0.0, client)
+    assert client.writes == [(2, 3003, 1.0), (2, 3003, 1.0)]
+    assert not has_pending_trigger(state, trigger)

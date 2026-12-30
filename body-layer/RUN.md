@@ -74,6 +74,10 @@ Two things that will bite:
   directories is an installed package, and the world-model and dcs-coords
   seams are both direct imports.
 
+Cockpit procedures and speech commands are loaded from `config/rules/`.
+Use the [rule migration guide](config/rules/README.md#port-a-custom-markdown-sequence)
+for any custom cockpit procedures still written as Markdown.
+
 ### Arguments
 
 | flag | required | meaning |

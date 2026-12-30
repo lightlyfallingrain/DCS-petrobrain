@@ -115,6 +115,7 @@ import time
 import urllib.error
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal, TextIO, cast
@@ -190,6 +191,7 @@ from belief.effector_engine import advance as advance_effectors
 from belief.effector_engine import drain_fired as drain_fired_effector_triggers
 from belief.effector_engine import enqueue_table as enqueue_effector_table
 from belief.effector_engine import fire_trigger as fire_effector_trigger
+from belief.effector_engine import has_pending_trigger as has_pending_effector_trigger
 from belief.effector_engine import request_write as request_effector_write
 from belief.effector_registry import (
     DEFAULT_SEQUENCES_DIR,
@@ -202,10 +204,8 @@ from belief.effector_registry import (
 from belief.effector_sequences import (
     EffectorTable,
     Row,
-    SequenceFile,
     SwitchRow,
     WaitRow,
-    load_sequences,
     make_effector_table,
 )
 from belief.enrichment import EnrichmentContext, relative_geometry
@@ -4473,7 +4473,6 @@ def _fire_route_progress_triggers(runner: ConsolePerceptionRunner) -> None:
         runner.effector_state = fire_effector_trigger(
             runner.effector_state,
             EffectorTrigger.MISSION_PHASE_CHANGE,
-            runner.last_t_sim,
         )
     runner.trigger_seen_mission_phase = phase
     reached = runner.held_waypoint_tracker.reached()
@@ -4481,7 +4480,6 @@ def _fire_route_progress_triggers(runner: ConsolePerceptionRunner) -> None:
         runner.effector_state = fire_effector_trigger(
             runner.effector_state,
             EffectorTrigger.WAYPOINT_REACHED,
-            runner.last_t_sim,
         )
     runner.trigger_seen_waypoint_reached = reached
 
@@ -6952,39 +6950,11 @@ def watch_args_due(
 def _load_effector_config(
     sequences_dir: Path = DEFAULT_SEQUENCES_DIR,
 ) -> tuple[
-    dict[tuple[str, str, str], SequenceFile],
     dict[str, dict[str, EffectorDef]],
     bool,
     dict[str, PolledSet],
 ]:
-    """Loads the effector registry/sequence/polled files of every aircraft
-    directory under `config/sequences/` (BL-18): registries and polled sets
-    are returned keyed by aircraft directory (`aircraft_dir_name`); the
-    poll loop uses the latched aircraft's (`ConsolePerceptionRunner.
-    aircraft_config`), and an aircraft without a directory has none. The
-    9K113's required polled args (`REQUIRED_POLLED_ARGS`) join only the
-    polled set of an aircraft whose `aircraft.toml` lists the 9K113. Called
-    once at `main()` startup, before `_run_crew_text_poll_loop` ever runs.
-
-    Every loader underneath is itself non-fatal on bad content (`belief.
-    effector_registry.load_registry`/`belief.effector_sequences.
-    load_sequences` both collect errors rather than raise); this
-    function's own job is only to aggregate **both** loaders' error lists
-    (so the root cause is visible) into one unmissable console banner plus
-    a `logger.error` per finding, and tell the caller whether
-    `CrewConsole.config_error_pending` should be set.
-
-    `load_registries_by_aircraft` loads every aircraft directory under
-    `config/sequences/`, not only this runtime's own -- a stray second
-    aircraft directory's bad registry cannot affect this one (each is
-    loaded fully independently), but its errors are still surfaced here
-    for visibility rather than silently dropped. The registry this function
-    *returns*, however, is only this runtime's own aircraft's (`"mi-24p"`)
-    -- a missing directory for it is its own synthetic error, the same
-    severity as an unreadable file.
-
-    `sequences_dir` is only ever overridden by tests, which load a frozen
-    copy so that editing the shipped sequences cannot break them."""
+    """Load each aircraft's registry and polled args, reporting invalid entries."""
     registries_by_aircraft = load_registries_by_aircraft(sequences_dir)
 
     banner_lines: list[str] = []
@@ -6998,17 +6968,6 @@ def _load_effector_config(
     registries_only = {
         name: registry for name, (registry, _) in registries_by_aircraft.items()
     }
-    sequences_by_key, sequence_errors = load_sequences(sequences_dir, registries_only)
-    for seq_err in sequence_errors:
-        where = f":{seq_err.line}" if seq_err.line is not None else ""
-        banner_lines.append(f"sequence[{seq_err.file}{where}]: {seq_err.reason}")
-
-    # The continuous feed's own arg set, required-args-union-`polled.toml`.
-    # A bad `polled.toml` entry joins the same banner/`config_error_pending`
-    # posture as a bad registry/sequence file, so it is folded into
-    # `banner_lines` before the one banner below is built. `polled_warnings`
-    # (an omitted-required-arg) do **not** join the banner -- the behaviour
-    # is already correct, so that one is logged separately, below.
     polled_by_aircraft: dict[str, PolledSet] = {}
     polled_warnings: list[str] = []
     for dir_name, registry in sorted(registries_only.items()):
@@ -7036,7 +6995,7 @@ def _load_effector_config(
             [
                 "=" * 78,
                 (
-                    "EFFECTOR CONFIG ERROR -- one or more sequence/registry "
+                    "EFFECTOR CONFIG ERROR -- one or more registry/polled "
                     "files failed to load."
                 ),
                 "Petrobrain will continue, but some functionality may not work.",
@@ -7073,7 +7032,7 @@ def _load_effector_config(
             len(polled.args),
             ", ".join(f"{polled.names[a]}({a})" for a in polled.args),
         )
-    return sequences_by_key, registries_only, bool(banner_lines), polled_by_aircraft
+    return registries_only, bool(banner_lines), polled_by_aircraft
 
 
 @dataclass
@@ -7269,16 +7228,36 @@ def _fire_owed_mission_start(runner: ConsolePerceptionRunner) -> None:
             MISSION_START_CLOCK_WAIT_S,
         )
     runner.effector_state = fire_effector_trigger(
-        runner.effector_state, EffectorTrigger.MISSION_START, runner.last_t_sim
+        runner.effector_state,
+        EffectorTrigger.MISSION_START,
     )
     if runner.mission_start_in_air_owed:
         runner.effector_state = fire_effector_trigger(
             runner.effector_state,
             EffectorTrigger.MISSION_START_IN_AIR,
-            runner.last_t_sim,
         )
     runner.mission_start_awaiting = False
     runner.mission_start_in_air_owed = False
+
+
+# A concurrent speech dispatch must never inherit the poll thread's event.
+_effector_trigger_origin: ContextVar[EffectorTrigger | None] = ContextVar(
+    "effector_trigger_origin", default=None
+)
+
+
+def _make_rule_effector_table(
+    specs: list[TableRowSpec],
+    step_delay_s: float | None,
+    label: str,
+    registry: Mapping[str, EffectorDef],
+) -> EffectorTable:
+    rows: list[Row] = [
+        WaitRow(spec) if isinstance(spec, float) else SwitchRow(*spec) for spec in specs
+    ]
+    return make_effector_table(
+        rows, step_delay_s, label, registry, origin=_effector_trigger_origin.get()
+    )
 
 
 def _enqueue_mode1_hold(
@@ -7328,7 +7307,6 @@ def _run_crew_text_poll_loop(
     mission_memory_base: Path | None = None,
     slew_trace_path: Path | None = None,
     slew_trace_base: Path | None = None,
-    effector_sequences: Mapping[tuple[str, str, str], SequenceFile] | None = None,
     effector_registry: Mapping[str, Mapping[str, EffectorDef]] | None = None,
     polled_args: Mapping[str, Sequence[int]] | None = None,
     expected_area_log_base: Path | None = None,
@@ -7378,23 +7356,9 @@ def _run_crew_text_poll_loop(
     `main()`'s `ConsolePerceptionRunner` construction, not inside this
     function, the same split `group_trace_sink` has.
 
-    `effector_sequences`/`effector_registry` are `main()`'s own
-    `_load_effector_config()` result -- loaded once at startup, before this
-    thread exists, and passed in read-only rather than reloaded per poll or
-    per mission (nothing about them is per-mission state; the mission
-    reset is `effector_state`'s own job). `None` (a test that does not
-    exercise effector triggers) is treated as "nothing loaded" -- every
-    trigger fires into nothing, same as a genuinely empty sequence
-    directory.
-
-    `polled_args` is `main()`'s own `_load_effector_config()` result's
-    `PolledSet.args` -- the continuous feed's resolved set, computed once at
-    startup next to `effector_sequences`/`effector_registry` above and
-    passed in the same read-only way. `None`/empty is treated as "nothing
-    to watch" (the poll block below never sends an install, and
-    `refresh_cockpit_switch_readback` always sees `None`), same
-    degenerate-but-safe posture as `effector_sequences`/
-    `effector_registry`'s own `None` case.
+    `effector_registry` and `polled_args` hold the startup-loaded, per-aircraft
+    switch registry and continuous arg set. An aircraft without a registry
+    or polled args starts with neither cockpit writes nor a watch install.
 
     `rule_runtime` is `main()`'s own `RuleRuntime`, threaded through to
     `_check_for_new_mission` so a genuine mission (re)start reloads
@@ -7407,9 +7371,6 @@ def _run_crew_text_poll_loop(
     was given -- a true no-op then, same posture as every other optional
     collaborator here: the poll block's own `advance_briefing_state` call
     is skipped entirely."""
-    effector_sequences_by_key: Mapping[tuple[str, str, str], SequenceFile] = (
-        effector_sequences if effector_sequences is not None else {}
-    )
     # Per aircraft directory (BL-18); the poll uses the latched aircraft's,
     # and nothing before the latch or for an aircraft without one.
     effector_registries: Mapping[str, Mapping[str, EffectorDef]] = (
@@ -7482,7 +7443,7 @@ def _run_crew_text_poll_loop(
     lost_contact_tracker = LostContactTracker()
     # `[[BL-B67]]` -- loaded once at startup, next to every other
     # per-aircraft config this loop loads read-only
-    # (`effector_sequences`/`effector_registry`/`polled_args`, all
+    # (`effector_registry`/`polled_args`, both
     # `main()`'s own doing). A bad/missing `atgm.toml` is never fatal
     # (`load_atgm_config`'s own docstring) -- `atgm_config` is always a
     # usable `AtgmConfig`, falling back to its own code defaults.
@@ -7915,7 +7876,6 @@ def _run_crew_text_poll_loop(
                                 runner.effector_state = fire_effector_trigger(
                                     runner.effector_state,
                                     EffectorTrigger.LAUNCH_AUTHORIZED,
-                                    runner.last_t_sim,
                                 )
                         _resolve_command_reset(runner, crew_console, aircraft_client)
                         # `rules.gates`' own flight-category check reads
@@ -8057,7 +8017,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.CONTROLS_TO_PLAYER,
-                                runner.last_t_sim,
                             )
                             _enqueue_mode1_hold(
                                 runner,
@@ -8078,7 +8037,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.CONTROLS_TO_PETROVICH,
-                                runner.last_t_sim,
                             )
                             _enqueue_mode1_hold(
                                 runner,
@@ -8118,7 +8076,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.HOVER_STOP,
-                                runner.last_t_sim,
                             )
                         # A move up already running cannot climb on the
                         # right pedal left; the move itself keeps running,
@@ -8131,7 +8088,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.HOVER_PED_NOTICE,
-                                runner.last_t_sim,
                             )
                         # Carried-value lines (speech order: mode-change
                         # lines first, then these) -- the m2->m1 unpark
@@ -8328,7 +8284,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.TAKEOFF,
-                                runner.last_t_sim,
                             )
                             runner.brain_warm_pending = True
                         # The per-poll briefing advance, run every poll
@@ -8371,7 +8326,6 @@ def _run_crew_text_poll_loop(
                                 EffectorTrigger.SEAT_PILOT
                                 if moved_to == "pilot"
                                 else EffectorTrigger.SEAT_COPILOT,
-                                runner.last_t_sim,
                             )
                         # Held back, not dropped, while a mission (re)start
                         # resolves: the first phase / WP0 then fires after
@@ -8489,7 +8443,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.OBSERV_ON,
-                                runner.last_t_sim,
                             )
                             crew_console.observ_transition = None
                         elif crew_console.observ_transition == "off":
@@ -8502,7 +8455,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.OBSERV_OFF,
-                                runner.last_t_sim,
                             )
                             crew_console.observ_transition = None
                         # The weapons safety bar (arg 673), same
@@ -8514,14 +8466,12 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.WEAPONS_ARM,
-                                runner.last_t_sim,
                             )
                             crew_console.weapon_safety_transition = None
                         elif crew_console.weapon_safety_transition == "safe":
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.WEAPONS_SAFE,
-                                runner.last_t_sim,
                             )
                             crew_console.weapon_safety_transition = None
                         if rule_runtime is not None:
@@ -8563,12 +8513,16 @@ def _run_crew_text_poll_loop(
                         )
                         if crew_console.trigger_rule_runner is not None:
                             for fired_trigger in fired_triggers:
-                                trigger_lines, trigger_error = (
-                                    crew_console.trigger_rule_runner(
-                                        fired_trigger.value,
-                                        crew_console.current_crew_state().seat,
+                                token = _effector_trigger_origin.set(fired_trigger)
+                                try:
+                                    trigger_lines, trigger_error = (
+                                        crew_console.trigger_rule_runner(
+                                            fired_trigger.value,
+                                            crew_console.current_crew_state().seat,
+                                        )
                                     )
-                                )
+                                finally:
+                                    _effector_trigger_origin.reset(token)
                                 crew_console.drain_effector_speech(
                                     runner.last_t_sim, tuple(trigger_lines)
                                 )
@@ -8594,37 +8548,13 @@ def _run_crew_text_poll_loop(
                                 pending_write.says,
                                 runner.last_t_sim,
                             )
-                        # Advances every currently-running trigger by at
-                        # most one write each, in fire order -- takeoff,
-                        # any of the four transitions fired above, and any
-                        # ad hoc write just registered all progress in this
-                        # one call. No `readback` argument -- each running
-                        # trigger makes its own one-shot `client.read_
-                        # args(...)` call internally.
-                        flown = runner.aircraft_config
                         runner.effector_state = advance_effectors(
                             runner.effector_state,
                             runner.last_t_sim,
                             aircraft_client,
-                            {
-                                key: sequence
-                                for key, sequence in effector_sequences_by_key.items()
-                                if flown is not None and key[0] == flown.type_name
-                            },
                             effector_registries.get(
                                 runner.flown_aircraft_dir() or "", {}
                             ),
-                            # A *fresh* read, not `_crew_state_before_poll`
-                            # above: that one is deliberately the previous
-                            # poll's seat (the `flying` clamp's own lag),
-                            # but the `SEAT_PILOT`/`SEAT_COPILOT` triggers
-                            # just fired a few lines up already reflect
-                            # *this* poll's own `parked_flight_state`
-                            # update, and the role lookup must agree with
-                            # them or a seat-change trigger fires the same
-                            # poll its own sequence file's role would not
-                            # yet match.
-                            role=crew_console.current_crew_state().seat,
                         )
                         # Whatever `advance_effectors` just reported as
                         # completed this poll (own rows written, or found
@@ -8787,7 +8717,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 attack_run_trigger,
-                                runner.last_t_sim,
                             )
                         # `[[BL-B67]]` -- every exit except mission restart
                         # fires atgm-run-end. Edge-detected against the
@@ -8804,7 +8733,6 @@ def _run_crew_text_poll_loop(
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.ATGM_RUN_END,
-                                runner.last_t_sim,
                             )
                         # `[[BL-B67]]` -- the own-weapon channel's own
                         # per-poll tick: diffed against
@@ -8931,9 +8859,9 @@ def _run_crew_text_poll_loop(
                                         own_feed_fresh=(
                                             own_weapon_events.own_feed_fresh
                                         ),
-                                        impact_sequence_running=(
-                                            EffectorTrigger.ATGM_IMPACT
-                                            in runner.effector_state.runs
+                                        impact_sequence_running=has_pending_effector_trigger(
+                                            runner.effector_state,
+                                            EffectorTrigger.ATGM_IMPACT,
                                         ),
                                     ),
                                 )
@@ -8963,7 +8891,6 @@ def _run_crew_text_poll_loop(
                                     runner.effector_state = fire_effector_trigger(
                                         runner.effector_state,
                                         EffectorTrigger(atgm_action.trigger),
-                                        runner.last_t_sim,
                                     )
                                 elif isinstance(atgm_action, AtgmSelectStation):
                                     station_index = atgm_config.station_for_step(
@@ -10314,11 +10241,10 @@ def main() -> None:
             audio_events, host=args.audio_events_host, port=args.audio_events_port
         ).open()
     # Loaded once here, before `CrewConsole` exists, so a bad
-    # registry/sequence file can set `config_error_pending` at
+    # registry/polled file can set `config_error_pending` at
     # construction time rather than needing a second mutation after the
     # fact.
     (
-        effector_sequences_by_key,
         effector_registries,
         had_config_errors,
         polled_by_aircraft,
@@ -10413,20 +10339,10 @@ def main() -> None:
     def _request_effector_table(
         specs: list[TableRowSpec], step_delay_s: float | None, label: str
     ) -> str | None:
-        rows: list[Row] = [
-            WaitRow(wait_s=spec)
-            if isinstance(spec, float)
-            else SwitchRow(
-                condition=None,
-                effector=spec[0],
-                value=spec[1],
-                petrovich_says=spec[2],
-                comment="",
-            )
-            for spec in specs
-        ]
         try:
-            table = make_effector_table(rows, step_delay_s, label, flown_registry())
+            table = _make_rule_effector_table(
+                specs, step_delay_s, label, flown_registry()
+            )
         except ValueError as exc:
             return f"effector.execute: {exc}"
         crew_console.queue_effector_table(table)
@@ -10635,7 +10551,6 @@ def main() -> None:
             mission_memory_base,
             args.slew_trace,
             slew_trace_base,
-            effector_sequences_by_key,
             effector_registries,
             {name: polled.args for name, polled in polled_by_aircraft.items()},
             expected_area_log_base,
