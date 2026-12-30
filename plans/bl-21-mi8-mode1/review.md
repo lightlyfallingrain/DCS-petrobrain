@@ -1,52 +1,47 @@
 # BL-21: faster start out of the hover (review)
 
-Role: reviewer. Revision: `49a1931ab` (parent `d5b586012`), branch `feature/bl-21-mi8-mode1`.
-Verdict: **NEEDS REVISION**
+Role: reviewer. Revisions: round 1 `49a1931ab` (parent `d5b586012`) — NEEDS REVISION. Round 2
+`b466127d8` (fix for round 1's finding) — **APPROVED**, one disclosure item for the owner.
 
-## Required finding (Major)
+## Round 1 (settled)
 
-`speed_row` (`flight_law_one.lua:1612-1620`) raises the forward accel/jerk/snap bound only while
-`gaining`, dropping straight back to the routine bound the instant the goal is lowered. If the
-pilot commands a stop while still mid-acceleration out of the hover, the aircraft has already
-built far more momentum than before, and the unchanged routine deceleration bound takes much
-longer to kill it — a large overshoot.
+`speed_row` boosted the forward accel/jerk/snap bound only while `gaining`, reverting to the
+routine bound the instant a lower goal was set. A stop mid-push (3-6 s in) overshot 3-5x further
+and took ~2x longer to return than before BL-21 (e.g. stop@4s: 41.7 km/h peak / 22.1 s settle vs
+9.8 km/h / 4.0 s on the parent), and none of the 8 new tests exercised a mid-run goal change.
 
-Bench (custom schedule driver, v0=0, goal 120 km/h, goal 0 at `stop_t`, height held, Mi-8MT,
-`RPM_BY_C_MI8_FLIGHT2`):
+## Round 2: `b466127d8`
 
-| stop at | peak speed (HEAD) | peak (parent) | settle (HEAD) | settle (parent) |
-|---|---|---|---|---|
-| 3 s | 38.8 km/h @10.2s | 7.3 km/h @7.0s | — | — |
-| 4 s | 41.7 km/h @10.5s | 9.8 km/h @7.8s | 22.1 s | 4.0 s |
-| 5 s | 47.5 km/h @11.1s | 12.6 km/h @8.8s | 24.0 s | 13.2 s |
-| 6 s | 54.0 km/h @11.8s | 15.6 km/h @9.8s | 25.9 s | 14.9 s |
+Fix: `gaining` also holds while `nx.ref_spd.v > 0` (still coasting up), so the boosted jerk/snap
+— never the deceleration bound itself — cut the lag before the reference winds down. New test
+`test_a_stop_during_the_faster_start_ends_it_briskly` (3 cases) passes on HEAD; all 62 bench +
+15 debug-api cases green.
 
-Across the owner's suggested 3-6 s window, HEAD overshoots 3-5x further and takes roughly twice
-as long to return than before. Height deviation stays small (0.17-0.20 m HEAD vs 0.01-0.06 m
-parent) and rotor stays clear — not a safety issue, but an uncommented regression on "push
-forward, then change your mind", which the acceptance criteria didn't anticipate and none of the
-8 new tests exercise (all apply one goal and let it run). The "already does this, only adds
-tests" claim holds for height-into-hover (verified below) but not for this interaction.
+Reproduced the coordinator's numbers independently (custom schedule driver, same bench as round
+1): peak after a stop at 2/3/4/6 s: 20.1/26.4/33.6/49.2 km/h (claimed 20/26/34/49, matches);
+49a1931ab gave 47.5/39.1/44.2/56.3. Peak comes 3.9-4.4 s after the stop on HEAD, matching the
+parent's own ~3.8-4.3 s baseline and a 100→150→100 reversal (+3.9 s) — restored to the system's
+ordinary reaction lag, down from +5.5 to +8.4 s pre-fix. Stick step at most 0.0048/frame (claim
+"≤0.005" holds). Mi-24P: byte-identical stop@4s peak (5.922 km/h@7.56s) before and after this
+fix — still a true no-op.
 
-**Required outcome:** the owner must explicitly accept this trade-off or the design must change
-(e.g. cap the boosted window, or momentum some other way).
+New problems checked, none found: no stick kink at the `ref_spd.v=0` crossing (max step
+0.0001-0.0011 near crossing); stop-then-push-again gives no hand-back, no extra overshoot
+(120.0-120.4 km/h, same both sides); `hover_h="hold"` right after the stop does not shorten the
+coast — same 33.6 km/h peak as the stop alone, since hold adds no extra braking; a lateral
+`hover_h` move cancels the forward push (final V≈0) and `backward` has no effect while still
+accelerating (final V≈120) — both identical HEAD vs pre-fix, pre-existing and unrelated.
 
-## Verified correct (no finding)
-
-- Mi-24P profile/bench output byte-identical to parent (0→120, 60→0); `hover_out_accel_mps2` nil
-  there, `finite(nil)` false, so the new branch is a true no-op.
-- implementation.md's own numbers (20.6 s vs 30.9 s to 120 km/h, height within 0.2 m) reproduce
-  exactly.
-- Barometric/radar height-into-hover identical HEAD vs parent — pre-existing, test-only as
-  claimed.
-- Turn + climb/descent + head/tail/crosswind near 60 m AGL (50 m floor): height, sink, rotor
-  (≥91.9%), pedal room all close to parent, no hand-back either side.
-- Alternating speed commands, and a 60→0→100 reversal while slowing: no chatter (stick step
-  ~0.002 both sides), no hand-back.
-- Small hover moves (5 km/h) and drift hold: gentle, within the test's own ±6° bound, unaffected.
-- All 59 `test_mi8_bench_lua.py` and all `test_debug_api_lua.py` cases pass on HEAD.
+**Disclosure for the owner:** the remaining overshoot (20-49 km/h depending on when the stop is
+called, vs 4-16 km/h before BL-21) is what the faster push itself has already built up by that
+moment, not an added lag — proportionate to "push harder, so there's more to unwind," not a
+defect. Separately (pre-existing in `49a1931ab`, not from this fix): pushing to 120 km/h into
+quickly-rising terrain that forces a ground slow-down costs more margin than the old law —
+min AGL 67.2 m / sink 4.56 m/s vs 76.8 m / 3.15 m/s without the feature, in one bench case with a
+400 m rise starting 300 m out. Still clear of the 50 m floor and 88 % rotor floor; worth
+mentioning, not blocking.
 
 ## Not checked
 
-Full aircraft-layer suite (timed out past 60 s in budget; ran the two touched test files plus
-new/adjacent bench cases only). No DCS live flight. Performance/security is another agent's.
+Full aircraft-layer suite (ran only the two touched test files plus new/adjacent bench cases,
+each under a minute). No DCS live flight. `risk-review.md` untouched (another agent's).
