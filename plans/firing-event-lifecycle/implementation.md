@@ -1,0 +1,11 @@
+# Implementation
+
+Implementer · 66c1866b · Ready for independent review
+
+- E1–E2. The Hook captures bursts and individual launches on every side when either endpoint is within the inclusive 10 km horizontal player bubble. Record updates preserve the start-time endpoint IDs, positions, and classes. The collector groups records by initiator and preserves distinct launches. DCS weapon instance correlation uses its runtime object handle ID when present. [DCS object identity](https://wiki.hoggitworld.com/view/DCS_func_getObjectID)
+- E3. The collector treats a correlated DCS hit as positive evidence. An ended record settles after ten mission seconds. The record then remains available until an explicit, mission-scoped acknowledgement. A launch without a DCS weapon handle has an unknown end and remains pending through the mission unless it can be resolved.
+- E4. The running body poll parses and acknowledges the separate raw record page. The existing emitter, own-weapon, LOS and clock paths remain available, and no new observation enters crew perception or behaviour.
+
+Aircraft-layer verification passed with 940 tests. Body-layer verification passed with 3,804 tests and four expected failures. Both included formatting, lint, types and collection. Lua 5.1 parsed the top-level Hook and both mission chunks. Tests exercised the mocked Hook, actual UDP and HTTP acknowledgement, class and bubble handling, concurrent launches and a late hit. A separate loopback check exercised the actual body client with the aircraft server.
+
+Live DCS timing and field availability remain unverified. A false hit flag records the absence of a correlated hit and cannot establish a confirmed miss. The wire uses the existing best-effort UDP transport. Next action is independent review at the tested revision.
