@@ -6,7 +6,8 @@ The handler captures event-time observations. The collector owns emitter
 retention. PB_ACTIVE_FIRING_UNITS is updated immediately so the LOS hook
 can prioritize firing units under its sightline cap.
 
-See schema.firing.FiringEventBatch for the UDP payload contract.
+See schema.firing.FiringEventBatch and collector.firing_records for the
+two UDP payload contracts.
 --]]
 
 log.write("PetrobrainFiringEvents", log.INFO, "Loading - Petrobrain firing events")
@@ -33,12 +34,7 @@ local EVENT_REGISTER_CODE = [[
 if not PB_FIRING_HANDLER_REGISTERED then
     PB_FIRING_EVENT_QUEUE = {}
     PB_ACTIVE_FIRING_UNITS = PB_ACTIVE_FIRING_UNITS or {}
-    -- Our own in-flight weapon objects, kept across polls in this same
-    -- scripting state (file header's own "one set of globals across calls"
-    -- note). `PB_OWN_WEAPON_SEQ` is a monotonically increasing counter,
-    -- never a DCS object id -- the wire-local key
-    -- `OwnWeaponLedger`/`OwnWeaponTracker` (collector and body-layer sides)
-    -- key every own-weapon entry by.
+    -- Own-weapon sequence keys are independent of DCS object IDs.
     PB_OWN_WEAPONS = PB_OWN_WEAPONS or {}
     PB_OWN_WEAPON_SEQ = PB_OWN_WEAPON_SEQ or 0
     PB_OWN_WEAPON_QUEUE = PB_OWN_WEAPON_QUEUE or {}
@@ -91,11 +87,205 @@ if not PB_FIRING_HANDLER_REGISTERED then
         s = s:gsub("[:;|]", "_")
         return s
     end
+    local records, bursts, shots, recentBursts = {}, {}, {}, {}
+    local sequence = 0
+    local outcomeGrace = 10
+    local bubbleRadiusSquared = 10000 * 10000 -- Same radius as the LOS hook.
+
+    local function id(obj)
+        local ok, value = pcall(function() return obj:getID() end)
+        if ok then return tonumber(value) end
+    end
+
+    local function weaponKey(weapon)
+        -- Weapon objects expose a runtime ID through the handle's id_ field.
+        local ok, value = pcall(function() return weapon.id_ end)
+        if ok and tonumber(value) then return tonumber(value) end
+        return weapon
+    end
+
+    local function point(obj)
+        local ok, value = pcall(function() return obj:getPoint() end)
+        if ok then return value end
+    end
+
+    local function weaponIsShell(weapon)
+        local ok, desc = pcall(function() return weapon:getDesc() end)
+        return ok and type(desc) == "table" and Weapon and Weapon.Category
+            and desc.category == Weapon.Category.SHELL
+    end
+
+    local function objectClass(obj)
+        local ok, desc = pcall(function() return obj:getDesc() end)
+        if not ok or type(desc) ~= "table" then return nil end
+        local a = desc.attributes or {}
+        if a.Air or a.Planes or a.Helicopters then return "aircraft" end
+        if a.Ships then return "ship" end
+        if a.Infantry then return "infantry" end
+        if a.AAA then return "AAA" end
+        if a.SAM or a["SAM elements"] then return "SAM" end
+        if a["Armored vehicles"] or a.Tanks or a.IFV or a.APC then return "armor" end
+        if a["Ground Units"] then return "ground" end
+        local okCategory, category = pcall(function() return obj:getCategory() end)
+        if okCategory and Object and Object.Category and category == Object.Category.UNIT then
+            local unitCategory = Unit.Category
+            if desc.category == unitCategory.AIRPLANE or desc.category == unitCategory.HELICOPTER then
+                return "aircraft"
+            end
+            if desc.category == unitCategory.SHIP then return "ship" end
+            if desc.category == unitCategory.GROUND_UNIT then return "ground" end
+        end
+    end
+
+    local function inBubble(p, player)
+        if not p or not player then return false end
+        local dx, dz = p.x - player.x, p.z - player.z
+        return dx * dx + dz * dz <= bubbleRadiusSquared
+    end
+
+    local function weaponName(event)
+        local name = event.weapon_name
+        if type(name) ~= "string" then
+            local ok, value = pcall(function() return event.weapon:getTypeName() end)
+            if ok then name = value end
+        end
+        if type(name) == "string" then
+            -- Encode bytes to keep DCS names independent of wire delimiters.
+            return (name:sub(1, 128):gsub(".", function(c)
+                return string.format("%02x", string.byte(c))
+            end))
+        end
+    end
+
+    local function enqueue(kind, record, t)
+        records[#records + 1] = kind .. ":" .. record.seq .. ":" .. tostring(t)
+    end
+
+    local function finish(record, t)
+        if record and not record.ended then
+            record.ended = t
+            enqueue("E", record, t)
+        end
+    end
+
+    local function start(event, kind, initiator)
+        local target = event.target
+        if not target and event.weapon and kind == "S_EVENT_SHOT" then
+            local ok, value = pcall(function() return event.weapon:getTarget() end)
+            if ok then target = value end
+        end
+        local t = event.time
+        if kind == "S_EVENT_SHOOTING_START" then
+            local previous = bursts[initiator]
+            if previous then
+                finish(previous, t)
+                recentBursts[#recentBursts + 1] = previous
+                bursts[initiator] = nil
+            end
+        end
+        local pos, targetPos = point(event.initiator), point(target)
+        local ok, player = pcall(world.getPlayer)
+        local playerPos = ok and point(player)
+        if not inBubble(pos, playerPos) and not inBubble(targetPos, playerPos) then return end
+        sequence = sequence + 1
+        local targetId = id(target)
+        local record = {seq = sequence, target = targetId, initiator = initiator}
+        local parts = {
+            "S", sequence, t, initiator, objectClass(event.initiator) or "",
+            pos and pos.x or "", pos and pos.z or "", targetId or "",
+            objectClass(target) or "", targetPos and targetPos.x or "",
+            targetPos and targetPos.z or "", weaponName(event) or "",
+        }
+        records[#records + 1] = table.concat(parts, ":")
+        if kind == "S_EVENT_SHOOTING_START" then
+            bursts[initiator] = record
+        else
+            -- Without a handle the launch has no observable end.
+            local weaponId = weaponKey(event.weapon)
+            if weaponId then
+                finish(shots[weaponId], t)
+                record.weapon = event.weapon
+                shots[weaponId] = record
+            end
+        end
+    end
+
+    local function trackFiring(event, kind)
+        local initiator = id(event.initiator)
+        if kind == "S_EVENT_HIT" then
+            local weaponId = weaponKey(event.weapon)
+            local targetId = id(event.target)
+            local record = weaponId and shots[weaponId]
+            if record and initiator and record.initiator ~= initiator then return end
+            if not record and initiator and (not event.weapon or weaponIsShell(event.weapon)) then
+                local function compatible(burst)
+                    return burst and burst.initiator == initiator
+                        and (not burst.target or burst.target == targetId)
+                        and (not burst.ended or event.time <= burst.ended + outcomeGrace)
+                end
+                local burst = bursts[initiator]
+                if compatible(burst) then record = burst end
+                for _, recent in ipairs(recentBursts) do
+                    if compatible(recent) then
+                        if record then return end -- Ambiguous burst attribution.
+                        record = recent
+                    end
+                end
+            end
+            if record and not record.hit then
+                record.hit = true
+                enqueue("H", record, event.time)
+            end
+        elseif initiator then
+            if kind == "S_EVENT_SHOT" or kind == "S_EVENT_SHOOTING_START" then
+                start(event, kind, initiator)
+            else
+                finish(bursts[initiator], event.time)
+            end
+        end
+    end
+
+    PB_DRAIN_FIRING_RECORDS = function(now)
+        for weaponId, record in pairs(shots) do
+            if not record.ended then
+                local ok, exists = pcall(function() return record.weapon:isExist() end)
+                if not ok or not exists then
+                    finish(record, now)
+                    record.weapon = nil
+                end
+            end
+            if record.ended and now > record.ended + outcomeGrace then
+                shots[weaponId] = nil
+            end
+        end
+        for initiator, record in pairs(bursts) do
+            if record.ended and now > record.ended + outcomeGrace then
+                bursts[initiator] = nil
+            end
+        end
+        local recent = {}
+        for _, record in ipairs(recentBursts) do
+            if now <= record.ended + outcomeGrace then
+                recent[#recent + 1] = record
+            end
+        end
+        recentBursts = recent
+        local payload = table.concat(records, ";")
+        records = {}
+        return payload
+    end
+
     local handler = {}
     function handler:onEvent(event)
         if event == nil or event.id == nil then return end
         local kind = eventNames[event.id]
+        if type(event.time) ~= "number" then return end
+        if kind == "S_EVENT_HIT" then
+            trackFiring(event, kind)
+            return
+        end
         if kind == nil or not ALLOWED_KINDS[kind] then return end
+        trackFiring(event, kind)
         local initName = safeName(event.initiator)
         if initName == nil then return end
 
@@ -198,7 +388,8 @@ for seq, entry in pairs(PB_OWN_WEAPONS or {}) do
     end
 end
 PB_OWN_WEAPONS = stillTracked
-local payload = tostring(#out) .. "|" .. tostring(timer.getTime()) .. "|"
+local now = timer.getTime()
+local payload = tostring(#out) .. "|" .. tostring(now) .. "|"
     .. table.concat(out, ";") .. "|" .. table.concat(ownOut, ";")
 local absOk, absTime = pcall(timer.getAbsTime)
 local dateOk, date = pcall(function() return env.mission.date end)
@@ -208,7 +399,8 @@ if absOk and dateOk and type(date) == "table"
     clockStr = tostring(absTime) .. "|" .. tostring(date.Year)
         .. "|" .. tostring(date.Month) .. "|" .. tostring(date.Day)
 end
-return payload .. "\1" .. clockStr
+local firingRecords = PB_DRAIN_FIRING_RECORDS and PB_DRAIN_FIRING_RECORDS(now) or ""
+return payload .. "\1" .. clockStr .. "\1" .. firingRecords
 ]]
 
 local petrobrainFiringEvents = {}
@@ -217,6 +409,8 @@ local simulationRunning = false
 local nextPollAt = 0
 local registered = false
 local sendSocket = nil
+local missionSequence = 0
+local mission = ""
 
 local function logi(message)
     log.write("PetrobrainFiringEvents", log.INFO, message)
@@ -238,13 +432,9 @@ local function tryRegister()
     end
 end
 
-local function sendPayload(payload, bridgeCallMs, missionClock)
+local function sendEnvelope(envelope)
     if sendSocket == nil then
         sendSocket = socket.udp()
-    end
-    local envelope = { payload = payload, bridge_call_ms = bridgeCallMs }
-    if missionClock ~= nil and missionClock ~= "" then
-        envelope.mission_clock = missionClock
     end
     local encoded = JSON:encode(envelope)
     local ok, err = sendSocket:sendto(encoded, FIRING_SEND_HOST, FIRING_SEND_PORT)
@@ -261,21 +451,34 @@ local function pollAndSend()
         logi("event poll failed: ok=" .. tostring(ok) .. " result=" .. tostring(result))
         return
     end
-    -- Older payloads may omit the separate mission clock.
-    local firingPayload, clockPayload = result:match("^(.*)\1(.*)$")
-    if firingPayload == nil then
-        firingPayload = result
-        clockPayload = ""
+    local firingPayload, clockPayload, records = result:match("^([^\1]*)\1([^\1]*)\1(.*)$")
+    if firingPayload == nil then return end
+    local modelTime = tonumber(firingPayload:match("^%d+|([^|]+)|"))
+    if modelTime == nil then return end
+
+    -- Bound each UDP datagram without truncating records from busy polls.
+    local chunk, bytes = {}, 0
+    for record in records:gmatch("[^;]+") do
+        if bytes + #record > 8000 then
+            sendEnvelope({ firing_records = table.concat(chunk, ";"), model_time_s = modelTime, mission = mission })
+            chunk, bytes = {}, 0
+        end
+        chunk[#chunk + 1] = record
+        bytes = bytes + #record + 1
     end
-    local count = firingPayload:match("^(%d+)|") or "?"
-    if count ~= "0" and count ~= "?" then
-        logi("firing events poll: n=" .. count .. " bridge_call_ms=" .. string.format("%.2f", bridgeCallMs))
-    end
-    sendPayload(firingPayload, bridgeCallMs, clockPayload)
+    sendEnvelope({
+        firing_records = table.concat(chunk, ";"),
+        model_time_s = modelTime,
+        mission = mission,
+        poll_complete = true,
+    })
+    sendEnvelope({ payload = firingPayload, bridge_call_ms = bridgeCallMs, mission_clock = clockPayload })
 end
 
 function petrobrainFiringEvents.onSimulationStart()
     logi("onSimulationStart")
+    missionSequence = missionSequence + 1
+    mission = tostring(os.time()) .. ":" .. tostring(DCS.getRealTime()) .. ":" .. missionSequence
     simulationRunning = true
     registered = false
     nextPollAt = 0

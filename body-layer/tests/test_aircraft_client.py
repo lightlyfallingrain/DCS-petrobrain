@@ -727,3 +727,43 @@ def test_wingman_sightline_requests_use_a_short_combined_timeout(
         ("GET", f"{base}/line_of_sight/latest", 3.0),
         ("POST", f"{base}/command/terrain_points", 3.0),
     ]
+
+
+def test_read_firing_records_acknowledges_only_final_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = AircraftLayerClient("http://127.0.0.1:1")
+    record = {
+        "initiator": 9,
+        "initiator_position": {"x": 1.0, "y": 2.0},
+        "initiator_class": "AAA",
+        "target": None,
+        "target_position": None,
+        "target_class": None,
+        "start_time": 11.0,
+        "end_time": None,
+        "weapon": "DCS Cannon",
+        "hit": False,
+        "ack": None,
+    }
+    final = {**record, "end_time": 18, "ack": "a" * 32}
+    payload = {"9": [record, final]}
+    acknowledged: list[dict[str, object]] = []
+
+    def get(_client: AircraftLayerClient, path: str) -> object:
+        assert path == "/firing/records"
+        return payload
+
+    def post(_client: AircraftLayerClient, path: str, data: dict[str, object]) -> None:
+        assert path == "/firing/records"
+        acknowledged.append(data)
+
+    monkeypatch.setattr(AircraftLayerClient, "_get_json", get)
+    monkeypatch.setattr(AircraftLayerClient, "_post_json", post)
+    assert client.read_firing_records() == payload
+    assert acknowledged == [{"ack": ["a" * 32]}]
+
+    payload["9"].append({**record, "initiator": 10})
+    with pytest.raises(AircraftLayerError):
+        client.read_firing_records()
+    assert len(acknowledged) == 1

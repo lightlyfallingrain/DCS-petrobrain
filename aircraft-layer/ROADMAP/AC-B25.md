@@ -1,15 +1,7 @@
 # AC-B25 — Export attributed DCS firing events
 
-- [ ] **AC-B25 — Export attributed DCS firing events** #status/open
+- [ ] **AC-B25 — Export attributed DCS firing events**
 
-Extend the firing hook to capture the initiating unit, its DCS position
-at firing time, the intended target unit, and weapon type. Drop events
-whose target is known to be outside the player's coalition before
-dispatching to [BL-B185](../../body-layer/ROADMAP/BL-B185.md). Exclude
-infantry-initiated tracer fire using the DCS unit classification.
+Export gun bursts and launches when either the initiator or intended target is within the horizontal player bubble. Group records by DCS initiator ID. Capture both endpoints' IDs, positions and classes when available, plus the DCS weapon name, mission start and end times, and correlated hit evidence.
 
-Verify the fields available for gun bursts, guided launches and unguided
-launches, including fire aimed at an AI wingman. Resolve how events with
-no DCS target reach the path-inference stage while still enforcing the
-player-coalition filter. Retain the distinction between an explicit
-target and an unknown target.
+Retain completed records until body-layer acknowledges a read. Body-layer's use of the feed is tracked separately in [BL-B185](../../body-layer/ROADMAP/BL-B185.md).

@@ -8764,6 +8764,15 @@ def _run_crew_text_poll_loop(
                             firing_latest_for_atgm = aircraft_client.get_firing_latest()
                         except AircraftLayerError:
                             firing_latest_for_atgm = None
+                        if (
+                            firing_latest_for_atgm
+                            and firing_latest_for_atgm.get("firing_records_available")
+                            is True
+                        ):
+                            try:
+                                aircraft_client.read_firing_records()
+                            except AircraftLayerError:
+                                logger.debug("firing records unavailable this poll")
                         own_weapon_events = own_weapon_tracker.poll(
                             firing_latest_for_atgm,
                             runner.last_t_sim,
