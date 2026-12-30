@@ -37,24 +37,25 @@ flowchart TD
 | --- | --- |
 | Group, not friendly | "Group, 2 o'clock, medium distance, two BMP, one Shilka." |
 | Lone contact | "BMP, 2 o'clock, close." |
-| Friendly group | "Friendly group, 2 o'clock, close, armour." |
+| Friendly group | "Friendly group, 2 o'clock, close, armour." (suspected: "Probably friendly group, ...") |
 | Friendly, briefed | "Friendly group, 2 o'clock, close, that's Dagger." |
 
 - Where-first ordering. Range is a band word from `belief.range_bands`, not kilometres.
 - No "Danger" lead inside a group report. A far AD unit is named in the composition.
-- Existing moving clause kept. The ", watched" marker and the enemy IFF word are dropped from these lines, per the entry table.
+- Existing moving clause kept. The ", watched" marker is dropped; the enemy IFF word stays (U5).
 - Briefed match: friendly verdict with basis `briefed_position`, nearest briefed `FriendlyGround` within `IFF_BRIEFED_POSITION_MATCH_M`, a callsign present, and no member class outside the briefed unit types' classes. Body-layer reads `callsign` and `unit_types` from the briefing artifact it already loads.
 
 **After the report**: the delta ladder ("Now leading", new-class and AD-repeat arrival clauses) is replaced by one rule: silent, except "group grows a lot" (U4) re-speaks the whole report. Threats arriving later go through the danger rule. IFF update and contradiction lines are unchanged.
 
-**Danger** (`ContactStore.tick` seventh block): envelope evaluated for every contact whose believed class has an envelope and whose IFF is not friendly, not only watched ones. Entry at near-envelope (U2). Speaks at once through the existing `CONTACT_ENGAGEMENT_CHANGED` exemption. The leaving line ("Safe from") stays watched-only. Wording: "Danger, <unit word>, <clock>, <band>." The unit word is the class word (AAA/SAM) or the type when known.
+**Danger** (`ContactStore.tick` seventh block): envelope evaluated for every contact whose believed class has an envelope and whose IFF is not friendly, not only watched ones. Entry at max range + 1 km (U2). Speaks at once through the existing `CONTACT_ENGAGEMENT_CHANGED` exemption. The leaving line ("Safe from") stays watched-only. Wording: "Danger, <unit word>, <clock>, <band>." The unit word is the class word (AAA/SAM) or the type when known.
 
 ## Decisions Requiring User Input
 
-- **U1** — Look cap: how long before he reports what he has. Proposed 15 s from "looking".
-- **U2** — "Near" engagement range. Proposed max range × 1.5, the existing leaving hysteresis.
-- **U3** — Friendly broad kind: majority op class word (armour, trucks, infantry, artillery, air defence), "vehicles" when mixed. Suspected friendly: same line, "Suspected friendly group".
-- **U4** — "Grows a lot": member count at least doubles since the report and adds 2 or more.
+- **U1** — Look cap. **Answered:** 15 s from "looking", then report what is known.
+- **U2** — "Near" engagement range. **Answered:** max range + 1 km.
+- **U3** — Friendly broad kind. **Answered:** only "armour", "vehicles", "infantry" ("vehicles" for anything else or mixed). A suspected friendly verdict: "Probably friendly group, ...".
+- **U4** — "Grows a lot". **Answered:** member count at least doubles since the report and adds 2 or more; re-speaks the whole report.
+- **U5** — Enemy word in reports. **Answered:** keep it: "Enemy group, 2 o'clock, ..."; no verdict: "Group, ..."; lone: "Enemy BMP, 2 o'clock, close".
 
 Autonomous (reversible): one look at a time, nearest first; held lines deferred not consumed; class-or-type word in the danger line; moving clause kept.
 
