@@ -261,7 +261,11 @@ def test_scheduler_tells_a_contradiction_once_and_never_an_update_for_the_pilots
     scheduler = CalloutScheduler()
     (contact,) = store.contacts
     enrichment.iff_facts = {contact.id: {"verdict": "enemy", "strength": "plain"}}
-    first = scheduler.tick(store, now_sim=0.0, enrichment=enrichment)
+    # BL-B186: "Contact, looking." first, then the report.
+    assert scheduler.tick(store, now_sim=0.0, enrichment=enrichment)
+    first = scheduler.tick(
+        store, now_sim=scheduler.busy_until_sim, enrichment=enrichment
+    )
     assert first and first[0].startswith("Enemy truck")
 
     pilot = {"verdict": "friendly", "strength": "plain", "pilot_set": True}

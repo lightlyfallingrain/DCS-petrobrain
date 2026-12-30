@@ -62,7 +62,7 @@ def test_verdict_words_and_suspected() -> None:
     weak = {"verdict": "friendly", "strength": "suspected", "friendly_position": False}
     assert _contact_report_text(_facts(iff=plain)) == "Enemy armor, 2 o'clock, far."
     assert _contact_report_text(_facts(iff=weak, area="enemy")).startswith(
-        "Suspected friendly armor, 2 o'clock, far, enemy area"
+        "Probably friendly armor, 2 o'clock, far, enemy area"
     )
 
 
@@ -122,7 +122,11 @@ def test_scheduler_tells_a_changed_verdict_once(
         now_sim=0.0,
     )
     store.tick(now_sim=0.0)
-    first = scheduler.tick(store, now_sim=0.0, enrichment=enrichment)
+    # BL-B186: "Contact, looking." first, then the report.
+    assert scheduler.tick(store, now_sim=0.0, enrichment=enrichment)
+    first = scheduler.tick(
+        store, now_sim=scheduler.busy_until_sim, enrichment=enrichment
+    )
     assert len(first) == 1 and not first[0].startswith("Update")
 
     (contact,) = store.contacts
@@ -197,7 +201,11 @@ def test_a_verdict_changed_by_firing_is_not_announced(
     )
     store.tick(now_sim=0.0)
     (contact,) = store.contacts
-    first = scheduler.tick(store, now_sim=0.0, enrichment=enrichment)
+    # BL-B186: "Contact, looking." first, then the report.
+    assert scheduler.tick(store, now_sim=0.0, enrichment=enrichment)
+    first = scheduler.tick(
+        store, now_sim=scheduler.busy_until_sim, enrichment=enrichment
+    )
     assert len(first) == 1 and first[0].startswith("truck")
     enrichment.iff_facts = {
         contact.id: {
@@ -244,7 +252,11 @@ def test_enemy_hostile_transition_is_not_announced(
     (contact,) = store.contacts
     enemy = {"verdict": "enemy", "strength": "plain", "hostile": False}
     enrichment.iff_facts = {contact.id: enemy}
-    first = scheduler.tick(store, now_sim=0.0, enrichment=enrichment)
+    # BL-B186: "Contact, looking." first, then the report.
+    assert scheduler.tick(store, now_sim=0.0, enrichment=enrichment)
+    first = scheduler.tick(
+        store, now_sim=scheduler.busy_until_sim, enrichment=enrichment
+    )
     assert len(first) == 1 and first[0].startswith("Enemy truck")
     for hostile in (True, False):
         enrichment.iff_facts = {contact.id: {**enemy, "hostile": hostile}}
