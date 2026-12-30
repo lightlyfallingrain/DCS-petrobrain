@@ -10360,6 +10360,9 @@ def main() -> None:
         wingman_view=wingbrain_manager.rule_view,
         wingman_belief=wingbrain_manager.belief,
         wingman_has_target=wingbrain_manager.has_target,
+        flight_unit_ids=lambda: wingbrain_manager.rule_unit_ids(
+            crew_runner.last_mission_start_sequence
+        ),
     )
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,

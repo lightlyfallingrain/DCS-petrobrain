@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
-from test_wingbrain_lifecycle import FakeFeeds, _roster
+from test_wingbrain_lifecycle import FakeFeeds, _roster, _stop
 
 from aircraft_client import AircraftLayerError
 from belief.audio_client import AudioAdapterClient
@@ -762,6 +762,78 @@ class TestWingmanTriggers:
         assert run_trigger_handlers(rule_set, "takeoff", "pilot", sandbox).lines == [
             "none"
         ]
+
+
+def test_lua_reads_current_mission_unit_ids(tmp_path: Path, feeds: PlayerFeeds) -> None:
+    lua = """
+when.trigger("takeoff", "any", function()
+    local ids = param.wingbrain_unit_ids()
+    if type(ids) ~= "table" then return end
+    local count = 0
+    for _ in pairs(ids) do count = count + 1 end
+    say(string.format("%s/%s/%s/%s/%d",
+        tostring(param.player_unit_id()), tostring(ids[2]), tostring(ids[3]),
+        tostring(ids[4]), count))
+    ids[4] = "changed"
+    if param.wingbrain_unit_ids()[4] == "changed" then say("mutation leaked") end
+end)
+"""
+    roster = _roster(
+        1,
+        ("Two", "Mi-24P", False),
+        ("Three", "Mi-24P", True),
+        ("Four", "Mi-24P", False),
+        ("Five", "Mi-24P", False),
+    )
+    roster["player_unit_id"] = 101
+    roster["members"][0]["unit_id"] = 309
+    roster["members"][1]["unit_id"] = 555
+    roster["members"][2]["unit_id"] = 912
+    feeds.roster = roster
+    feeds.units = {"Two": (12, 40.0), "Four": (14, 40.0), "Five": (15, 40.0)}
+    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus")
+    mission_sequence = 1
+    ctx = ActionContext(
+        console=CrewConsole(store=ContactStore()),
+        flight_unit_ids=lambda: manager.rule_unit_ids(mission_sequence),
+    )
+    sandbox = RuleSandbox()
+    rule_set = RuleSet.load(_rules(tmp_path, lua), sandbox, ACTION_NAMESPACES, ctx)
+    assert rule_set.failures == ()
+
+    def read() -> str:
+        result = run_trigger_handlers(rule_set, "takeoff", "pilot", sandbox)
+        assert not result.error
+        [line] = result.lines
+        return line
+
+    assert read() == "nil/nil/nil/nil/0"
+    manager.poll(1, 0.0)
+    assert read() == "101/309/nil/912/2"
+    assert [member.number for member in manager.wingbrains] == [2, 4, 5]
+
+    roster["members"].pop(0)
+    manager.poll(1, 1.0)
+    assert read() == "101/nil/nil/912/1"
+
+    feeds.down = True
+    manager.poll(1, 2.0)
+    assert read() == "nil/nil/nil/nil/0"
+    assert [member.number for member in manager.wingbrains] == [4, 5]
+    feeds.down = False
+    manager.poll(1, 3.0)
+    assert read() == "101/nil/nil/912/1"
+
+    mission_sequence = 2
+    assert read() == "nil/nil/nil/nil/0"
+    manager.poll(2, 4.0)
+    assert read() == "nil/nil/nil/nil/0"
+    feeds.roster = {**_roster(2), "player_unit_id": 402}
+    manager.poll(2, 5.0)
+    assert read() == "402/nil/nil/nil/0"
+    feeds.roster = _stop(2)
+    manager.poll(2, 6.0)
+    assert read() == "nil/nil/nil/nil/0"
 
 
 class TestTriggerEvents:

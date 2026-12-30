@@ -892,15 +892,15 @@ def _make_sequence_api(
 
 
 def _build_param_table(sandbox: RuleSandbox, ctx: ActionContext) -> Any:
-    """`param.<name>()` -- one reader per `actions.PARAMS` entry, each a
-    primitive or `nil`."""
+    """One reader per `actions.PARAMS` entry, with fresh Lua tables for mappings."""
     table = sandbox.table()
     for name, read in PARAMS.items():
 
         def reader(*args: object, _name: str = name, _read: Any = read) -> Any:
             if args:
                 raise RuleRuntimeError(f"param.{_name}() takes no arguments")
-            return _read(ctx)
+            value = _read(ctx)
+            return sandbox.table_from(value) if isinstance(value, dict) else value
 
         table[name] = reader
     return table

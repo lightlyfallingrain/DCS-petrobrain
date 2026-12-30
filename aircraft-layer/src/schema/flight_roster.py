@@ -10,17 +10,16 @@ mission-start channel, each carrying the mission start's own `sequence`:
 `roster` is sent once per mission start, as soon as the player's unit
 exists. Its `payload` is the census string the Hook's `CENSUS_CODE` returns
 from the mission-scripting state, relayed unparsed (the same split
-`schema.unit_velocity` uses): the player's unit name on the first line, then
-one line per other unit of the player's group,
-`<unit_name>\\t<type>\\t<human>\\t<number>`, `human` being `1` when DCS names
-a player in that unit and `number` the unit's position in the group (its
+`schema.unit_velocity` uses): `<player_name>\\t<unit_id>` on the first line,
+then `<unit_name>\\t<type>\\t<human>\\t<number>\\t<unit_id>` for each other
+unit of the player's group. `human` is `1` when DCS names a player in that
+unit. `number` is the unit's position in the group (its
 flight number, which WB-3 wingman commands address,
 `plans/wb-3-flight-control/plan.md`). A flight of one is a roster with no
-members. `stop` is sent from `onSimulationStop`.
+members. The last field of each line is optional and carries mission-scripting
+`Unit:getID()`. `stop` is sent from `onSimulationStop`.
 
-Unit names are mission-editor text. A name holding a tab or a newline
-would not survive the line format; that roster is rejected as malformed
-rather than guessed at.
+The line format requires unit names without tabs or newlines.
 
 The collector applies no rules: which members get a wingbrain (AI only),
 and whether a roster is current, is body-layer's decision."""
@@ -33,6 +32,8 @@ from typing import Any, Literal
 #: Largest flight number accepted: an input bound well above any DCS
 #: group size, not a model of one.
 MAX_FLIGHT_NUMBER = 16
+# Largest safely representable integer in mission-scripting Lua's number type.
+_MAX_UNIT_ID = (1 << 53) - 1
 
 
 class FlightRosterParseError(ValueError):
@@ -47,6 +48,7 @@ class FlightRosterMember:
     unit_type: str
     human: bool
     number: int
+    unit_id: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -54,6 +56,7 @@ class FlightRosterMember:
             "unit_type": self.unit_type,
             "human": self.human,
             "number": self.number,
+            **({"unit_id": self.unit_id} if self.unit_id is not None else {}),
         }
 
 
@@ -68,6 +71,7 @@ class FlightRosterState:
     player_unit: str | None = None
     members: tuple[FlightRosterMember, ...] = ()
     category: Literal["helicopter", "airplane"] | None = None
+    player_unit_id: int | None = None
 
     @staticmethod
     def from_dict(
@@ -94,7 +98,7 @@ class FlightRosterState:
             raise FlightRosterParseError(
                 f"field 'payload' must be a string, got {payload!r}"
             )
-        player_unit, members = _parse_census(payload)
+        player_unit, player_unit_id, members = _parse_census(payload)
         category = data.get("category")
         if category not in (None, "helicopter", "airplane"):
             raise FlightRosterParseError(f"unknown flight category {category!r}")
@@ -103,6 +107,7 @@ class FlightRosterState:
             phase="roster",
             received_wall_clock_s=received_wall_clock_s,
             player_unit=player_unit,
+            player_unit_id=player_unit_id,
             members=members,
             category=category,
         )
@@ -113,21 +118,35 @@ class FlightRosterState:
             "phase": self.phase,
             "received_wall_clock_s": self.received_wall_clock_s,
             "player_unit": self.player_unit,
+            **(
+                {"player_unit_id": self.player_unit_id}
+                if self.player_unit_id is not None
+                else {}
+            ),
             "members": [member.to_dict() for member in self.members],
             **({"category": self.category} if self.category is not None else {}),
         }
 
 
-def _parse_census(payload: str) -> tuple[str, tuple[FlightRosterMember, ...]]:
+def _unit_id(field: str) -> int | None:
+    if not (field.isascii() and field.isdecimal() and len(field) <= 16):
+        return None
+    value = int(field)
+    return value if 0 < value <= _MAX_UNIT_ID else None
+
+
+def _parse_census(
+    payload: str,
+) -> tuple[str, int | None, tuple[FlightRosterMember, ...]]:
     lines = payload.split("\n")
-    player_unit = lines[0]
+    player_unit, _, player_id = lines[0].partition("\t")
     if not player_unit:
         raise FlightRosterParseError("census payload has no player unit")
     members = []
     for line in lines[1:]:
         fields = line.split("\t")
         if (
-            len(fields) != 4
+            len(fields) not in (4, 5)
             or not fields[0]
             or fields[2] not in ("0", "1")
             or not (fields[3].isascii() and fields[3].isdigit())
@@ -140,6 +159,7 @@ def _parse_census(payload: str) -> tuple[str, tuple[FlightRosterMember, ...]]:
                 unit_type=fields[1],
                 human=fields[2] == "1",
                 number=int(fields[3]),
+                unit_id=_unit_id(fields[4]) if len(fields) == 5 else None,
             )
         )
-    return player_unit, tuple(members)
+    return player_unit, _unit_id(player_id), tuple(members)

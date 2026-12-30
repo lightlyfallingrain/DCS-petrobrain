@@ -170,6 +170,10 @@ class WingbrainManager:
         self._candidates: tuple[WorldObjectCandidate, ...] = ()
         self._roster_started_at: float | None = None
         self.player_number: int | None = None
+        # Rules on other threads read one snapshot with its mission sequence.
+        self._rule_unit_ids: (
+            tuple[int, int | None, tuple[tuple[int, int], ...]] | None
+        ) = None
         self._warned_goal: dict[str, int] = {}
         self._triggers: list[tuple[str, int]] = []
 
@@ -197,6 +201,16 @@ class WingbrainManager:
             {**row, "target": pending[brain]} if brain in pending else row
             for row, brain in zip(published.rows, published.members, strict=True)
         )
+
+    def rule_unit_ids(
+        self, mission_sequence: int | None
+    ) -> tuple[int | None, tuple[tuple[int, int], ...]]:
+        """Player ID and active wingmen's (flight number, unit ID) pairs."""
+        snapshot = self._rule_unit_ids
+        if snapshot is None or snapshot[0] != mission_sequence:
+            return None, ()
+        _, player_unit_id, wingbrain_ids = snapshot
+        return player_unit_id, wingbrain_ids
 
     def belief(self, number: int) -> ContactStore | None:
         """The addressed wingman's store. Rule dispatch uses the poll thread."""
@@ -358,6 +372,7 @@ class WingbrainManager:
         try:
             roster = self._feeds.get_flight_roster_latest()
         except AircraftLayerError:
+            self._rule_unit_ids = None
             if self._link_down_since is None:
                 self._link_down_since = now
             elif now - self._link_down_since >= LINK_LOSS_STOP_S:
@@ -413,11 +428,46 @@ class WingbrainManager:
         elif self._sightlines is not None:
             self._sightlines.reset()
         self._publish()
+        if (
+            mission_sequence is not None
+            and roster is not None
+            and roster.get("sequence") == mission_sequence
+            and roster.get("phase") == "roster"
+        ):
+            self._rule_unit_ids = (
+                mission_sequence,
+                _unit_id(roster.get("player_unit_id")),
+                self._active_member_ids(roster.get("members")),
+            )
+        else:
+            self._rule_unit_ids = None
+
+    def _active_member_ids(self, members: object) -> tuple[tuple[int, int], ...]:
+        if not isinstance(members, list):
+            return ()
+        ids = {}
+        for row in members:
+            if not isinstance(row, dict) or row.get("human") is not False:
+                continue
+            name = row.get("unit_name")
+            brain = self._wingbrains.get(name) if isinstance(name, str) else None
+            number = row.get("number")
+            unit_id = _unit_id(row.get("unit_id"))
+            if (
+                brain is not None
+                and type(number) is int
+                and brain.number == number
+                and brain.unit_type == row.get("unit_type")
+                and unit_id is not None
+            ):
+                ids[number] = unit_id
+        return tuple(ids.items())
 
     def stop_all(self, reason: str) -> None:
         self._unit_velocity = None
         self._unit_velocity_request_started_s = None
         self.player_number = None
+        self._rule_unit_ids = None
         self._element = None
         self._four_ship = False
         with self._command_lock:
@@ -758,6 +808,10 @@ class WingbrainManager:
         brain = self._wingbrains.pop(name)
         self._warned_goal.pop(name, None)
         logger.info("wingbrain stopped: %s (%s)", brain.unit_name, reason)
+
+
+def _unit_id(value: object) -> int | None:
+    return value if type(value) is int and 0 < value < 1 << 53 else None
 
 
 def _player_number(

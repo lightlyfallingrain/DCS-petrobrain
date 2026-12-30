@@ -120,6 +120,16 @@ Each reader takes zero arguments and reports the simulated crew’s current stat
 
 **Returns** in a `wingman`-role trigger, that wingman's flight number; else `nil`.
 
+### `param.player_unit_id()`
+
+**Returns** The player's DCS mission-scripting unit ID (`Unit:getID()`) from the current mission's accepted flight roster, or `nil` when unavailable. Works in a solo flight.
+
+### `param.wingbrain_unit_ids()`
+
+**Returns** A fresh Lua table mapping each active wingbrain's numeric flight number to its DCS mission-scripting unit ID (`Unit:getID()`). Slots with no active wingbrain or with an unknown ID are absent. Use `pairs` to iterate sparse slots. For example, `param.wingbrain_unit_ids()[4]` reads Four's ID.
+
+These readers use mission unit IDs. Export telemetry uses a separate runtime object ID. Unit IDs require the updated mission-start hook and aircraft collector.
+
 ### `param.waypoint_reached()`
 
 **Returns** last index reached on the waypoint list he holds (`waypoint.get`'s numbering), or `nil`. Reached = within `WAYPOINT_CAPTURE_RADIUS_M` (tuning); later points count only after leaving WP0's radius. Resets to `nil` when a Send replaces the list. Fires `waypoint-reached` on each new value.

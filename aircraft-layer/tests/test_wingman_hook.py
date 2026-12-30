@@ -232,10 +232,10 @@ class TestCensusTable:
         assert "SEQUENCE\t1\t1" in lines
         assert "UNITS\tnil\tTwo\tnil\tFour" in lines
         sent = next(line for line in lines if line.startswith("SENT"))
-        assert sent == "SENT\tLead"
-        assert "Two\tMi-24P\t0\t2" in lines
-        assert "Three\tMi-24P\t1\t3" in lines
-        assert "Four\tMi-24P\t0\t4" in lines
+        assert sent == "SENT\tLead\t101"
+        assert "Two\tMi-24P\t0\t2\t102" in lines
+        assert "Three\tMi-24P\t1\t3\t103" in lines
+        assert "Four\tMi-24P\t0\t4\t104" in lines
 
 
 class TestFormation:

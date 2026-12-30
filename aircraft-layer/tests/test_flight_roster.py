@@ -63,9 +63,10 @@ def _run_census(stubs: str) -> str:
 
 
 _UNIT_STUB = """
-local function unit(name, typeName, playerName, exists)
+local function unit(name, typeName, playerName, exists, id)
     return {
         getName = function() return name end,
+        getID = function() return id end,
         getTypeName = function() return typeName end,
         getPlayerName = function() return playerName end,
         isExist = function() return exists ~= false end,
@@ -90,8 +91,10 @@ class TestCensusChunk:
         assert _run_census(_group_stub("", "nil")) == "WAIT"
 
     def test_flight_of_one_is_player_only(self) -> None:
-        stubs = _group_stub('unit("Lead", "Mi-24P", "me")', "units[1]")
-        assert _run_census(stubs) == "Lead"
+        stubs = _group_stub(
+            'unit("Lead", "Mi-24P", "me", true, 9007199254740991)', "units[1]"
+        )
+        assert _run_census(stubs) == "Lead\t9007199254740991"
 
     def test_wingmen_listed_with_type_and_human_flag(self) -> None:
         stubs = _group_stub(
@@ -103,14 +106,19 @@ class TestCensusChunk:
 
     def test_parses_as_roster(self) -> None:
         stubs = _group_stub(
-            'unit("Lead", "Mi-24P", "me"), unit("Two", "Mi-24P", nil)', "units[1]"
+            'unit("Lead", "Mi-24P", "me", true, 101), '
+            'unit("Two", "Mi-24P", nil, true, 309)',
+            "units[1]",
         )
         state = FlightRosterState.from_dict(
             {"kind": "roster", "sequence": 1, "payload": _run_census(stubs)},
             received_wall_clock_s=0.0,
         )
         assert state.player_unit == "Lead"
-        assert [m.unit_name for m in state.members] == ["Two"]
+        assert state.player_unit_id == 101
+        assert [(m.unit_name, m.number, m.unit_id) for m in state.members] == [
+            ("Two", 2, 309)
+        ]
 
 
 class TestSchema:
@@ -137,6 +145,20 @@ class TestSchema:
         )
         assert state.player_unit == "Lead"
         assert state.members == ()
+
+    @pytest.mark.parametrize("value", ["", "-1", "3.5", "²", "9007199254740992"])
+    def test_invalid_optional_id_preserves_roster(self, value: str) -> None:
+        state = FlightRosterState.from_dict(
+            {
+                "kind": "roster",
+                "sequence": 3,
+                "payload": f"Lead\t{value}\nTwo\tMi-24P\t0\t2\t{value}",
+            },
+            received_wall_clock_s=0.0,
+        )
+        assert state.player_unit_id is None
+        assert state.members[0].number == 2
+        assert state.members[0].unit_id is None
 
     def test_stop(self) -> None:
         state = FlightRosterState.from_dict(
@@ -199,14 +221,21 @@ class TestReceiver:
         cache = _receive(
             [
                 {"sequence": 4, "theatre": "Syria"},
-                {"kind": "roster", "sequence": 4, "payload": "Lead\nTwo\tMi-24P\t0\t2"},
+                {
+                    "kind": "roster",
+                    "sequence": 4,
+                    "payload": "Lead\t101\nTwo\tMi-24P\t0\t2\t309",
+                },
             ]
         )
         event = cache.latest()
         roster = cache.latest_roster()
         assert event is not None and event.sequence == 4
         assert roster is not None and roster.phase == "roster"
-        assert [m.unit_name for m in roster.members] == ["Two"]
+        assert roster.player_unit_id == 101
+        assert [(m.unit_name, m.number, m.unit_id) for m in roster.members] == [
+            ("Two", 2, 309)
+        ]
 
     def test_stop_replaces_roster(self) -> None:
         cache = _receive(
@@ -244,7 +273,7 @@ def test_endpoint_serves_latest_roster() -> None:
                 {
                     "kind": "roster",
                     "sequence": 2,
-                    "payload": "Lead\nTwo\tMi-24P\t0\t2",
+                    "payload": "Lead\t101\nTwo\tMi-24P\t0\t2\t309",
                     "category": "helicopter",
                 },
                 received_wall_clock_s=7.0,
@@ -259,8 +288,15 @@ def test_endpoint_serves_latest_roster() -> None:
         "phase": "roster",
         "received_wall_clock_s": 7.0,
         "player_unit": "Lead",
+        "player_unit_id": 101,
         "category": "helicopter",
         "members": [
-            {"unit_name": "Two", "unit_type": "Mi-24P", "human": False, "number": 2}
+            {
+                "unit_name": "Two",
+                "unit_type": "Mi-24P",
+                "human": False,
+                "number": 2,
+                "unit_id": 309,
+            }
         ],
     }
