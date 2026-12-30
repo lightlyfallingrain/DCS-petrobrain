@@ -321,7 +321,7 @@ class WingbrainManager:
             and self._four_ship
         ):
             element_order = {**data, "number": 3}
-            if CONTROLLER == 1:
+            if CONTROLLER == 2:
                 return self.submit(element_order, eligible=recipients)
             return self._submit_element(element_order, four_heard)
         unavailable: dict[str, object] = {"ok": False, "reason": "NO_WINGMAN"}
@@ -551,7 +551,7 @@ class WingbrainManager:
             logger.warning("second element %s dropped: %s", command.kind, exc)
             return
         four = members[1]
-        wing_goal = follow_goal(4, *self._formation) if CONTROLLER == 2 else goal
+        wing_goal = follow_goal(4, *self._formation) if CONTROLLER == 1 else goal
         three.adopt_flight_goal(goal)
         if wing_goal.kind != "follow" or wing_goal != four.goal:
             four.adopt_flight_goal(wing_goal)
@@ -690,7 +690,7 @@ class WingbrainManager:
                 self._stop(name, "wingman gone")
                 self._triggers.append((WINGMAN_LOST, brain.number))
         released = self._release_superseded_element()
-        if CONTROLLER == 2:
+        if CONTROLLER == 1:
             self._update_formation(now_sim)
         for brain in due:
             if not brain.gone:
@@ -751,7 +751,7 @@ class WingbrainManager:
             or not valid_formation(shape, spacing)
         ):
             return False
-        if CONTROLLER == 2 and self._four_ship:
+        if CONTROLLER == 1 and self._four_ship:
             if not supports_shape(self._formation_category, shape):
                 return False
             self._formation = (shape, spacing)

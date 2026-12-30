@@ -7,8 +7,8 @@ from typing import Final
 import tuning
 from wingbrain.commands import Goal
 
-#: Controller to use. 0 keeps paired WB-B9 steering, 1 uses native DCS on
-#: Four during detachment, and 2 uses leased Wingbrain formation.
+#: Controller selection where 0 keeps paired WB-B9 steering, 1 uses leased
+#: Wingbrain formation, and 2 uses native DCS formation.
 CONTROLLER: Final = tuning.whole(
     "wingbrain.formation.CONTROLLER", 0, lo=0, hi=2, status="judgement"
 )

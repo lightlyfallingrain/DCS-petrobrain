@@ -864,7 +864,7 @@ BINGO_REPEAT_S = 20.0
 RETRY_S = 2.0
 
 [wingbrain.formation]
-# Controller to use.
+# Controller selection where 0 keeps paired WB-B9 steering, 1 uses leased Wingbrain formation, and 2 uses native DCS formation.
 # status: judgement | range: 0.0 .. 2.0
 # source: wingbrain/formation.py:CONTROLLER
 CONTROLLER = 0
