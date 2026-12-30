@@ -15,6 +15,7 @@ import pytest
 from api.server import TelemetryAPIServer
 from collector.cache import TelemetryCache
 from collector.firing_receiver import EmitterTracker, FiringEventsReceiver
+from collector.firing_records import PAGE_SIZE, FiringRecords
 
 
 def test_hook_records_both_bubble_endpoints_and_correlates_weapons() -> None:
@@ -94,16 +95,20 @@ fire("S_EVENT_SHOOTING_START", armor, nil, nil, "Cannon")
 local first, second = weapon(21), weapon(22)
 fire("S_EVENT_SHOT", sam, nil, first)
 fire("S_EVENT_SHOT", sam, player, second)
-fire("S_EVENT_SHOOTING_START", aaa, player)
+fire("S_EVENT_SHOOTING_START", aaa, armor)
 callbacks.onSimulationFrame()
 time = 2
 fire("S_EVENT_SHOOTING_END", armor)
+fire("S_EVENT_SHOOTING_END", aaa)
 first.live = false
 callbacks.onSimulationFrame()
 time = 3
 fire("S_EVENT_HIT", sam, player, {id_ = first.id_})
 fire("S_EVENT_HIT", armor, sam)
 fire("S_EVENT_SHOT", armor)
+player.getPoint = function() return {x = -1, z = 0} end
+fire("S_EVENT_SHOOTING_START", aaa, armor) -- same endpoints now outside
+fire("S_EVENT_HIT", aaa, armor)
 callbacks.onSimulationFrame()
 """
     output = subprocess.run(
@@ -133,6 +138,8 @@ callbacks.onSimulationFrame()
     assert sam[1]["hit"] is False
     assert len(aaa) == 1
     assert aaa[0]["initiator_class"] == "AAA"
+    assert aaa[0]["end_time"] == 2
+    assert aaa[0]["hit"] is False
 
 
 def test_udp_http_acknowledgement_keeps_unread_records_and_is_mission_scoped() -> None:
@@ -182,6 +189,7 @@ def test_udp_http_acknowledgement_keeps_unread_records_and_is_mission_scoped() -
             assert token is not None
 
             tracker.firing_records.ingest("S:1:0:10::::::::;E:1:1", 12, "two")
+            tracker.firing_records.ingest("H:1:13", 13, "one")
             second = request("/firing/records")
             assert second["10"][0]["ack"] != token
             assert request("/firing/records", {"ack": [token]}) == {"ok": True}
@@ -193,3 +201,24 @@ def test_udp_http_acknowledgement_keeps_unread_records_and_is_mission_scoped() -
     finally:
         server.close()
         server_thread.join(timeout=5)
+
+
+def test_bounded_pages_rotate_pending_records_and_prioritize_finals() -> None:
+    tracker = FiringRecords()
+    for seq in range(1, PAGE_SIZE + 3):
+        tracker.ingest(f"S:{seq}:1:{seq}::::::::", 1, "mission")
+    tracker.ingest("E:1:2", 13, "mission")
+    first = tracker.snapshot()
+    second = tracker.snapshot()
+
+    assert len(first) == len(second) == PAGE_SIZE
+    assert first[1] == second[1]
+    assert set(first) | set(second) == set(range(1, PAGE_SIZE + 3))
+    assert all(
+        record["ack"] is None for key in second if key != 1 for record in second[key]
+    )
+
+    token = first[1][0]["ack"]
+    assert isinstance(token, str)
+    tracker.acknowledge([token])
+    assert 1 not in tracker.snapshot()

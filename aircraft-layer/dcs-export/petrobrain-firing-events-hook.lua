@@ -164,7 +164,7 @@ if not PB_FIRING_HANDLER_REGISTERED then
     local function finish(record, t)
         if record and not record.ended then
             record.ended = t
-            enqueue("E", record, t)
+            if record.seq then enqueue("E", record, t) end
         end
     end
 
@@ -186,10 +186,15 @@ if not PB_FIRING_HANDLER_REGISTERED then
         local pos, targetPos = point(event.initiator), point(target)
         local ok, player = pcall(world.getPlayer)
         local playerPos = ok and point(player)
+        local targetId = id(target)
+        local record = {target = targetId, initiator = initiator, started = t}
+        if kind == "S_EVENT_SHOOTING_START" then
+            -- Excluded bursts can still make a later hit ambiguous.
+            bursts[initiator] = record
+        end
         if not inBubble(pos, playerPos) and not inBubble(targetPos, playerPos) then return end
         sequence = sequence + 1
-        local targetId = id(target)
-        local record = {seq = sequence, target = targetId, initiator = initiator}
+        record.seq = sequence
         local parts = {
             "S", sequence, t, initiator, objectClass(event.initiator) or "",
             pos and pos.x or "", pos and pos.z or "", targetId or "",
@@ -197,9 +202,7 @@ if not PB_FIRING_HANDLER_REGISTERED then
             targetPos and targetPos.z or "", weaponName(event) or "",
         }
         records[#records + 1] = table.concat(parts, ":")
-        if kind == "S_EVENT_SHOOTING_START" then
-            bursts[initiator] = record
-        else
+        if kind == "S_EVENT_SHOT" then
             -- Without a handle the launch has no observable end.
             local weaponId = weaponKey(event.weapon)
             if weaponId then
@@ -220,6 +223,7 @@ if not PB_FIRING_HANDLER_REGISTERED then
             if not record and initiator and (not event.weapon or weaponIsShell(event.weapon)) then
                 local function compatible(burst)
                     return burst and burst.initiator == initiator
+                        and event.time >= burst.started
                         and (not burst.target or burst.target == targetId)
                         and (not burst.ended or event.time <= burst.ended + outcomeGrace)
                 end
@@ -232,7 +236,7 @@ if not PB_FIRING_HANDLER_REGISTERED then
                     end
                 end
             end
-            if record and not record.hit then
+            if record and record.seq and not record.hit then
                 record.hit = true
                 enqueue("H", record, event.time)
             end

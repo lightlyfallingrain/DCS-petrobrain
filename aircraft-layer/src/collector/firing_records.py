@@ -10,10 +10,10 @@ correlated hit was observed.
 """
 
 import math
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from dataclasses import asdict, dataclass
 from heapq import heappop, heappush
-from itertools import chain, islice
+from itertools import islice
 from threading import Lock
 from uuid import uuid4
 
@@ -88,9 +88,10 @@ class FiringRecords:
     def __init__(self) -> None:
         self._lock = Lock()
         self._mission: str | None = None
-        self._model_time = 0.0
+        self._retired_missions: set[str] = set()
         self._records: dict[int, FiringRecord] = {}
         self._final: dict[str, int] = {}
+        self._pending: OrderedDict[int, None] = OrderedDict()
         self._outcome_deadlines: list[tuple[float, int]] = []
 
     def ingest(
@@ -113,16 +114,22 @@ class FiringRecords:
                 continue
 
         with self._lock:
-            if self._mission != mission or now < self._model_time - 0.5:
+            # Mission IDs change at simulation start. A delayed poll cannot reopen one.
+            if mission in self._retired_missions:
+                return
+            if self._mission != mission:
+                if self._mission is not None:
+                    self._retired_missions.add(self._mission)
                 self._records.clear()
                 self._final.clear()
+                self._pending.clear()
                 self._outcome_deadlines.clear()
                 self._mission = mission
-                self._model_time = now
-            self._model_time = max(self._model_time, now)
             for kind, seq, t, start in changes:
                 if start is not None:
-                    self._records.setdefault(seq, start)
+                    if seq not in self._records:
+                        self._records[seq] = start
+                        self._pending[seq] = None
                     continue
                 record = self._records.get(seq)
                 if record is None or record.ack is not None or t < record.start_time:
@@ -140,6 +147,7 @@ class FiringRecords:
                 _, seq = heappop(self._outcome_deadlines)
                 record = self._records[seq]
                 record.ack = uuid4().hex
+                del self._pending[seq]
                 self._final[record.ack] = seq
 
     def available(self) -> bool:
@@ -149,9 +157,17 @@ class FiringRecords:
     def snapshot(self) -> dict[int, list[dict[str, object]]]:
         with self._lock:
             result: dict[int, list[dict[str, object]]] = defaultdict(list)
-            final_records = (self._records[seq] for seq in self._final.values())
-            pending = (r for r in self._records.values() if r.ack is None)
-            for record in islice(chain(final_records, pending), PAGE_SIZE):
+            # Leave room for pending observations even under a sustained final backlog.
+            final_count = min(len(self._final), PAGE_SIZE - bool(self._pending))
+            for seq in islice(self._final.values(), final_count):
+                record = self._records[seq]
+                result[record.initiator].append(asdict(record))
+            # Pending entries have no ACK, so rotate them across bounded reads.
+            pending_count = min(len(self._pending), PAGE_SIZE - final_count)
+            for _ in range(pending_count):
+                seq = next(iter(self._pending))
+                self._pending.move_to_end(seq)
+                record = self._records[seq]
                 result[record.initiator].append(asdict(record))
             return dict(result)
 
