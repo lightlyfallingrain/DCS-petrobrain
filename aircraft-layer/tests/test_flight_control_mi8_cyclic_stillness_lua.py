@@ -21,10 +21,6 @@ from __future__ import annotations
 import pytest
 from test_flight_control_lua import _FLIGHT_PROFILE_LUA, _MI8MT_PROFILE_LUA, _run
 
-#: `written - p_meas` wobble-only noise floor: `FLIGHT_WOBBLE` (0.001) flips sign every frame,
-#: so two adjacent frames can differ by up to `2 * FLIGHT_WOBBLE` purely from the dither -- this
-#: is `write_outputs`'s own floor, not a tolerance chosen for this test.
-_WOBBLE_QUIET_EPS = 0.0021
 #: Below this the per-frame change counts as "wobble/noise", same convention the review's own
 #: analysis scripts and `make_tracker` use (clears `FLIGHT_WOBBLE` with headroom for float noise).
 _MOVE_EPS = 0.0025
@@ -202,47 +198,62 @@ end
     return rows
 
 
-def _episodes_and_quiet(
-    rows: list[tuple[float, ...]], col: int
-) -> tuple[int, float, float]:
-    """`col` is 1 (pitch) or 2 (roll). Returns (episode count, last episode's own end time, the
-    largest frame-to-frame change seen OUTSIDE any episode) -- merging frames under
-    `_MERGE_GAP_S` apart into one episode, same technique the review's own analysis scripts use."""
-    episodes: list[list[float]] = []
-    quiet_max = 0.0
+def _movements(rows: list[tuple[float, ...]], col: int) -> list[tuple[float, float]]:
+    """Every written-stick movement of `col` (1 pitch, 2 roll) as `(start time, net size)`.
+    Measured against the last resting value, so a slow creep adds up to movements of its own
+    instead of hiding in the wobble; frames under `_MERGE_GAP_S` apart are one ramped movement."""
+    found: list[list[float]] = []  # start, end, value before, value after
     ref = rows[0][col]
-    prev = rows[0][col]
     for row in rows[1:]:
         t, v = row[0], row[col]
         if abs(v - ref) > _MOVE_EPS:
-            if episodes and t - episodes[-1][1] < _MERGE_GAP_S:
-                episodes[-1][1] = t
+            if found and t - found[-1][1] < _MERGE_GAP_S:
+                found[-1][1], found[-1][3] = t, v
             else:
-                episodes.append([t, t])
+                found.append([t, t, ref, v])
             ref = v
-        else:
-            quiet_max = max(quiet_max, abs(v - prev))
-        prev = v
-    last_end = episodes[-1][1] if episodes else 0.0
-    return len(episodes), last_end, quiet_max
+    return [(start, after - before) for start, _end, before, after in found]
+
+
+#: The take's own handover movement and trim fit are over by here.
+_TAKE_OVER_S = 1.0
+#: A real correction is a clear step (0.02 or more in these cases); anything smaller is creep.
+_SMALLEST_REAL_MOVE = 0.01
+#: The manoeuvre itself is over by here; what follows is holding.
+_HOLDING_FROM_S = 25.0
+#: Known residual, not the target: while holding, single roll steps of about 0.025 every 4-15 s.
+_SHORTEST_MEAN_GAP_S = 3.5
+_LARGEST_HOLDING_MOVE = 0.03
+
+
+def _assert_moves_then_holds_still(
+    rows: list[tuple[float, ...]], label: object
+) -> None:
+    holding_s = rows[-1][0] - _HOLDING_FROM_S
+    for axis, col in (("pitch", 1), ("roll", 2)):
+        moves = [m for m in _movements(rows, col) if m[0] > _TAKE_OVER_S]
+        creep = [m for m in moves if abs(m[1]) < _SMALLEST_REAL_MOVE]
+        assert not creep, (axis, label, creep)
+        holding = [m for m in moves if m[0] > _HOLDING_FROM_S]
+        assert len(holding) <= holding_s / _SHORTEST_MEAN_GAP_S, (axis, label, holding)
+        assert all(abs(m[1]) <= _LARGEST_HOLDING_MOVE for m in holding), (
+            axis,
+            label,
+            holding,
+        )
 
 
 #: A real trim needs several `write_bias_tau_s` (3.0 s) to fully resolve; the learnt bias
 #: (`debug_get_write_bias`, read directly rather than inferred from the write) is compared
 #: against this once-converged band of the run, not the first few seconds.
 _BIAS_TOL = 0.015
-#: With a real trim, a small residual roll hunting remains (the heading loop's own slow
-#: dynamics interacting with the move-and-hold's quantised corrections -- point d's own finding,
-#: bounded by the band, not escalating): the write's own range late in the run must stay small
-#: and not grow, rather than being bit-still like the untrimmed case.
-_SETTLED_RANGE_TOL = 0.1
 
 
-def _settled_tail(
-    rows: list[tuple[float, ...]], frac: float = 0.25
-) -> list[tuple[float, ...]]:
-    cut = rows[-1][0] * (1.0 - frac)
-    return [r for r in rows if r[0] >= cut]
+def _assert_bias_found(
+    rows: list[tuple[float, ...]], trim: tuple[float, float]
+) -> None:
+    assert abs(rows[-1][5] - trim[0]) <= _BIAS_TOL, (trim, rows[-1])
+    assert abs(rows[-1][6] - trim[1]) <= _BIAS_TOL, (trim, rows[-1])
 
 
 @pytest.mark.parametrize(
@@ -260,26 +271,8 @@ def test_a_turn_leaves_the_stick_still_between_movements(
         trim_roll=trim_roll,
         duration_s=90.0,
     )
-    tail = _settled_tail(rows)
-    for axis, col, bias_col in (("pitch", 1, 5), ("roll", 2, 6)):
-        _episodes, _last_end, quiet_max = _episodes_and_quiet(rows, col)
-        if trim == (0.0, 0.0):
-            assert quiet_max <= _WOBBLE_QUIET_EPS, (axis, response, trim, quiet_max)
-        else:
-            vals = [r[col] for r in tail]
-            assert max(vals) - min(vals) <= _SETTLED_RANGE_TOL, (
-                axis,
-                response,
-                trim,
-                vals,
-            )
-            expected = trim_pitch if axis == "pitch" else trim_roll
-            assert abs(tail[-1][bias_col] - expected) <= _BIAS_TOL, (
-                axis,
-                response,
-                trim,
-                tail[-1],
-            )
+    _assert_moves_then_holds_still(rows, (response, trim))
+    _assert_bias_found(rows, trim)
     # Heading/bank 40 s in: the turn is long settled by then (point d's own target -- 30 deg in
     # about 8 s), whatever residual hunting the move-and-hold's own quantised corrections leave
     # (bounded by the band, not a lasting departure).
@@ -298,20 +291,8 @@ def test_a_speed_change_leaves_the_stick_still_between_movements(
     rows = _run_case(
         "speed", trim_pitch=trim_pitch, trim_roll=trim_roll, duration_s=60.0
     )
-    tail = _settled_tail(rows)
-    for axis, col, bias_col in (("pitch", 1, 5), ("roll", 2, 6)):
-        _episodes, _last_end, quiet_max = _episodes_and_quiet(rows, col)
-        if trim == (0.0, 0.0):
-            assert quiet_max <= _WOBBLE_QUIET_EPS, (axis, trim, quiet_max)
-        else:
-            vals = [r[col] for r in tail]
-            assert max(vals) - min(vals) <= _SETTLED_RANGE_TOL, (axis, trim, vals)
-            expected = trim_pitch if axis == "pitch" else trim_roll
-            assert abs(tail[-1][bias_col] - expected) <= _BIAS_TOL, (
-                axis,
-                trim,
-                tail[-1],
-            )
+    _assert_moves_then_holds_still(rows, trim)
+    _assert_bias_found(rows, trim)
 
 
 @pytest.mark.parametrize(
@@ -324,20 +305,8 @@ def test_a_disturbance_leaves_the_stick_still_between_movements(
     rows = _run_case(
         "disturb", trim_pitch=trim_pitch, trim_roll=trim_roll, duration_s=60.0
     )
-    tail = _settled_tail(rows)
-    for axis, col, bias_col in (("pitch", 1, 5), ("roll", 2, 6)):
-        _episodes, _last_end, quiet_max = _episodes_and_quiet(rows, col)
-        if trim == (0.0, 0.0):
-            assert quiet_max <= _WOBBLE_QUIET_EPS, (axis, trim, quiet_max)
-        else:
-            vals = [r[col] for r in tail]
-            assert max(vals) - min(vals) <= _SETTLED_RANGE_TOL, (axis, trim, vals)
-            expected = trim_pitch if axis == "pitch" else trim_roll
-            assert abs(tail[-1][bias_col] - expected) <= _BIAS_TOL, (
-                axis,
-                trim,
-                tail[-1],
-            )
+    _assert_moves_then_holds_still(rows, trim)
+    _assert_bias_found(rows, trim)
 
 
 @pytest.mark.parametrize(
@@ -350,23 +319,13 @@ def test_steady_flight_leaves_the_stick_still_between_movements(
     rows = _run_case(
         "steady", trim_pitch=trim_pitch, trim_roll=trim_roll, duration_s=60.0
     )
-    tail = _settled_tail(rows)
-    for axis, col, bias_col in (("pitch", 1, 5), ("roll", 2, 6)):
-        episodes, _last_end, quiet_max = _episodes_and_quiet(rows, col)
-        if trim == (0.0, 0.0):
-            assert quiet_max <= _WOBBLE_QUIET_EPS, (axis, trim, quiet_max)
-            # Straight and level with no disturbance and nothing to correct, and no real trim:
-            # at most the take's own handover movement -- not a continuous trickle.
-            assert episodes <= 3, (axis, trim, episodes)
-        else:
-            vals = [r[col] for r in tail]
-            assert max(vals) - min(vals) <= _SETTLED_RANGE_TOL, (axis, trim, vals)
-            expected = trim_pitch if axis == "pitch" else trim_roll
-            assert abs(tail[-1][bias_col] - expected) <= _BIAS_TOL, (
-                axis,
-                trim,
-                tail[-1],
-            )
+    _assert_moves_then_holds_still(rows, trim)
+    _assert_bias_found(rows, trim)
+    if trim == (0.0, 0.0):
+        # Nothing to correct: the stick must not move at all once he has the controls.
+        for col in (1, 2):
+            moves = [m for m in _movements(rows, col) if m[0] > _TAKE_OVER_S]
+            assert not moves, (col, moves)
 
 
 def test_a_real_trim_is_found_without_a_false_one_from_the_bare_cockpit() -> None:
