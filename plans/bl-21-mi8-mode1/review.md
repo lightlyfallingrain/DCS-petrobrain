@@ -1,71 +1,52 @@
-# BL-21 stage 3, third review: Mi-8 Mode 1 (review)
+# BL-21: faster start out of the hover (review)
 
-Role: reviewer. Revision: `5fba8d43e` (feature/bl-21-mi8-mode1) with the prepared, uncommitted
-merge of `31840afd9`, conflicts resolved and staged. Verdict: **APPROVED**
+Role: reviewer. Revision: `49a1931ab` (parent `d5b586012`), branch `feature/bl-21-mi8-mode1`.
+Verdict: **NEEDS REVISION**
 
-## Both earlier findings
+## Required finding (Major)
 
-Resolved by redesign: the two-point fit, `trustworthy` and the mismatch guard (prior review,
-`31ca67744`) no longer exist. One continuous estimator (`fast_write_bias`,
-`flight_control.lua:2749-2784`) replaces all of it.
+`speed_row` (`flight_law_one.lua:1612-1620`) raises the forward accel/jerk/snap bound only while
+`gaining`, dropping straight back to the routine bound the instant the goal is lowered. If the
+pilot commands a stop while still mid-acceleration out of the hover, the aircraft has already
+built far more momentum than before, and the unchanged routine deceleration bound takes much
+longer to kill it — a large overshoot.
 
-## Estimator correctness
+Bench (custom schedule driver, v0=0, goal 120 km/h, goal 0 at `stop_t`, height held, Mi-8MT,
+`RPM_BY_C_MI8_FLIGHT2`):
 
-Read `flight_control.lua:2673-2982, 3150-3182` line by line. One-frame delay confirmed: `fast_write_bias` reads `fc_last_command`
-before this frame's own `write_outputs` runs. The `0.02s` lead/`0.15` floor on the start factor,
-the `0.05s` smoothing tau and the per-axis sign/scale/offset mapping all match the code. No
-self-feedback: `samples.lag` tracks `written` alone, pinned or not, so a committed bias can't
-corrupt its own future estimate (bench `..._does_not_corrupt_its_own_estimate`, run, passes).
-State resets fully at every take; release paths leave fast-bias state stale but nothing reads it
-before the next take rebuilds it (traced every call site).
+| stop at | peak speed (HEAD) | peak (parent) | settle (HEAD) | settle (parent) |
+|---|---|---|---|---|
+| 3 s | 38.8 km/h @10.2s | 7.3 km/h @7.0s | — | — |
+| 4 s | 41.7 km/h @10.5s | 9.8 km/h @7.8s | 22.1 s | 4.0 s |
+| 5 s | 47.5 km/h @11.1s | 12.6 km/h @8.8s | 24.0 s | 13.2 s |
+| 6 s | 54.0 km/h @11.8s | 15.6 km/h @9.8s | 25.9 s | 14.9 s |
 
-## Real-data verification: own literal-Lua replay (written before reading the author's own)
+Across the owner's suggested 3-6 s window, HEAD overshoots 3-5x further and takes roughly twice
+as long to return than before. Height deviation stays small (0.17-0.20 m HEAD vs 0.01-0.06 m
+parent) and rotor stays clear — not a safety issue, but an uncommented regression on "push
+forward, then change your mind", which the acceptance criteria didn't anticipate and none of the
+8 new tests exercise (all apply one goal and let it run). The "already does this, only adds
+tests" claim holds for height-into-hover (verified below) but not for this interaction.
 
-Lua driver embedding the verbatim `fast_write_bias` body/constants, fed the real
-traces' `out_pitch`/`out_roll` (written) and `ck_p`/`ck_r` (measured; already command domain,
-Mi-8 pitch/roll `scale=sign=1, offset=0`), one-frame delay preserved. Ran all 8 real takes (7
-good + known-bad take 3 of `mi8-mode1-second-flight`):
+**Required outcome:** the owner must explicitly accept this trade-off or the design must change
+(e.g. cap the boosted window, or momentum some other way).
 
-- Good: max `|estimate|` is 0.467 (trim-flight take 1's roll, true -0.461). At release -0.449 (diff 0.012), at 1 s -0.455
-  (diff 0.006).
-- Bad: both axes exceed 0.5 within ~0.19 s (pitch -0.588 at t=0.188, roll -0.550 at t=0.298) --
-  `handback_trim` fires.
+## Verified correct (no finding)
 
-Limitation: traces log every ~0.04 s, not at ~140 Hz. The margin to 0.5 is real, not wide.
+- Mi-24P profile/bench output byte-identical to parent (0→120, 60→0); `hover_out_accel_mps2` nil
+  there, `finite(nil)` false, so the new branch is a true no-op.
+- implementation.md's own numbers (20.6 s vs 30.9 s to 120 km/h, height within 0.2 m) reproduce
+  exactly.
+- Barometric/radar height-into-hover identical HEAD vs parent — pre-existing, test-only as
+  claimed.
+- Turn + climb/descent + head/tail/crosswind near 60 m AGL (50 m floor): height, sink, rotor
+  (≥91.9%), pedal room all close to parent, no hand-back either side.
+- Alternating speed commands, and a 60→0→100 reversal while slowing: no chatter (stick step
+  ~0.002 both sides), no hand-back.
+- Small hover moves (5 km/h) and drift hold: gentle, within the test's own ±6° bound, unaffected.
+- All 59 `test_mi8_bench_lua.py` and all `test_debug_api_lua.py` cases pass on HEAD.
 
-## Edge cases
+## Not checked
 
-0.46 trim (both signs/axes, level and banked, instant step, 20 s observed) and a step past the
-bound: `test_flight_control_mi8_trim_reset_lua.py`, pass. A plausible vs. the bad rate-limited
-take: both covered, pass.
-
-## Mi-24P and the merge
-
-Merge base `b90c1d883`; origin/main's only touch to `profiles/` or `flight_control.lua` was a
-`mi-24p.lua` path-in-comment rename (`config/sequences` -> `config/rules`), already resolved in
-the staged merge -- no remaining `config/sequences` reference anywhere except one inert comment
-in `switches.lua`. Both aircraft types still registered in `aircraft.lua`.
-
-## Checks run, all green, independently
-
-`TestFastWriteBiasTrim` (26); write-bias closed-loop + trim-reset (68); Mi-8 bench + slip (55);
-`test_flight_control_lua.py` full file (140); combined `mi8|mi24|flight_control|slip` selection
-(567 passed, 6 skipped, 2 xfailed).
-
-## Not verified
-
-Full aircraft-layer/body-layer/audio-adapter suites beyond the author's reported run
-(2730/1181/5357, one unrelated flake). `guard/est.py` not executed, only compared structurally. The real trim-reset
-snap; an exhaustive scan beyond the 8 takes examined.
-
-## Orchestrator's supplement (measured after the review)
-
-- Mi-24P against `31840afd9`: written commands identical to 17 digits; 60 s at 140 Hz, 5-255 km/h,
-  release and retake.
-- 64 trim jumps of 0.05-0.46, 20 s each, hold 0.2 s: no hand-back; level bank at most 2.3 deg, nose
-  3.3 deg. The bench's 22 deg nose in turns also appears without a jump.
-- The branch's body-layer changes don't touch the BL-17 effector queue.
-
-## Next action
-
-None for the reviewer.
+Full aircraft-layer suite (timed out past 60 s in budget; ran the two touched test files plus
+new/adjacent bench cases only). No DCS live flight. Performance/security is another agent's.
