@@ -222,8 +222,8 @@ end)
 See [trigger registration](API.md#registration) and the [effector reference](API.md#effectors)
 for arguments and return values.
 
-- **Wingman triggers** (WB-4) bind role `wingman`, and role `wingman` binds only them. Each fires
-  for the one wingman it happened to, after the wingbrains' tick; `param.wingman()` is its flight
+- **Built-in wingman triggers** (WB-4) bind role `wingman`. Each fires for the one wingman it
+  happened to, after the wingbrains' tick. `param.wingman()` is its flight
   number:
 
   | trigger | fires when |
@@ -241,6 +241,31 @@ run on the same trigger, so check both when editing a trigger’s behavior.
 `check_rules.py` dry-runs every trigger handler with you in each seat, for each of you flying,
 Petrovich in mode 1 and Petrovich in mode 2; a `wingman`-role handler once, for wingman 2.
 
+## Custom triggers
+
+Declare the name at the top level of one rule file. Fire it inside a speech or trigger handler.
+
+```lua
+-- file1.lua
+trigger.register("foo-bar")
+
+when.speech("fire_foo_bar", "start the check", "always", function()
+  trigger.fire("foo-bar")
+end)
+```
+
+Add listeners in the same file or another file. The listeners only need `when.trigger`.
+
+```lua
+-- file2.lua
+when.trigger("foo-bar", "any", function()
+  say("Check started.")
+end)
+```
+
+The example listener runs for either Petrovich seat. The firing handler's role and aircraft
+also apply to the listener. See the [API reference](API.md#triggerfirename) for dispatch details.
+
 ## Failures
 
 Any rule-file failure — a pattern clash with another rule or with an existing spoken command, a
@@ -252,9 +277,8 @@ per-cause spoken description; the log is where the detail lives.
 
 - A Lua syntax error, or an error in a file's own top-level code, discards **that file's**
   rules only — other files are unaffected.
-- A bad `when.trigger` call (unknown trigger or role, a wingman trigger without role `wingman` or
-  the reverse, wrong argument count) disables that one binding. A trigger handler that errors says "Action file error."; the other handlers bound to
-  the same trigger still run, and any table it already executed still runs.
+- A bad `when.trigger` call disables that binding. A trigger handler that errors reports "Action file error."
+  The other handlers bound to the same trigger still run, and any table it already executed still runs.
 - A duplicate rule id — within one file or across two — disables **every** rule carrying it.
 - Two rules that could both match the same wording, or a rule that collides with an existing
   spoken command, are **both** disabled.

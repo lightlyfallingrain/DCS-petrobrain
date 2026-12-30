@@ -25,12 +25,28 @@ Registers a spoken or brain-dispatched rule.
 
 ### `when.trigger(trigger, role, handler [, options])`
 
-Registers a handler for a trigger. Handlers run in filename order, then declaration order.
+Registers a handler for a built-in or custom trigger. Handlers run in filename order, then declaration order.
 
-- `trigger` — trigger name (string), see the [trigger list](../sequences/triggers.md) and [wingman triggers](README.md#trigger-rules-and-effector-tables).
-- `role` — `"pilot"`, `"copilot"`, `"any"`, or `"wingman"` for wingman triggers.
+- `trigger` — an exact name from the [effector trigger list](../sequences/triggers.md), the [wingman trigger list](README.md#trigger-rules-and-effector-tables), or a name declared with `trigger.register`.
+- `role` — `"pilot"` or `"copilot"` for Petrovich's current seat, `"any"` for either seat, or `"wingman"` for a wingman. Built-in wingman triggers require `"wingman"`. Custom triggers can use any of these roles.
 - `handler` — function called without arguments.
 - `options` — optional table with an aircraft list in `aircraft`.
+
+**Returns** No values.
+
+### `trigger.register(name)`
+
+Declares a custom trigger at file load time. Declare the name once anywhere in the loaded rule files. Listeners can appear before the declaration or in another file. Repeated declarations of the same name are harmless. Built-in names are reserved.
+
+- `name` — nonempty, case-sensitive string.
+
+**Returns** No values.
+
+### `trigger.fire(name)`
+
+Queues a custom trigger from inside a speech or trigger handler. After that handler finishes, eligible listeners run with the firing handler's actor and aircraft. If a listener fires another trigger, it joins the end of the current event queue. A handler that errors drops the events it queued. Each dispatch limits the total emissions and listener calls, so cycles end with an action file error.
+
+- `name` — a previously registered custom trigger name.
 
 **Returns** No values.
 

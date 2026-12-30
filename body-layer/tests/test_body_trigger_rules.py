@@ -29,7 +29,9 @@ def test_a_fired_trigger_runs_its_rule_and_the_rules_table_is_written(
     rules_dir.mkdir()
     # No `.md` sequences at all: every write below comes from the rules.
     (rules_dir / "seat.lua").write_text(
-        'when.trigger("seat-copilot", "any", function()\n'
+        'trigger.register("seat-check")\n'
+        'when.trigger("seat-copilot", "any", function() trigger.fire("seat-check") end)\n'
+        'when.trigger("seat-check", "pilot", function()\n'
         "  local t = effector.sequence()\n"
         '  t.row("observ", "on")\n'
         "  effector.execute(t)\n"

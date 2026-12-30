@@ -385,7 +385,12 @@ class WingmanRadio:
         )
         try:
             outcome = run_rule(
-                self._rule_set(), token, slots, self._sandbox, self._aircraft_type()
+                self._rule_set(),
+                token,
+                slots,
+                self._sandbox,
+                self._aircraft_type(),
+                role="wingman",
             )
         finally:
             numbers = self._scope.end()
@@ -477,7 +482,12 @@ class WingmanRadio:
             self._scope.begin(number, recipients=frozenset({number}))
             try:
                 outcome = run_rule(
-                    self._rule_set(), token, slots, self._sandbox, self._aircraft_type()
+                    self._rule_set(),
+                    token,
+                    slots,
+                    self._sandbox,
+                    self._aircraft_type(),
+                    role="wingman",
                 )
             finally:
                 matcher = self._scope.contact_matcher

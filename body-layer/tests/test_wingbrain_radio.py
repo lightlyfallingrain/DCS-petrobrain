@@ -663,6 +663,31 @@ class TestRadioCommands:
         assert radio.radio.command("boom", "wingman_boom", False, None) is True
         assert radio.said == []
 
+    def test_speech_can_fire_a_custom_trigger_in_the_radio_scope(
+        self, tmp_path: Path, feeds: PlayerFeeds
+    ) -> None:
+        rules = _rules(
+            tmp_path,
+            """
+trigger.register("check-internal")
+when.speech("wingman_check_custom", "check", "wingman", function()
+    trigger.fire("check-internal")
+end)
+when.trigger("check-internal", "any", function() say("crew only") end)
+when.trigger("check-internal", "wingman", function()
+    wingman.hold()
+    say("Holding.")
+end)
+""",
+        )
+        radio = Radio(rules, _manager(feeds, "Two", "Three"))
+        error = radio.radio.command(
+            "check", "wingman_check_custom", False, None, frozenset({3})
+        )
+        assert not error
+        assert radio.said == ["Three, Holding."]
+        assert radio.queued() == [{"kind": "hold", "number": 3}]
+
 
 class TestWingmanTriggers:
     LUA = (
