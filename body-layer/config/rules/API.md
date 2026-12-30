@@ -1,0 +1,934 @@
+# Lua rule API reference
+
+See the [authoring guide](README.md) for rule structure, speech patterns and examples.
+
+Square brackets indicate optional arguments. Pass `nil` to skip an optional argument before a later one.
+
+- **Action result** means a Lua table with `ok = true` and any fields listed for the call. A failed action normally ends the handler and speaks the refusal. Invalid argument types, counts or ranges cause an action file error.
+- **Line result** means an action result with `count` (integer) and one string per readback line at keys `"1"`, `"2"`, and so on. Use `say(r[tostring(i)])` to speak each line. A result can contain refusal wording.
+
+[Registration](#registration) · [Speech helpers](#speech-helpers) · [Parameters](#parameters) · [Effectors](#effectors) · [Coordinates](#coordinates) · [Marks and waypoints](#marks-and-waypoints) · [Flight](#flight) · [Crew](#crew) · [Scans and reports](#scans-and-reports) · [Targeting and tasks](#targeting-and-tasks) · [Wingmen](#wingmen)
+
+## Registration
+
+### `when.speech(id, patterns, category, handler [, options])`
+
+Registers a spoken or brain-dispatched rule.
+
+- `id` — unique command ID (string).
+- `patterns` — pattern string or array of pattern strings.
+- `category` — gate name from the [categories list](README.md#categories).
+- `handler` — function called with a table of named slots.
+- `options` — optional table with an aircraft list in `aircraft`.
+
+**Returns** No values.
+
+### `when.trigger(trigger, role, handler [, options])`
+
+Registers a handler for a trigger. Handlers run in filename order, then declaration order.
+
+- `trigger` — trigger name (string), see the [trigger list](../sequences/triggers.md) and [wingman triggers](README.md#trigger-rules-and-effector-tables).
+- `role` — `"pilot"`, `"copilot"`, `"any"`, or `"wingman"` for wingman triggers.
+- `handler` — function called without arguments.
+- `options` — optional table with an aircraft list in `aircraft`.
+
+**Returns** No values.
+
+## Speech helpers
+
+### `say(text)`
+
+Adds a readback line. Calls are heard in order. Flight-control rules can defer readback until the aircraft layer acknowledges the action.
+
+- `text` — string, up to 500 characters.
+
+**Returns** No useful value.
+
+### `unable(reason)`
+
+Looks up standard refusal wording. Pass the result to `say` to speak it.
+
+- `reason` — reason key such as `"NOT_READY"`.
+
+**Returns** A string, or `"Unable."` for an unknown key.
+
+### `digits(n)`
+
+Formats a number for digit-by-digit readback, e.g. `315` becomes `"3 1 5"`.
+
+- `n` — finite number.
+
+**Returns** A string.
+
+## Parameters
+
+Each reader takes zero arguments and reports the simulated crew’s current state.
+
+### `param.flying()`
+
+**Returns** `"petrovich"` while Petrovich flies (mode 1 or mode 2), else `"player"`. A take still in progress reads `"player"`.
+
+### `param.flight_mode()`
+
+**Returns** `1`, `2`, or `nil` when Petrovich is not flying.
+
+### `param.player_seat()`
+
+**Returns** `"pilot"` or `"operator"`. Every mission starts with you in the pilot seat.
+
+### `param.observ()`
+
+**Returns** `"off"`, `"aligning"` (OBSERV on or just commanded, gyros still aligning — about 10–13 s) or `"ready"` (the 9K113 can be used).
+
+### `param.ground_speed_kmh()`
+
+**Returns** ground speed in whole km/h, or `nil` before the first reading.
+
+### `param.hover()`
+
+**Returns** `"moving"` while a mode-1 slide or move up/down runs, `"holding"` while he keeps a spot after "hold", else `nil`.
+
+### `param.hover_end()`
+
+**Returns** why the last mode-1 hover goal ended without a command: `"floor"` (a move down reached its stop), `"pedal"` (the speed-up for control), `"mode"` (park, unpark or a handover), or `nil`.
+
+### `param.mission_phase()`
+
+**Returns** `"departure"` (reached the takeoff waypoint) or `"return"` (reached the landing waypoint after leaving the start), from the mission file's route. `nil` before the first phase, and always on an air start or adopted mission: those load the route only, without phases. Fires `mission-phase-change` on each new value.
+
+### `param.light()`
+
+**Returns** `"day"`, `"dusk"` (dawn too) or `"night"`, from the sun's elevation: day from +6° up, night from −12° down (the tuning `EYE_FULL_DAYLIGHT_SUN_ELEV_DEG` / `SIGHT_FULL_DARK_SUN_ELEV_DEG`, the same limits his eyes and optics use). `nil` until the mission clock has been read, and while it is lost.
+
+### `param.wingman()`
+
+**Returns** in a `wingman`-role trigger, that wingman's flight number; else `nil`.
+
+### `param.waypoint_reached()`
+
+**Returns** last index reached on the waypoint list he holds (`waypoint.get`'s numbering), or `nil`. Reached = within `WAYPOINT_CAPTURE_RADIUS_M` (tuning); later points count only after leaving WP0's radius. Resets to `nil` when a Send replaces the list. Fires `waypoint-reached` on each new value.
+
+### `param.pedal_margin_blocked()`
+
+Reads the current pedal margin gate.
+
+**Returns** A boolean indicating whether the right pedal has stayed at or below its margin while Petrovich is outside an active climb. Defaults to `false` before the first reading.
+
+## Effectors
+
+### `effector.write(name, value [, says])`
+
+Queues a switch write. A pending write for the same switch and value is reused, and a different value replaces it. Unknown names or values refuse with `UNKNOWN_EFFECTOR`.
+
+- `name` — effector registry key (string).
+- `value` — registered switch value (string).
+- `says` — optional string spoken after the write lands.
+
+**Returns** An action result.
+
+### `effector.sequence([options])`
+
+Creates an empty effector sequence.
+
+- `options` — optional table with `step_delay_s`, a number from 0 to 10 seconds (defaults to the configured step delay).
+
+**Returns** A sequence table `t` with `t.row` and `t.wait` methods.
+
+### `t.row(name, value [, says])`
+
+Appends a validated switch write to `t`. Call with a dot.
+
+- `name` — effector registry key (string).
+- `value` — registered switch value (string).
+- `says` — optional readback string.
+
+**Returns** No values.
+
+### `t.wait(seconds)`
+
+Appends a wait to `t`. Call with a dot.
+
+- `seconds` — number from 0 to 60.
+
+**Returns** No values.
+
+### `effector.execute(t)`
+
+Queues the current rows in order. Sequences run one at a time. An empty table does nothing.
+
+- `t` — sequence table from `effector.sequence` in the same file.
+
+**Returns** No values.
+
+## Coordinates
+
+Coordinate objects store DCS `x` and `z` in metres. Theatre conversions need a loaded theatre. Invalid grid references can refuse with `NOT_ON_MAP`.
+
+### `coord.dcs(x, z)`
+
+Wraps DCS coordinates.
+
+- `x` — DCS x in metres (number).
+- `z` — DCS z in metres (number).
+
+**Returns** A coordinate object.
+
+### `coord.latlon(lat, lon)`
+
+Converts WGS84 latitude and longitude.
+
+- `lat` — latitude in degrees, −90 to 90 (number).
+- `lon` — longitude in degrees, −180 to 180 (number).
+
+**Returns** A coordinate object.
+
+### `coord.mgrs(ref)`
+
+Converts an MGRS grid cell.
+
+- `ref` — MGRS string with 1 to 5 digit pairs, e.g. `"37S CU 12345 67890"`.
+
+**Returns** A coordinate object.
+
+### `coord.snail(ref)`
+
+Converts a full snail grid reference.
+
+- `ref` — string with zone and band, e.g. `"37S CU 5-8-2"`.
+
+**Returns** A coordinate object.
+
+### `c:dcs()`
+
+Reads the DCS position.
+
+**Returns** Two numbers, `x, z`, in metres.
+
+### `c:latlon()`
+
+Converts the position to WGS84.
+
+**Returns** Two numbers, `lat, lon`, in degrees.
+
+### `c:mgrs()`
+
+Formats the position as MGRS.
+
+**Returns** A string at 1 m precision.
+
+### `c:snail(depth)`
+
+Formats the position as a snail reference.
+
+- `depth` — integer 1–10 (3 gives a cell about 3.7 km wide).
+
+**Returns** A string including zone and band.
+
+## Marks and waypoints
+
+### `mark.here()`
+
+Marks ownship at PTT release when available, otherwise at its current position.
+
+**Returns** An action result with `index` (integer), the new mark number.
+
+### `mark.target()`
+
+Marks the selected attack-run target’s believed position.
+
+**Returns** An action result with `index` (integer), the new mark number.
+
+### `mark.target_referent([descriptor [, clock]])`
+
+Marks the referenced contact. Refuses with `NO_REFERENT` if it cannot resolve the contact.
+
+- `descriptor` — optional contact description (string).
+- `clock` — optional clock hour (integer 1–12).
+
+**Returns** An action result with `index` (integer), the new mark number.
+
+### `mark.exists(index)`
+
+Checks whether a mark exists.
+
+- `index` — mark number (integer 1–9999).
+
+**Returns** An action result with `found` (boolean).
+
+### `mark.from_mark(origin_index, bearing_deg, distance_m)`
+
+Marks a point offset from a mark, using grid north in the origin’s UTM zone.
+
+- `origin_index` — mark number (integer 1–9999).
+- `bearing_deg` — grid bearing (integer 0–359).
+- `distance_m` — offset in metres (integer 0–1,000,000).
+
+**Returns** An action result with `index` (integer), the new mark number.
+
+### `mark.from_waypoint(origin_index, bearing_deg, distance_m)`
+
+Marks a point offset from a mission waypoint.
+
+- `origin_index` — waypoint number (integer 0–9999).
+- `bearing_deg` — grid bearing (integer 0–359).
+- `distance_m` — offset in metres (integer 0–1,000,000).
+
+**Returns** An action result with `index` (integer), the new mark number.
+
+### `mark.from_here(bearing_deg, distance_m)`
+
+Marks a point offset from ownship at PTT release, or its current position if unavailable.
+
+- `bearing_deg` — grid bearing (integer 0–359).
+- `distance_m` — offset in metres (integer 0–1,000,000).
+
+**Returns** An action result with `index` (integer), the new mark number.
+
+### `mark.snail(letter1, letter2, digits)`
+
+Marks a snail cell’s centre, resolving the zone within the theatre.
+
+- `letter1` — first square letter (string A–Z).
+- `letter2` — second square letter (string A–Z).
+- `digits` — dash-joined cell digits (string).
+
+**Returns** An action result with `index` (integer), the new mark number.
+
+### `mark.add(coord [, label])`
+
+Adds a mark anchored as `"rule"` and requests its ground height.
+
+- `coord` — coordinate object from `coord.*`.
+- `label` — optional label (string).
+
+**Returns** An action result with `index` (integer), the new mark number.
+
+### `mark.get(index)`
+
+Looks up a mark.
+
+- `index` — mark number (integer 1–9999).
+
+**Returns** `nil` if missing, otherwise `{index, coord, altitude, label, anchor}` where `coord` is a coordinate object, `altitude` is the ground height in metres MSL or `nil` pending terrain data, and `label` and `anchor` are text fields.
+
+### `mark.count()`
+
+Counts current mission marks.
+
+**Returns** An integer.
+
+### `mark.fly_to(index)`
+
+Steers toward a mark until overflight, then holds heading.
+
+- `index` — mark number (integer 1–9999).
+
+**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, when steering is needed).
+
+### `mark.send_to(index, recipient)`
+
+Sends a mark’s snail cell on the selected radio channel.
+
+- `index` — mark number (integer 1–9999).
+- `recipient` — resolved callsign slot or `"flight"` (string).
+
+**Returns** An action result with `text` (string readback).
+
+### `waypoint.get(index)`
+
+Looks up a mission waypoint.
+
+- `index` — waypoint number (integer 0–9999, with WP0 the mission start).
+
+**Returns** `nil` if missing, otherwise `{index, coord, altitude, label, planned_altitude_m, planned_altitude_ref, speed_mps, tot, notes, action}`. `coord` is a coordinate object and `altitude` is terrain height in metres MSL or `nil`. Plan fields can be absent.
+
+### `waypoint.count()`
+
+Counts the loaded mission waypoints.
+
+**Returns** An integer.
+
+### `waypoint.fly_to(index)`
+
+Steers toward one waypoint until overflight, then holds heading.
+
+- `index` — waypoint number (integer 0–9999).
+
+**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, when steering is needed).
+
+## Flight
+
+Mode 1 uses the simulated controls. Mode 2 uses the AI-pilot wheel. The engine selects the mode for actions that support both.
+
+### `flight.increment_heading(delta_deg)`
+
+Turns relative to the currently held heading.
+
+- `delta_deg` — signed change in degrees (integer −359–359).
+
+**Returns** An action result.
+
+### `flight.set_heading(deg)`
+
+Sets the absolute heading hold.
+
+- `deg` — heading in degrees (integer 0–359).
+
+**Returns** An action result with `heading_deg` (integer), the requested heading.
+
+### `flight.level_flight()`
+
+Holds the current heading, altitude and speed.
+
+**Returns** An action result, with `leveling_off` true when leveling out of a launch alignment.
+
+### `flight.set_speed(value)`
+
+Sets the speed hold.
+
+- `value` — requested speed in km/h (integer 0–9999).
+
+**Returns** An action result with `is_max` (boolean) and `speed_kmh` (integer).
+
+### `flight.set_speed_max()`
+
+Sets the maximum speed hold.
+
+**Returns** An action result.
+
+### `flight.step_speed(sign)`
+
+Steps the held speed up or down.
+
+- `sign` — integer −1 for down or 1 for up.
+
+**Returns** An action result with `is_max` (boolean) and `speed_kmh` (integer).
+
+### `flight.set_altitude(m, reference_code)`
+
+Sets the altitude hold.
+
+- `m` — requested altitude in metres (integer 0–9999).
+- `reference_code` — integer 0 for automatic, 1 for radar, or 2 for barometric.
+
+**Returns** An action result with `altitude_m` (number) and `barometric` (boolean).
+
+### `flight.step_altitude(delta_m)`
+
+Changes the held altitude.
+
+- `delta_m` — signed change in metres (integer −9999–9999).
+
+**Returns** An action result with `altitude_m` (number) and `barometric` (boolean).
+
+### `flight.hold_altitude()`
+
+Freezes the altitude hold.
+
+**Returns** An action result with `altitude_m` (number), the held altitude.
+
+### `flight.level_off()`
+
+Stops turning and holds the current heading.
+
+**Returns** An action result with `heading_deg` (integer).
+
+### `flight.turn_continuous(sign)`
+
+Starts a continuous turn in mode 1.
+
+- `sign` — integer −1 for left or 1 for right.
+
+**Returns** An action result.
+
+### `flight.cbtm_align()`
+
+Aligns with the attack target using the AI-pilot wheel (mode 2).
+
+**Returns** An action result.
+
+### `flight.cbtm_align_for_launch()`
+
+Starts launch alignment using the AI-pilot wheel (mode 2).
+
+**Returns** An action result.
+
+### `flight.cbtm_break(sign, rate_deg_s)`
+
+Starts a combat break turn.
+
+- `sign` — integer −1 for left or 1 for right.
+- `rate_deg_s` — turn rate in mode 1 (integer 1–90 degrees per second).
+
+**Returns** An action result.
+
+### `flight.cbtm_break_away(rate_deg_s)`
+
+Starts a break away from the attack target.
+
+- `rate_deg_s` — turn rate in mode 1 (integer 1–90 degrees per second).
+
+**Returns** An action result.
+
+### `flight.hvrt_translate_left()`
+
+Commands a left HVRT translation in mode 2.
+
+**Returns** An action result.
+
+### `flight.hvrt_translate_right()`
+
+Commands a right HVRT translation in mode 2.
+
+**Returns** An action result.
+
+### `flight.hvrt_translate_forward()`
+
+Commands a forward HVRT translation in mode 2.
+
+**Returns** An action result.
+
+### `flight.hvrt_translate_back()`
+
+Commands a back HVRT translation in mode 2.
+
+**Returns** An action result.
+
+### `flight.hvrt_hold()`
+
+Clears a translation press in mode 2.
+
+**Returns** An action result.
+
+### `flight.hvrt_step_up()`
+
+Commands a 2 m HVRT step up in mode 2.
+
+**Returns** An action result.
+
+### `flight.hvrt_step_down()`
+
+Commands a 2 m HVRT step down in mode 2.
+
+**Returns** An action result.
+
+### `flight.hover_move(direction, kmh)`
+
+Slides in hover in mode 1, holding heading and height.
+
+- `direction` — `"left"`, `"right"`, `"forward"` or `"back"`.
+- `kmh` — ground speed in km/h (integer 1–25).
+
+**Returns** An action result.
+
+### `flight.hover_vertical(direction, mps [, stop_m])`
+
+Moves vertically in hover in mode 1. Reaching the optional descent floor fires `hover-stop`.
+
+- `direction` — `"up"` or `"down"`.
+- `mps` — speed in m/s (integer 1–5).
+- `stop_m` — optional descent stop height in metres AGL (integer 0–1000).
+
+**Returns** An action result.
+
+### `flight.hover_hold()`
+
+Stops hover motion and holds position, heading and height in mode 1.
+
+**Returns** An action result.
+
+### `flight.take_controls(says)`
+
+Requests a handover to Petrovich on the simulated controls.
+
+- `says` — string spoken after confirmation.
+
+**Returns** An action result with `acted` (boolean) indicating whether a handover was requested.
+
+### `flight.release_controls()`
+
+Hands the simulated controls back to the player. Refuses with `AI_OVERLAY` in mode 2.
+
+**Returns** An action result with `acted` (boolean) indicating whether a handover was made.
+
+## Crew
+
+### `crew.stop_talking()`
+
+Interrupts current speech.
+
+**Returns** An action result.
+
+### `crew.silence()`
+
+Acknowledges and suppresses further speech until the next command.
+
+**Returns** An action result.
+
+### `crew.observ_on()`
+
+Requests OBSERV on from the operator seat with guidance ready. The sequence handles readback.
+
+**Returns** An action result.
+
+### `crew.observ_off()`
+
+Requests OBSERV off from the operator seat. The sequence handles readback.
+
+**Returns** An action result.
+
+### `crew.weapons_armed()`
+
+Requests the armed safety-switch state. The sequence handles readback.
+
+**Returns** An action result.
+
+### `crew.weapons_safe()`
+
+Requests the safe safety-switch state. The sequence handles readback.
+
+**Returns** An action result.
+
+### `crew.launch()`
+
+Presses the operator’s Fire Shturm button. Requires speech rule ID `launch`.
+
+**Returns** A line result.
+
+## Scans and reports
+
+A new scan replaces the previous scan or sight look. Scans can refuse with `ON_GROUND`. For a point scan plus sight look, call the scan first.
+
+### `scan.relative(direction)`
+
+Starts a standing relative scan.
+
+- `direction` — `"left"`, `"right"`, `"ahead"` or `"full"`.
+
+**Returns** An action result.
+
+### `scan.sector(direction)`
+
+Starts a standing compass-sector scan.
+
+- `direction` — one of the eight compass words (lowercase string).
+
+**Returns** An action result.
+
+### `scan.clock(hour)`
+
+Starts a forward clock-sector scan.
+
+- `hour` — integer 8–12 or 1–4.
+
+**Returns** An action result.
+
+### `scan.bearing(bearing_degrees)`
+
+Scans the compass sector nearest the requested bearing.
+
+- `bearing_degrees` — bearing in degrees (integer 0–359).
+
+**Returns** An action result with `direction` (string compass word).
+
+### `scan.boresight()`
+
+Scans the HUD box.
+
+**Returns** An action result.
+
+### `report.contacts([descriptor [, clock [, sector [, relative [, band]]]]])`
+
+Summarizes current contact belief. A busy channel defers the query and speaks the updated answer later.
+
+- `descriptor` — optional contact description (string).
+- `clock` — optional clock hour (integer 1–12).
+- `sector` — optional compass word (string).
+- `relative` — optional relative direction (string).
+- `band` — optional range band (string).
+
+**Returns** An action result with `text` (string) when a reply is available immediately.
+
+### `report.bearing(bearing_degrees)`
+
+Reports contacts in the closest compass sector.
+
+- `bearing_degrees` — bearing in degrees (integer 0–359).
+
+**Returns** An action result with `text` (string) when a reply is available immediately.
+
+### `point.scan(x, z, alt_m, radius_m)`
+
+Starts a standing scan around a ground point.
+
+- `x, z` — DCS coordinates from crew knowledge (integers ±2,000,000 m).
+- `alt_m` — point elevation MSL (integer −500–9000 m).
+- `radius_m` — box half-width and half-length (integer 1–50,000 m).
+
+**Returns** An action result with `task_id` (string).
+
+### `point.scan_line(x1, z1, alt1_m, x2, z2, alt2_m [, half_width_m])`
+
+Starts a standing scan along a corridor between two ground points.
+
+- `x1, z1, alt1_m` — first point, same types and ranges as `point.scan`.
+- `x2, z2, alt2_m` — second point, same types and ranges as `point.scan`.
+- `half_width_m` — optional corridor half-width (integer 1–50,000 m, defaults to configured value).
+
+**Returns** An action result with `task_id` (string).
+
+### `point.scan_from_here(x, z, alt_m [, half_width_m])`
+
+Scans the corridor from ownship to the ground point, updating the start as ownship moves.
+
+- `x, z, alt_m` — point, same types and ranges as `point.scan`.
+- `half_width_m` — optional corridor half-width as in `point.scan_line`.
+
+**Returns** An action result with `task_id` (string).
+
+### `point.sight(x, z, alt_m, radius_m [, label])`
+
+Runs a bounded 9K113 look from the operator seat with OBSERV ready.
+
+- `x, z, alt_m, radius_m` — ground box as in `point.scan`.
+- `label` — optional string used in the clear readback (defaults to `"point"`).
+
+**Returns** An action result.
+
+### `point.look(relative, clock, sector, distance_km)`
+
+Runs a 9K113 look using the utterance’s direction and range. Requires speech rule ID `point`.
+
+- `relative` — optional relative direction (string).
+- `clock` — optional clock hour (integer).
+- `sector` — optional compass word (string).
+- `distance_km` — optional range (integer km).
+
+**Returns** A line result.
+
+## Targeting and tasks
+
+These actions require the speech rule ID that matches the function name, without the namespace. Filter values normally come from the corresponding speech slots.
+
+### `target.watch_nearest()`
+
+Watches the nearest contact.
+
+**Returns** A line result.
+
+### `target.watch_nearest_air_defence()`
+
+Watches the nearest air-defence contact.
+
+**Returns** A line result.
+
+### `target.follow(descriptor, clock, range_km, referent)`
+
+Tracks a matching contact.
+
+- `descriptor` — optional contact description (string).
+- `clock` — optional clock hour (integer).
+- `range_km` — optional range (integer km).
+- `referent` — optional integer flag (1 uses the current referent, 0 clears the flag).
+
+**Returns** A line result.
+
+### `target.select_target(descriptor, clock, sector, relative, band, referent, boresight, range_km, mark, mark_sector, unheard)`
+
+Selects a target using the supplied filters.
+
+- `descriptor` — optional contact description (string).
+- `clock` — optional clock hour (integer).
+- `sector` — optional compass direction (string).
+- `relative` — optional relative direction (string).
+- `band` — optional range band (string).
+- `referent` — optional integer flag (1 uses the current referent, 0 clears the flag).
+- `boresight` — optional integer flag (1 selects boresight, 0 clears the flag).
+- `range_km` — optional range (integer km).
+- `mark` — optional mark number (integer).
+- `mark_sector` — optional compass direction from the mark (string).
+- `unheard` — optional unrecognized filter text (string).
+
+**Returns** A line result.
+
+### `target.choose_group(option)`
+
+Chooses from the previously offered groups.
+
+- `option` — group option (integer 1–3).
+
+**Returns** A line result.
+
+### `target.set_identification(identification, descriptor, clock, referent)`
+
+Sets the matching contact’s identification.
+
+- `identification` — optional identification (string).
+- `descriptor` — optional contact description (string).
+- `clock` — optional clock hour (integer).
+- `referent` — optional integer flag (1 uses the current referent, 0 clears the flag).
+
+**Returns** A line result.
+
+### `target.drop_target()`
+
+Clears the selected target.
+
+**Returns** A line result.
+
+### `target.step(direction, count)`
+
+Steps through targets.
+
+- `direction` — optional step direction (string).
+- `count` — optional step count (integer).
+
+**Returns** A line result.
+
+### `target.engage(descriptor, clock, sector, relative, band, referent, boresight, weapon)`
+
+Engages a matching target.
+
+- `descriptor` — optional contact description (string).
+- `clock` — optional clock hour (integer).
+- `sector` — optional compass direction (string).
+- `relative` — optional relative direction (string).
+- `band` — optional range band (string).
+- `referent` — optional integer flag (1 uses the current referent, 0 clears the flag).
+- `boresight` — optional integer flag (1 selects boresight, 0 clears the flag).
+- `weapon` — optional weapon name (string).
+
+**Returns** A line result.
+
+### `target.disengage()`
+
+Ends the attack.
+
+**Returns** A line result.
+
+### `target.share_wingman_contact(descriptor, clock, sector, relative, band, referent, range_km, mark, mark_sector, unheard)`
+
+Transmits a matching contact to the flight.
+
+- `descriptor` — optional contact description (string).
+- `clock` — optional clock hour (integer).
+- `sector` — optional compass direction (string).
+- `relative` — optional relative direction (string).
+- `band` — optional range band (string).
+- `referent` — optional integer flag (1 uses the current referent, 0 clears the flag).
+- `range_km` — optional range (integer km).
+- `mark` — optional mark number (integer).
+- `mark_sector` — optional compass direction from the mark (string).
+- `unheard` — optional unrecognized filter text (string).
+
+**Returns** A line result.
+
+### `target.where_is_it(descriptor, clock, referent)`
+
+Requests a position readback. The scheduler speaks when the position is ready.
+
+- `descriptor` — optional contact description (string).
+- `clock` — optional clock hour (integer).
+- `referent` — optional integer flag (1 uses the current referent, 0 clears the flag).
+
+**Returns** A line result with `count = 0`.
+
+### `task.cancel_task()`
+
+Ends standing tasks.
+
+**Returns** A line result.
+
+### `task.cancel_scan()`
+
+Ends standing scans.
+
+**Returns** A line result.
+
+### `task.cancel_watch()`
+
+Ends standing contact watches.
+
+**Returns** A line result.
+
+## Wingmen
+
+Calls queue commands for the addressed wingmen. `wingman` is an optional flight number (integer 1–16). Omit it to use the current recipients, the trigger’s wingman, or all flying AI wingmen, depending on context. For flight goals, omitted heading, speed and altitude retain existing goals or fall back to current flight values. Use `nil` for gaps.
+
+### `wingman.fly(heading_deg, speed_kmh, altitude_m, ref, wingman)`
+
+Leaves formation to fly a heading, speed or altitude goal.
+
+- `heading_deg` — optional true heading (integer 0–359 degrees).
+- `speed_kmh` — optional speed (integer 0–2000 km/h).
+- `altitude_m` — optional altitude (integer 0–20,000 m).
+- `ref` — optional altitude reference `"agl"` or `"msl"`, requires altitude when supplied.
+- `wingman` — optional flight number.
+
+**Returns** An action result with `barometric` (boolean) when altitude was supplied.
+
+### `wingman.fly_to(x, z, then, speed_kmh, altitude_m, ref, wingman)`
+
+Flies to a point, then holds or rejoins.
+
+- `x, z` — DCS position (integers ±2,000,000 m).
+- `then` — optional arrival action `"hold"` or `"rejoin"` (default).
+- `speed_kmh` — optional speed (integer 0–2000 km/h).
+- `altitude_m` — optional altitude (integer 0–20,000 m).
+- `ref` — optional altitude reference `"agl"` or `"msl"`, requires altitude when supplied.
+- `wingman` — optional flight number.
+
+**Returns** An action result with `barometric` (boolean) when altitude was supplied.
+
+### `wingman.hold(x, z, wingman)`
+
+Hovers or circles at the specified point or current position.
+
+- `x, z` — optional DCS position (integers ±2,000,000 m), supply both or omit both.
+- `wingman` — optional flight number.
+
+**Returns** An action result.
+
+### `wingman.rejoin([wingman])`
+
+Returns to formation and cancels any attack.
+
+- `wingman` — optional flight number.
+
+**Returns** An action result.
+
+### `wingman.break_turn(direction [, wingman])`
+
+Orders a break turn.
+
+- `direction` — `"left"` or `"right"`.
+- `wingman` — optional flight number.
+
+**Returns** An action result.
+
+### `wingman.set_target(descriptor, clock, sector, relative, band, referent, range_km, mark, mark_sector, unheard, wingman)`
+
+Resolves a contact in the addressed wingman’s belief. Targeting requires a single recipient.
+
+- `descriptor` — optional contact description (string).
+- `clock` — optional clock hour (integer).
+- `sector` — optional compass direction (string).
+- `relative` — optional relative direction (string).
+- `band` — optional range band (string).
+- `referent` — optional integer flag (1 uses the current referent, 0 clears the flag).
+- `range_km` — optional range (integer km).
+- `mark` — optional mark number (integer).
+- `mark_sector` — optional compass direction from the mark (string).
+- `unheard` — optional unrecognized filter text (string).
+- `wingman` — optional flight number.
+
+**Returns** An action result with `queued` (boolean), optional `text` (string readback), and `reason` (string code) when targeting is refused.
+
+### `wingman.engage(weapon, wingman)`
+
+Engages the addressed wingman’s selected contact. Targeting requires a single recipient.
+
+- `weapon` — optional weapon name (string).
+- `wingman` — optional flight number.
+
+**Returns** An action result with `queued` (boolean) and `reason` (string code) when targeting is refused.
