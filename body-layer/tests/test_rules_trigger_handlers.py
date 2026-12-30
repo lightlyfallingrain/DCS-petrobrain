@@ -4,6 +4,7 @@ through the real sandbox. Synthetic rule files in `tmp_path`;
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -54,6 +55,8 @@ def _load(
     files: dict[str, str],
     console: CrewConsole | None = None,
     known_aircraft: frozenset[str] | None = None,
+    *,
+    now_sim: Callable[[], float | None] | None = None,
 ) -> tuple[RuleSet, RuleSandbox, _Tables, CrewConsole]:
     for name, text in files.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
@@ -63,6 +66,7 @@ def _load(
         console=console,
         validate_effector_row=_validate,
         request_effector_table=tables.request,
+        now_sim=now_sim,
     )
     sandbox = RuleSandbox()
     return (
@@ -665,6 +669,12 @@ def test_a_reload_drops_old_custom_trigger_declarations(tmp_path: Path) -> None:
         'trigger.fire("unknown")',
         'trigger.fire("seat-pilot")',
         "trigger.fire(12)",
+        'trigger.fire("valid", -1)',
+        'trigger.fire("valid", "2")',
+        'trigger.fire("valid", true)',
+        'trigger.fire("valid", 0 / 0)',
+        'trigger.fire("valid", 1 / 0)',
+        'trigger.fire("valid", 1, 2)',
         'trigger.register("too-late")',
     ],
 )
@@ -678,7 +688,8 @@ def test_invalid_trigger_calls_discard_origin_emissions(
 trigger.register("valid")
 when.trigger("valid", "any", function() say("must not run") end)
 when.speech("probe", "probe", "always", function(s)
-    trigger.fire("valid")
+    trigger.fire("valid", 0)
+    trigger.fire("valid", 2)
     say("must be discarded")
     {invalid}
 end)
@@ -689,6 +700,8 @@ when.trigger("seat-pilot", "any", function() say("fresh dispatch") end)
     assert rule_set.failures == ()
     result = run_rule(rule_set, "probe", None, sandbox)
     assert result.error and result.lines == []
+    assert rule_set.advance_delayed_triggers(100.0, sandbox, None).lines == []
+    assert rule_set.advance_delayed_triggers(103.0, sandbox, None).lines == []
     assert run_trigger_handlers(rule_set, "seat-pilot", "pilot", sandbox).lines == [
         "fresh dispatch"
     ]
@@ -751,3 +764,45 @@ when.trigger("seat-copilot", "any", function() say("next dispatch") end)
     assert run_trigger_handlers(rule_set, "seat-copilot", "copilot", sandbox).lines == [
         "next dispatch"
     ]
+
+
+def test_delayed_triggers_run_once_at_the_deadline_in_original_role(
+    tmp_path: Path,
+) -> None:
+    sim_time = 100.0
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": """
+trigger.register("early")
+trigger.register("late")
+when.trigger("early", "pilot", function()
+    say("early pilot")
+    trigger.fire("late", 1)
+end, {aircraft = {"Mi-24P"}})
+when.trigger("early", "copilot", function() say("wrong seat") end)
+when.trigger("late", "pilot", function() say("late pilot") end)
+when.speech("probe", "probe", "always", function(s)
+    trigger.fire("late", 3)
+    trigger.fire("early", 1.5)
+    trigger.fire("late", 0)
+end)
+"""
+        },
+        now_sim=lambda: sim_time,
+    )
+    assert rule_set.failures == ()
+    assert run_rule(rule_set, "probe", None, sandbox, "Mi-24P", role="pilot").lines == [
+        "late pilot"
+    ]
+    assert rule_set.advance_delayed_triggers(101.49, sandbox, "Mi-24P").lines == []
+    sim_time = 101.5
+    assert rule_set.advance_delayed_triggers(sim_time, sandbox, "Mi-24P").lines == [
+        "early pilot"
+    ]
+    assert rule_set.advance_delayed_triggers(102.49, sandbox, "Mi-24P").lines == []
+    assert rule_set.advance_delayed_triggers(104.0, sandbox, "Mi-24P").lines == [
+        "late pilot",
+        "late pilot",
+    ]
+    assert rule_set.advance_delayed_triggers(104.0, sandbox, "Mi-24P").lines == []

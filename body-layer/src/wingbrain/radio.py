@@ -21,7 +21,13 @@ from aircraft_client import AircraftLayerError
 from belief.ptt_hold import PttHoldGate
 from belief.speech_worker import SpeechWorker
 from rules.actions import WingmanScope
-from rules.engine import RuleSet, run_rule, run_trigger_handlers
+from rules.engine import (
+    DelayedDelivery,
+    RuleSet,
+    TriggerOutcome,
+    run_rule,
+    run_trigger_handlers,
+)
 from rules.gates import RADIO_CATEGORIES
 from rules.sandbox import RuleSandbox
 from wingbrain.auto_status import Claim, Complete
@@ -391,6 +397,7 @@ class WingmanRadio:
                 self._sandbox,
                 self._aircraft_type(),
                 role="wingman",
+                deliver_delayed=self._delayed_delivery(),
             )
         finally:
             numbers = self._scope.end()
@@ -488,6 +495,7 @@ class WingmanRadio:
                     self._sandbox,
                     self._aircraft_type(),
                     role="wingman",
+                    deliver_delayed=self._delayed_delivery(),
                 )
             finally:
                 matcher = self._scope.contact_matcher
@@ -573,6 +581,36 @@ class WingmanRadio:
         for number, text in zip(numbers, readback(numbers, lines), strict=True):
             self._say(number, text, "readback")
 
+    def _delayed_delivery(self, *, triggered: bool = False) -> DelayedDelivery:
+        number = self._scope.number
+        lost = self._scope.lost
+        recipients = self._scope.recipients
+        four_heard = self._scope.four_heard_element_order
+
+        def deliver(run: Callable[[], TriggerOutcome]) -> TriggerOutcome:
+            self._scope.begin(
+                number,
+                lost=lost,
+                recipients=recipients,
+                four_heard_element_order=four_heard,
+            )
+            try:
+                outcome = run()
+            finally:
+                addressed = self._scope.end()
+            if lost:
+                return outcome
+            if outcome.lines:
+                if triggered and number is not None:
+                    for text in readback([number], outcome.lines):
+                        self._say(number, text, "trigger")
+                else:
+                    replies = [n for n in addressed if four_heard is None or n == 3]
+                    self._respond(replies, outcome.lines, None)
+            return TriggerOutcome([], outcome.error)
+
+        return deliver
+
     def trigger(self, trigger: str, number: int) -> tuple[list[str], bool]:
         """Runs the `wingman`-role rules bound to `trigger` for wingman
         `number`; that wingman speaks their lines. Returns the lines
@@ -587,6 +625,7 @@ class WingmanRadio:
                 "wingman",
                 self._sandbox,
                 self._aircraft_type(),
+                deliver_delayed=self._delayed_delivery(triggered=True),
             )
         finally:
             self._scope.end()

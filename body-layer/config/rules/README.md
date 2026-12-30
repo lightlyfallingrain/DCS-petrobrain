@@ -310,7 +310,7 @@ Declare the name at the top level of one rule file. Fire it inside a speech or t
 trigger.register("foo-bar")
 
 when.speech("fire_foo_bar", "start the check", "always", function()
-  trigger.fire("foo-bar")
+  trigger.fire("foo-bar", 2.5)  -- optional delay in simulation seconds
 end)
 ```
 
@@ -324,7 +324,7 @@ end)
 ```
 
 The example listener runs for either Petrovich seat. The firing handler's role and aircraft
-also apply to the listener. See the [API reference](API.md#triggerfirename) for dispatch details.
+also apply to the listener. See the [API reference](API.md#triggerfirename-delay_s) for dispatch details.
 
 ## Failures
 

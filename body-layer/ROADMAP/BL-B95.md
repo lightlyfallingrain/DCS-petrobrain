@@ -11,7 +11,8 @@
   arbitration, non-speech handlers.
 
   **BL-B161:** Rule files bind built-in triggers and build switch tables in Lua.
-  Rule files can also declare and fire custom triggers. Interrupts and arbitration stay here.
+  Rule files can also declare custom triggers and fire them immediately or after a simulation-time
+  delay. Interrupts and arbitration stay here.
 
   > *"I think we're better off expanding the effector table solution. That's already like a branch
   > of a tree. Petrobrain would do better with an event driven system. Expand effector tables to

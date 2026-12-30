@@ -26,8 +26,10 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
+from threading import Lock
 from typing import Any, Final, NoReturn
 
 from belief.crew_console import ACTION_FILE_ERROR_LINE, CrewConsole
@@ -171,12 +173,27 @@ def binds(binding_role: str, role: str) -> bool:
     return binding_role == role or (binding_role == "any" and role != "wingman")
 
 
+# A delivery wrapper can restore an actor's scope around a future dispatch.
+DelayedDelivery = Callable[[Callable[[], TriggerOutcome]], TriggerOutcome]
+
+
+@dataclass(frozen=True)
+class _DelayedTrigger:
+    name: str
+    delay_s: float
+    queued_at: float | None
+    role: str
+    aircraft_type: str | None
+    deliver: DelayedDelivery | None
+
+
 @dataclass
 class _CustomDispatch:
     bindings: dict[str, tuple[CompiledTriggerHandler, ...]]
     pending: deque[str] = field(default_factory=deque)
     remaining: int = CUSTOM_TRIGGER_WORK_LIMIT
     exhausted: bool = False
+    schedule: Callable[[list[tuple[str, float]]], None] | None = None
 
     def charge(self) -> None:
         if not self.remaining:
@@ -190,15 +207,33 @@ class _HandlerDispatch:
     events: _CustomDispatch
     lines: list[str] = field(default_factory=list)
     emissions: list[str] = field(default_factory=list)
+    delayed: list[tuple[str, float]] = field(default_factory=list)
 
     def fire(self, args: tuple[object, ...]) -> None:
-        if len(args) != 1 or not isinstance(args[0], str) or not args[0]:
-            raise RuleRuntimeError("trigger.fire: expected one nonempty trigger name")
+        if not 1 <= len(args) <= 2 or not isinstance(args[0], str) or not args[0]:
+            raise RuleRuntimeError(
+                "trigger.fire: expected a trigger name and optional delay"
+            )
         name = args[0]
         if name not in self.events.bindings:
             raise RuleRuntimeError(f"trigger.fire: unknown custom trigger {name!r}")
+        delay = args[1] if len(args) == 2 else None
+        if delay is None:
+            delay = 0.0
+        if (
+            isinstance(delay, bool)
+            or not isinstance(delay, (int, float))
+            or not math.isfinite(delay)
+            or delay < 0
+        ):
+            raise RuleRuntimeError(
+                "trigger.fire: delay must be finite nonnegative seconds"
+            )
         self.events.charge()
-        self.emissions.append(name)
+        if delay == 0:
+            self.emissions.append(name)
+        else:
+            self.delayed.append((name, float(delay)))
 
 
 class _SinkHolder:
@@ -234,6 +269,76 @@ class RuleSet:
     _custom_triggers: dict[str, tuple[CompiledTriggerHandler, ...]] = field(
         default_factory=dict, repr=False
     )
+
+    _now_sim: Callable[[], float | None] | None = field(
+        default=None, repr=False, compare=False
+    )
+    _delayed: list[_DelayedTrigger] = field(
+        default_factory=list, init=False, repr=False, compare=False
+    )
+    _delayed_lock: Lock = field(
+        default_factory=Lock, init=False, repr=False, compare=False
+    )
+
+    def _dispatch(
+        self, role: str, aircraft_type: str | None, deliver: DelayedDelivery | None
+    ) -> _CustomDispatch:
+        def schedule(emissions: list[tuple[str, float]]) -> None:
+            now = self._now_sim() if self._now_sim is not None else None
+            with self._delayed_lock:
+                if len(self._delayed) + len(emissions) > CUSTOM_TRIGGER_WORK_LIMIT:
+                    raise RuleBudgetExceeded("delayed custom trigger queue is full")
+                self._delayed.extend(
+                    _DelayedTrigger(name, delay, now, role, aircraft_type, deliver)
+                    for name, delay in emissions
+                )
+
+        return _CustomDispatch(self._custom_triggers, schedule=schedule)
+
+    def advance_delayed_triggers(
+        self, now_sim: float, sandbox: RuleSandbox, aircraft_type: str | None
+    ) -> TriggerOutcome:
+        """Run the events due at this tick, in deadline order."""
+        due: list[tuple[float, _DelayedTrigger]] = []
+        waiting: list[_DelayedTrigger] = []
+        with self._delayed_lock:
+            for event in self._delayed:
+                if event.aircraft_type != aircraft_type:
+                    continue
+                if event.queued_at is None:
+                    event = replace(event, queued_at=now_sim)
+                assert event.queued_at is not None
+                deadline = event.queued_at + event.delay_s
+                if event.queued_at < now_sim and deadline <= now_sim:
+                    due.append((deadline, event))
+                else:
+                    waiting.append(event)
+            self._delayed[:] = waiting
+
+        lines: list[str] = []
+        error = False
+        remaining = CUSTOM_TRIGGER_WORK_LIMIT
+        for _, event in sorted(due, key=lambda item: item[0]):
+            if remaining == 0:
+                logger.error("delayed custom triggers: tick work limit exceeded")
+                error = True
+                break
+            events = self._dispatch(event.role, event.aircraft_type, event.deliver)
+            events.remaining = remaining - 1
+            events.pending.append(event.name)
+            drain = partial(
+                _drain_custom_triggers,
+                self,
+                sandbox,
+                events,
+                event.role,
+                event.aircraft_type,
+            )
+            outcome = event.deliver(drain) if event.deliver is not None else drain()
+            remaining = events.remaining
+            lines.extend(outcome.lines)
+            error |= outcome.error
+        return TriggerOutcome(lines, error)
 
     @contextmanager
     def handler_scope(
@@ -314,6 +419,7 @@ class RuleSet:
             rules=rules,
             failures=tuple(failures),
             _sink_holder=sink_holder,
+            _now_sim=ctx.now_sim,
             trigger_handlers=tuple(trigger_handlers),
             _custom_triggers={
                 name: tuple(bindings) for name, bindings in custom.items()
@@ -1011,10 +1117,13 @@ def _invoke_handler(
     with rule_set.handler_scope(events) as active:
         try:
             with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
-                run()
-        except RuleUnable as exc:
-            logger.info("%s (%s) unable: %s", label, file, exc.reason)
-            rule_set._sink_holder.say(render_unable(exc.reason or "").text)
+                try:
+                    run()
+                except RuleUnable as exc:
+                    logger.info("%s (%s) unable: %s", label, file, exc.reason)
+                    rule_set._sink_holder.say(render_unable(exc.reason or "").text)
+            if active.delayed and events.schedule is not None:
+                events.schedule(active.delayed)
         except Exception as exc:  # noqa: BLE001 -- Python callbacks in Lua may raise.
             logger.error(
                 "%s (%s) dispatch error (%s): %s", label, file, type(exc).__name__, exc
@@ -1070,6 +1179,7 @@ def run_rule(
     aircraft_type: str | None = None,
     *,
     role: str = "copilot",
+    deliver_delayed: DelayedDelivery | None = None,
 ) -> RuleOutcome:
     """Run a speech handler and deliver its custom triggers for the same actor.
 
@@ -1092,7 +1202,7 @@ def run_rule(
     def invoke() -> None:
         rule.handler(sandbox.table_from(slots) if slots else sandbox.table())
 
-    events = _CustomDispatch(rule_set._custom_triggers)
+    events = rule_set._dispatch(role, aircraft_type, deliver_delayed)
     outcome = _invoke_handler(
         rule_set, sandbox, events, f"rule {rule_id!r}", rule.file, invoke
     )
@@ -1111,13 +1221,15 @@ def run_trigger_handlers(
     role: str,
     sandbox: RuleSandbox,
     aircraft_type: str | None = None,
+    *,
+    deliver_delayed: DelayedDelivery | None = None,
 ) -> TriggerOutcome:
     """Dispatch a built-in trigger in load order, draining custom emissions
     after each handler. Failed handlers contribute no lines or emissions.
     """
     if trigger not in TRIGGER_NAMES:
         return TriggerOutcome(lines=[])
-    events = _CustomDispatch(rule_set._custom_triggers)
+    events = rule_set._dispatch(role, aircraft_type, deliver_delayed)
     lines: list[str] = []
     error = False
     for binding in rule_set.trigger_handlers:

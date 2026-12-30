@@ -9196,6 +9196,11 @@ def _start_effector_poll_loop(
     tmp_path: Path,
     effector_config: tuple[dict[tuple[str, str, str], Any], dict[str, Any]],
     aircraft_type: str = "Mi-24P",
+    *,
+    setup_rules: Callable[
+        [ConsolePerceptionRunner, CrewConsole], body_module.RuleRuntime
+    ]
+    | None = None,
 ) -> tuple[
     FakeConsoleAircraftClient,
     ConsolePerceptionRunner,
@@ -9229,6 +9234,7 @@ def _start_effector_poll_loop(
             stop_event,
         ),
         kwargs={
+            "rule_runtime": setup_rules(runner, crew_console) if setup_rules else None,
             "effector_sequences": sequences,
             "effector_registry": {"mi-24p": registry},
         },
