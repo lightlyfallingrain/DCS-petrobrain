@@ -128,6 +128,24 @@ Each reader takes zero arguments and reports the simulated crew’s current stat
 
 **Returns** in a `wingman`-role trigger, that wingman's flight number; else `nil`.
 
+### `param.wingman_flight()`
+
+**Returns** A fresh table for the currently scoped living wingman, or `nil`
+without a current actor. Unavailable readings are `nil`.
+
+| Field | Reading |
+| --- | --- |
+| `heading_deg`, `lead_heading_deg` | True headings in degrees, clockwise from north. |
+| `altitude_m`, `lead_altitude_m` | Altitudes in metres MSL. |
+| `ground_speed_kmh`, `lead_ground_speed_kmh` | Horizontal ground speeds in km/h. |
+| `right_m` | Configured formation right offset, or live offset to the right of flight lead in native formation. |
+| `actor_generation` | Opaque local value that changes when this wingman's actor is replaced. |
+
+Lead readings refer to flight slot 1. Call `trigger.fire("fly-zigzag")` from
+an existing wingman-scoped handler to start the shipped manoeuvre for that
+wingman. The sequence uses current headings and altitudes and retains its
+speed goal.
+
 ### `param.player_unit_id()`
 
 **Returns** The player's DCS mission-scripting unit ID (`Unit:getID()`) from the current mission's accepted flight roster, or `nil` when unavailable. Works in a solo flight.

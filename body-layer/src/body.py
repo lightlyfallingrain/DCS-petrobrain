@@ -10428,6 +10428,12 @@ def main() -> None:
                 eligible,
             )
         ),
+        wingman_flight=lambda number: wingbrain_manager.rule_flight(
+            number,
+            crew_runner.last_mission_start_sequence,
+            crew_runner.last_t_sim,
+            crew_runner.last_ownship_state,
+        ),
         flight_unit_ids=lambda: wingbrain_manager.rule_unit_ids(
             crew_runner.last_mission_start_sequence
         ),

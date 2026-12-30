@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol
 
 import tuning
 from aircraft_client import AircraftLayerError
+from dcs_coords import dcs_to_wgs84
 from perception.association import WorldObjectCandidate
 from perception.motion import MOTION_VELOCITY_MAX_SKEW_S
 from wingbrain.commands import (
@@ -57,10 +58,11 @@ from wingbrain.formation import CONTROLLER, follow_goal, supports_shape, valid_f
 from wingbrain.sightlines import SightlineFeeds, WingmanSightlines
 from wingbrain.status import nonnegative_number, status_report
 from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
-from wingbrain.wingbrain import Wingbrain
+from wingbrain.wingbrain import Wingbrain, WingmanState, grid_frame
 
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
+    from perception.source import OwnshipState
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +146,7 @@ class _FormationFlight:
     members: tuple[Wingbrain, ...]
     slots: dict[int, int | None]
     player: int | None
+    player_name: str | None
     four_ship: bool
     category: str
 
@@ -484,11 +487,13 @@ class WingbrainManager:
             and roster.get("phase") == "roster"
         ):
             category = roster.get("category")
+            player_name = roster.get("player_unit")
             flight = _FormationFlight(
                 mission_sequence,
                 self.wingbrains,
                 _formation_slots(roster, self.player_number),
                 self.player_number,
+                player_name if isinstance(player_name, str) else None,
                 self._four_ship,
                 category if isinstance(category, str) else "",
             )
@@ -932,6 +937,119 @@ class WingbrainManager:
             return None
         return resolve(WingmanCommand(kind="fly"), None, state)
 
+    def rule_flight(
+        self,
+        number: int,
+        sequence: int | None,
+        now_sim: float | None,
+        player_state: OwnshipState | None,
+    ) -> dict[str, int | float] | None:
+        """Aircraft readings for one Lua actor in the accepted mission roster."""
+        with self._command_lock:
+            flight = self._formation_flight
+            if flight is None or flight.sequence != sequence:
+                return None
+            brain = next(
+                (member for member in flight.members if member.number == number), None
+            )
+            if brain is None or brain.gone:
+                return None
+            result: dict[str, int | float] = {"actor_generation": brain.rule_generation}
+            assignment = self._formation_assignments.get(brain)
+            if assignment is not None or (CONTROLLER == 1 and flight.four_ship):
+                _, slot_right, _ = _formation_offset(
+                    number,
+                    assignment or _FormationAssignment(),
+                    flight,
+                    self._formation,
+                )
+                result["right_m"] = slot_right
+            lead = next(
+                (member for member in flight.members if member.number == 1), None
+            )
+
+        state = _rule_wingman_state(brain, now_sim)
+        if state is not None:
+            result.update(_rule_kinematics(state))
+        if (
+            flight.player == 1
+            and player_state is not None
+            and _world_sample_matches_clock(now_sim, player_state.t_sim)
+        ):
+            result.update(
+                lead_heading_deg=player_state.heading_true_deg,
+                lead_altitude_m=player_state.alt_m,
+            )
+            speed = self._rule_player_speed(flight.player_name, player_state.t_sim)
+            if speed is not None:
+                result["lead_ground_speed_kmh"] = speed
+            if "right_m" not in result and state is not None:
+                theatre = self._theatre()
+                if theatre is not None:
+                    try:
+                        lat, lon = dcs_to_wgs84(theatre, player_state.x, player_state.z)
+                    except ValueError:
+                        pass
+                    else:
+                        _, _, grid_north = grid_frame(theatre, lat, lon)
+                        right_m = _rule_right_offset(
+                            state,
+                            player_state.x,
+                            player_state.z,
+                            math.radians(player_state.heading_true_deg),
+                            grid_north,
+                        )
+                        if right_m is not None:
+                            result["right_m"] = right_m
+        elif lead is not None and lead is not brain:
+            lead_state = _rule_wingman_state(lead, now_sim)
+            if lead_state is not None:
+                result.update(
+                    {
+                        f"lead_{key}": value
+                        for key, value in _rule_kinematics(lead_state).items()
+                    }
+                )
+                if "right_m" not in result and state is not None:
+                    right_m = _rule_right_offset(
+                        state,
+                        lead_state.x_m,
+                        lead_state.z_m,
+                        lead_state.heading_true_rad,
+                        lead_state.grid_north_rad,
+                    )
+                    if right_m is not None:
+                        result["right_m"] = right_m
+        return {key: value for key, value in result.items() if math.isfinite(value)}
+
+    def _rule_player_speed(self, name: str | None, now_sim: float) -> float | None:
+        snapshot = self._unit_velocity or {}
+        model_time = nonnegative_number(snapshot.get("dcs_model_time_s"))
+        received = nonnegative_number(snapshot.get("received_wall_clock_s"))
+        samples = snapshot.get("samples")
+        if (
+            name is None
+            or model_time is None
+            or abs(model_time - now_sim) > MOTION_VELOCITY_MAX_SKEW_S
+            or not isinstance(samples, dict)
+            or (
+                self._roster_started_at is not None
+                and (received is None or received < self._roster_started_at)
+            )
+        ):
+            return None
+        sample = samples.get(name)
+        if isinstance(sample, dict):
+            vx, vz = sample.get("vx"), sample.get("vz")
+            if (
+                isinstance(vx, int | float)
+                and isinstance(vz, int | float)
+                and not isinstance(vx, bool)
+                and not isinstance(vz, bool)
+            ):
+                return math.hypot(vx, vz) * 3.6
+        return None
+
     def formation_rule(
         self,
         action: str,
@@ -1196,6 +1314,51 @@ class WingbrainManager:
         self._detached.discard(brain)
         self._warned_goal.pop(name, None)
         logger.info("wingbrain stopped: %s (%s)", brain.unit_name, reason)
+
+
+def _rule_wingman_state(brain: Wingbrain, now_sim: float | None) -> WingmanState | None:
+    state = brain.state
+    if (
+        brain.gone
+        or state is None
+        or not _world_sample_matches_clock(now_sim, state.dcs_model_time_s)
+    ):
+        return None
+    return state
+
+
+def _rule_kinematics(state: WingmanState) -> dict[str, float]:
+    fields = {
+        "heading_deg": math.degrees(state.heading_true_rad) % 360,
+        "altitude_m": state.alt_m,
+    }
+    if state.velocity is not None:
+        fields["ground_speed_kmh"] = (
+            math.hypot(state.velocity.x, state.velocity.z) * 3.6
+        )
+    return fields
+
+
+def _rule_right_offset(
+    state: WingmanState,
+    lead_x: float | None,
+    lead_z: float | None,
+    lead_heading_rad: float,
+    grid_north: float | None,
+) -> float | None:
+    if (
+        state.x_m is None
+        or state.z_m is None
+        or lead_x is None
+        or lead_z is None
+        or grid_north is None
+        or not math.isfinite(grid_north + lead_heading_rad)
+    ):
+        return None
+    heading = grid_north + lead_heading_rad
+    return (state.z_m - lead_z) * math.cos(heading) - (state.x_m - lead_x) * math.sin(
+        heading
+    )
 
 
 def _formation_free(brain: Wingbrain) -> bool:

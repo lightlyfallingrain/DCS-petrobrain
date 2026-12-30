@@ -166,6 +166,7 @@ REJOIN_SENDS: Final = 3
 #: Goal ids are unique across body-layer restarts within one mission: the
 #: aircraft layer drops a repeat of the id it last applied.
 _GOAL_IDS = itertools.count(int(time.time()) % 1_000_000 * 1000)
+_ACTOR_GENERATIONS = itertools.count(1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,6 +206,7 @@ class Wingbrain:
         self.unit_name = unit_name
         self.unit_type = unit_type
         self.number = number
+        self.rule_generation = next(_ACTOR_GENERATIONS)
         self.next_tick_at = next_tick_at
         self.belief = ContactStore()
         self.perception = WingmanPerception()
@@ -653,7 +655,7 @@ class Wingbrain:
         )
         sample = velocity_by_id.get(obj.get("object_id"))
         velocity = _vec3(sample)
-        x_m, z_m, grid_north = _grid_frame(theatre, lat, lon)
+        x_m, z_m, grid_north = grid_frame(theatre, lat, lon)
         previous_life = self.state.life if self.state is not None else None
         self.state = WingmanState(
             dcs_model_time_s=t_sim,
@@ -731,7 +733,7 @@ def _ground_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> fl
     return _EARTH_RADIUS_M * math.hypot(dx, dy)
 
 
-def _grid_frame(
+def grid_frame(
     theatre: str | None, lat: float, lon: float
 ) -> tuple[float | None, float | None, float | None]:
     """DCS `x`/`z` at `lat`/`lon` and the angle of true north from grid

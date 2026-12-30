@@ -272,6 +272,7 @@ class ActionContext:
         Callable[[str, dict[str, object], frozenset[int] | None], dict[str, object]]
         | None
     ) = None
+    wingman_flight: Callable[[int], dict[str, int | float] | None] = lambda _: None
     flight_unit_ids: Callable[[], tuple[int | None, tuple[tuple[int, int], ...]]] = (
         lambda: (None, ())
     )
@@ -1797,6 +1798,17 @@ def _param_wingman(ctx: ActionContext) -> int | None:
     return ctx.wingman_scope.number
 
 
+def _param_wingman_flight(ctx: ActionContext) -> dict[str, int | float] | None:
+    scope = ctx.wingman_scope
+    if (
+        scope.number is None
+        or scope.lost
+        or (scope.recipients is not None and scope.number not in scope.recipients)
+    ):
+        return None
+    return ctx.wingman_flight(scope.number)
+
+
 def _param_player_unit_id(ctx: ActionContext) -> int | None:
     return ctx.flight_unit_ids()[0]
 
@@ -1825,7 +1837,11 @@ def _param_light(ctx: ActionContext) -> str | None:
 #: `[[BL-B94]]`'s catalogue). Own-flight roster identities are separate from
 #: crew belief and contact data.
 PARAMS: dict[
-    str, Callable[[ActionContext], str | int | bool | dict[int, int] | None]
+    str,
+    Callable[
+        [ActionContext],
+        str | int | bool | dict[int, int] | dict[str, int | float] | None,
+    ],
 ] = {
     "flying": _param_flying,
     "flight_mode": _param_flight_mode,
@@ -1838,6 +1854,7 @@ PARAMS: dict[
     "mission_phase": _param_mission_phase,
     "waypoint_reached": _param_waypoint_reached,
     "wingman": _param_wingman,
+    "wingman_flight": _param_wingman_flight,
     "player_unit_id": _param_player_unit_id,
     "wingbrain_unit_ids": _param_wingbrain_unit_ids,
     "light": _param_light,

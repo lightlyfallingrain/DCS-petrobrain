@@ -10,6 +10,10 @@ Expose Wingbrain control where DCS supports it.
 
 ## Stage 2 — Wingbrain behavior
 
+The [Lua `fly-zigzag` helper](../../body-layer/config/rules/API.md#paramwingman_flight)
+can run a timed manoeuvre when called from a wingman rule. Automatic activation
+remains part of this stage.
+
 Disable stock DCS evasion for each Wingbrain aircraft before enabling its
 custom evasion. Verify that the DCS setting prevents stock reactions from
 interfering with Wingbrain commands. Stage 2 requires that control.
