@@ -4909,3 +4909,29 @@ class TestDeliberateLook:
             )
             == frozenset()
         )
+
+
+def test_deliberate_look_releases_the_binoculars_when_the_look_closes() -> None:
+    """BL-B186: the mapping look closing (e.g. at its cap) ends the
+    deliberate binocular look on the next poll, not at its own step end."""
+    target = _target("CONTACT_1")
+    ids = frozenset({"CONTACT_1"})
+    kwargs = {
+        "scan_cycle_period_s": _CYCLE_S,
+        "targets": [target],
+        "steady": True,
+        "n_sectors": 4,
+    }
+    state, _ = decide(
+        OpticState(phase_started_sim=0.0, scan_sector_index=2),
+        now_sim=1.0,
+        deliberate_look_ids=ids,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    assert state.phase is OpticPhase.GLASSING
+
+    state, decision = decide(state, now_sim=1.25, **kwargs)  # type: ignore[arg-type]
+    assert state.phase is OpticPhase.SCANNING
+    assert state.scan_sector_index == 2
+    assert not state.deliberate_look
+    assert decision.optic is UNAIDED_OPTIC

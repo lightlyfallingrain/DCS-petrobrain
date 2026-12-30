@@ -1433,9 +1433,12 @@ class CalloutScheduler:
                     continue
                 last_spoken = self._last_spoken_sim.get(event.contact_id)
                 if (
-                    last_spoken is not None
+                    not _is_danger(event)
+                    and last_spoken is not None
                     and now_sim - last_spoken < WATCH_REPORT_MIN_GAP_S
                 ):
+                    # The routine-line gap; "Danger" is never routine
+                    # (`[[BL-B186]]`) and consuming it would lose it.
                     self._consumed.add(event.id)
                     continue
             # A released contact's events age from
@@ -1608,7 +1611,10 @@ class CalloutScheduler:
             assert content_signature is not None
             if content_signature == belief_group.last_spoken_signature:
                 # Nothing changed since this group last spoke -- silent,
-                # not a candidate this tick at all.
+                # not a candidate this tick at all. A grown group that
+                # words the same (a friendly group's summary carries no
+                # count) stays silent too: user's rule, friendly groups
+                # get less reporting (`[[BL-B186]]` U4).
                 continue
             scored.append((group_priority(member_facts, now_sim), belief_group))
 
@@ -1623,7 +1629,19 @@ class CalloutScheduler:
         for _, candidate in scored:
             text: str | None
             if isinstance(candidate, _LookReport):
-                text = self._speak_look_report(store, covered, now_sim, enrichment)
+                observable = any(
+                    (contact := store.contact(contact_id)) is not None
+                    and store.callout_observable(contact, now_sim)
+                    for contact_id in covered
+                )
+                # Unobservable at the end (e.g. all astern now): close the
+                # look unspoken and leave its events and group unreported,
+                # so they come back through the gates when he can see them.
+                text = (
+                    self._speak_look_report(store, covered, now_sim, enrichment)
+                    if observable
+                    else None
+                )
                 self._look = None
                 self._look_closed_sim = now_sim
                 if text is None:

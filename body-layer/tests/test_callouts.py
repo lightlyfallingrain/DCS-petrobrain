@@ -22,6 +22,7 @@ predicted."""
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import sqlite3
 from dataclasses import dataclass
@@ -3260,3 +3261,70 @@ def test_danger_is_called_for_a_gun_beside_a_watched_truck() -> None:
 
     lines = _speak_until_quiet(store, 1.0)
     assert "Danger, ZU-23-3 Sergey." in lines
+
+
+def test_danger_is_not_lost_to_a_recent_watched_line() -> None:
+    """A routine watched line seconds earlier must not consume "Danger"."""
+    store, contact_id = _watched_aaa_store()
+    scheduler = CalloutScheduler()
+    store.tick(
+        now_sim=0.0,
+        ownship=_threat_ownship(x=-5000.0, heading_true_deg=90.0, t_sim=0.0),
+    )
+    _speak_until_quiet(store, 0.0, scheduler)
+    # What a "Getting closer." at t=9 leaves behind.
+    scheduler._last_spoken_sim[contact_id] = 9.0
+
+    store.tick(
+        now_sim=13.0,
+        ownship=_threat_ownship(x=0.0, heading_true_deg=90.0, t_sim=13.0),
+    )
+    assert scheduler.tick(store, now_sim=13.0) == ["Danger, ZU-23-3 Sergey."]
+
+
+def test_a_look_ending_out_of_view_waits_to_report_until_seen_again() -> None:
+    """The finished look's report obeys the observability gate; its
+    contact is reported later, once Petrovich can see it again."""
+    store = _store_with_one_presence_contact()
+    contact_id = store.contacts[0].id
+    pending = frozenset({contact_id})
+    store.tick(now_sim=0.0, ownship=_ownship_heading(_HEADING_CONTACT_AHEAD))
+    scheduler = CalloutScheduler()
+    assert scheduler.tick(store, now_sim=0.0, look_pending_ids=pending) == [LOOK]
+
+    for t in (1.0, LOOK_CAP_S):
+        store.tick(
+            now_sim=t, ownship=_ownship_heading(_HEADING_CONTACT_ASTERN, t_sim=t)
+        )
+    assert scheduler.tick(store, now_sim=LOOK_CAP_S, look_pending_ids=pending) == []
+    assert scheduler.look_contact_ids(store, LOOK_CAP_S) == frozenset()
+
+    seen_again = LOOK_CAP_S + 1.0
+    store.tick(
+        now_sim=seen_again,
+        ownship=_ownship_heading(_HEADING_CONTACT_AHEAD, t_sim=seen_again),
+    )
+    assert _speak_until_quiet(store, seen_again, scheduler) == [LOOK, "ground."]
+
+
+def test_friendly_group_that_grew_a_lot_in_the_same_words_stays_silent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """User's rule (BL-B186 U4): a friendly group gets less reporting -- its
+    summary carries no count, so growth that words the same says nothing."""
+    friendly = {"verdict": "friendly", "strength": "plain", "friendly_position": False}
+    base = _enrichment_context(monkeypatch)
+
+    def enrichment() -> EnrichmentContext:
+        return dataclasses.replace(
+            base, iff_facts={c.id: friendly for c in store.contacts}
+        )
+
+    store = ContactStore()
+    _cohering_group(store, n=2)
+    scheduler = CalloutScheduler()
+    first = _speak_until_quiet(store, 0.0, scheduler, enrichment=enrichment())
+    assert len(first) == 2 and first[1].startswith("Friendly group")
+
+    _cohering_group(store, now_sim=10.0, n=4, obs_prefix="OBS_MORE")
+    assert _speak_until_quiet(store, 10.0, scheduler, enrichment=enrichment()) == []

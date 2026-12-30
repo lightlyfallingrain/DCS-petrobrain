@@ -3538,7 +3538,14 @@ def _decide_without_guidance(
                             else None
                         ),
                     )
-        if look_is_finished(
+        # A deliberate look whose contact the callouts no longer cover
+        # (`[[BL-B186]]`: the mapping look closed, e.g. at its cap) ends
+        # now, not at its own step's end.
+        released = (
+            glassing_state.deliberate_look
+            and glassing_state.look_contact_id not in deliberate_look_ids
+        )
+        if released or look_is_finished(
             glassing_state,
             now_sim,
             targets,
