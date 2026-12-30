@@ -1121,13 +1121,12 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
     -- This gauge reads 0 with the ball centred; the Mi-24P's 0.03 is its
     -- own gauge's offset.
     ball_centre = 0.0,
-    -- The take's write is held at the captured stick position this
-    -- long while `fast_write_bias`'s own continuous estimator (tau
-    -- approx 0.1 s) gets a running start -- by here its real-trace
-    -- replay reads within 0.05 of the settled value on every take
-    -- (acceptance, BL-21 stage 3). The estimator keeps running after
-    -- release too; this only decides what the WRITE does meanwhile.
-    write_bias_fast_hold_s = 0.3,
+    -- The take's write is held at the captured stick position this long,
+    -- so the trim estimate (lag about 0.1 s) has something to read. The
+    -- trim displaces the stick meanwhile, so longer means a larger bank
+    -- swing at a take with a large trim; shorter has no further effect.
+    -- The estimate keeps running after release.
+    write_bias_fast_hold_s = 0.2,
     -- A learnt trim change on pitch/roll is folded into the write only
     -- together with a real stick movement, UNLESS it has drifted from
     -- what is already written by more than this on its own -- then it

@@ -2870,7 +2870,7 @@ print(string.format("%.6f", worst))
 """
         )
         worst = float(_run(driver)[0])
-        # 12 frames (~0.086 s) is well inside the 0.3 s hold -- the write
+        # 12 frames (~0.086 s) is well inside the 0.2 s hold -- the write
         # never leaves the captured position by more than the ordinary
         # output wobble.
         assert worst <= 0.002, worst
@@ -3039,7 +3039,7 @@ print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
 
     def _configure_mi8(self) -> str:
         """The shipped Mi-8 profile, unmodified -- `write_bias_fast_axes`
-        (pitch/roll) and `write_bias_fast_hold_s` (0.3) come from here;
+        (pitch/roll) and `write_bias_fast_hold_s` (0.2) come from here;
         no test-only override, so these tests exercise the real profile,
         not a stand-in."""
         return (
@@ -3160,7 +3160,7 @@ print(sent_lines[#sent_lines])
         """A rate-limited stick moving a long, genuinely mechanical
         distance -- never settling near any real trim -- is not the
         lag-plus-constant-trim model `fast_write_bias` assumes. The take's
-        own hold (0.3 s) releases before the estimate has grown past
+        own hold (0.2 s) releases before the estimate has grown past
         `write_bias_bound`, so the write briefly follows it; hand-back
         (`handback_trim`) still arrives soon after and the write-side
         jolt in between stays well under the bound itself -- the real

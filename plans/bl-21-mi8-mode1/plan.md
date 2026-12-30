@@ -72,7 +72,7 @@ Evidence: the code, plus two throwaway bench scripts (extended toy plant, unmodi
     real flights' fit) from the take's capture; its gap from the measured argument, divided by the
     lag's own convergence factor, is the trim directly, tracked every frame, so a later re-trim is
     absorbed, never refit. The write stays pinned at capture for a fixed `write_bias_fast_hold_s`
-    (0.3 s), then follows the estimate. Hands back (`handback_trim`) only once the estimate
+    (0.2 s), then follows the estimate. Hands back (`handback_trim`) only once the estimate
     exceeds `write_bias_bound` (0.5); a long, non-trim, rate-limited stick still hands back, just
     later and with a bounded jolt (see Verification). Unreachable on the Mi-24P.
 

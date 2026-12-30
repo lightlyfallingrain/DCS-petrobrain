@@ -22,7 +22,7 @@ whatever bias this fed back into `written` earlier -- dividing the (smoothed) ga
 recovers the trim without self-corruption (bench: `test_a_live_committed_bias_does_not_corrupt_
 its_own_estimate`). The factor runs `FAST_BIAS_FACTOR_LEAD_S=0.02s` ahead and floors at
 `FAST_BIAS_FACTOR_FLOOR=0.15` -- both traces' first reading is already part-settled, so an
-underestimated elapsed is not inverted into a wild one. The pin (`write_bias_fast_hold_s=0.3s`,
+underestimated elapsed is not inverted into a wild one. The pin (`write_bias_fast_hold_s=0.2s`,
 a fixed hold) holds the write regardless of estimate quality; `command_for` hands back
 (`handback_trim`) the first frame the estimate exceeds `write_bias_bound` (0.5) -- the only
 condition now -- else commits it: a later re-trim is absorbed, not caught separately.
