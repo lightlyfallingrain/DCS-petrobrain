@@ -7,6 +7,7 @@
 - [[BL-21]] — Basic support for the Mi-8
 - [[BL-22]] — Basic support for the Gazelle (SA342)
 - [[BL-23]] — Ka-50 support: wingmen only
+- [BL-24](BL-24.md) — DCS's VOIP keys as the ICS and radio triggers
 - [[BL-B185]] — Visually detect and report incoming fire
 
 ## Deferred
