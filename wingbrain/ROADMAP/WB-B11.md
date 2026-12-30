@@ -9,6 +9,10 @@ the second element detaches. The controller supports the WB-B3 formation
 names for each aircraft category, with tight, normal and spread spacing.
 Slot distances are documented estimates.
 
+[Lua wingman rules](../../body-layer/config/rules/API.md#wingmen) can select a
+preset, assign an individual slot or lead aircraft, detach and rejoin. An
+explicit lead or slot uses Wingbrain guidance for that member.
+
 Mode 2 uses native DCS formation and remains available for comparison. Use the same
 mission and steering orders in both modes and compare slot error,
 separation during turns, and rejoin behavior before choosing a default.

@@ -135,7 +135,18 @@ for _, member in ipairs(group:getUnits()) do
     member.getGroup = function() return group end
 end
 
+AIRCRAFT_GROUPS, AIRCRAFT_LOOKUPS, TERRAIN_M = {}, 0, 0
 SCRIPT = {
+    timer = { getTime = function() return MODEL end },
+    land = { getHeight = function() return TERRAIN_M end },
+    coalition = {
+        side = { NEUTRAL = 0, RED = 1, BLUE = 2 },
+        getGroups = function(side, category)
+            AIRCRAFT_LOOKUPS = AIRCRAFT_LOOKUPS + 1
+            if side == 1 and category == 0 then return AIRCRAFT_GROUPS end
+            return {}
+        end,
+    },
     world = { getPlayer = function() return lead end },
     Unit = {
         getByName = function(name) return UNITS[name] end,
@@ -823,3 +834,67 @@ def test_successful_replacement_cancels_pending_follow_release() -> None:
         "Two resetTask",
         "Two pushTask Orbit",
     ]
+
+
+def test_external_lead_uses_exact_unit_id_and_rotates_the_offset() -> None:
+    lines = _run("""
+        local external = unit("Other flight", 0, nil, 1)
+        external.getID = function() return 9007199254740991 end
+        local group = {
+            isExist = function() return true end,
+            getUnits = function() return { external } end,
+            getID = function() return 81 end,
+        }
+        external.getGroup = function() return group end
+        AIRCRAFT_GROUPS = {
+            { isExist = function() error("stale group") end },
+            group,
+        }
+        send({ kind = "follow", goal_id = 1, lead_unit_id = 9007199254740991,
+            forward_m = -300, right_m = 300, up_m = 75 })
+        frame(1)
+        external.ahead = { x = 0, z = 1 }
+        external.velocity = { x = 0, z = 50 }
+        frame(1)
+        print("LOOKUPS " .. tostring(AIRCRAFT_LOOKUPS))
+        external.getID = function() return 9007199254740990 end
+        frame(1)
+        frame(1)
+        """)
+    assert _calls(lines) == [
+        "Two setTask Mission x=2395.40 z=2550.34 alt=575.00 BARO speed=38.55",
+        "Two setTask Mission x=449.66 z=3395.40 alt=575.00 BARO speed=38.55",
+        "Two resetTask",
+    ]
+    assert "LOOKUPS 6" in lines
+
+
+def test_human_can_lead_a_custom_slot_and_terrain_floor_is_bounded() -> None:
+    lines = _run("""
+        TERRAIN_M = 450
+        send({ kind = "follow", goal_id = 1, lead_slot = 3,
+            forward_m = -300, right_m = 300, up_m = -500 })
+        frame(1)
+        TERRAIN_M = 6000
+        frame(1)
+        """)
+    assert _calls(lines) == [
+        "Two setTask Mission x=2395.40 z=2550.34 alt=460.00 BARO speed=38.55",
+        "Two resetTask",
+    ]
+
+
+def test_non_aircraft_id_and_self_follow_do_not_steer() -> None:
+    assert (
+        _calls(
+            _run("""
+        send({ kind = "follow", goal_id = 1, lead_unit_id = 105,
+            forward_m = 0, right_m = 0, up_m = 0 })
+        frame(1)
+        send({ kind = "follow", goal_id = 2, lead_slot = 2,
+            forward_m = 0, right_m = 0, up_m = 0 })
+        frame(1)
+        """)
+        )
+        == []
+    )

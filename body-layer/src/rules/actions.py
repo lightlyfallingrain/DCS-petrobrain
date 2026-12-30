@@ -40,7 +40,12 @@ from dcs_coords.snail import dcs_to_snail, snail_to_dcs
 from mission_memory.mark_geometry import translate_grid
 from perception.geometry import GeoPosition
 from perception.light_level import light_period
-from wingbrain.commands import SPOKEN_WEAPONS
+from wingbrain.commands import (
+    MAX_FLIGHT_NUMBER,
+    MAX_FORMATION_OFFSET_M,
+    MAX_UNIT_ID,
+    SPOKEN_WEAPONS,
+)
 
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
@@ -263,6 +268,10 @@ class ActionContext:
         lambda _n, _cid, _now: False
     )
     wingman_scope: WingmanScope = field(default_factory=WingmanScope)
+    wingman_formation: (
+        Callable[[str, dict[str, object], frozenset[int] | None], dict[str, object]]
+        | None
+    ) = None
     flight_unit_ids: Callable[[], tuple[int | None, tuple[tuple[int, int], ...]]] = (
         lambda: (None, ())
     )
@@ -1972,7 +1981,24 @@ def _optional_int(name: str, lo: int, hi: int) -> ActionParam:
     return ActionParam(name=name, lo=lo, hi=hi, optional=True)
 
 
-_WINGMAN = _optional_int("wingman", 1, 16)
+def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
+    def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+        if ctx.wingman_formation is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        scope = ctx.wingman_scope
+        if name == "detach" and args["wingman"] is None and not scope.lost:
+            args["wingman"] = scope.number
+        result = ctx.wingman_formation(name, args, scope.recipients)
+        numbers = result.pop("numbers", ())
+        if result.get("ok") and isinstance(numbers, (list, tuple)):
+            scope.addressed.extend(n for n in numbers if n not in scope.addressed)
+        return result
+
+    return Action(name=name, params=params, invoke=invoke)
+
+
+_WINGMAN = _optional_int("wingman", 1, MAX_FLIGHT_NUMBER)
+_REQUIRED_WINGMAN = ActionParam(name="wingman", lo=1, hi=MAX_FLIGHT_NUMBER)
 _SPEED = _optional_int("speed_kmh", 0, 2000)
 _ALTITUDE = _optional_int("altitude_m", 0, 20_000)
 _REF = ActionParam(name="ref", kind="str", optional=True)
@@ -2013,6 +2039,32 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
     ),
     _wingman_action("hold_position", _WINGMAN),
     _wingman_action("rejoin", _WINGMAN),
+    _wingman_formation_action("detach", _WINGMAN),
+    _wingman_formation_action(
+        "set_formation",
+        ActionParam(name="shape", kind="str"),
+        _optional_text("spacing"),
+    ),
+    _wingman_formation_action("get_formation"),
+    _wingman_formation_action(
+        "set_position",
+        _REQUIRED_WINGMAN,
+        ActionParam(
+            name="forward_m", lo=-MAX_FORMATION_OFFSET_M, hi=MAX_FORMATION_OFFSET_M
+        ),
+        ActionParam(
+            name="right_m", lo=-MAX_FORMATION_OFFSET_M, hi=MAX_FORMATION_OFFSET_M
+        ),
+        _optional_int("up_m", -MAX_FORMATION_OFFSET_M, MAX_FORMATION_OFFSET_M),
+    ),
+    _wingman_formation_action("get_position", _REQUIRED_WINGMAN),
+    _wingman_formation_action(
+        "set_lead",
+        _REQUIRED_WINGMAN,
+        ActionParam(name="kind", kind="str"),
+        ActionParam(name="id", lo=1, hi=MAX_UNIT_ID),
+    ),
+    _wingman_formation_action("get_lead", _REQUIRED_WINGMAN),
 )
 
 

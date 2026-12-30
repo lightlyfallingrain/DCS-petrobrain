@@ -46,6 +46,16 @@ _FOLLOW = {
 }
 
 
+_CUSTOM_FOLLOW = {
+    **_BASE,
+    "kind": "follow",
+    "lead_unit_id": 9007199254740991,
+    "forward_m": -120,
+    "right_m": 45,
+    "up_m": 80,
+}
+
+
 class TestParse:
     @pytest.mark.parametrize(
         "command",
@@ -53,6 +63,12 @@ class TestParse:
             _FLY,
             _FORMATION,
             _FOLLOW,
+            _CUSTOM_FOLLOW,
+            {
+                key: value
+                for key, value in {**_CUSTOM_FOLLOW, "lead_slot": 4}.items()
+                if key != "lead_unit_id"
+            },
             {
                 **_BASE,
                 "kind": "fly_to",
@@ -94,6 +110,12 @@ class TestParse:
             {**_FOLLOW, "leader": 1},
             {**_FOLLOW, "forward_m": -3001},
             {**_FOLLOW, "right_m": True},
+            {**_CUSTOM_FOLLOW, "lead_unit_id": 9007199254740992},
+            {**_CUSTOM_FOLLOW, "lead_unit_id": True},
+            {**_CUSTOM_FOLLOW, "lead_slot": 3},
+            {**_CUSTOM_FOLLOW, "leader": 1},
+            {**_CUSTOM_FOLLOW, "up_m": -3001},
+            {**_CUSTOM_FOLLOW, "lead_unit_id": None, "lead_slot": 2},
             {**_BASE, "kind": "rejoin", "x": 1},
             {**_FLY, "heading_deg": 360},
             {**_FLY, "heading_deg": 90.5},
@@ -171,6 +193,8 @@ class TestRoute:
             formation = json.loads(hook.recv(4096))
             follow_status, _ = _post(server.port, _FOLLOW)
             follow = json.loads(hook.recv(4096))
+            custom_follow_status, _ = _post(server.port, _CUSTOM_FOLLOW)
+            custom_follow = json.loads(hook.recv(4096))
             bad_status, bad_body = _post(server.port, {**_FLY, "ref": "qfe"})
         finally:
             server.close()
@@ -181,6 +205,8 @@ class TestRoute:
         assert attack_status == 200 and attack == {"op": "wingman", **_ATTACK}
         assert formation_status == 200 and formation == {"op": "wingman", **_FORMATION}
         assert follow_status == 200 and follow == {"op": "wingman", **_FOLLOW}
+        assert custom_follow_status == 200
+        assert custom_follow == {"op": "wingman", **_CUSTOM_FOLLOW}
         assert bad_status == 400 and "'ref'" in bad_body["error"]
 
     def test_unconfigured_channel_answers_503(self) -> None:

@@ -10408,11 +10408,26 @@ def main() -> None:
             if crew_runner.light_level_from_clock
             else None
         ),
-        wingman_command=wingbrain_manager.submit,
-        wingman_radio_command=wingbrain_manager.submit_radio,
+        wingman_command=lambda data: wingbrain_manager.submit_rule(
+            data, crew_runner.last_mission_start_sequence
+        ),
+        wingman_radio_command=lambda data, recipients, four_heard: (
+            wingbrain_manager.submit_rule(
+                data, crew_runner.last_mission_start_sequence, recipients, four_heard
+            )
+        ),
         wingman_view=wingbrain_manager.rule_view,
         wingman_belief=wingbrain_manager.belief,
         wingman_has_target=wingbrain_manager.has_target,
+        wingman_formation=lambda action, args, eligible: (
+            wingbrain_manager.formation_rule(
+                action,
+                args,
+                crew_runner.last_mission_start_sequence,
+                crew_runner.last_t_sim,
+                eligible,
+            )
+        ),
         flight_unit_ids=lambda: wingbrain_manager.rule_unit_ids(
             crew_runner.last_mission_start_sequence
         ),
