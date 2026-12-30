@@ -44,7 +44,11 @@ body-layer's job.
   {"abs_time_s", "year", "month", "day"} | null, "own_weapons": ...}`.
   Never JSON `null`: there is no "cache empty" state distinct from
   "nothing is firing right now". `mission_clock` is `null` whenever the
-  most recent poll's own read was unavailable.
+  most recent poll's own read was unavailable. The optional
+  `firing_records_available` flag signals an available raw record page.
+- `GET /firing/records` returns a bounded page keyed by initiator ID.
+  `POST /firing/records` with `{"ack": [...tokens...]}` releases the
+  acknowledged final records. Repeated acknowledgements are safe.
 - `GET /watched_args/latest` -- the continuous cockpit-arg readback (a
   small, `polled.toml`-driven set `Export.lua` polls at 5 Hz and sends on
   change).
@@ -179,6 +183,7 @@ from collector.command_sender import (
 from collector.dcs_files import DcsFileUnavailable, read_terrain_file
 from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import EmitterTracker
+from collector.firing_records import PAGE_SIZE as FIRING_RECORDS_PAGE_SIZE
 from collector.mission_file import MissionFileCache
 from collector.radio_cache import RadioCache
 from schema import MAX_WATCHED_ARG_NUMBER, MAX_WATCHED_ARGS
@@ -214,6 +219,7 @@ _MISSION_START_LATEST_PATH = "/mission_start/latest"
 _MISSION_START_MIZ_PATH = "/mission_start/miz"
 _FLIGHT_ROSTER_LATEST_PATH = "/flight_roster/latest"
 _FIRING_LATEST_PATH = "/firing/latest"
+_FIRING_RECORDS_PATH = "/firing/records"
 _PTT_STATE_PATH = "/ptt/state"
 _SPU8_STATE_PATH = "/spu8/state"
 _WATCHED_ARGS_LATEST_PATH = "/watched_args/latest"
@@ -805,7 +811,13 @@ def _make_handler(
                     )
                 return
             if path == _FIRING_LATEST_PATH:
-                self._respond_json(200, _handle_firing_latest(emitter_tracker))
+                firing = _handle_firing_latest(emitter_tracker)
+                if emitter_tracker.firing_records.available():
+                    firing["firing_records_available"] = True
+                self._respond_json(200, firing)
+                return
+            if path == _FIRING_RECORDS_PATH:
+                self._respond_json(200, emitter_tracker.firing_records.snapshot())
                 return
             if path == _PTT_STATE_PATH:
                 self._respond_json(200, _handle_ptt_state(ptt_cache, spu8_cache))
@@ -855,6 +867,9 @@ def _make_handler(
 
         def do_POST(self) -> None:
             path = urlparse(self.path).path
+            if path == _FIRING_RECORDS_PATH:
+                self._handle_firing_acknowledgement()
+                return
             if debug_buffer is not None and path.startswith("/debug/"):
                 length = int(self.headers.get("Content-Length", "0") or "0")
                 raw_body = self.rfile.read(length) if length > 0 else b""
@@ -2340,6 +2355,30 @@ def _make_handler(
                 self._respond_json(503, {"error": "audio playback not configured"})
                 return
             audio_sender.interrupt()
+            self._respond_json(200, {"ok": True})
+
+        def _handle_firing_acknowledgement(self) -> None:
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= FIRING_RECORDS_PAGE_SIZE * 36 + 32:
+                    raise ValueError("invalid body length")
+                body = json.loads(self.rfile.read(size))
+                tokens = body.get("ack") if isinstance(body, dict) else None
+                if (
+                    not isinstance(tokens, list)
+                    or len(tokens) > FIRING_RECORDS_PAGE_SIZE
+                    or any(
+                        not isinstance(token, str)
+                        or len(token) != 32
+                        or any(c not in "0123456789abcdef" for c in token)
+                        for token in tokens
+                    )
+                ):
+                    raise ValueError("invalid acknowledgement")
+            except (ValueError, RecursionError):
+                self._respond_json(400, {"error": "invalid firing acknowledgement"})
+                return
+            emitter_tracker.firing_records.acknowledge(tokens)
             self._respond_json(200, {"ok": True})
 
         def _respond_json(self, status: int, body: Any) -> None:
