@@ -663,15 +663,16 @@ class TestRadioCommands:
         assert radio.radio.command("boom", "wingman_boom", False, None) is True
         assert radio.said == []
 
+    @pytest.mark.parametrize("delay", [0, 2])
     def test_speech_can_fire_a_custom_trigger_in_the_radio_scope(
-        self, tmp_path: Path, feeds: PlayerFeeds
+        self, tmp_path: Path, feeds: PlayerFeeds, delay: int
     ) -> None:
         rules = _rules(
             tmp_path,
-            """
+            f"""
 trigger.register("check-internal")
 when.speech("wingman_check_custom", "check", "wingman", function()
-    trigger.fire("check-internal")
+    trigger.fire("check-internal", {delay})
 end)
 when.trigger("check-internal", "any", function() say("crew only") end)
 when.trigger("check-internal", "wingman", function()
@@ -685,6 +686,12 @@ end)
             "check", "wingman_check_custom", False, None, frozenset({3})
         )
         assert not error
+        if delay:
+            assert radio.said == []
+            assert radio.queued() == []
+            radio.rule_set.advance_delayed_triggers(100.0, radio.sandbox, None)
+            assert radio.said == []
+            radio.rule_set.advance_delayed_triggers(102.0, radio.sandbox, None)
         assert radio.said == ["Three, Holding."]
         assert radio.queued() == [{"kind": "hold", "number": 3}]
 

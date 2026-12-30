@@ -8483,6 +8483,19 @@ def _run_crew_text_poll_loop(
                                 runner.last_t_sim,
                             )
                             crew_console.weapon_safety_transition = None
+                        if rule_runtime is not None:
+                            config = runner.aircraft_config
+                            delayed = rule_runtime.rule_set.advance_delayed_triggers(
+                                runner.last_t_sim,
+                                rule_runtime.sandbox,
+                                config.type_name if config is not None else None,
+                            )
+                            if delayed.lines:
+                                crew_console.drain_effector_speech(
+                                    runner.last_t_sim, tuple(delayed.lines)
+                                )
+                            if delayed.error:
+                                crew_console.action_file_error_pending = True
                         # Every `effector.write` request queued since the
                         # last poll (`crew_console.pending_effector_
                         # writes`, appended to by `_request_effector_
