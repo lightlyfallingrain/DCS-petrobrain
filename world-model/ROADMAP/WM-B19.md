@@ -1,7 +1,9 @@
-# WM-B19 — An implausible `.routes` route is stored as a high-confidence road
+# WM-B19 — An implausible `.routes` route is stored as a high-confidence road — OBSOLETE
 
-- [>] **WM-B19 — a route failing `_directions_plausible` only bumps a counter and is kept.**
-  #status/deferred · low priority (user, 2026-12-21) · split out of [[WM-M11]] Stage 5 item 1
+**Closed as obsolete 2026-12-30 (user):** only the deprecated full-theatre build reads `.routes` files (WM-M16); roads gathered in flight (WM-M15) never pass through `_directions_plausible`.
+
+- [x] **WM-B19 — a route failing `_directions_plausible` only bumps a counter and is kept.**
+  #status/done · low priority (user, 2026-12-21) · split out of [[WM-M11]] Stage 5 item 1
 
   `roadnet/routes.py:156`: a failing route increments `stats.sync_loss_events` and falls through,
   becoming a road with `confidence={"geometry":"high"}`, `position_uncertainty_m=0.0`.
