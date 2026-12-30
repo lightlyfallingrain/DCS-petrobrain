@@ -2,10 +2,9 @@
 readback) plus the sight-slew wire.
 
 **Sequencing lives elsewhere.** The guidance-unit power-up sequence and
-the single OBSERV/weapons-safety writes are data
-(`config/sequences/mi-24p/*.md`) walked by `belief.effector_engine`,
-which knows device/cmd/arg numbers only via the curated registry it
-loads, not as constants in this file. **What lives here**:
+the single OBSERV/weapons-safety writes are Lua rules in
+`config/rules/switches.lua`. The effector engine resolves control names
+through the aircraft's curated registry. **What lives here**:
 `GuidanceUnitState`'s *readback* fields (the `SightHead`/`home_phase`
 derivation and `sight_ready()` read them directly, and
 `sight_trace_writer` reads `observ_observed` from here), `sight_ready()`

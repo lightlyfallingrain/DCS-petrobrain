@@ -27,7 +27,7 @@ Registers a spoken or brain-dispatched rule.
 
 Registers a handler for a built-in or custom trigger. Handlers run in filename order, then declaration order.
 
-- `trigger` — an exact name from the [effector trigger list](../sequences/triggers.md), the [wingman trigger list](README.md#trigger-rules-and-effector-tables), `firing-events`, or a name declared with `trigger.register`.
+- `trigger` — an exact name from the [effector trigger list](triggers.md), the [wingman trigger list](README.md#trigger-rules-and-effector-tables), `firing-events`, or a name declared with `trigger.register`.
 - `role` — `"pilot"` or `"copilot"` for Petrovich's current seat, `"any"` for either seat, or `"wingman"` for a wingman. Built-in wingman triggers require `"wingman"`. Custom triggers can use any of these roles.
 - `handler` — function called without arguments. For `firing-events`, the handler receives one Lua array of firing records.
 - `options` — optional table with an aircraft list in `aircraft`.

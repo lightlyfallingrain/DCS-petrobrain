@@ -122,7 +122,7 @@ class TriggerInfo:
 
 #: Canonical, pilot-facing documentation for every `EffectorTrigger`
 #: member -- the single source `render_triggers.py` reads to produce
-#: `config/sequences/triggers.md`. Sourced from `body.py`'s own
+#: `config/rules/triggers.md`. Sourced from `body.py`'s own
 #: fire-site comments and `crew_console.py`'s handler docstrings
 #: (`_handle_observ_on`/`_handle_observ_off`/`_handle_weapons_armed`/
 #: `_handle_weapons_safe`), not re-derived independently.

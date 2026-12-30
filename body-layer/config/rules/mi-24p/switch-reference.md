@@ -6,10 +6,10 @@ Regenerate with: `python tools/render_switch_reference.py --write`
 
 **To add a new effector:** copy the element name from a row below exactly --
 including a leading space, when a row shows one -- into
-`config/sequences/mi-24p/effectors.toml` as that entry's `source_element`.
+`config/rules/mi-24p/effectors.toml` as that entry's `source_element`.
 
 The **Curated as** column names the friendly name(s)
-`config/sequences/mi-24p/effectors.toml` already exposes for that control, if any --
+`config/rules/mi-24p/effectors.toml` already exposes for that control, if any --
 blank means it still needs a curated name before a rule can use it.
 
 **Values** is what the control can be set to. `0/1` or `-1/0/1` is a short

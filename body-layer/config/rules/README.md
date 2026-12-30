@@ -90,12 +90,12 @@ when.speech("sau_check", "check the SAU", "always", function() ... end,
 ```
 
 - The names are aircraft types as DCS gives them (`Mi-24P`), each with a configuration in
-  `config/sequences/<type>/aircraft.toml`. Any other name is a load error for that rule.
+  `config/rules/<type>/aircraft.toml`. Any other name is a load error for that rule.
 - On another aircraft a filtered speech rule answers "Unable." without running; a filtered
   trigger rule does not run. Neither runs before the mission's aircraft is known.
 - A rule for every aircraft may still call an action whose equipment the aircraft lacks (the
   9K113, Mode 1 flying, the AI-pilot wheel): that action answers "Unable.". Effector names are
-  per aircraft (`config/sequences/<type>/effectors.toml`): a rule writing switches belongs to the
+  per aircraft (`config/rules/<type>/effectors.toml`): a rule writing switches belongs to the
   aircraft that has them.
 - `tools/check_rules.py` dry-runs every rule on each configured aircraft and on one unconfigured
   aircraft, so a rule for every aircraft that writes a switch only one aircraft has is reported.
@@ -258,7 +258,7 @@ and the exposed `string`, `table` and `math` library functions.
 
 ## Trigger rules and effector tables
 
-Bind a handler to one of the [built-in cockpit events](../sequences/triggers.md).
+Bind a handler to one of the [built-in cockpit events](triggers.md).
 A handler can enqueue a switch table with its own waits, step delay and row
 readbacks. Tables execute in queue order. The engine reads the simulated
 switches before it needs them and after waits, skips writes for switches
@@ -317,8 +317,10 @@ Body-layer loads cockpit procedures from Lua. Move a custom sequence into a
   when the event is delivered. A submitted table can finish through a crew
   seat change.
 
-The per-aircraft `effectors.toml` registry, `polled.toml` and switch reference
-stay in `config/sequences/<type>/`. Restart the mission to reload rule files.
+Keep each aircraft’s TOML files and switch reference together in
+`config/rules/<type>/`. If you customized those files in `config/sequences/`,
+move the aircraft folder under `config/rules/`. Restart the mission to reload
+rule files.
 
 `check_rules.py` dry-runs every trigger handler with you in each seat, for each of you flying,
 Petrovich in mode 1 and Petrovich in mode 2; a `wingman`-role handler once, for wingman 2.

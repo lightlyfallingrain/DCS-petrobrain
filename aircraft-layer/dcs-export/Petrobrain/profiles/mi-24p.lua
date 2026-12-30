@@ -6,7 +6,7 @@ through its own `configure(profile)`. Each comment that says where a value
 was measured stays with the module that reads it.
 
 `equipment` must equal `equipment` in
-body-layer/config/sequences/mi-24p/aircraft.toml
+body-layer/config/rules/mi-24p/aircraft.toml
 (body-layer/tests/test_aircraft_config.py). Mode 1 gains are
 `flight_profile.lua`'s `PROFILES["Mi-24P"]`, keyed by the same type.
 --]]

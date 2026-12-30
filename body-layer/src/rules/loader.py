@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from rules import RULES_CONFIG_DIR
 from rules.sandbox import (
     RuleBudgetExceeded,
     RuleCompileError,
@@ -25,12 +26,7 @@ from rules.sandbox import (
     RuleSandbox,
 )
 
-#: `config/rules/` -- always-on default (`--rules-dir`'s own default,
-#: `body.py`), mirroring `belief.effector_registry.DEFAULT_SEQUENCES_DIR`'s
-#: shape exactly.
-DEFAULT_RULES_DIR: Path = (
-    Path(__file__).resolve().parent.parent.parent / "config" / "rules"
-)
+DEFAULT_RULES_DIR = RULES_CONFIG_DIR
 
 
 @dataclass(frozen=True)

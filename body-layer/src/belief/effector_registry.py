@@ -1,4 +1,4 @@
-"""Loads the curated effector registry (`config/sequences/<aircraft-dir>/
+"""Loads the curated effector registry (`config/rules/<aircraft-dir>/
 effectors.toml`) against the generated raw dump (`config/effectors-raw/
 <aircraft-dir>.toml`), one registry per aircraft.
 
@@ -18,7 +18,7 @@ all -- that returns an empty registry with one file-level `RegistryError`.
 Effectors absent from the registry are refused by rule actions.
 
 `load_registries_by_aircraft` discovers one registry per aircraft directory
-in `config/sequences/`. It validates each against its own raw dump under
+in `config/rules/`. It validates each against its own raw dump under
 `config/effectors-raw/`.
 
 **Collision rule: first wins (user's rule).** When two curated entries in
@@ -39,16 +39,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from rules import RULES_CONFIG_DIR
+
 #: Where the generated raw dumps (`generate_effector_registry.py
 #: --write`) live, one file per aircraft directory name
 #: (`config/effectors-raw/<aircraft-dir>.toml`).
 DEFAULT_RAW_DUMP_DIR = (
     Path(__file__).resolve().parent.parent.parent / "config" / "effectors-raw"
-)
-
-#: Root of the per-aircraft cockpit config directories.
-DEFAULT_SEQUENCES_DIR = (
-    Path(__file__).resolve().parent.parent.parent / "config" / "sequences"
 )
 
 
@@ -347,26 +344,37 @@ def load_registry(
 
 
 def load_registries_by_aircraft(
-    sequences_dir: Path = DEFAULT_SEQUENCES_DIR,
+    config_dir: Path = RULES_CONFIG_DIR,
     raw_dump_dir: Path = DEFAULT_RAW_DUMP_DIR,
 ) -> dict[str, tuple[dict[str, EffectorDef], list[RegistryError]]]:
     """Returns one `load_registry` result per aircraft directory under
-    `sequences_dir`, keyed by that directory's own name (already
+    `config_dir`, keyed by that directory's own name (already
     the lower-cased form `aircraft_dir_name` produces, since the
     directory *is* the key). For aircraft directory `<name>`, the raw
     dump is expected at `raw_dump_dir/<name>.toml` and the curated file
-    at `sequences_dir/<name>/effectors.toml` -- a missing raw dump is not
+    at `config_dir/<name>/effectors.toml` -- a missing raw dump is not
     a special case, it is simply an unreadable `raw_dump_path`, reported
     by `load_registry` the same way any other missing raw dump is.
 
+    Skip rule subdirectories without aircraft configuration files.
     Each aircraft directory's registry is loaded fully independently --
     a bad registry under `mi-24p/` cannot affect a hypothetical `mi-8/`
     registry loaded in the same call."""
     result: dict[str, tuple[dict[str, EffectorDef], list[RegistryError]]] = {}
-    if not sequences_dir.is_dir():
+    if not config_dir.is_dir():
         return result
-    for aircraft_dir in sorted(p for p in sequences_dir.iterdir() if p.is_dir()):
+    for aircraft_dir in sorted(p for p in config_dir.iterdir() if p.is_dir()):
         curated_path = aircraft_dir / "effectors.toml"
+        if not any(
+            (aircraft_dir / filename).exists()
+            for filename in (
+                "aircraft.toml",
+                "effectors.toml",
+                "polled.toml",
+                "atgm.toml",
+            )
+        ):
+            continue
         raw_dump_path = raw_dump_dir / f"{aircraft_dir.name}.toml"
         result[aircraft_dir.name] = load_registry(raw_dump_path, curated_path)
     return result

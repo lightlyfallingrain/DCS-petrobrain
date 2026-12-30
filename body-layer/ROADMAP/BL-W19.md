@@ -6,7 +6,7 @@
   (user, 2026-12-23: *"expose mission phase to lua rules. The rules can then use it as necessary."*):
   - `param.mission_phase()` — `"departure"`, `"return"` or `nil`; `param.waypoint_reached()` — last
     index reached on Petrovich's held waypoint list, or `nil` (`config/rules/README.md`).
-  - Triggers `mission-phase-change` and `waypoint-reached` (`config/sequences/triggers.md`).
+  - Triggers `mission-phase-change` and `waypoint-reached` (`config/rules/triggers.md`).
   - A same-base mission reads "departure" on the ramp, never "return"; the capture radius is tunable.
   - Accepted limit: the phase is always `nil` on an air start or adopted mission (route only, no
     phases).

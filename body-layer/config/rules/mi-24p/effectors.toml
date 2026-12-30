@@ -4,7 +4,7 @@
 # are resolved from `body-layer/config/effectors-raw/mi-24p.toml` via
 # `source_element`, the generated dump's own element name (join key).
 #
-# `body-layer/config/sequences/mi-24p/switch-reference.md` lists every control
+# `body-layer/config/rules/mi-24p/switch-reference.md` lists every control
 # the raw dump knows about, including which ones this file already
 # exposes under which friendly name -- read it before adding an entry.
 #

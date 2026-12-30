@@ -823,7 +823,7 @@ class FakeConsoleAircraftClient:
         self.reset_writes.append(epoch)
 
 
-_FIXTURE_SEQUENCES_DIR = Path(__file__).parent / "fixtures" / "effector_config"
+_FIXTURE_CONFIG_DIR = Path(__file__).parent / "fixtures" / "effector_config"
 PETROVICH_ROLE = "copilot"
 
 
@@ -832,7 +832,7 @@ def _fixture_effector_config() -> tuple[
 ]:
     """Frozen cockpit payloads keep loop tests independent of shipped rule edits."""
     registries, had_errors, _polled = body_module._load_effector_config(
-        _FIXTURE_SEQUENCES_DIR
+        _FIXTURE_CONFIG_DIR
     )
     assert not had_errors, "the fixture effector config has load errors"
     registry = registries["mi-24p"]
@@ -8068,7 +8068,7 @@ def test_takeoff_suppression_ends_cleanly_after_no_fresh_sample_fallback(
 
 
 def test_shipped_effector_config_loads_without_errors() -> None:
-    """The one test that reads the real, shipped `config/sequences/` --
+    """The one test that reads the real, shipped `config/rules/` --
     it checks only that the files load, not what they contain, so editing
     a sequence or adding an effector does not break it; a malformed row
     or a misspelt effector name does, since in flight that drops the
@@ -8110,7 +8110,7 @@ def test_shipped_sau_channel_on_registry_entries_carry_blind_write() -> None:
 
 def test_load_effector_config_round_trips_the_fixture_files() -> None:
     registries, had_errors, _polled = body_module._load_effector_config(
-        _FIXTURE_SEQUENCES_DIR
+        _FIXTURE_CONFIG_DIR
     )
     registry = registries["mi-24p"]
 
@@ -8136,7 +8136,7 @@ def test_load_effector_config_logs_the_unverified_effector(
     `INFO` line."""
     with caplog.at_level(logging.INFO, logger="body"):
         registries, _had_errors, _polled = body_module._load_effector_config(
-            _FIXTURE_SEQUENCES_DIR
+            _FIXTURE_CONFIG_DIR
         )
         registry = registries["mi-24p"]
 
@@ -8197,7 +8197,7 @@ def test_load_effector_config_with_no_aircraft_directory_is_not_an_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """BL-18: an aircraft without a config directory is a valid state (no
-    effectors), so an empty `config/sequences/` is not an error."""
+    effectors), so an empty `config/rules/` is not an error."""
     monkeypatch.setattr(body_module, "load_registries_by_aircraft", lambda *_args: {})
 
     registries, had_errors, polled = body_module._load_effector_config()

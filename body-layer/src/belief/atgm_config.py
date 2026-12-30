@@ -1,4 +1,4 @@
-"""Loads the per-aircraft ATGM data file (`config/sequences/<aircraft-dir>/
+"""Loads the per-aircraft ATGM data file (`config/rules/<aircraft-dir>/
 atgm.toml`) -- aircraft data, aircraft-specific like `effectors.toml`.
 Pure, startup-time loading, mirroring `effector_registry.
 load_polled_config`'s own shape: a bad or missing file is never fatal --
@@ -21,7 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
-from belief.effector_registry import DEFAULT_SEQUENCES_DIR, RegistryError
+from belief.effector_registry import RegistryError
+from rules import RULES_CONFIG_DIR
 
 #: Probe sortie Q6 (`docs/acceptance/2026-11-27-bl-b67-stage0-probe-
 #: feedback.md`): "guided filter category == 1 and guidance == 8" --
@@ -168,12 +169,12 @@ def _entry_error(name: str, reason: str) -> RegistryError:
 
 
 def default_atgm_config_path(
-    aircraft_dir: str, sequences_dir: Path = DEFAULT_SEQUENCES_DIR
+    aircraft_dir: str, config_dir: Path = RULES_CONFIG_DIR
 ) -> Path:
-    """`config/sequences/<aircraft-dir>/atgm.toml` -- the one path
+    """`config/rules/<aircraft-dir>/atgm.toml` -- the one path
     `body.py`'s startup wiring needs, mirroring `effector_registry`'s own
     per-aircraft path convention (`aircraft_dir_name`)."""
-    return sequences_dir / aircraft_dir / "atgm.toml"
+    return config_dir / aircraft_dir / "atgm.toml"
 
 
 __all__ = [

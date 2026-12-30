@@ -1,4 +1,4 @@
-"""Renders `body-layer/config/sequences/<aircraft>/switch-reference.md`, a
+"""Renders `body-layer/config/rules/<aircraft>/switch-reference.md`, a
 human-readable reference of every control the generated raw dump
 (`config/effectors-raw/<aircraft>.toml`) knows about, for someone writing or
 editing a cockpit procedure under `config/rules/`.
@@ -48,11 +48,11 @@ def _raw_dump_path(aircraft: str) -> Path:
 
 
 def _curated_path(aircraft: str) -> Path:
-    return _CONFIG / "sequences" / aircraft.lower() / "effectors.toml"
+    return _CONFIG / "rules" / aircraft.lower() / "effectors.toml"
 
 
 def _output_path(aircraft: str) -> Path:
-    return _CONFIG / "sequences" / aircraft.lower() / "switch-reference.md"
+    return _CONFIG / "rules" / aircraft.lower() / "switch-reference.md"
 
 
 #: Matches the raw dump's own `# Source: ..., DCS <build>` header comment
@@ -214,10 +214,10 @@ def render_markdown(
         "",
         "**To add a new effector:** copy the element name from a row below exactly --",
         "including a leading space, when a row shows one -- into",
-        f"`config/sequences/{key}/effectors.toml` as that entry's `source_element`.",
+        f"`config/rules/{key}/effectors.toml` as that entry's `source_element`.",
         "",
         "The **Curated as** column names the friendly name(s)",
-        f"`config/sequences/{key}/effectors.toml` already exposes for that control, if any --",
+        f"`config/rules/{key}/effectors.toml` already exposes for that control, if any --",
         "blank means it still needs a curated name before a rule can use it.",
         "",
         "**Values** is what the control can be set to. `0/1` or `-1/0/1` is a short",

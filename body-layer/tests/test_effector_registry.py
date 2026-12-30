@@ -15,12 +15,12 @@ from belief.effector_registry import (
     load_registry,
 )
 
-#: Frozen copy of `config/sequences/`. Tests that pin the shipped effector
+#: Frozen copy of `config/rules/`. Tests that pin the shipped effector
 #: names, sequences or rows read this, not the real files, so editing the
 #: shipped sequences cannot break them (user's rule). The raw dump stays
 #: the real one: it is generated from DCS, not hand-edited.
-_FIXTURE_SEQUENCES_DIR = Path(__file__).parent / "fixtures" / "effector_config"
-_DEFAULT_CURATED_PATH = _FIXTURE_SEQUENCES_DIR / "mi-24p" / "effectors.toml"
+_FIXTURE_CONFIG_DIR = Path(__file__).parent / "fixtures" / "effector_config"
+_DEFAULT_CURATED_PATH = _FIXTURE_CONFIG_DIR / "mi-24p" / "effectors.toml"
 _DEFAULT_RAW_DUMP_PATH = DEFAULT_RAW_DUMP_DIR / "mi-24p.toml"
 
 _GOOD_RAW_DUMP = """
@@ -311,7 +311,7 @@ def test_aircraft_dir_name_lower_cases_only() -> None:
 
 
 def test_load_registries_by_aircraft_discovers_the_mi24p_directory() -> None:
-    by_aircraft = load_registries_by_aircraft(_FIXTURE_SEQUENCES_DIR)
+    by_aircraft = load_registries_by_aircraft(_FIXTURE_CONFIG_DIR)
 
     assert set(by_aircraft) == {"mi-24p"}
     registry, errors = by_aircraft["mi-24p"]
@@ -336,24 +336,37 @@ def test_load_registries_by_aircraft_isolates_a_bad_aircraft_directory(
     """A bad registry under one aircraft directory must not affect a
     good registry under a second one (R13: "each aircraft directory is
     independent")."""
-    sequences_dir = tmp_path / "sequences"
+    config_dir = tmp_path / "rules"
     raw_dump_dir = tmp_path / "raw"
     raw_dump_dir.mkdir()
-    sequences_dir.mkdir()
+    config_dir.mkdir()
 
-    good_dir = sequences_dir / "good-aircraft"
+    good_dir = config_dir / "good-aircraft"
     good_dir.mkdir()
     _write(good_dir / "effectors.toml", _GOOD_CURATED)
     _write(raw_dump_dir / "good-aircraft.toml", _GOOD_RAW_DUMP)
 
-    bad_dir = sequences_dir / "bad-aircraft"
+    bad_dir = config_dir / "bad-aircraft"
     bad_dir.mkdir()
     _write(bad_dir / "effectors.toml", "this is not [valid toml")
     _write(raw_dump_dir / "bad-aircraft.toml", _GOOD_RAW_DUMP)
 
-    by_aircraft = load_registries_by_aircraft(sequences_dir, raw_dump_dir)
+    helpers_dir = config_dir / "helpers"
+    helpers_dir.mkdir()
+    _write(helpers_dir / "example.lua", "return {}")
 
-    assert set(by_aircraft) == {"good-aircraft", "bad-aircraft"}
+    incomplete_dir = config_dir / "incomplete-aircraft"
+    incomplete_dir.mkdir()
+    _write(incomplete_dir / "polled.toml", "")
+    _write(raw_dump_dir / "incomplete-aircraft.toml", _GOOD_RAW_DUMP)
+
+    by_aircraft = load_registries_by_aircraft(config_dir, raw_dump_dir)
+
+    assert set(by_aircraft) == {"good-aircraft", "bad-aircraft", "incomplete-aircraft"}
+    assert by_aircraft["incomplete-aircraft"][0] == {}
+    assert [error.scope for error in by_aircraft["incomplete-aircraft"][1]] == [
+        "curated-file"
+    ]
     good_registry, good_errors = by_aircraft["good-aircraft"]
     assert good_errors == []
     assert set(good_registry) == {"missile_power", "observ", "weapon_safety"}
@@ -363,7 +376,7 @@ def test_load_registries_by_aircraft_isolates_a_bad_aircraft_directory(
     assert bad_errors[0].scope == "curated-file"
 
 
-def test_load_registries_by_aircraft_missing_sequences_dir_is_empty(
+def test_load_registries_by_aircraft_missing_config_dir_is_empty(
     tmp_path: Path,
 ) -> None:
     by_aircraft = load_registries_by_aircraft(

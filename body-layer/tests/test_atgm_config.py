@@ -104,12 +104,12 @@ def test_station_for_step_falls_back_to_the_step_itself_when_unmapped() -> None:
 
 
 def test_default_atgm_config_path_is_per_aircraft(tmp_path: Path) -> None:
-    path = default_atgm_config_path("mi-24p", sequences_dir=tmp_path)
+    path = default_atgm_config_path("mi-24p", config_dir=tmp_path)
     assert path == tmp_path / "mi-24p" / "atgm.toml"
 
 
 def test_real_shipped_atgm_toml_loads_cleanly() -> None:
-    """The real `config/sequences/mi-24p/atgm.toml` -- confirms the
+    """The real `config/rules/mi-24p/atgm.toml` -- confirms the
     committed file and this loader agree."""
     path = default_atgm_config_path("mi-24p")
     config, errors = load_atgm_config(path)

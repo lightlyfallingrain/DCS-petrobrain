@@ -33,7 +33,7 @@ message carries the line number):
    matches), with `t.row` and `effector.execute` checked against the real
    registry.
 
-Both dry runs play every configured aircraft (`config/sequences/*/
+Both dry runs play every configured aircraft (`config/rules/*/
 aircraft.toml`) and one unconfigured aircraft (no equipment, no effectors),
 each with only the rules that serve it (the `aircraft` option, BL-18): a
 rule for every aircraft that writes an effector one of them does not map is

@@ -1,6 +1,6 @@
 """Render the built-in cockpit events available to Lua trigger rules.
 
-The catalog lives at `config/sequences/triggers.md` alongside the
+The catalog lives at `config/rules/triggers.md` alongside the
 per-aircraft registry and reference directories.
 
 **Single source of truth**: `belief.effector_sequences.EffectorTrigger`
@@ -20,7 +20,7 @@ declaration order) so a regeneration diffs cleanly.
 Usage (from `body-layer/`):
 
     python tools/render_triggers.py            # check only, exit 1 if stale
-    python tools/render_triggers.py --write    # regenerate config/sequences/triggers.md
+    python tools/render_triggers.py --write    # regenerate config/rules/triggers.md
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ if str(_SRC_DIR) not in sys.path:
 
 from belief.effector_sequences import TRIGGER_INFO, EffectorTrigger
 
-_OUTPUT_PATH = _BODY_LAYER_ROOT / "config" / "sequences" / "triggers.md"
+_OUTPUT_PATH = _BODY_LAYER_ROOT / "config" / "rules" / "triggers.md"
 
 _CARDINALITY_LABEL = {
     "every_time": "every time",
@@ -81,7 +81,7 @@ def main() -> int:
     parser.add_argument(
         "--write",
         action="store_true",
-        help="write config/sequences/triggers.md; without this, only check staleness",
+        help="write config/rules/triggers.md; without this, only check staleness",
     )
     args = parser.parse_args()
 

@@ -9,7 +9,7 @@ once per mission: at the first sample that carries it after
 `LuaExportStart`, then held until `LuaExportStop` (a type change inside
 one mission is not followed). The profile is
 `Petrobrain/profiles/<lower-cased type>.lua`, the same key body-layer uses
-for `config/sequences/<dir>/`. A type without a profile file is a known,
+for `config/rules/<dir>/`. A type without a profile file is a known,
 valid state: no profile, no equipment -- the components that need one stay
 off and the crew works with naked eye and binoculars.
 

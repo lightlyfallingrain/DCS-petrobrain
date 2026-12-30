@@ -194,7 +194,6 @@ from belief.effector_engine import fire_trigger as fire_effector_trigger
 from belief.effector_engine import has_pending_trigger as has_pending_effector_trigger
 from belief.effector_engine import request_write as request_effector_write
 from belief.effector_registry import (
-    DEFAULT_SEQUENCES_DIR,
     EffectorDef,
     PolledSet,
     aircraft_dir_name,
@@ -6948,14 +6947,14 @@ def watch_args_due(
 
 
 def _load_effector_config(
-    sequences_dir: Path = DEFAULT_SEQUENCES_DIR,
+    config_dir: Path = DEFAULT_RULES_DIR,
 ) -> tuple[
     dict[str, dict[str, EffectorDef]],
     bool,
     dict[str, PolledSet],
 ]:
     """Load each aircraft's registry and polled args, reporting invalid entries."""
-    registries_by_aircraft = load_registries_by_aircraft(sequences_dir)
+    registries_by_aircraft = load_registries_by_aircraft(config_dir)
 
     banner_lines: list[str] = []
     for aircraft_dir_name_, (_, reg_errors) in sorted(registries_by_aircraft.items()):
@@ -6971,7 +6970,7 @@ def _load_effector_config(
     polled_by_aircraft: dict[str, PolledSet] = {}
     polled_warnings: list[str] = []
     for dir_name, registry in sorted(registries_only.items()):
-        equipment = equipment_in_dir(sequences_dir / dir_name)
+        equipment = equipment_in_dir(config_dir / dir_name)
         required: dict[int, str] = (
             dict(REQUIRED_POLLED_ARGS) if EQUIPMENT_9K113 in equipment else {}
         )
@@ -6980,7 +6979,7 @@ def _load_effector_config(
             for arg, reason in mode1_hold_polled_args(registry).items():
                 required.setdefault(arg, reason)
         polled, polled_errors, dir_warnings = load_polled_config(
-            sequences_dir / dir_name / "polled.toml", registry, required
+            config_dir / dir_name / "polled.toml", registry, required
         )
         polled_by_aircraft[dir_name] = polled
         polled_warnings.extend(f"[{dir_name}] {w}" for w in dir_warnings)
