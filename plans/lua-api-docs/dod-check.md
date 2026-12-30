@@ -1,16 +1,13 @@
 # Lua API documentation DoD
 
-Role — independent DoD, Codex light workflow  
-Reviewed revision — `ad8e7f076b2181048fc98188ed829e8d561b74f2`  
-Verdict — FAILED
+- Role — independent DoD, Codex light workflow
+- Reviewed revision — `c31d6371d432ca09f32e6d144138645e463c5cc0`
+- Verdict — PASSED
 
-The diff is eligible for light review. It adds a signature-first Markdown reference, moves API details out of the authoring guide and documents the existing Lua state lifetime. Scope is limited to two Markdown files, with no executable, configuration, performance or security changes. No milestone status change applies.
+The documentation adds a signature-first reference with purpose, arguments and returns, links it from the authoring guide and explains the existing rule state lifetime. Scope is limited to Markdown. No executable, configuration, performance or security changes or milestone updates apply.
 
-`git diff --check HEAD^ HEAD` passed. The linked trigger document exists in the tested revision. I traced the registration, helper, action and state-reader contracts to the Lua bindings and checked key results against their implementations.
+The earlier return-contract findings are resolved. I traced the revised hover reasons, scan fields, mode-1 speed fields and fractional digit formatting to their implementations. I also checked the zero heading returned by mark and waypoint steering when already within range.
 
-- `param.hover_end()` omits the reachable `"hold"` and `"speed"` values and limits its wording to uncommanded ends. See `body-layer/src/rules/actions.py:1683`.
-- `scan.relative`, `scan.sector`, `scan.clock` and `scan.boresight` all return `direction` as a string. It holds the sector label for `scan.sector` and an empty string for the other three. See `body-layer/src/belief/crew_console.py:7544`.
-- `flight.set_speed_max()` omits the mode-1 `is_max` and `speed_kmh` fields. Mode 2 returns the base action result. See `body-layer/src/belief/crew_console.py:6315` and `:6730`.
-- `digits(n)` truncates a fractional input toward zero before formatting. See `body-layer/src/rules/engine.py:637`.
+`git diff --check main..HEAD -- body-layer/config/rules` passed. A standalone check verified relative links, local anchors and return annotations in all 114 reference entries. The subproject check wrapper requires a usable local virtual environment, which this checkout lacks. Verification was static for this Markdown change.
 
-Correct these return contracts and recheck the revised document. The verification was static because the change affects Markdown only.
+Ready for local integration.
