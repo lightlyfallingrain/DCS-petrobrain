@@ -1,18 +1,19 @@
-# WM-M17 independent code review
+# WM-M17 independent re-review
 
 - Role: Reviewer.
-- Revision: feature/wm-m17 at `85c67207f`, tested for integration with main at `207706409` in isolated merge `83f9a0ef`.
+- Revision: `8c5b1069` against main `6046cc9f`, isolated integration `56c5ec4c`.
 - Verdict: Changes requested.
 
-## Findings
+## Remaining findings
 
-1. **P1. Refresh leaves stale DCS rows in stores created by the legacy build.** The current build writes DCS rows under `towns.lua` and `beacons.lua` (`world-model/src/build/pipeline.py:454`, `:479`). The refresh replaces rows only under its collector source IDs (`world-model/src/gather/towns.py:52`, `world-model/src/gather/airfields.py:198`). After an upgrade, deleted places and navaids remain queryable alongside refreshed rows. Handle the legacy DCS sources during refresh and verify that unrelated sources survive.
-2. **P2. Mission-start refresh depends on ownship and probe settings.** `world-model/src/gather/runner.py:363` returns before checking the files when ownship is unavailable. At lines 369–375 it also skips towns when scenery is disabled and beacons when airfields are disabled. The roadmap requires both checks at mission start. Run them on the mission transition independently of live probing.
-3. **P2. Store creation assumes the installed folder and mission theatre have identical names.** Startup writes the folder name as the region and projection identity (`world-model/src/gather/runner.py:191`, `world-model/src/gather/theatre_store.py:46`). Mission consumers use the event name literally. For names differing only in case, the lowercase database path resolves to the same file but both body-layer and the API reject the region identity (`body-layer/src/body.py:4574`, `world-model/src/api/server.py:364`). For names with different spelling, the mission-time collector lookup also uses the event name as the folder. The plan already identifies this risk. Resolve the identities consistently and cover both cases.
-4. **P3. A newer file within the same second is treated as unchanged.** `aircraft-layer/src/collector/dcs_files.py:63` truncates the timestamp, and `aircraft-layer/src/api/server.py:1332` uses that value to return 304. A synthetic file rewritten at two distinct times 800 ms apart in the same second produced identical validators. Preserve filesystem timestamp precision in the conditional request.
+1. **P1. Case-only differences still make the first mission depend on poll order.** An installed unregistered terrain's store initially carries the folder spelling. Gather rewrites it only after seeing the mission event (`world-model/src/gather/runner.py:227`). Body-layer polls the same event independently and rejects the store if it wins the race (`body-layer/src/body.py:4574`). Its same-sequence guard skips the later polls (`:5692`), so the rename does not restore commands for that mission. The new test reads the region only after gather processes the event. Resolve equivalent identities consistently at read time or establish an explicit readiness contract, and exercise body-layer before gather handles the event.
+2. **P2. A case alias of a registered theatre can still lose its known-good projection.** A pre-existing registered store such as `Syria` has no fitted projection row. With a mission named `syria`, gather renames the region first and then queries the projection registry using the exact event spelling (`world-model/src/gather/runner.py:227`, `world-model/src/store/theatre.py:61`). The case-sensitive registry misses and the store is refused. Cover the registered-store upgrade case as well as an unregistered fitted store.
 
-## Verification and next action
+The fix handles case differences in collector folder lookup. Different spellings remain an acknowledged limit. The implementation report cites matching folder and entry IDs for the terrains examined, so this review has no verified installed example of a different spelling.
 
-- The isolated integration merge was conflict-free. `git diff --check main HEAD` passed. Reproduced the timestamp collision with a temporary file using the collector's own timestamp helper. Other findings are from tracing the code paths.
-- Tests and live DCS acceptance remain unverified in this review. The supplied virtual environments point at unavailable macOS interpreters, and a temporary Linux dependency install exhausted disk space.
-- Resolve the findings and re-review the updated feature against main before integration.
+## Resolved findings and verification
+
+- Legacy source rows are removed during refresh, preserving legacy airfields and unrelated sources. Both terrain-file refresh calls now precede the ownship check and are independent of probe flags. Reviewed code and regression coverage.
+- The ETag includes nanosecond mtime and size. The collector scenery suite passed all 45 tests, including the case-insensitive lookup and same-second update.
+- Integration merged cleanly and `git diff --check main HEAD` passed. The world-model and body-layer suites and live DCS acceptance were not run here. The supplied environments target unavailable macOS interpreters, and the workspace lacks space for the full Linux dependency set.
+- Fix the remaining identity issues and verify the actual mission-start path before integration.
