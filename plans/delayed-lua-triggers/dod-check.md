@@ -1,7 +1,7 @@
 # Delayed Lua triggers
 
-Light-workflow DoD at `d0f6bda0646351166efedb3f11bf7674d2545b2b` — **FAILED**.
+Light-workflow DoD at `1e4145387e2875787c50cb45c3b66f44e4fe71bb` — **PASSED**.
 
-- A real Lua handler successfully scheduled 33 same-deadline firings of a trigger with one listener. The deadline tick delivered 32 and reported a work-limit error. The next tick delivered zero. The tick removes every due event before processing and discards accepted firings that exceed the tick budget.
-- Focused sandbox, radio and body poll tests passed (139 tests). Body-layer formatting, lint, types and test collection passed. The wider fast-test run was still in progress at verdict time. Offline verification only.
-- BL-B95 and the Lua API cover the requested behavior. Keep the queue and per-tick work bounded while retaining accepted events until dispatch. Add a regression for co-due events and repeat independent verification at the fixed revision.
+- Verified against main baseline `90b74ecd5`. Lua delay parsing, simulation-time deadlines, actor and radio recipient retention, and dispatch from the body poll stay within the Lua rule subsystem. Co-due events carry forward after the tick budget in deadline order. The earlier loss of accepted firings is resolved.
+- Ran `.claude/scripts/subproject-checks.sh body-layer --verify`. Format, lint, types and collection passed. Fast suite had 3,868 passes, 6 deselections and 4 expected failures. The focused real-sandbox, poll and radio run had 140 passes. Additional Lua probes covered nil, queue-full rejection, aircraft-change cancellation, reload isolation and catch-up.
+- BL-B95 and the API describe the behavior. Verification was offline. The tested revision is ready to integrate.
