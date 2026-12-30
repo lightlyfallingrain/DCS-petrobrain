@@ -20,6 +20,7 @@ from belief.iff import (
     IFF_BRIEFED_POSITION_MATCH_M,
     IffBelief,
     Strength,
+    briefed_callsigns,
     evaluate_iff,
     iff_context,
     judge_seen,
@@ -365,3 +366,64 @@ def test_one_hostile_member_makes_the_group_hostile() -> None:
     result = look(_context(), [shooter, mate], [_group({"C1", "C2"}, 5025, 3000)])
     assert result["C1"].hostile and result["C2"].hostile
     assert result["C2"].verdict == "enemy"
+
+
+# -- briefed callsigns (BL-B186) --------------------------------------------
+
+_DAGGER = {
+    "x": 5000.0,
+    "y": -3000.0,
+    "callsign": "Dagger",
+    "unit_types": ["Ural-375", "BMP-2"],
+}
+_BRIEFED = IffBelief("friendly", "plain", "briefed_position")
+
+
+def test_briefed_friendly_group_gets_its_callsign() -> None:
+    context = _context(friendly_ground=[_DAGGER])
+    contacts = [_contact("C1", 5000, -3000), _contact("C2", 5100, -3000, "OP_ARMORED")]
+    groups = [_group({"C1", "C2"}, 5050, -3000)]
+
+    result = briefed_callsigns(
+        context, contacts, groups, evaluate_iff(context, contacts, groups)
+    )
+
+    assert result == {"C1": "Dagger", "C2": "Dagger"}
+
+
+def test_briefed_callsign_needs_a_matching_class() -> None:
+    """A class the briefed group does not field is not "probably" it."""
+    context = _context(friendly_ground=[_DAGGER])
+    contacts = [_contact("C1", 5000, -3000, "OP_SPAAG")]
+    assert briefed_callsigns(context, contacts, [], {"C1": _BRIEFED}) == {}
+
+
+def test_briefed_callsign_ignores_an_unidentified_member() -> None:
+    context = _context(friendly_ground=[_DAGGER])
+    contact = _contact("C1", 5000, -3000, "ground")
+    contact.classification = replace(
+        contact.classification, level=SpecificityLevel.PRESENCE
+    )
+    assert briefed_callsigns(context, [contact], [], {"C1": _BRIEFED}) == {
+        "C1": "Dagger"
+    }
+
+
+def test_briefed_callsign_needs_the_briefed_position_cue() -> None:
+    context = _context(friendly_ground=[_DAGGER])
+    contacts = [_contact("C1", 5000, -3000)]
+    by_type = {"C1": IffBelief("friendly", "plain", "type")}
+    assert briefed_callsigns(context, contacts, [], by_type) == {}
+
+
+def test_briefed_callsign_needs_the_position_within_the_match_radius() -> None:
+    context = _context(friendly_ground=[_DAGGER])
+    far = 5000 + IFF_BRIEFED_POSITION_MATCH_M + 1.0
+    contacts = [_contact("C1", far, -3000)]
+    assert briefed_callsigns(context, contacts, [], {"C1": _BRIEFED}) == {}
+
+
+def test_briefed_ground_without_a_callsign_names_nothing() -> None:
+    context = _context(friendly_ground=[{**_DAGGER, "callsign": None}])
+    contacts = [_contact("C1", 5000, -3000)]
+    assert briefed_callsigns(context, contacts, [], {"C1": _BRIEFED}) == {}

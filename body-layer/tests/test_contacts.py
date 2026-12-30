@@ -2166,7 +2166,8 @@ def test_engagement_fires_danger_on_the_first_tick_already_inside() -> None:
     assert engaged[0].engaged is True
 
 
-def test_engagement_never_fires_for_an_unwatched_contact() -> None:
+def test_engagement_fires_for_an_unwatched_threat() -> None:
+    """BL-B186: a close AAA/SAM gets "Danger" whatever the attention."""
     store = ContactStore()
     store.ingest(
         [
@@ -2181,6 +2182,14 @@ def test_engagement_never_fires_for_an_unwatched_contact() -> None:
         now_sim=0.0,
     )
     store.tick(now_sim=0.0, ownship=_ownship())
+    engaged = [e for e in store.events if e.kind == CONTACT_ENGAGEMENT_CHANGED]
+    assert [e.engaged for e in engaged] == [True]
+
+
+def test_engagement_never_fires_for_a_believed_friendly_threat() -> None:
+    store, contact_id = _watched_threat_contact(_AAA_TYPE, range_m=1000.0)
+    store.pilot_iff[contact_id] = "friendly"
+    store.tick(now_sim=0.0, ownship=_ownship())
     assert not any(e.kind == CONTACT_ENGAGEMENT_CHANGED for e in store.events)
     assert store.contacts[0].last_emitted_engagement is None
 
@@ -2194,34 +2203,33 @@ def test_engagement_none_for_a_class_with_no_threat_rows() -> None:
     assert store.contacts[0].last_emitted_engagement is None
 
 
-def test_engagement_leaves_with_1_5x_hysteresis() -> None:
-    """The Schmitt trigger -- enter at 1.0x max range, leave at 1.5x. A
-    contact sitting between the two thresholds must stay engaged, not
-    flap. The contact is founded once and its position never re-ingested
-    -- only ownship moves between ticks, mirroring the range-crossing
-    tests' own "move the observer, not the target" pattern (re-ingesting a
-    huge same-contact jump would instead fail the percept-gate and found a
-    second contact)."""
+def test_engagement_enters_near_its_range_and_leaves_with_1_5x_hysteresis() -> None:
+    """BL-B186 U2: enter at max range + `DANGER_NEAR_MARGIN_M` (2408 m +
+    1000 m = 3408 m for this ZU-23), leave at 1.5x that (5112 m). A
+    contact between the two must stay engaged, not flap. Only ownship
+    moves between ticks (re-ingesting a big jump would found a second
+    contact)."""
     store, _ = _watched_threat_contact(_AAA_TYPE, range_m=1000.0)
-    store.tick(now_sim=0.0, ownship=_ownship())  # range 1000 < 2408 -- enters
+    store.tick(now_sim=0.0, ownship=_ownship(x=-2000.0))  # 3000 m < 3408 m
     assert store.contacts[0].last_emitted_engagement is True
 
-    # ownship backs off to make range 3000: past max range (2408) but
-    # inside the 1.5x hysteresis band (3612) -- must NOT leave.
-    store.tick(now_sim=1.0, ownship=_ownship(x=-2000.0))
+    store.tick(now_sim=1.0, ownship=_ownship(x=-3000.0))  # 4000 m < 5112 m
     assert store.contacts[0].last_emitted_engagement is True
     engaged_events = [e for e in store.events if e.kind == CONTACT_ENGAGEMENT_CHANGED]
-    assert len(engaged_events) == 1  # only the original entering event
+    assert len(engaged_events) == 1
 
-    # ownship backs off further to make range 4000: past even the 1.5x
-    # hysteresis band -- now it leaves. t=20 clears EVENT_COOLDOWN_S (15s)
-    # since the entering event at t=0.
-    store.tick(now_sim=20.0, ownship=_ownship(x=-3000.0))
+    # 6000 m: past the hysteresis band; t=20 clears EVENT_COOLDOWN_S.
+    store.tick(now_sim=20.0, ownship=_ownship(x=-5000.0))
     assert store.contacts[0].last_emitted_engagement is False
     engaged_events = [e for e in store.events if e.kind == CONTACT_ENGAGEMENT_CHANGED]
-    assert len(engaged_events) == 2
-    assert engaged_events[1].previous_engaged is True
-    assert engaged_events[1].engaged is False
+    assert [e.engaged for e in engaged_events] == [True, False]
+
+
+def test_engagement_does_not_enter_beyond_the_near_margin() -> None:
+    store, _ = _watched_threat_contact(_AAA_TYPE, range_m=1000.0)
+    store.tick(now_sim=0.0, ownship=_ownship(x=-2500.0))  # 3500 m > 3408 m
+    assert store.contacts[0].last_emitted_engagement is False
+    assert not any(e.kind == CONTACT_ENGAGEMENT_CHANGED for e in store.events)
 
 
 def test_engagement_respects_the_altitude_floor() -> None:
@@ -2380,12 +2388,12 @@ def test_engagement_fails_open_once_the_live_look_goes_stale() -> None:
     assert store.contacts[0].los_masked_since_sim is None
 
 
-def test_engagement_clears_bookkeeping_on_unwatch() -> None:
+def test_engagement_clears_bookkeeping_once_believed_friendly() -> None:
     store, contact_id = _watched_threat_contact(_AAA_TYPE, range_m=1000.0)
     store.tick(now_sim=0.0, ownship=_ownship())
     assert store.contacts[0].last_emitted_engagement is True
 
-    set_attention(store, contact_id, "normal")
+    store.pilot_iff[contact_id] = "friendly"
     store.tick(now_sim=1.0, ownship=_ownship())
     assert store.contacts[0].last_emitted_engagement is None
     assert store.contacts[0].los_masked_since_sim is None

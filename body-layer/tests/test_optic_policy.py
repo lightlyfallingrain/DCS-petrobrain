@@ -47,6 +47,7 @@ from belief.optic_policy import (
     choose_look,
     choose_sighting_look,
     decide,
+    deliberate_look_pending,
     guidance_request_for,
     improvement_window_m,
     is_steady,
@@ -4815,3 +4816,151 @@ class TestBlB124SunElevationPerOptic:
         assert not sight_can_still_improve(
             target, sun_elevation_deg=SIGHT_FULL_DARK_SUN_ELEV_DEG
         )
+
+
+class TestDeliberateLook:
+    """`[[BL-B186]]`: after "looking", the scan pauses and the binoculars
+    stay on the covered contacts until nothing more can be learned."""
+
+    def test_starts_at_once_mid_sector_and_ignores_the_budget(self) -> None:
+        target = _target("CONTACT_1", azimuth_deg=90.0)
+        spent = OpticState(
+            phase_started_sim=0.0,
+            glass_recent_steps_s=(GLASS_BUDGET_PER_CYCLE_S,),
+        )
+        kwargs = {
+            "scan_cycle_period_s": _CYCLE_S,
+            "targets": [target],
+            "steady": True,
+            "sector_wedge_deg": (-10.0, 10.0),
+            "n_sectors": 2,
+            "glass_budget_per_cycle_s": GLASS_BUDGET_PER_CYCLE_S,
+        }
+
+        quiet, _ = decide(spent, now_sim=1.0, **kwargs)  # type: ignore[arg-type]
+        assert quiet.phase is OpticPhase.SCANNING
+
+        state, decision = decide(
+            spent,
+            now_sim=1.0,
+            deliberate_look_ids=frozenset({"CONTACT_1"}),
+            **kwargs,  # type: ignore[arg-type]
+        )
+        assert state.phase is OpticPhase.GLASSING
+        assert state.look_contact_id == "CONTACT_1"
+        assert state.deliberate_look
+        assert decision.optic is BINOCULAR_OPTIC
+
+    def test_resumes_the_paused_sector_when_done(self) -> None:
+        target = _target("CONTACT_1")
+        ids = frozenset({"CONTACT_1"})
+        start = OpticState(phase_started_sim=0.0, scan_sector_index=1)
+        state, _ = decide(
+            start,
+            now_sim=1.0,
+            scan_cycle_period_s=_CYCLE_S,
+            targets=[target],
+            steady=True,
+            n_sectors=4,
+            deliberate_look_ids=ids,
+        )
+        assert deliberate_look_pending(state, [target], ids, 1.0) == ids
+
+        state, decision = decide(
+            state,
+            now_sim=1.0 + MAX_LOOK_S,
+            scan_cycle_period_s=_CYCLE_S,
+            targets=[target],
+            steady=True,
+            n_sectors=4,
+            deliberate_look_ids=ids,
+        )
+        assert state.phase is OpticPhase.SCANNING
+        assert state.scan_sector_index == 1
+        assert state.phase_started_sim == 1.0 + MAX_LOOK_S
+        assert not state.deliberate_look
+        assert decision.optic is UNAIDED_OPTIC
+        assert deliberate_look_pending(state, [target], ids, 1.0 + MAX_LOOK_S) == (
+            frozenset()
+        )
+
+    def test_no_ids_changes_nothing(self) -> None:
+        target = _target("CONTACT_1")
+        state = OpticState(phase_started_sim=0.0)
+        assert decide(
+            state,
+            now_sim=1.0,
+            scan_cycle_period_s=_CYCLE_S,
+            targets=[target],
+            steady=True,
+        ) == decide(
+            state,
+            now_sim=1.0,
+            scan_cycle_period_s=_CYCLE_S,
+            targets=[target],
+            steady=True,
+            deliberate_look_ids=frozenset(),
+        )
+
+    def test_a_contact_without_a_target_is_not_pending(self) -> None:
+        assert (
+            deliberate_look_pending(
+                OpticState(), [], frozenset({"CONTACT_1"}), now_sim=0.0
+            )
+            == frozenset()
+        )
+
+
+def test_deliberate_look_releases_the_binoculars_when_the_look_closes() -> None:
+    """BL-B186: the mapping look closing (e.g. at its cap) ends the
+    deliberate binocular look on the next poll, not at its own step end."""
+    target = _target("CONTACT_1")
+    ids = frozenset({"CONTACT_1"})
+    kwargs = {
+        "scan_cycle_period_s": _CYCLE_S,
+        "targets": [target],
+        "steady": True,
+        "n_sectors": 4,
+    }
+    state, _ = decide(
+        OpticState(phase_started_sim=0.0, scan_sector_index=2),
+        now_sim=1.0,
+        deliberate_look_ids=ids,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    assert state.phase is OpticPhase.GLASSING
+
+    # An area check that happens to share the looked-at contact.
+    state = replace(
+        state,
+        area_look_reports={
+            "CONTACT_1": AreaLookReport(
+                contact_id="CONTACT_1",
+                natural_end=False,
+                envelope_azimuth_deg=0.0,
+                envelope_elevation_deg=0.0,
+                envelope_half_width_deg=5.0,
+                steady=True,
+                look_started_sim=1.0,
+            )
+        },
+    )
+
+    state, decision = decide(state, now_sim=1.25, **kwargs)  # type: ignore[arg-type]
+    assert state.phase is OpticPhase.SCANNING
+    assert state.scan_sector_index == 2
+    assert not state.deliberate_look
+    assert decision.optic is UNAIDED_OPTIC
+    # Released, not finished: an interruption -- nothing marked attempted,
+    # and the area check gets no completion evidence.
+    assert "CONTACT_1" not in state.attempted_at_range_m
+    assert state.pending_attempted_at_range_m == {}
+    assert state.area_look_reports["CONTACT_1"].natural_end is False
+
+    state, _ = decide(
+        state,
+        now_sim=1.5,
+        deliberate_look_ids=ids,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    assert state.phase is OpticPhase.GLASSING  # an immediate retry is allowed

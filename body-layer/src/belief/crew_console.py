@@ -2591,7 +2591,9 @@ class CrewConsole:
         self._print(lines, now_sim, bypass_gate=False, mentions=self._pending_mentions)
         return lines
 
-    def drain_events(self, now_sim: float) -> list[str]:
+    def drain_events(
+        self, now_sim: float, *, look_pending_ids: frozenset[str] | None = None
+    ) -> list[str]:
         """Speak at most one currently-unacknowledged event, chosen and
         rendered fresh from current belief by `self.scheduler.tick`
         (`belief.callouts.CalloutScheduler`, see that module's docstring
@@ -2610,7 +2612,11 @@ class CrewConsole:
         ordering. `self.scheduler.tick` still runs (so any event does get
         consumed out of the store rather than piling up to be spoken stale
         once refusal clears), its result is just never reached by `_print`
-        or returned to the caller -- drain and discard, not leave queued."""
+        or returned to the caller -- drain and discard, not leave queued.
+
+        `look_pending_ids` is passed straight to `tick` (`[[BL-B186]]`'s
+        deliberate look): the covered contacts the optics are not done
+        with, `None` when there are no optics."""
         target_task = self._active_attack_target_task()
         attack_run_target_contact_id = (
             target_task.contact_id if target_task is not None else None
@@ -2620,6 +2626,7 @@ class CrewConsole:
             now_sim,
             self.enrichment,
             attack_run_target_contact_id=attack_run_target_contact_id,
+            look_pending_ids=look_pending_ids,
         )
         if self.refused:
             return []

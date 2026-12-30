@@ -38,6 +38,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Final
 
+import tuning
 from belief.association_over_time import (
     contact_growth_rate_mps,
     implied_position,
@@ -191,6 +192,18 @@ RANGE_CROSS_MAX_SIGMA_M: Final[float] = 500.0
 #: boundary flaps between "danger" and "safe from" every few seconds and
 #: burns the `EVENT_COOLDOWN_S` budget doing it.
 ENGAGEMENT_LEAVING_HYSTERESIS: Final[float] = 1.5
+
+#: `[[BL-B186]]` U2 (user's choice): "Danger" is called when ownship is
+#: within a threat's max range plus this margin -- near its engagement
+#: range, not only inside it. Leaving uses `ENGAGEMENT_LEAVING_HYSTERESIS`
+#: times that entry range.
+DANGER_NEAR_MARGIN_M: Final[float] = tuning.real(
+    "belief.contacts.DANGER_NEAR_MARGIN_M",
+    1000.0,
+    lo=0.0,
+    hi=3000.0,
+    status="judgement",
+)
 
 #: `ContactStore`-minted contact id prefix. Distinct in shape from the
 #: per-source `Observation.id` prefixes (`perception.source.
@@ -1220,6 +1233,16 @@ class ContactStore:
         see `groups`."""
         return self._groups.remembered_groups
 
+    def _believed_friendly(self, contact_id: str) -> bool:
+        """Whether Petrovich believes this contact is on our side: the
+        pilot said so, or his own last look did and the pilot set nothing
+        else (`belief.iff`)."""
+        pilot_side = self.pilot_iff.get(contact_id)
+        if pilot_side is not None:
+            return pilot_side == "friendly"
+        held = self.held_iff.get(contact_id)
+        return held is not None and held.verdict == "friendly"
+
     def group_for_contact(self, contact_id: str) -> Group | None:
         """The `Group` `contact_id` currently belongs to, or `None` --
         delegates to `belief.groups.GroupStore.group_for_contact`."""
@@ -2087,21 +2110,25 @@ class ContactStore:
                                     ] = now_sim
                                 contact.last_announced_range_band = current_band
 
-            # Seventh block: believed engagement state for a watched
-            # contact.
-            # Reuses `is_watched` from the sixth block above -- both are
-            # only meaningful for a watched contact, and both are gated
-            # (and their own bookkeeping kept) at emission, not via a pure
-            # comparison function in `events.py` (see `CONTACT_ENGAGEMENT_
-            # CHANGED`'s own docstring).
+            # Seventh block: believed engagement state for every contact
+            # not believed friendly (`[[BL-B186]]`: a close AAA/SAM gets
+            # "Danger" at once, watched or not; the "Safe from" line stays
+            # watched-only, in `belief.callouts`). Gated (and its own
+            # bookkeeping kept) at emission, not via a pure comparison
+            # function in `events.py` (see `CONTACT_ENGAGEMENT_CHANGED`'s
+            # own docstring).
             if ownship is not None:
-                envelope = envelope_for(contact.classification) if is_watched else None
+                envelope = (
+                    None
+                    if self._believed_friendly(contact.id)
+                    else envelope_for(contact.classification)
+                )
                 if envelope is None:
-                    # Not watched, or `belief.threat.envelope_for` has
+                    # Believed friendly, or `belief.threat.envelope_for` has
                     # nothing for this belief (unresolved, or a class/type
                     # with no threat row) -- clear both pieces of state so
-                    # a later re-watch/re-classification re-seeds rather
-                    # than comparing against a stale mark.
+                    # a later re-classification re-seeds rather than
+                    # comparing against a stale mark.
                     contact.last_emitted_engagement = None
                     contact.los_masked_since_sim = None
                 else:
@@ -2114,7 +2141,7 @@ class ContactStore:
                         if contact.last_emitted_engagement is not None
                         else False  # seed as outside
                     )
-                    max_range_m = envelope.range_max_m * (
+                    max_range_m = (envelope.range_max_m + DANGER_NEAR_MARGIN_M) * (
                         ENGAGEMENT_LEAVING_HYSTERESIS if prior_engaged else 1.0
                     )
                     range_ok = envelope.range_min_m <= range_m_value <= max_range_m

@@ -146,6 +146,18 @@ class IffBelief:
 
 
 @dataclass(frozen=True, slots=True)
+class BriefedGround:
+    """A briefed friendly ground group that has a callsign, for *"that's
+    <callsign>"* (`briefed_callsigns`)."""
+
+    x: float
+    z: float
+    callsign: str
+    #: The op classes of the group's briefed unit types.
+    op_classes: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True)
 class IffContext:
     """What the briefing gave, read once per reading."""
 
@@ -153,6 +165,7 @@ class IffContext:
     #: op_class -> the sides that field it (`"own"`/`"enemy"`/`"neutral"`).
     class_sides: Mapping[str, frozenset[str]]
     friendly_positions: tuple[tuple[float, float], ...]
+    briefed_grounds: tuple[BriefedGround, ...] = ()
 
 
 EMPTY_CONTEXT = IffContext(AreaPicture(), {}, ())
@@ -221,7 +234,29 @@ def iff_context(
         area_picture=picture,
         class_sides={k: frozenset(v) for k, v in class_sides.items()},
         friendly_positions=positions,
+        briefed_grounds=_briefed_grounds(grounds),
     )
+
+
+def _briefed_grounds(grounds: Any) -> tuple[BriefedGround, ...]:
+    """The briefed friendly ground groups with a callsign and a finite
+    position. Unit types come from `unit_types`, else `unit_type`."""
+    if not isinstance(grounds, list):
+        return ()
+    result: list[BriefedGround] = []
+    for ground in grounds:
+        xy = _finite_xy(ground)
+        callsign = ground.get("callsign") if isinstance(ground, Mapping) else None
+        if xy is None or not isinstance(callsign, str) or not callsign.strip():
+            continue
+        types = ground.get("unit_types")
+        if not isinstance(types, list) or not types:
+            types = [ground.get("unit_type")]
+        op_classes = frozenset(
+            object_model.profile_for(t).op_class for t in types if isinstance(t, str)
+        )
+        result.append(BriefedGround(xy[0], xy[1], callsign.strip(), op_classes))
+    return tuple(result)
 
 
 # -- cues (state params over belief) ---------------------------------------
@@ -496,3 +531,57 @@ def _group_verdict(
     if chosen.verdict == "enemy" and any(b.hostile for b in beliefs):
         chosen = replace(chosen, hostile=True)
     return chosen
+
+
+def briefed_callsigns(
+    context: IffContext,
+    contacts: Iterable[Contact],
+    groups: Sequence[Group],
+    beliefs: Mapping[str, IffBelief],
+) -> dict[str, str]:
+    """The briefed callsign each contact probably belongs to, by contact
+    id (user: *"Friendly group, 2 o'clock, that's Dagger"*). A group, or a
+    lone contact, matches when every member is friendly on the briefed-
+    position cue, the nearest briefed group with a callsign lies within
+    `IFF_BRIEFED_POSITION_MATCH_M` of the members' mean position, and no
+    identified member's class is one that briefed group does not field.
+    "Probably" because position and class are all Petrovich has."""
+    if not context.briefed_grounds:
+        return {}
+    by_id = {c.id: c for c in contacts}
+    units: list[list[Contact]] = []
+    grouped: set[str] = set()
+    for group in groups:
+        members = [by_id[m] for m in sorted(group.member_contact_ids) if m in by_id]
+        grouped.update(c.id for c in members)
+        if members:
+            units.append(members)
+    units.extend([c] for cid, c in by_id.items() if cid not in grouped)
+
+    result: dict[str, str] = {}
+    for members in units:
+        if not all(
+            (b := beliefs.get(c.id)) is not None
+            and b.verdict == "friendly"
+            and b.basis == "briefed_position"
+            for c in members
+        ):
+            continue
+        x = sum(c.position.x for c in members) / len(members)
+        z = sum(c.position.z for c in members) / len(members)
+        nearest = min(
+            context.briefed_grounds, key=lambda g: math.hypot(x - g.x, z - g.z)
+        )
+        if math.hypot(x - nearest.x, z - nearest.z) > IFF_BRIEFED_POSITION_MATCH_M:
+            continue
+        if any(
+            c.classification.level >= classification.SpecificityLevel.CLASS
+            and (op_class := _op_class(c)) is not None
+            and op_class != object_model.DEFAULT_OP_CLASS
+            and op_class not in nearest.op_classes
+            for c in members
+        ):
+            continue
+        for c in members:
+            result[c.id] = nearest.callsign
+    return result
