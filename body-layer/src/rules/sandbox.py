@@ -189,9 +189,9 @@ class RuleSandbox:
         the rule gains nothing it could not already do."""
         return self._rt.eval(source)
 
-    def table_from(self, data: Mapping[str, object]) -> Any:
-        """A genuine Lua table built from a flat Python mapping (string
-        keys, primitive values) -- the only way this codebase hands a
+    def table_from(self, data: Mapping[str, object] | Mapping[int, object]) -> Any:
+        """A genuine Lua table built from a flat Python mapping (string or
+        integer keys, primitive values) -- the only way this codebase hands a
         structured value to Lua (module docstring: never a raw Python
         object)."""
         return self._rt.table_from(dict(data))

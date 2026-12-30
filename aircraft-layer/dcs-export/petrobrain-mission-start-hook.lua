@@ -103,11 +103,11 @@ local DCS = require("DCS")
 
 local JSON = loadfile("Scripts\\JSON.lua")()
 
---: WB-2 flight census: the player's unit name on the first line, then one
---: line per other unit of the player's group,
---: `<unit_name>\t<type>\t<human>\t<number>` (`human` is `1` when
+--: WB-2 flight census: `<player_name>\t<unit_id>` on the first line, then
+--: `<unit_name>\t<type>\t<human>\t<number>\t<unit_id>` per other unit.
+--: The last field is optional and comes from `Unit:getID()`. `human` is `1` when
 --: `getPlayerName()` names a player; `number` is the unit's position in the
---: group, its flight number). `WAIT` while there is no player unit yet. A
+--: group, its flight number. `WAIT` while there is no player unit yet. A
 --: fixed string literal, never built from runtime values. The collector
 --: parses it (`schema.flight_roster`).
 --:
@@ -121,7 +121,14 @@ if player == nil then return "WAIT" end
 local grp = player:getGroup()
 if grp == nil then return "WAIT" end
 local playerName = player:getName()
-local lines = { playerName }
+local function withUnitId(line, unit)
+    local ok, id = pcall(function() return unit:getID() end)
+    if ok and type(id) == "number" and id > 0 and id < 2 ^ 53 and id % 1 == 0 then
+        return line .. "\t" .. string.format("%.0f", id)
+    end
+    return line
+end
+local lines = { withUnitId(playerName, player) }
 local units = {}
 local roster = {}
 for number, u in ipairs(grp:getUnits() or {}) do
@@ -129,13 +136,14 @@ for number, u in ipairs(grp:getUnits() or {}) do
         local nameOk, pname = pcall(function() return u:getPlayerName() end)
         local human = (nameOk and pname ~= nil) and "1" or "0"
         if human == "0" then units[number] = u:getName() end
-        lines[#lines + 1] = u:getName() .. "\t" .. tostring(u:getTypeName()) .. "\t" .. human .. "\t" .. tostring(number)
-        roster[#roster + 1] = { name = u:getName(), human = human == "1", line = lines[#lines] }
+        local line = u:getName() .. "\t" .. tostring(u:getTypeName()) .. "\t" .. human .. "\t" .. tostring(number)
+        lines[#lines + 1] = withUnitId(line, u)
+        roster[#roster + 1] = { name = u:getName(), human = human == "1", line = line }
     end
 end
 _G.PetrobrainFlight = {
     units = units, playerName = playerName, steer = {}, sequence = petrobrainSequence,
-    groupId = grp:getID(), roster = roster,
+    groupId = grp:getID(), roster = roster, withUnitId = withUnitId,
 }
 return table.concat(lines, "\n")
 ]]
@@ -144,12 +152,17 @@ return table.concat(lines, "\n")
 local LIVE_ROSTER_CODE = [[
 local flight = _G.PetrobrainFlight
 if not flight then return "" end
-local lines = { flight.playerName }
+local player = world.getPlayer()
+local playerLine = flight.playerName
+if player and player:getName() == flight.playerName then
+    playerLine = flight.withUnitId(playerLine, player)
+end
+local lines = { playerLine }
 for _, member in ipairs(flight.roster) do
     local unit = Unit.getByName(member.name)
     if unit and unit:isExist() and unit:getLife() > 0
         and (member.human or unit:getPlayerName() == nil) then
-        lines[#lines + 1] = member.line
+        lines[#lines + 1] = flight.withUnitId(member.line, unit)
     end
 end
 return table.concat(lines, "\n")

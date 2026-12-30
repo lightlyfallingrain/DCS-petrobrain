@@ -258,6 +258,9 @@ class ActionContext:
         lambda _n, _cid, _now: False
     )
     wingman_scope: WingmanScope = field(default_factory=WingmanScope)
+    flight_unit_ids: Callable[[], tuple[int | None, tuple[tuple[int, int], ...]]] = (
+        lambda: (None, ())
+    )
 
 
 @dataclass(frozen=True)
@@ -1715,6 +1718,14 @@ def _param_wingman(ctx: ActionContext) -> int | None:
     return ctx.wingman_scope.number
 
 
+def _param_player_unit_id(ctx: ActionContext) -> int | None:
+    return ctx.flight_unit_ids()[0]
+
+
+def _param_wingbrain_unit_ids(ctx: ActionContext) -> dict[int, int]:
+    return dict(ctx.flight_unit_ids()[1])
+
+
 def _param_waypoint_reached(ctx: ActionContext) -> int | None:
     """`param.waypoint_reached()`: the last index reached on the waypoint
     list he holds (`waypoint.get`'s numbering), or `nil`."""
@@ -1732,9 +1743,11 @@ def _param_light(ctx: ActionContext) -> str | None:
 
 
 #: `param.<name>()` -- read-only state a rule branches on (the start of
-#: `[[BL-B94]]`'s catalogue). Petrovich's belief only, never DCS truth he could not
-#: have perceived.
-PARAMS: dict[str, Callable[[ActionContext], str | int | bool | None]] = {
+#: `[[BL-B94]]`'s catalogue). Own-flight roster identities are separate from
+#: crew belief and contact data.
+PARAMS: dict[
+    str, Callable[[ActionContext], str | int | bool | dict[int, int] | None]
+] = {
     "flying": _param_flying,
     "flight_mode": _param_flight_mode,
     "player_seat": _param_player_seat,
@@ -1746,6 +1759,8 @@ PARAMS: dict[str, Callable[[ActionContext], str | int | bool | None]] = {
     "mission_phase": _param_mission_phase,
     "waypoint_reached": _param_waypoint_reached,
     "wingman": _param_wingman,
+    "player_unit_id": _param_player_unit_id,
+    "wingbrain_unit_ids": _param_wingbrain_unit_ids,
     "light": _param_light,
 }
 
