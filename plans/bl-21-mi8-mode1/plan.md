@@ -8,8 +8,8 @@ World video game add-on: the simulated Mi-8MTV2; no real hardware. Facts/gaps:
 
 Petrovich flies the Mi-8 on heading, altitude and speed as he does the Mi-24P, but like a
 transport: slower, less power, careful about sinking at low speed. The Mi-24P flies exactly as
-before — every change below defaults to a no-op for it. The law (`flight_law_one.lua`) stays
-common ([[BL-18]]); only its values and the axis mapping are the Mi-8's.
+before -- every change below defaults to a no-op for it. The law (`flight_law_one.lua`) stays
+common ([[BL-18]]); only values and axis mapping are the Mi-8's.
 
 ## What decides what
 
@@ -63,36 +63,38 @@ Evidence: the code, plus two throwaway bench scripts (extended toy plant, unmodi
    speed/stall bounds and seat lateral offset come from the findings; pedal near its stop,
    banked load terms, 13 t (U1), and paces/jerks/bandwidths beyond the Mi-24P's stay unknowable
    before flight.
-9. **Continuous law only — move-and-hold cyclic removed (Stage 3 review).** Stage 3 flew the
-   move-and-hold cyclic above alongside the continuous law (`cyclic_hold` 0); after four debug
-   flights of each (`docs/acceptance/2026-12-30-mi8-mode1-second-flight.md`) the owner chose the
-   continuous law -- the first flight's circling was a stick-reading/trim fault, since fixed, not
-   the law. `M.cyclic_goal`/`M.cyclic_hold_step`, the Mi-8's own `cyc_*`/`band_*`/`still_*`/
-   `settle_*`/`cyclic_big_band_mult` profile keys, their `ONE_LAW_KEYS` entries/trace fields and
-   their own tests are removed; the Mi-8 flies exactly the Mi-24P's law, values only. Every
-   removed branch was reachable only through those now-gone keys, so code at `158027108` with
-   `one_law.cyclic_hold = 0` is bit-identical here (spot-checked: turns, speed/height changes,
-   100-200 km/h, real trim). Turn bank lowered 30 -> 22 (point 6's `MAX_TURN_BANK_DEG_BY_TYPE`;
-   owner: "Mi-8 could aim for 20-25 degree bank," flown at 22 with a 23.5 deg peak).
-10. **Take guard (Stage 3 review) — an implausible fast-axis trim hands back before it commits.**
-    Third mission: a rate-limited stick over a long mechanical distance broke `fast_write_bias`'s
-    exponential-settle assumption; the fit answered -0.356 on both axes (every real trim flown
-    stayed <= 0.27), writes landing 0.80/0.48 off command, nose to 26 deg before the law's own
-    hand-back caught it 3 s later. `command_for` hands back at once (`handback_trim`, added to
-    `flight_desired.lua`'s `HANDBACK_REASONS`) the frame a pinned fast axis resolves past
-    `write_bias_fast_plausible_bound` (0.3) -- never committed, pin never unlocks, so the write
-    that frame (and every one since the take) is still exactly the capture: jolt-free by
-    construction. Unreachable on the Mi-24P (no `write_bias_fast_axes` table, `pinned` always
-    false).
+9. **Continuous law only — move-and-hold cyclic removed (Stage 3 review).** Stage 3 flew both
+   laws (`cyclic_hold` 0); after four debug flights of each
+   (`docs/acceptance/2026-12-30-mi8-mode1-second-flight.md`) the owner chose the continuous law
+   -- the first flight's circling was a stick-reading/trim fault, since fixed, not the law.
+   `M.cyclic_goal`/`M.cyclic_hold_step`, the Mi-8's own `cyc_*`/`band_*`/`still_*`/`settle_*`/
+   `cyclic_big_band_mult` keys, their `ONE_LAW_KEYS`/trace fields and tests are removed; the Mi-8
+   flies exactly the Mi-24P's law, values only. Every removed branch was reachable only through
+   those now-gone keys, so code at `158027108` with `one_law.cyclic_hold = 0` is bit-identical
+   here (spot-checked: turns, speed/height changes, 100-200 km/h, real trim). Turn bank lowered
+   30 -> 22 (point 6's `MAX_TURN_BANK_DEG_BY_TYPE`; owner: "Mi-8 could aim for 20-25 degree
+   bank," flown at 22 with a 23.5 deg peak).
+10. **Take guard and mismatch (Stage 3 second review) — untrustworthy, not large, hands back.**
+    A rate-limited stick broke `fast_write_bias`'s exponential-settle fit (give-up answered
+    -0.356 unchecked); a real 0.46 roll trim resolved the same window, so size alone cannot tell
+    a bad fit from a real one. `fast_write_bias` now returns `trustworthy`: two-point bounds its
+    fit by `write_bias_bound` (0.5); give-up cross-checks a write-once first sample against the
+    latest through the same model (`FAST_BIAS_GIVE_UP_AGREE_TOL` 0.08) -- a sliding anchor agreed
+    trivially, a fixed one does not. `command_for` hands back when untrustworthy -- the third
+    mission's shape now hands back inside the hold window (nose 4.4, bank 3.6 deg), not 3 s and
+    26 deg later. A second check, `fast_write_bias_mismatch`, runs every unpinned frame against
+    `FAST_BIAS_MISMATCH_BOUND` (0.25, above every real residual) so a real trim snap (0.33 roll,
+    0.3 s) recovers, not a runaway (a synthetic -0.272 step once reached ~96 deg). Unreachable on
+    the Mi-24P.
 
 **Mi-24P identity:** every change above defaults to the Mi-24P's current values (`d=h=0`,
-`scale=sign`/`offset=0`, `rpm_zero_pct=88`, each table's default entry, no lateral seat field, no
-first-write learning, no `write_bias_fast_axes`). Proof: its fixtures pass unchanged at every
+`scale=sign`/`offset=0`, `rpm_zero_pct=88`, each table's default entry, no lateral seat, no
+first-write learning, no `write_bias_fast_axes`). Proof: fixtures pass unchanged at every
 mechanism commit; no Mi-24P file's values change.
 
 ## Limits
 
-Mechanisms: points 4 and 5.
+Points 4-5.
 
 | Limit | Mi-8 manual | Mi-24P keeps | Mi-8 value |
 | --- | --- | --- | --- |
@@ -118,6 +120,7 @@ Mechanism and calibration are separate commits.
 | 3 mech. — done | Move-and-hold cyclic (point 9, since removed) |
 | 3 review mech. — done | Continuous law only; take guard (points 9-10) |
 | 3 review calib. — done | Turn bank 30 -> 22 (point 9) |
+| 3 2nd review mech. — implemented, unreviewed | Point 10 |
 | 4 | Slow flight and hover, each its own flight (U3/U6) |
 
 ## Out of scope
@@ -132,29 +135,28 @@ Mi-8 radio.
   and pull-out with rotor never below 88%, on a toy fitted to the SAU-on flights (RPM curve from
   one flight), plus a hover descent and a full-demand hover climb (U6).
 - Bench, points 9-10 (`test_mi8_bench_lua.py`): 30/90 deg turns, +-50 km/h, +-50 m, a drift hold,
-  a light disturbance, against the acceptance document's own flown figures, not an invented
-  target; reported, not tuned, where the bench disagrees. The take guard and a real trim's
-  convergence: `test_flight_control_lua.py`'s `TestFastWriteBiasTrim` plus `test_flight_control_
-  mi8_write_bias_closed_loop_lua.py` (full output stage).
+  a light disturbance, against the acceptance document's own figures. Take guard and mismatch:
+  `TestFastWriteBiasTrim`, `test_flight_control_mi8_write_bias_closed_loop_lua.py`,
+  `test_flight_control_mi8_trim_reset_lua.py`; mismatch bound checked offline, not committed.
 - Live: a debug flight per Stage 3 and 4, by agreement. Done for Stage 3 review (four flights,
-  2026-12-30, "the last two flight behaved very well"); a further flight before Stage 4 is open,
-  asked of the owner but not yet answered.
+  2026-12-30, "the last two flight behaved very well"); the second review has none yet, by
+  agreement. A further flight before Stage 4 is open, asked but not answered.
 
 ## Risks
 
-- **Wrong sign/offset** pushes the wrong way or scale; from the probe, not gauge files.
-- **Values belong to one weight** (11-11.4 t, U1); heavier may need retuning.
+- **Wrong sign/offset** pushes the wrong way; from the probe, not gauge files.
+- **Values belong to one weight** (11-11.4 t); heavier may need retuning.
 - **Pedals near their stop** in hover/high power may bind before the RPM line acts.
 
 ## Decisions Requiring User Input
 
 **Answered** by the user, 2026-12-29.
 
-- **U1. Weight:** instant-action mission loadout, 11.0-11.4 t (manual table 8.1). 13 t later.
-- **U2. SAU:** pitch and roll stay on in Mode 1; heading and altitude off.
-- **U3. First version:** forward flight first (100-200 km/h), slow flight and hover as the step after.
+- **U1. Weight:** instant-action loadout, 11.0-11.4 t. 13 t later.
+- **U2. SAU:** pitch/roll stay on in Mode 1; heading/altitude off.
+- **U3. First version:** forward flight first (100-200 km/h), slow flight/hover after.
 - **U4. Sink limit:** 1.5 m/s in the hover rising to 3 m/s at 50 km/h.
-- **U5. Rotor RPM never below 88 %;** no cap on the collective itself.
-- **U6. Slow flight in the first version:** any speed, hover and slow take, as the Mi-24P; no
-  refusal. Below 100 km/h is untuned, so U4/U5 must hold there.
-- **U7. SAU loses power while he flies:** he hands back with a callout. How to read the loss is open.
+- **U5. Rotor RPM never below 88 %;** no cap on collective itself.
+- **U6. Slow flight in the first version:** any speed, hover/slow take, as the Mi-24P; no refusal.
+  Below 100 km/h is untuned, so U4/U5 must hold there.
+- **U7. SAU loses power while he flies:** hands back with a callout. How to read the loss is open.
