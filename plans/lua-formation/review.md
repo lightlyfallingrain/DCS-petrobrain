@@ -1,14 +1,11 @@
 # Lua formation controls
 
-Reviewer verdict **NEEDS REVISION** at `3f5d4a5f0b7c52c9b36fec4e7f167e403f23b589`. Code under review is `de7f69cf03d257da998e0c24d436231ca5bbe10f`.
-
-## Required finding
-
-- The custom-follow terrain floor can rise above the cached waypoint's commanded altitude while staying within the ordinary 20 m altitude update deadband. In the Lua 5.1 hook fixture, set terrain to 465 m for x in [720, 1000) and 450 m elsewhere. Start Two following slot 3 with offsets (-300, 300, -500). Move Three from x=1000 to x=1021 after the first frame and advance another frame. The first command sets 460 m BARO. The new slot requires at least 475 m and the hook issues no update. Ensure `aircraft-layer/dcs-export/petrobrain-mission-start-hook.lua` refreshes the waypoint whenever cached altitude falls below the freshly required floor, even within the ordinary deadband. Test the terrain step with steady-enough heading and speed.
+Reviewer verdict **APPROVED** at `0b641f1f57a4a49b9318d13cd10e1c23c40d5d05`. Code under review is `fb258e4cc2e83f6ac67d26517f052469a1467e2f`.
 
 ## Verification
 
-- Independently ran the formation, radio, lifecycle and flight-control tests (146 passed), the wingman schema and hook tests (130 passed), and `luac5.1 -p` on the hook.
-- Checked preset sharing, scoped recipients, mission cleanup, lead identity and cycle validation, detach through task completion, rejoin, legacy messages and paired-element behavior against E1–E5. No further required findings. Live DCS was outside this review.
+- The terrain-floor correction refreshes a custom-follow waypoint whenever the current floor exceeds the cached commanded altitude. The Lua fixture moves the lead over a static 15 m terrain step and verifies commands at 460 m and 475 m BARO. Returning the lead to lower terrain preserves the normal deadband. The new test fails against the previously reviewed hook.
+- Independently ran the wingman schema and hook tests on the corrected revision (131 passed), Lua 5.1 syntax and Git whitespace checks. The revision changes only the terrain-floor logic, its regression test and the implementation report after the first verdict.
+- The first review covered E1–E5, including preset sharing, scoped recipients, mission cleanup, lead identity and cycle validation, detach through task completion, rejoin, legacy messages and paired-element behavior. The formation, radio, lifecycle and flight-control tests passed 146 tests at the first review and their source is identical at this revision. Live DCS was outside this review.
 
-Next action is implementation correction and independent re-review.
+Next action is performance and security review.
