@@ -1,15 +1,9 @@
 # Review verdict
 
-Reviewer assessed `5d1e206555cf5624fd6dbb597d424d9a108968c5`. **NEEDS REVISION**.
+Reviewer assessed `a45dce0584564d26b565e8255d8461bbeba4d3da`, including fix `a96a2b541be4ecc3ca6d3f24cd6ca419a89b3ecc`. **APPROVED**. No required findings remain.
 
-## Required finding
+The prior roster-loss finding is resolved. A transport error during the existing reconnect grace period returns the retained actor's generation and a pending flag without telemetry. The Lua chain reschedules the same leg without changing its counter or sending a command. Repeating the original reproduction produced six flight goals and a rejoin for the same actor, with its detached flag cleared. A separate run reused the slot for a replacement immediately after reconnect. The pending leg sent neither a flight goal nor a rejoin to the replacement. The regression also verifies grace expiry and a subsequent clean start.
 
-A short roster read failure on a leg deadline strands the same wingman in its detached fly goal. `wingman.lua` clears progress before reading `param.wingman_flight()`. `WingbrainManager.poll()` clears `_formation_flight` on a roster transport exception while retaining the existing actor for the link-loss grace period. `rule_flight()` returns `nil` at that deadline, so the handler drops its only pending event. When the roster returns, the existing actor is still detached and no further leg or rejoin runs.
+The 165 focused zigzag, formation, radio, and trigger tests passed. The command-map check and diff whitespace check passed. The normal path matches the requested sequence and exposes current horizontal ground speed for both the wingman and slot-1 lead. Verification used offline fixtures.
 
-Reproduced with the shipped-rule `Flight` fixture by starting Two at 101 s, applying the first leg at 102 s, raising `AircraftLayerError` only on the roster read at the 104 s deadline, and restoring the roster at 105 s. At 120 s the same `Wingbrain` retained its `fly` goal and detached flag. Only the original `detach` and `fly` had been issued. Recover the sequence or issue a rejoin when the same actor becomes available again. Preserve the existing protection against sending orders to a replacement in the same slot. Add this transient failure to the regression coverage.
-
-## Verification
-
-The 163 focused zigzag, formation, radio, and trigger tests passed. The command-map check and diff whitespace check passed. The normal sequence matches the three pairs and final immediate rejoin, and the scoped readout uses horizontal velocity for both the wingman and the slot-1 lead. The focused run used offline fixtures.
-
-Next action is implementation of roster recovery and independent re-review.
+Next action is performance and security review.
