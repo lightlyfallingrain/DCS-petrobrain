@@ -884,6 +884,26 @@ def test_human_can_lead_a_custom_slot_and_terrain_floor_is_bounded() -> None:
     ]
 
 
+def test_custom_follow_refreshes_waypoint_when_terrain_rises_within_deadband() -> None:
+    calls = _calls(
+        _run("""
+        SCRIPT.land.getHeight = function(point)
+            return point.x >= 720 and point.x < 1000 and 465 or 450
+        end
+        send({ kind = "follow", goal_id = 1, lead_slot = 3,
+            forward_m = -300, right_m = 300, up_m = -500 })
+        frame(1)
+        UNITS.Three.point.x = 1021
+        frame(1)
+        UNITS.Three.point.x = 1000
+        frame(1)
+        """)
+    )
+    assert len(calls) == 2
+    assert "alt=460.00 BARO" in calls[0]
+    assert "alt=475.00 BARO" in calls[1]
+
+
 def test_non_aircraft_id_and_self_follow_do_not_steer() -> None:
     assert (
         _calls(

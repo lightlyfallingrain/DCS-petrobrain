@@ -481,15 +481,17 @@ local function follow(f, u, s)
     local ceiling = s.heli and 6000 or 15000
     local alt = math.max(0, math.min(ceiling, lp.y + s.up))
     local x, z = p.x + 1500 * hx, p.z + 1500 * hz
+    local terrainFloor
     if s.leadSlot or s.leadId then
         local slotGround = land.getHeight({x = tx, y = tz})
         local waypointGround = land.getHeight({x = x, y = z})
         if not finite(slotGround) or not finite(waypointGround) then return false end
-        local floor = math.max(slotGround, waypointGround) + (s.heli and 10 or 50)
-        if floor > ceiling then return false end
-        alt = math.max(alt, floor)
+        terrainFloor = math.max(slotGround, waypointGround) + (s.heli and 10 or 50)
+        if terrainFloor > ceiling then return false end
+        alt = math.max(alt, terrainFloor)
     end
-    if not s.x or (s.x - p.x)^2 + (s.z - p.z)^2 < 800^2
+    if not s.x or (terrainFloor and s.alt < terrainFloor)
+        or (s.x - p.x)^2 + (s.z - p.z)^2 < 800^2
         or (s.hx - hx)^2 + (s.hz - hz)^2 >= 0.02
         or math.abs(s.speed - speed) >= 3 or math.abs(s.alt - alt) >= 20 then
         mission(u:getController(), x, z, speed, alt, 0)
