@@ -10,10 +10,10 @@
 - [[WM-B14]] — A region-row-less store slips past body-layer's startup guard
 - [[WM-B18]] — a settlement polygon named "Ozurgeti" sits next to Kobuleti
 - [[WM-B21]] — Decide: reduce external data for setup and new theatres
-- [WM-M18](WM-M18.md) — Road lines follow DCS's road network
 
 ## Deferred
 
+- [WM-M18](WM-M18.md) — Road lines follow DCS's road network (probably not needed)
 - [[WM-B2]] — Power lines from DCS data
 - [[WM-B19]] — An implausible `.routes` route is stored as a high-confidence road (low priority)
 - [[WM-B20]] — `--srtm-grid-spacing-m` is not validated (low priority)
