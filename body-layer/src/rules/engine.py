@@ -286,12 +286,19 @@ class RuleSet:
         def schedule(emissions: list[tuple[str, float]]) -> None:
             now = self._now_sim() if self._now_sim is not None else None
             with self._delayed_lock:
-                if len(self._delayed) + len(emissions) > CUSTOM_TRIGGER_WORK_LIMIT:
-                    raise RuleBudgetExceeded("delayed custom trigger queue is full")
-                self._delayed.extend(
-                    _DelayedTrigger(name, delay, now, role, aircraft_type, deliver)
-                    for name, delay in emissions
-                )
+                pending = len(self._delayed)
+                if pending + len(emissions) <= CUSTOM_TRIGGER_WORK_LIMIT:
+                    self._delayed.extend(
+                        _DelayedTrigger(name, delay, now, role, aircraft_type, deliver)
+                        for name, delay in emissions
+                    )
+                    return
+            print(
+                f"Lua trigger queue overflow: {pending} pending, "
+                f"{len(emissions)} rejected (limit {CUSTOM_TRIGGER_WORK_LIMIT}).",
+                flush=True,
+            )
+            raise RuleBudgetExceeded("delayed custom trigger queue is full")
 
         return _CustomDispatch(self._custom_triggers, schedule=schedule)
 
@@ -322,10 +329,15 @@ class RuleSet:
         lines: list[str] = []
         error = False
         work = 0
-        for _ in due:
+        for index, _ in enumerate(due):
             # Give a started event its normal budget and leave other events
             # queued once this tick has done a dispatch's worth of work.
             if work >= CUSTOM_TRIGGER_WORK_LIMIT:
+                print(
+                    f"Lua trigger tick overflow: {len(due) - index} due "
+                    "event(s) carried to the next tick.",
+                    flush=True,
+                )
                 break
             with self._delayed_lock:
                 event = self._delayed.pop(0)

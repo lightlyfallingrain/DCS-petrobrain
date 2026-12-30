@@ -808,7 +808,9 @@ end)
     assert rule_set.advance_delayed_triggers(104.0, sandbox, "Mi-24P").lines == []
 
 
-def test_due_triggers_over_the_tick_work_limit_stay_queued(tmp_path: Path) -> None:
+def test_delayed_trigger_overflows_are_logged_and_accepted_events_stay_queued(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     rule_set, sandbox, *_ = _load(
         tmp_path,
         {
@@ -824,10 +826,18 @@ end)
     )
     assert rule_set.failures == ()
     assert not run_rule(rule_set, "probe", None, sandbox).error
+    assert run_rule(rule_set, "probe", None, sandbox).error
+    assert capsys.readouterr().out == (
+        "Lua trigger queue overflow: 33 pending, 33 rejected (limit 64).\n"
+    )
     first = rule_set.advance_delayed_triggers(1.0, sandbox, None)
     assert not first.error
     assert first.lines == ["delivered"] * 32
+    assert capsys.readouterr().out == (
+        "Lua trigger tick overflow: 1 due event(s) carried to the next tick.\n"
+    )
     second = rule_set.advance_delayed_triggers(2.0, sandbox, None)
     assert not second.error
     assert second.lines == ["delivered"]
+    assert capsys.readouterr().out == ""
     assert rule_set.advance_delayed_triggers(3.0, sandbox, None).lines == []
