@@ -1,41 +1,18 @@
-# BL-B186 — Review (self-review, not independent)
+# BL-B186 independent review
 
-Role: Reviewer + Performance & Security, done by the implementing agent under the non-agentic workflow. Revision: `1b85c505`.
+Role Reviewer. **NEEDS REVISION** at feature revision `ce1c69e78`, reviewed against `main` at `5ecfad64b`.
 
-**Verdict: PASS (self-review).** Before merge, either an independent DoD runs or the user explicitly waives it.
+## Required findings
 
-## Correctness
+1. **P1 — A routine watch line can permanently suppress an entering Danger warning.** In `body-layer/src/belief/callouts.py:1434`, the shared eight-second watched-report gap consumes Danger events before ranking. One scheduler said “Getting closer” about a watched gun at t=9, was idle at t=13 when entry emitted `engaged=True`, and stayed silent at t=13 and t=17. Let the entering warning bypass the routine speech gap while preserving the agreed missile-flight hold. The existing watched-entry test constructs a fresh scheduler for Danger, which clears the gap history.
+2. **P2 — Finished looks can report contacts fully behind the cockpit mask.** In `body-layer/src/belief/callouts.py:1141`, the completion path renders directly and bypasses the opening observability gate. A three-contact look opened nose-on and reached its 15-second cap with all contacts astern. All three failed `callout_observable` and the unsolicited group report still played. Apply the observability rule at completion and retain pending report events for a valid later opportunity.
+3. **P2 — The binocular scan remains paused after the mapping look closes.** In `body-layer/src/belief/optic_policy.py:3541`, an in-progress deliberate glass step exits only when its own target step finishes. Simulating a step started at t=14 and clearing its covered IDs at the scheduler’s cap left binoculars active at t=15.25 and t=16, with scanning resuming at t=20. Closing the mapping look must release the deliberate optic step and resume the paused sector promptly.
+4. **P2 — Friendly group growth is suppressed when its summary wording is unchanged.** In `body-layer/src/belief/callouts.py:1609`, a second signature check discards a candidate already admitted by the U4 growth rule. A friendly truck group grew from two to four. The renderer accepted the growth, but both reports had the signature “Friendly group, vehicles.” and the scheduler stayed silent. Use the membership growth threshold for this repeat trigger regardless of the summary wording.
 
-- **Fixed during review**: a group's watched keeper (e.g. a truck) consumed an unwatched gun's "Danger" as a non-keeper event. Danger is now exempt from keeper suppression. Test: `test_danger_is_called_for_a_gun_beside_a_watched_truck`.
-- **Fixed during review**: after a danger line, the same contact's first report opened a redundant look. A spoken danger now records the contact's report signature.
-- Held first-report events age from the look's end, so a 15 s look does not expire them against the 10 s age cap. Test: new contact waits and is not lost.
-- Friendly exclusion reads the pilot's side first, then the held verdict, which matches the IFF override precedence.
-- Leaving threshold: (max range + margin) × 1.5. Entering and leaving keep the existing Schmitt gap.
+## Verification
 
-## Scope
+- `git merge-tree --write-tree main HEAD` completed cleanly and `git diff --check main...HEAD` passed.
+- `subproject-checks.sh body-layer --verify` passed format, lint, mypy (140 files) and the fast set (4,726 passed, 4 xfailed). The defaults generator confirmed the committed TOML.
+- Four targeted offline reproductions confirmed the findings. Full-suite and live-flight verification were outside this review.
 
-- No new systems. The changes reuse the scheduler candidate list, `is_worth_a_look`, the glass-look state machine, the engagement event, `tuning` and the briefing artifact.
-- OBSERV/sight and attack-run guidance are untouched.
-- Stale docstrings about the delta ladder and ", watched" were updated.
-
-## Performance
-
-- Per tick, `covered_contact_ids` does one group lookup and certainty check per covered member. `deliberate_look_pending` runs `is_worth_a_look` over the targets already built for `decide`.
-- The danger block now runs for unwatched non-friendly contacts. `envelope_for` is a dict lookup. The LOS term only runs inside range and altitude, the same short-circuit as before. In practice that means a handful of AD contacts.
-- The full suite time is unchanged (≈157 s).
-
-## Security
-
-- No new I/O, network, subprocess or file writes.
-- The callsign and unit types come from the briefing artifact body-layer already loads. The callsign is spoken as text only and never executed or used as a path.
-- No secrets or local addresses were added to tracked content.
-
-## Evidence
-
-- `fast-tests.sh --full body-layer`: 5332 passed, 4 xfailed.
-- `subproject-checks.sh body-layer --verify`: format, lint and mypy (140 files) clean; fast set 4725 passed.
-
-## Outstanding
-
-- No independent review or DoD yet.
-- Live behaviour is unflown (batch flight feedback).
+Next action is implementation and independent re-review at the revised tip.
