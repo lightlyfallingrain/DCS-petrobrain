@@ -238,23 +238,26 @@ at a steady speed comfortably within the follower speed range. For a Mi-24P
 flight, use 180 km/h and start with about 300 m between adjacent aircraft.
 
 Point `PETROBRAIN_TUNING` at a TOML file and restart body-layer for each
-run. The controller values below are the existing tuning values.
+run. Set `CONTROLLER` to the formation mode number.
 
 | Formation flight mode | `CONTROLLER` | Who handles formation |
 | --- | --- | --- |
-| Mode 1 | `2` | Wingbrain issues speed, altitude, and heading guidance. DCS flies the aircraft. |
-| Mode 2 | `1` | DCS keeps formation. Wingbrain passes along rejoin and formation-change commands. |
+| Mode 1 | `1` | Wingbrain issues speed, altitude, and heading guidance. DCS flies the aircraft. |
+| Mode 2 | `2` | DCS keeps formation. Wingbrain passes along rejoin and formation-change commands. |
 
 For Mode 1, use:
 
 ```toml
 [wingbrain.formation]
-CONTROLLER = 2
+CONTROLLER = 1
 ```
 
-Repeat with `CONTROLLER = 1` for Mode 2. In that run, detachment steering
+Repeat with `CONTROLLER = 2` for Mode 2. In that run, detachment steering
 applies to Three alone. Omitting the setting or setting it to `0` keeps
 paired WB-B9 steering.
+
+If your tuning file uses the previous numbering, swap `1` and `2` to
+keep the same controller.
 
 1. Say “Flight, formation wedge.” Observe that Two and Three track the
    player and Four tracks Three. Use the same initial conditions for both runs.

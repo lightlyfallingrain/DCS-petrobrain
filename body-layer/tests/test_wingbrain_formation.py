@@ -42,7 +42,7 @@ def _rejoin(flight: Radio) -> None:
 def test_wingbrain_formation_keeps_four_with_three(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 2)
+    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 1)
     feeds = PlayerFeeds()
     manager = _manager(feeds, "Two", "Three", "Four")
     flight = Radio(DEFAULT_RULES_DIR, manager)
@@ -92,7 +92,7 @@ def test_wingbrain_formation_keeps_four_with_three(
 def test_native_comparison_sends_steering_only_to_three(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 1)
+    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 2)
     feeds = PlayerFeeds()
     manager = _manager(feeds, "Two", "Three", "Four")
     flight = Radio(DEFAULT_RULES_DIR, manager)
@@ -160,7 +160,7 @@ def test_supported_shapes_have_separate_slots_at_all_spacings(
 def test_formation_warns_and_rearms_except_for_detached_four(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 2)
+    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 1)
     feeds = PlayerFeeds()
     manager = _manager(feeds, "Two", "Three", "Four")
     flight = Radio(DEFAULT_RULES_DIR, manager)
