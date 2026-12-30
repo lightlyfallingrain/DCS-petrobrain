@@ -9,3 +9,13 @@ Implementer · 66c1866b · Ready for independent review
 Aircraft-layer verification passed with 940 tests. Body-layer verification passed with 3,804 tests and four expected failures. Both included formatting, lint, types and collection. Lua 5.1 parsed the top-level Hook and both mission chunks. Tests exercised the mocked Hook, actual UDP and HTTP acknowledgement, class and bubble handling, concurrent launches and a late hit. A separate loopback check exercised the actual body client with the aircraft server.
 
 Live DCS timing and field availability remain unverified. A false hit flag records the absence of a correlated hit and cannot establish a confirmed miss. The wire uses the existing best-effort UDP transport. Next action is independent review at the tested revision.
+
+## Review corrections
+
+Implementer · 565ab37b · Ready for independent re-review
+
+- Preserve excluded gun bursts as internal correlation candidates and suppress their wire updates. A compatible excluded burst can prevent an ambiguous hit from marking an older admitted burst.
+- Retire the previous mission identifier at transition. Delayed packets for a retired mission leave the current generation intact.
+- Rotate pending entries across bounded reads. Preserve FIFO delivery for final records and leave one slot for pending records during a sustained final backlog.
+
+The aircraft-layer changed-file verification and Lua 5.1 syntax checks passed. Regression cases cover the excluded successor burst, a delayed packet after reset, and fair pending pages without releasing final records until acknowledgement. Body-layer code is identical to the already verified revision. Next action is independent re-review.
