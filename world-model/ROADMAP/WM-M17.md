@@ -1,6 +1,11 @@
-# WM-M17 — A world model for any DCS terrain, refreshed when DCS files change
+# WM-M17 — A world model for any DCS terrain, refreshed when DCS files change — CLOSED
 
-- [ ] **WM-M17 — world-model gathers and stores any terrain module without a per-theatre
+**Closed 2026-12-30.** Merged from `feature/wm-m17`, integrated by user direction after self-review
+and three independent review rounds (non-agentic workflow, no independent DoD). Record:
+`plans/wm-m17/implementation.md`; last verdict `plans/wm-m17/review.md`. Not live-tested on an
+unregistered terrain.
+
+- [x] **WM-M17 — world-model gathers and stores any terrain module without a per-theatre
   registration; DCS terrain files are re-read when they change.** Raised 2026-12-29 (user, WM-M15
   review R4).
 
