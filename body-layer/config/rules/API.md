@@ -141,6 +141,10 @@ without a current actor. Unavailable readings are `nil`.
 | `right_m` | Configured formation right offset, or live offset to the right of flight lead in native formation. |
 | `actor_generation` | Opaque local value that changes when this wingman's actor is replaced. |
 
+During the roster feed's reconnect grace period, a retained actor's table
+contains only `actor_generation` and `roster_pending = true`. The zigzag retries
+the pending leg while the same actor is retained.
+
 Lead readings refer to flight slot 1. Call `trigger.fire("fly-zigzag")` from
 an existing wingman-scoped handler to start the shipped manoeuvre for that
 wingman. The sequence uses current headings and altitudes and retains its

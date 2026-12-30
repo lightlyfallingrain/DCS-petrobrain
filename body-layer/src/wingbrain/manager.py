@@ -944,10 +944,24 @@ class WingbrainManager:
         now_sim: float | None,
         player_state: OwnshipState | None,
     ) -> dict[str, int | float] | None:
-        """Aircraft readings for one Lua actor in the accepted mission roster."""
+        """Aircraft readings or temporary roster loss for one Lua actor."""
         with self._command_lock:
             flight = self._formation_flight
-            if flight is None or flight.sequence != sequence:
+            if flight is None:
+                if (
+                    sequence is None
+                    or sequence != self._sequence
+                    or self._link_down_since is None
+                ):
+                    return None
+                actor = self._for_number(number)
+                if actor is None or actor.gone:
+                    return None
+                return {
+                    "actor_generation": actor.rule_generation,
+                    "roster_pending": True,
+                }
+            if flight.sequence != sequence:
                 return None
             brain = next(
                 (member for member in flight.members if member.number == number), None

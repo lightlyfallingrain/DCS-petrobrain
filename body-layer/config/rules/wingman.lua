@@ -120,6 +120,11 @@ local function zigzag_leg(is_zag)
   zigzags[number] = nil
   local state = param.wingman_flight()
   if not state or state.actor_generation ~= maneuver.actor_generation then return end
+  if state.roster_pending then
+    trigger.fire(is_zag and "zag" or "zig", 3)
+    zigzags[number] = maneuver
+    return
+  end
 
   local heading, altitude
   if is_zag then

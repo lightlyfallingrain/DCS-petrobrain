@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from test_wingbrain_lifecycle import FakeFeeds, _roster
 
+from aircraft_client import AircraftLayerError
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from dcs_coords import wgs84_to_dcs
@@ -23,6 +24,13 @@ from wingbrain.radio import WingmanRadio
 
 
 class ZigzagFeeds(FakeFeeds):
+    roster_down = False
+
+    def get_flight_roster_latest(self) -> dict[str, Any] | None:
+        if self.roster_down:
+            raise AircraftLayerError("roster down")
+        return super().get_flight_roster_latest()
+
     def get_world_objects_latest(self) -> dict[str, Any]:
         world = super().get_world_objects_latest()
         for row in world["objects"]:
@@ -196,3 +204,45 @@ def test_missing_telemetry_rejoins_current_actor_but_spares_replacement(
     assert flight.orders[4:] == [{"kind": "rejoin", "number": 2}]
     flight.start(2)  # No lead reading to start a new round.
     assert len(flight.orders) == 5
+
+
+def test_zigzag_resumes_same_leg_after_brief_roster_outage(tmp_path: Path) -> None:
+    flight = Flight(tmp_path)
+    flight.start(2)
+    flight.tick(102)
+    actor = flight.manager.wingbrains[0]
+    flight.feeds.roster_down = True
+    flight.tick(104)
+    assert len(flight.orders) == 2
+    assert flight.read(2) == {
+        "actor_generation": actor.rule_generation,
+        "roster_pending": True,
+    }
+    assert flight.manager.rule_flight(2, 13, 104, flight.player) is None
+    flight.feeds.roster_down = False
+    flight.tick(105)
+    assert flight.manager.wingbrains[0] is actor
+    flight.tick(107, 40, 260)
+    assert flight.orders[2:] == [_fly(2, 40, 250)]
+    for t in (110, 113, 116, 119):
+        flight.tick(t)
+    assert len(flight.orders) == 8
+    assert flight.orders[-1] == {"kind": "rejoin", "number": 2}
+
+
+def test_zigzag_ends_when_roster_outage_exhausts_actor_grace(tmp_path: Path) -> None:
+    flight = Flight(tmp_path)
+    flight.start(2)
+    flight.tick(102)
+    actor = flight.manager.wingbrains[0]
+    flight.feeds.roster_down = True
+    for t in (104, 107, 110):
+        flight.tick(t)
+    assert flight.manager.wingbrains == ()
+    flight.feeds.roster_down = False
+    flight.tick(111)
+    flight.tick(113)
+    assert flight.manager.wingbrains[0] is not actor
+    assert len(flight.orders) == 2
+    flight.start(2)
+    assert len(flight.orders) == 4
