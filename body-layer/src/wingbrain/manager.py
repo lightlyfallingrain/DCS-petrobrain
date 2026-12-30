@@ -148,6 +148,12 @@ class _FormationFlight:
     category: str
 
 
+@dataclass(frozen=True)
+class _PendingFormation:
+    flight: _FormationFlight
+    shape: str
+
+
 class FlightFeeds(Protocol):
     """The aircraft-layer reads the manager needs; `AircraftLayerClient`
     satisfies it. Each raises `AircraftLayerError` on failure."""
@@ -189,6 +195,8 @@ class WingbrainManager:
         self._element: _Element | None = None
         self._formation = ("wedge", "normal")
         self._formation_requested = False
+        self._formation_revision = 0
+        self._pending_formation: _PendingFormation | None = None
         self._formation_flight: _FormationFlight | None = None
         self._formation_assignments: dict[Wingbrain, _FormationAssignment] = {}
         self._detached: set[Wingbrain] = set()
@@ -426,6 +434,7 @@ class WingbrainManager:
             self._rule_unit_ids = None
             with self._command_lock:
                 self._formation_flight = None
+                self._pending_formation = None
             if self._link_down_since is None:
                 self._link_down_since = now
             elif now - self._link_down_since >= LINK_LOSS_STOP_S:
@@ -490,6 +499,7 @@ class WingbrainManager:
             if flight is None:
                 self._formation = ("wedge", "normal")
                 self._formation_requested = False
+                self._pending_formation = None
 
         for brain in self._release_superseded_element():
             self._send(brain)
@@ -498,6 +508,7 @@ class WingbrainManager:
             self._tick(now, now_sim)
         elif self._sightlines is not None:
             self._sightlines.reset()
+        self._flush_formation()
         self._publish()
         if (
             mission_sequence is not None
@@ -544,6 +555,7 @@ class WingbrainManager:
         with self._command_lock:
             self._commands.clear()
             self._formation_flight = None
+            self._pending_formation = None
             self._formation = ("wedge", "normal")
             self._formation_requested = False
             self._formation_assignments.clear()
@@ -932,7 +944,7 @@ class WingbrainManager:
         if action == "set_formation":
             if sequence is None:
                 return {"ok": False, "reason": "NOT_READY"}
-            if not self._request_formation(
+            if not self._queue_formation(
                 str(args["shape"]), str(args["spacing"] or "normal"), sequence, eligible
             ):
                 return {"ok": False, "reason": "FORMATION_UNAVAILABLE"}
@@ -1033,73 +1045,100 @@ class WingbrainManager:
             assignment = self._formation_assignments.get(brain)
         return False
 
-    def request_formation(self, formation: str) -> bool:
-        """Share the flight preset between radio and Lua orders."""
-        shape, _, spacing = formation.partition(":")
-        return self._request_formation(shape, spacing or "normal")
-
-    def _request_formation(
+    def _formation_admission(
         self,
         shape: str,
         spacing: str,
         sequence: int | None = None,
         eligible: frozenset[int] | None = None,
+    ) -> _FormationFlight | None:
+        flight = self._formation_flight
+        if (
+            flight is None
+            or not flight.members
+            or (sequence is not None and flight.sequence != sequence)
+            or (
+                eligible is not None
+                and any(brain.number not in eligible for brain in flight.members)
+            )
+            or not valid_formation(shape, spacing)
+        ):
+            return None
+        leased = CONTROLLER == 1 and flight.four_ship
+        if (flight.category or leased) and not supports_shape(flight.category, shape):
+            return None
+        if not leased and spacing != "normal":
+            return None
+        return flight
+
+    def _apply_formation(self, shape: str, spacing: str) -> None:
+        self._formation = (shape, spacing)
+        self._formation_requested = True
+        self._formation_revision += 1
+        self._pending_formation = None
+        self._formation_assignments = {
+            brain: replace(assignment, position=None)
+            for brain, assignment in self._formation_assignments.items()
+            if assignment.lead_slot is not None or assignment.lead_unit_id is not None
+        }
+
+    def _queue_formation(
+        self,
+        shape: str,
+        spacing: str,
+        sequence: int,
+        eligible: frozenset[int] | None,
     ) -> bool:
-        if not valid_formation(shape, spacing):
-            return False
-        # Serialize native requests without blocking command admission or polling
-        # while the aircraft-layer HTTP call runs.
+        with self._command_lock:
+            flight = self._formation_admission(shape, spacing, sequence, eligible)
+            if flight is None:
+                return False
+            self._apply_formation(shape, spacing)
+            if not (CONTROLLER == 1 and flight.four_ship):
+                self._pending_formation = _PendingFormation(flight, shape)
+            return True
+
+    def request_formation(self, formation: str) -> bool:
+        """Radio reports native transport failures as part of its readback."""
+        shape, _, spacing = formation.partition(":")
+        spacing = spacing or "normal"
         with self._preset_lock:
             with self._command_lock:
-                flight = self._formation_flight
-                if (
-                    flight is None
-                    or not flight.members
-                    or (sequence is not None and flight.sequence != sequence)
-                    or (
-                        eligible is not None
-                        and any(
-                            brain.number not in eligible for brain in flight.members
-                        )
-                    )
-                ):
+                flight = self._formation_admission(shape, spacing)
+                if flight is None:
                     return False
-                leased = CONTROLLER == 1 and flight.four_ship
-                if (flight.category or leased) and not supports_shape(
-                    flight.category, shape
-                ):
-                    return False
-                if not leased and spacing != "normal":
-                    return False
-            if not leased:
-                try:
-                    self._feeds.post_wingman_goal(
-                        {
-                            "kind": "formation",
-                            "sequence": flight.sequence,
-                            "formation": shape,
-                        }
-                    )
-                except AircraftLayerError as exc:
-                    logger.warning("formation request not sent: %s", exc)
-                    return False
+                if CONTROLLER == 1 and flight.four_ship:
+                    self._apply_formation(shape, spacing)
+                    return True
+                revision = self._formation_revision
+            if not self._send_formation(flight.sequence, shape):
+                return False
             with self._command_lock:
-                current = self._formation_flight
-                if (
-                    current is None
-                    or current.sequence != flight.sequence
-                    or not current.members
-                ):
+                if self._formation_flight != flight:
                     return False
-                self._formation = (shape, spacing)
-                self._formation_requested = True
-                self._formation_assignments = {
-                    brain: replace(assignment, position=None)
-                    for brain, assignment in self._formation_assignments.items()
-                    if assignment.lead_slot is not None
-                    or assignment.lead_unit_id is not None
-                }
+                # A Lua write during the POST keeps its newer requested state
+                # and will be sent by the crew poll.
+                if self._formation_revision == revision:
+                    self._apply_formation(shape, spacing)
                 return True
+
+    def _flush_formation(self) -> None:
+        with self._preset_lock:
+            with self._command_lock:
+                request, self._pending_formation = self._pending_formation, None
+                if request is None or request.flight != self._formation_flight:
+                    return
+            self._send_formation(request.flight.sequence, request.shape)
+
+    def _send_formation(self, sequence: int, shape: str) -> bool:
+        try:
+            self._feeds.post_wingman_goal(
+                {"kind": "formation", "sequence": sequence, "formation": shape}
+            )
+        except AircraftLayerError as exc:
+            logger.warning("formation request not sent: %s", exc)
+            return False
+        return True
 
     def _send(self, brain: Wingbrain) -> None:
         if self._sequence is None or (

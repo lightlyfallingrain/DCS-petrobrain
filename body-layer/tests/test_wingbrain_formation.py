@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
-from test_wingbrain_lifecycle import _roster
+from test_wingbrain_lifecycle import _roster, _stop
 from test_wingbrain_radio import _M_PER_DEG_LAT, PlayerFeeds, Radio, _manager, _poll
 
 from belief.contacts import ContactStore
@@ -234,6 +236,152 @@ def _lua_do(
     return result.lines
 
 
+def test_native_lua_preset_sends_only_latest_request_on_poll(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 2)
+    feeds = PlayerFeeds()
+    manager = _manager(feeds, "Two", "Three")
+    assert _lua_do(
+        tmp_path,
+        manager,
+        """
+        wingman.set_formation("wedge")
+        say(wingman.get_formation().shape)
+        wingman.set_formation("echelon left")
+        say(wingman.get_formation().shape)
+        wingman.set_formation("echelon right")
+        say(wingman.get_formation().shape)
+        """,
+    ) == ["wedge", "echelon left", "echelon right"]
+    assert feeds.sent == []
+    now = _poll(manager, 0)
+    _poll(manager, now)
+    assert feeds.sent == [
+        {"kind": "formation", "sequence": 1, "formation": "echelon right"}
+    ]
+
+
+@pytest.mark.parametrize("change", ["mission", "roster", "link", "stop"])
+def test_pending_lua_preset_respects_flight_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 0)
+    feeds = PlayerFeeds()
+    manager = _manager(feeds, "Two", "Three")
+    script = 'wingman.set_formation("wedge"); say("accepted")'
+    assert _lua_do(tmp_path, manager, script, recipients=frozenset({2})) != ["accepted"]
+    assert _lua_do(tmp_path, manager, script, sequence=2) != ["accepted"]
+    now = _poll(manager, 0)
+    assert feeds.sent == []
+    assert _lua_do(tmp_path, manager, script, recipients=frozenset({2, 3})) == [
+        "accepted"
+    ]
+    assert feeds.sent == []
+
+    assert feeds.roster is not None
+    if change == "mission":
+        feeds.roster = {**feeds.roster, "sequence": 2}
+        manager.poll(2, now + 1)
+    elif change == "roster":
+        feeds.roster = _roster(1, ("Two", "Mi-24P", False))
+        _poll(manager, now)
+    elif change == "link":
+        feeds.down = True
+        now = _poll(manager, now)
+        feeds.down = False
+        _poll(manager, now)
+    else:
+        feeds.roster = _stop(1)
+        _poll(manager, now)
+    assert feeds.sent == []
+
+
+@pytest.mark.parametrize("radio_delivered", [True, False])
+def test_radio_preset_supersedes_an_older_lua_request_on_delivery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    radio_delivered: bool,
+) -> None:
+    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 2)
+    feeds = PlayerFeeds()
+    manager = _manager(feeds, "Two", "Three")
+    radio = Radio(DEFAULT_RULES_DIR, manager)
+    assert _lua_do(tmp_path, manager, 'wingman.set_formation("echelon right")') == []
+    feeds.down = not radio_delivered
+    radio.radio.receive(
+        RadioCommand(
+            "Flight, formation wedge",
+            "wingman_formation",
+            {"formation": "wedge"},
+            frozenset({2, 3}),
+            addressee="flight",
+        )
+    )
+    feeds.down = False
+    expected_shape = "wedge" if radio_delivered else "echelon right"
+    assert radio.said == [
+        "Two, Requested wedge formation."
+        if radio_delivered
+        else "Two, Unable to send formation request.",
+        "Three.",
+    ]
+    assert _lua_do(tmp_path, manager, "say(wingman.get_formation().shape)") == [
+        expected_shape
+    ]
+    _poll(manager, 0)
+    assert feeds.sent == [
+        {"kind": "formation", "sequence": 1, "formation": expected_shape}
+    ]
+
+
+def test_lua_preset_can_change_while_radio_transport_is_in_progress(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 2)
+    feeds = PlayerFeeds()
+    manager = _manager(feeds, "Two", "Three")
+    sending = Event()
+    release = Event()
+    post = feeds.post_wingman_goal
+
+    def send(message: dict[str, object]) -> None:
+        if message["formation"] == "wedge":
+            sending.set()
+            assert release.wait(5)
+        post(message)
+
+    monkeypatch.setattr(feeds, "post_wingman_goal", send)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        radio_result = workers.submit(manager.request_formation, "wedge")
+        try:
+            assert sending.wait(2)
+            lua_result = workers.submit(
+                _lua_do,
+                tmp_path,
+                manager,
+                'wingman.set_formation("echelon left"); say(wingman.get_formation().shape)',
+            )
+            assert lua_result.result(timeout=2) == ["echelon left"]
+            assert feeds.sent == []
+        finally:
+            release.set()
+        assert radio_result.result(timeout=2)
+
+    assert _lua_do(tmp_path, manager, "say(wingman.get_formation().shape)") == [
+        "echelon left"
+    ]
+    _poll(manager, 0)
+    assert feeds.sent == [
+        {"kind": "formation", "sequence": 1, "formation": "wedge"},
+        {"kind": "formation", "sequence": 1, "formation": "echelon left"},
+    ]
+
+
 def test_lua_formation_round_trip_detach_and_rejoin(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -268,7 +416,8 @@ def test_lua_formation_round_trip_detach_and_rejoin(
         "45",
     ]
     now = _poll(manager, now)
-    assert feeds.sent[-1] == {
+    follows = [message for message in feeds.sent if message["kind"] == "follow"]
+    assert follows[-1] == {
         "sequence": 1,
         "number": 2,
         "goal_id": manager.wingbrains[0].goal_id,

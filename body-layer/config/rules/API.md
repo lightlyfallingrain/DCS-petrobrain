@@ -918,8 +918,10 @@ Spacing defaults to `"normal"`. The Mode 1 four-ship also accepts `"tight"`
 and `"spread"`. Selecting a preset restores its offsets, retaining explicit
 lead assignments and detach state.
 
-The setter returns an action result. The getter returns a table with
-`shape` and `spacing` when the selected preset is known.
+The setter returns an action result when the request is accepted.
+For native formation, the crew poll sends the latest pending Lua preset.
+The getter reports the requested `shape` and `spacing` as soon as the
+setter accepts them.
 
 ### `wingman.set_position(wingman, forward_m, right_m [, up_m])` and `wingman.get_position(wingman)`
 
