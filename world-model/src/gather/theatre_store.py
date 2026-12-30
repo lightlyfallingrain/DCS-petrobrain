@@ -22,6 +22,7 @@ from dcs_coords.projections import THEATRE_PROJECTIONS
 from dcs_data.beacons import BeaconEntry, parse_beacons_text
 from dcs_data.towns import TownEntry, parse_towns_text
 from store.models import Region
+from store.theatre import is_theatre_name
 from store.writer import create_store_if_missing
 
 from .processing import theatre_store_path
@@ -65,6 +66,8 @@ def create_theatre_store(
     `beacons.lua` and registered in this process. `ValueError` (a
     `FitRefused` among them) when the files do not parse, do not fit, or
     give no point."""
+    if not is_theatre_name(theatre):
+        raise ValueError(f"not a theatre name: {theatre[:64]!r}")
     if theatre_store_path(world_model_dir, theatre).exists():
         return False
     towns = parse_towns_text(towns_text) if towns_text is not None else []

@@ -187,11 +187,12 @@ class Gatherer:
         if names is None:
             self._trace.write("terrains", outcome="unavailable")
             return
-        self._installed_done = True
         self._trace.write("terrains", outcome="listed", terrains=len(names))
         for name in names:
             if is_theatre_name(name):
                 self._ensure_store(name)
+        # Only now: a collector lost mid-list lists again next step.
+        self._installed_done = True
 
     def _ensure_store(self, theatre: str) -> bool:
         """`theatre`'s store exists and its projection is usable in this

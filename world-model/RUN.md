@@ -1,15 +1,20 @@
 # Running the World Model
 
-Keeps a queryable geographic model of each DCS theatre (heights, terrain type, ridges and valleys,
-settlements, roads, airfields, navaids, place names) in `<theatre>-full.sqlite`, filled from DCS
-while you fly. Nothing needs downloading or building first.
+Keeps a queryable geographic model of each installed DCS terrain (heights, terrain type, ridges
+and valleys, settlements, roads, airfields, navaids, place names) in `<theatre>-full.sqlite`,
+filled from DCS while you fly. Nothing needs downloading or building first, and no terrain needs
+registering (WM-M17).
 
 ```
  default                                    optional (§5)
  fresh clone ─► gather (flight) ─► <theatre>-full.sqlite ◄─ OSM import
-                                   (created empty            forest and other landcover,
-                                    when missing)            water, coastline, OSM names
+                                   (made from the terrain's  forest and other landcover,
+                                    towns.lua + beacons.lua) water, coastline, OSM names
 ```
+
+- **Needs the DCS install path:** the collector serves each terrain's `towns.lua` and
+  `beacons.lua` read-only (`--dcs-install`, set by `run-aircraft-layer.sh` from `DCS_INSTALL_PATH`
+  in `run-scripts/petrobrain.env`). Without it no store is made, and body-layer refuses the player.
 
 - **Where this runs:** gather and the API run on the Mac beside body-layer
   (`~/dcs-petrobrain-world-models/`); DCS answers through the collector on the Windows box.
@@ -53,9 +58,18 @@ already holds never again. While one call takes longer than `--frame-budget-ms` 
 asks for 410 m parts instead. Answers go to `<theatre>-full-probe.sqlite` beside the theatre store,
 which the API then answers from. Design: `plans/wm-m12/plan.md`.
 
+**The theatre store (WM-M17).** As soon as the collector answers, gather makes
+`<theatre>-full.sqlite` for every installed terrain that has none, so body-layer finds one at
+mission start; a theatre first seen in a mission gets one then. Its region is the terrain's
+`towns.lua` places and `beacons.lua` navaids plus 30 km. A terrain outside the
+`dcs_coords` registry gets its projection fitted from `beacons.lua`'s position/lat-lon pairs and
+stored with it; a fit worse than 1 m is refused, logged, and the theatre stays unknown (retried
+next mission). The first start after installing a terrain takes a moment longer. At each mission
+start gather asks the collector once whether `towns.lua` or `beacons.lua` changed (a DCS update);
+only a changed file is read and stored again, whatever its entry count.
+
 From the gathered heights the same process derives ridge and valley lines (WM-M13) into
-`<theatre>-full.sqlite`, creating that store, empty but for its region, when missing; at start it
-creates it for every registered theatre, so body-layer finds one at mission start. A 11.1 km snail
+`<theatre>-full.sqlite`. A 11.1 km snail
 cell is processed once its heights and 2 km around are in; its lines are judged over 5 km more and
 cut to the cell. Lines that may continue into ungathered terrain are tagged `provisional` and
 replaced as gathering fills the gap. Design: `plans/wm-m13/plan.md`.
@@ -64,9 +78,8 @@ Between height requests it searches each gathered cell's scenery objects (WM-M14
 `world.searchObjects` box per cell, its parts one depth deeper when a city overflows the cap,
 raw type names into the probe store. Every 30 s it links buildings (type names holding HOUSE,
 BUILDING, BLOCK, COMERCIAL/COMMERCIAL, INDUSTRIAL or WAREHOUSE) within 150 m into settlement
-outlines in `<theatre>-full.sqlite`, named from the theatre's `towns.lua`, which the collector
-serves read-only from the DCS install (`--dcs-install`, set by `run-aircraft-layer.sh` from
-`DCS_INSTALL_PATH`). An outline whose surroundings are not all searched yet is `provisional`.
+outlines in `<theatre>-full.sqlite`, named from the theatre's `towns.lua`. An outline whose
+surroundings are not all searched yet is `provisional`.
 `--no-scenery` gathers heights only. Design: `plans/wm-m14/plan.md`.
 
 Roads, airfields and navaids come from DCS too (WM-M15). Each gathered cell's lattice points are
@@ -157,7 +170,8 @@ the clip box (`--strategy=smart` pulls in whole relations such as borders); that
 
 ### 5.2 Import
 
-Stop the gather process first (both write the theatre store). From `run-scripts/`:
+The store must exist: gather makes it (§2). Stop the gather process first (both write the theatre
+store). From `run-scripts/`:
 
 ```bash
 ./run-world-osm-import.sh syria /path/to/syria-theatre.osm.pbf
@@ -183,6 +197,9 @@ Same steps, with these extracts (from Geofabrik) and clip boxes
 | Afghanistan | `asia/`: afghanistan, iran, pakistan, tajikistan, turkmenistan, uzbekistan | `59.8920,28.4585,75.5807,39.2511` |
 | Caucasus | armenia, azerbaijan, georgia, north-caucasus-fed-district, south-fed-district, turkey | `35.8314,40.5298,46.6988,46.0123` |
 | Kola | finland, northwestern-fed-district, norway, sweden | `7.7852,63.8203,42.6509,71.3246` |
+
+Another terrain: the import clips to the store's own region; take a clip box a little wider than
+its lat/lon extent.
 
 ---
 

@@ -54,14 +54,14 @@ mission start.
   the union of `towns.lua` (projected) and `beacons.lua` points, padded 30 km per side
   (`derive_afghanistan_full_region.py`'s method). `towns.py`/`airfields.py` clip to the store's
   region row. `REGIONS` remains for the deprecated build and the OSM import.
-- **D5 — Projection row in the store.** New additive table `projection` (one row: tmerc params,
-  source, residual); created with the store, absent in old stores (registered theatres need none).
-  No `SCHEMA_VERSION` bump.
+- **D5 — Projection in the store's `meta` table** (key `projection`, JSON;
+  `store.theatre`), written with the store; absent in registered theatres' stores. No DDL change,
+  no `SCHEMA_VERSION` bump. Validation is shared: `dcs_coords.projections.params_from_mapping`.
 - **D6 — No per-theatre counts.** `EXPECTED_TOWN_COUNT`/`EXPECTED_BEACON_COUNT` removed; the
   parsers stay strict per line and reject an empty table.
 - **D7 — Refresh by HTTP conditional GET.** Collector answers `Last-Modified` and honours
-  `If-Modified-Since` (one `stat` per file). Each gathered source row records the file's
-  `Last-Modified`. At each mission start (theatre session start in `Gatherer`), one request per
+  `If-Modified-Since` (one `stat` per file; `304` only for the same second). The store's `meta`
+  records each file's `Last-Modified` (`dcs_file:<name>`). At each mission start (theatre session start in `Gatherer`), one request per
   file: `304` → nothing; `200` → replace that source's rows (`replace_features_by_ref_prefix`,
   existing) and re-name settlements (`mark_stored`). Navaids no longer skip when any navaid exists.
   Projection and region are not refitted.
@@ -69,8 +69,11 @@ mission start.
   - world-model API `TheatreRegistry.resolve` and body-layer's mission-start guard: theatre name
     regex before any path (security ordering kept), then store open, then register its
     projection row; missing row on an unregistered theatre → existing refusal path.
-  - world-model API `GET /projection?theatre=<t>`; mission-interpreter registers it once per
-    theatre before converting (still in-process math; params are world data).
+  - world-model API `GET /projection?theatre=<t>` (multi-theatre mode); mission-interpreter's
+    `coords` fetches it once per theatre before converting (still in-process math; params are
+    world data); a failed fetch retries after 60 s.
+  - OSM import clips to the store's region (no `REGIONS`), so it works on any terrain; it needs
+    the gathered store.
   - body-layer `_THEATRE_UTM_ZONES`/`_THEATRE_MGRS_BANDS` derived from the region row's corners
     through the projection; tests show equality with today's tables for the four theatres.
 
