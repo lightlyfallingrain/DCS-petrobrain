@@ -64,13 +64,13 @@ class TerrainFilesMixin:
         return installed
 
     def dcs_file(
-        self, theatre: str, name: str, if_modified_since: str | None = None
+        self, theatre: str, name: str, if_none_match: str | None = None
     ) -> DcsFile | str | None:
         getter = getattr(self, name.replace(".lua", "_lua"), None)
         text = getter(theatre) if getter is not None else None
         if text is None:
             return None
         version: str = getattr(self, "file_version", "v1")
-        if if_modified_since is not None and if_modified_since == version:
+        if if_none_match is not None and if_none_match == version:
             return UNCHANGED
         return DcsFile(text, version)

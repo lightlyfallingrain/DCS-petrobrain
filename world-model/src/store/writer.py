@@ -208,6 +208,25 @@ def create_store_if_missing(
     return True
 
 
+def delete_features_of_source(
+    conn: sqlite3.Connection, source_name: str, kind: str | None = None
+) -> int:
+    """Delete the features of every source named `source_name` (of `kind`
+    only, when given), uncommitted; the count deleted."""
+    query = (
+        "SELECT feature.id FROM feature JOIN source ON source.id = feature.source_id "
+        "WHERE source.name = ?"
+    )
+    params: tuple[str, ...] = (source_name,)
+    if kind is not None:
+        query += " AND feature.kind = ?"
+        params += (kind,)
+    stale = [(row[0],) for row in conn.execute(query, params)]
+    conn.executemany("DELETE FROM feature_bbox WHERE id = ?", stale)
+    conn.executemany("DELETE FROM feature WHERE id = ?", stale)
+    return len(stale)
+
+
 def replace_features_by_ref_prefix(
     conn: sqlite3.Connection,
     source_id: int,

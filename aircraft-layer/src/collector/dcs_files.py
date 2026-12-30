@@ -3,11 +3,14 @@
 world-model runs on another machine and has no DCS install; it asks the
 collector which terrains are installed and, per terrain, for `towns.lua`
 (named places) and `beacons.lua` (navaids, WM-M15), each mission start with
-the version it holds (WM-M17: `Last-Modified` / `If-Modified-Since`, one
-`stat` per file when unchanged). Only the fixed file names below are
-served, and only from `<install>/Mods/terrains/<theatre>/`: the theatre is
-checked to be a plain name and the resolved path must stay under
-`Mods/terrains`. The install is never written.
+the version it holds (WM-M17: `ETag` / `If-None-Match`, from the file's
+nanosecond modification time and size, so a rewrite within the same second
+still counts; one `stat` per file when unchanged). Only the fixed file
+names below are served, and only from `<install>/Mods/terrains/<theatre>/`:
+the theatre is checked to be a plain name, matched to its folder ignoring
+case (DCS's mission theatre name and the folder name may differ in case),
+and the resolved path must stay under `Mods/terrains`. The install is
+never written.
 """
 
 from __future__ import annotations
@@ -55,14 +58,15 @@ def list_terrains(install: Path) -> list[str]:
     return names[:MAX_TERRAINS]
 
 
-def terrain_file_mtime(install: Path, theatre: str, name: str) -> int:
-    """Whole seconds of `name`'s modification time, or
+def terrain_file_etag(install: Path, theatre: str, name: str) -> str:
+    """`name`'s HTTP entity tag: nanosecond modification time and size, or
     `DcsFileUnavailable`."""
     path = _terrain_file(install, theatre, name)
     try:
-        return int(path.stat().st_mtime)
+        stat = path.stat()
     except OSError as exc:
         raise DcsFileUnavailable(f"{theatre}/{name}: {exc}") from exc
+    return f'"{stat.st_mtime_ns}-{stat.st_size}"'
 
 
 def _terrain_file(install: Path, theatre: str, name: str) -> Path:
@@ -70,10 +74,25 @@ def _terrain_file(install: Path, theatre: str, name: str) -> Path:
     if relative is None or _THEATRE_RE.fullmatch(theatre) is None:
         raise DcsFileUnavailable(f"not served: {theatre[:64]!r}/{name[:64]!r}")
     terrains = (install / "Mods" / "terrains").resolve()
-    path = terrains.joinpath(theatre, *relative).resolve()
+    path = terrains.joinpath(_folder(terrains, theatre), *relative).resolve()
     if not path.is_relative_to(terrains):
         raise DcsFileUnavailable(f"outside the terrains folder: {theatre!r}/{name!r}")
     return path
+
+
+def _folder(terrains: Path, theatre: str) -> str:
+    """The terrain folder named `theatre`, ignoring case; `theatre` itself
+    when there is none (the path is then missing)."""
+    if terrains.joinpath(theatre).is_dir():
+        return theatre
+    wanted = theatre.casefold()
+    try:
+        for entry in terrains.iterdir():
+            if entry.name.casefold() == wanted and entry.is_dir():
+                return entry.name
+    except OSError:
+        pass
+    return theatre
 
 
 def read_terrain_file(install: Path, theatre: str, name: str) -> bytes:

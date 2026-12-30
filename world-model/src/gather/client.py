@@ -3,7 +3,7 @@ start (theatre, sequence), ownship, the `gather`, `scenery`, `roads` and
 `airbases` request/answer pairs (`aircraft-layer/src/schema/gather.py`,
 `scenery.py` and `roads_airbases.py` own the wire), and from the DCS
 install the installed terrains and a terrain's `towns.lua`/`beacons.lua`,
-asked with `If-Modified-Since` so an unchanged file is not sent (WM-M17)."""
+asked with `If-None-Match` so an unchanged file is not sent (WM-M17)."""
 
 import json
 import math
@@ -34,8 +34,8 @@ class MissionStart:
 @dataclass(frozen=True)
 class DcsFile:
     text: str
-    #: The collector's `Last-Modified`, sent back as `If-Modified-Since`.
-    last_modified: str | None
+    #: The collector's `ETag`, sent back as `If-None-Match`.
+    etag: str | None
 
 
 #: `dcs_file`'s answer when the file is unchanged since the version given.
@@ -261,15 +261,15 @@ class CollectorClient:
         )
 
     def dcs_file(
-        self, theatre: str, name: str, if_modified_since: str | None = None
+        self, theatre: str, name: str, if_none_match: str | None = None
     ) -> DcsFile | str | None:
         """The terrain's file `name` (`towns.lua`, `beacons.lua`);
         `UNCHANGED` when the collector says it is unchanged since
-        `if_modified_since`; `None` when not served (no `--dcs-install`, no
+        `if_none_match`; `None` when not served (no `--dcs-install`, no
         such file, or not text)."""
         headers = {}
-        if if_modified_since is not None:
-            headers["If-Modified-Since"] = if_modified_since
+        if if_none_match is not None:
+            headers["If-None-Match"] = if_none_match
         request = urllib.request.Request(
             f"{self._base}/dcs_files/{urllib.parse.quote(theatre)}/{name}",
             headers=headers,
@@ -277,7 +277,7 @@ class CollectorClient:
         try:
             with urllib.request.urlopen(request, timeout=self._timeout_s) as resp:
                 data: bytes = resp.read(_TEXT_MAX_BYTES + 1)
-                last_modified = resp.headers.get("Last-Modified")
+                etag = resp.headers.get("ETag")
         except urllib.error.HTTPError as exc:
             if exc.code == 304:
                 return UNCHANGED
@@ -292,9 +292,9 @@ class CollectorClient:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             return None
-        if last_modified is not None and len(last_modified) > 64:
-            last_modified = None
-        return DcsFile(text, last_modified)
+        if etag is not None and len(etag) > 64:
+            etag = None
+        return DcsFile(text, etag)
 
     def latest_gather(self) -> GatherAnswer | None:
         answer = self._call("/gather/latest")

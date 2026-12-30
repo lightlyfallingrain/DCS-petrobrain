@@ -26,7 +26,7 @@ mission start.
  collector (Windows, DCS install read-only)            world-model gather (startup + mission)
  GET /dcs_files/            ─► installed terrains ──► for each: ensure_theatre_store
  GET /dcs_files/<t>/beacons.lua ─┐                      registered? registry projection
- GET /dcs_files/<t>/towns.lua  ──┴► (If-Modified-Since)  else fit_projection(beacon pairs) ──┐
+ GET /dcs_files/<t>/towns.lua  ──┴► (If-None-Match)      else fit_projection(beacon pairs) ──┐
                                                          region = towns ∪ beacons + 30 km    │
                                                          store: region row + projection row ◄┘
  mission start: one conditional GET per file ─► 304: nothing │ 200: re-ingest, rename settlements
@@ -59,9 +59,9 @@ mission start.
   no `SCHEMA_VERSION` bump. Validation is shared: `dcs_coords.projections.params_from_mapping`.
 - **D6 — No per-theatre counts.** `EXPECTED_TOWN_COUNT`/`EXPECTED_BEACON_COUNT` removed; the
   parsers stay strict per line and reject an empty table.
-- **D7 — Refresh by HTTP conditional GET.** Collector answers `Last-Modified` and honours
-  `If-Modified-Since` (one `stat` per file; `304` only for the same second). The store's `meta`
-  records each file's `Last-Modified` (`dcs_file:<name>`). At each mission start (theatre session start in `Gatherer`), one request per
+- **D7 — Refresh by HTTP conditional GET.** Collector answers an `ETag` (nanosecond mtime and
+  size) and honours `If-None-Match` (one `stat` per file). The store's `meta` records each file's
+  `ETag` (`dcs_file:<name>`). At each mission start (theatre session start in `Gatherer`), one request per
   file: `304` → nothing; `200` → replace that source's rows (`replace_features_by_ref_prefix`,
   existing) and re-name settlements (`mark_stored`). Navaids no longer skip when any navaid exists.
   Projection and region are not refitted.
@@ -84,7 +84,7 @@ mission start.
    cases.
 2. world-model: counts removed, `projection` table, region + projection at store creation,
    gather startup over installed terrains, conditional refresh, API resolve + `/projection`.
-3. aircraft-layer collector: `GET /dcs_files/` listing, `Last-Modified`/`If-Modified-Since`.
+3. aircraft-layer collector: `GET /dcs_files/` listing, `ETag`/`If-None-Match`, folder matched ignoring case.
 4. body-layer guard + derived zones/bands; mission-interpreter registration.
 5. Docs: RUN.md (any terrain), dcs-coords README, roadmap close-out.
 

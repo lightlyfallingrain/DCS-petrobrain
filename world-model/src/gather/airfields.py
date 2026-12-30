@@ -32,10 +32,16 @@ from store.models import Source, StoredFeature
 from store.reader import load_only_region
 from store.schema import check_schema_version
 from store.theatre import set_file_version
-from store.writer import insert_source, replace_features_by_ref_prefix
+from store.writer import (
+    delete_features_of_source,
+    insert_source,
+    replace_features_by_ref_prefix,
+)
 
 AIRBASES_SOURCE_NAME = "DCS world.getAirbases (via the collector)"
 BEACONS_SOURCE_NAME = "DCS beacons.lua (via the collector)"
+#: The deprecated full build's source for the same file (`build.pipeline`).
+LEGACY_BEACONS_SOURCE_NAME = "beacons.lua"
 BEACONS_FILE_NAME = "beacons.lua"
 #: `Airbase.Category.AIRDROME`: every base built into the theatre (P1: all
 #: 225 on Syria, with and without runways).
@@ -171,7 +177,7 @@ def store_navaids(
 ) -> int:
     """Parse `text` as the theatre's `beacons.lua`, replace the store's
     gathered navaids, clipped to the store's region, then record the file's
-    `version` (its `Last-Modified`); the count written. `ValueError` when
+    `version` (its `ETag`); the count written. `ValueError` when
     it does not parse (`parse_beacons_text`'s strict checks) or the store
     has no region."""
     entries = parse_beacons_text(text)
@@ -195,6 +201,9 @@ def store_navaids(
             source_id,
         )
         navaids = [f for f in features if f.kind == "navaid"]
+        # A store from the deprecated full build holds the same navaids
+        # under its own source; the refreshed file replaces them too.
+        delete_features_of_source(store, LEGACY_BEACONS_SOURCE_NAME, "navaid")
         replace_features_by_ref_prefix(store, source_id, "", navaids)
         set_file_version(store, BEACONS_FILE_NAME, version)
     finally:

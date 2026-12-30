@@ -295,11 +295,13 @@ def test_trace_records_a_served_cell(tmp_path: Path) -> None:
     assert [r["event"] for r in records] == [
         "terrains",
         "session",
+        "towns",
+        "beacons",
         "plan",
         "request",
         "answer",
     ]
-    plan, request, answer = records[2:]
+    plan, request, answer = records[4:]
     assert plan["speed_mps"] == 0.0 and plan["lead_m"] == 0.0
     assert plan["head"][0] == _leaf(X0, Z0)  # type: ignore[index]
     assert request["cell"] == answer["cell"] == _leaf(X0, Z0)
@@ -325,6 +327,8 @@ def test_trace_records_timeouts_and_collapses_repeated_idles(tmp_path: Path) -> 
         "idle",
         "terrains",
         "session",
+        "towns",
+        "beacons",
         "plan",
         "request",
         "timeout",

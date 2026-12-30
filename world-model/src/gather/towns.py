@@ -18,9 +18,15 @@ from store.models import Source
 from store.reader import load_only_region
 from store.schema import check_schema_version
 from store.theatre import set_file_version
-from store.writer import insert_source, replace_features_by_ref_prefix
+from store.writer import (
+    delete_features_of_source,
+    insert_source,
+    replace_features_by_ref_prefix,
+)
 
 SOURCE_NAME = "DCS towns.lua (via the collector)"
+#: The deprecated full build's source for the same file (`build.pipeline`).
+LEGACY_SOURCE_NAME = "towns.lua"
 FILE_NAME = "towns.lua"
 
 
@@ -29,7 +35,7 @@ def store_towns(
 ) -> int:
     """Parse `text` and replace the store's `towns.lua` places, clipped to
     the store's region, then record the file's `version` (its
-    `Last-Modified`); the count written. `ValueError` when the text does
+    `ETag`); the count written. `ValueError` when the text does
     not parse as `towns.lua` (`parse_towns_text`'s strict checks) or the
     store has no region. `theatre` must be convertible."""
     entries = parse_towns_text(text)
@@ -49,6 +55,9 @@ def store_towns(
             region.half_extent_z_m,
             source_id,
         )
+        # A store from the deprecated full build holds the same places under
+        # its own source; the refreshed file replaces them too.
+        delete_features_of_source(store, LEGACY_SOURCE_NAME)
         replace_features_by_ref_prefix(store, source_id, "", features)
         set_file_version(store, FILE_NAME, version)
     finally:

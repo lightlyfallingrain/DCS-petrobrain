@@ -21,9 +21,11 @@ from test_gather_settlements import _towns_text
 import dcs_coords
 from dcs_coords import has_projection, wgs84_to_dcs
 from dcs_coords.projections import THEATRE_PROJECTIONS
+from gather import airfields, towns
 from gather.processing import theatre_store_path
 from gather.runner import Gatherer, GatherSettings
 from gather.theatre_store import REGION_PAD_M, create_theatre_store
+from store.models import Source
 from store.reader import load_only_region
 from store.theatre import (
     PROJECTION_KEY,
@@ -31,6 +33,7 @@ from store.theatre import (
     load_projection,
     register_store_projection,
 )
+from store.writer import insert_source
 
 NEW = "Elsewhere"
 _POINTS = [
@@ -218,3 +221,88 @@ def test_a_failed_terrain_is_tried_again_at_the_next_mission(tmp_path: Path) -> 
     gatherer.step()
     gatherer.close()
     assert theatre_store_path(tmp_path, NEW).exists()
+
+
+def test_the_mission_spelling_of_a_terrain_name_is_adopted(tmp_path: Path) -> None:
+    """A store made from the folder name answers a mission naming the
+    terrain in another case: body-layer and the API match its region."""
+    collector = _serving(_GatherCollector(theatre=None))
+    collector.installed = ["ELSEWHERE"]  # type: ignore[attr-defined]
+    gatherer = Gatherer(
+        collector,  # type: ignore[arg-type]
+        tmp_path,
+        GatherSettings(scenery=False, roads=False, airfields=False),
+    )
+    gatherer.step()
+    path = theatre_store_path(tmp_path, NEW)
+    store = sqlite3.connect(path)
+    assert load_only_region(store).theatre == "ELSEWHERE"  # type: ignore[union-attr]
+    store.close()
+
+    collector.theatre_name = NEW  # type: ignore[attr-defined]
+    gatherer.step()
+    gatherer.close()
+    store = sqlite3.connect(path)
+    assert load_only_region(store).theatre == NEW  # type: ignore[union-attr]
+    store.close()
+    assert has_projection(NEW)
+
+
+def test_terrain_files_are_checked_without_ownship_or_their_gathering(
+    tmp_path: Path,
+) -> None:
+    collector = _serving(_GatherCollector(theatre=NEW))
+    collector.position = None  # type: ignore[attr-defined]
+    gatherer = Gatherer(
+        collector,  # type: ignore[arg-type]
+        tmp_path,
+        GatherSettings(scenery=False, roads=False, airfields=False),
+    )
+    assert gatherer.step() is None
+    gatherer.close()
+    path = theatre_store_path(tmp_path, NEW)
+    store = sqlite3.connect(path)
+    assert file_version(store, "towns.lua") == "v1"
+    assert file_version(store, "beacons.lua") == "v1"
+    store.close()
+    assert count_kind(path, "named_place") == 2
+    assert count_kind(path, "navaid") == len(_POINTS)
+
+
+def _relabel(path: Path, source_name: str, legacy: str) -> None:
+    """Make the rows `source_name` wrote look like the deprecated build's."""
+    store = sqlite3.connect(path)
+    store.execute("UPDATE source SET name = ? WHERE name = ?", (legacy, source_name))
+    store.commit()
+    store.close()
+
+
+def test_a_refresh_replaces_the_full_builds_rows_and_keeps_others(
+    tmp_path: Path,
+) -> None:
+    assert create_theatre_store(tmp_path, NEW, _TOWNS, _BEACONS)
+    path = theatre_store_path(tmp_path, NEW)
+    assert towns.store_towns(path, NEW, _TOWNS) == 2
+    assert airfields.store_navaids(path, NEW, _BEACONS) == len(_POINTS)
+    _relabel(path, towns.SOURCE_NAME, towns.LEGACY_SOURCE_NAME)
+    _relabel(path, airfields.BEACONS_SOURCE_NAME, airfields.LEGACY_BEACONS_SOURCE_NAME)
+    store = sqlite3.connect(path)
+    other = insert_source(store, Source("OpenStreetMap", "", "", "", ""))
+    store.execute(
+        "UPDATE feature SET source_id = ? WHERE id = "
+        "(SELECT MIN(id) FROM feature WHERE kind = 'named_place')",
+        (other,),
+    )
+    # The full build's beacons source also held airfields: they stay.
+    store.execute(
+        "UPDATE feature SET kind = 'airfield' WHERE id = "
+        "(SELECT MIN(id) FROM feature WHERE kind = 'navaid')"
+    )
+    store.commit()
+    store.close()
+
+    towns.store_towns(path, NEW, _towns_text([("Qaryat", 34.6, 36.9)]))
+    airfields.store_navaids(path, NEW, _beacons_text(_POINTS[:9]))
+    assert count_kind(path, "named_place") == 1 + 1
+    assert count_kind(path, "navaid") == 9
+    assert count_kind(path, "airfield") == 1

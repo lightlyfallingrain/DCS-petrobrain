@@ -337,27 +337,34 @@ def test_dcs_files_route_lists_terrains_and_answers_unchanged_files(
     server: tuple[TelemetryAPIServer, LineOfSightCache, _RecordingSender],
     tmp_path: Path,
 ) -> None:
-    """WM-M17: `Last-Modified` on a file, `304` when asked with it, the file
-    again once it changed."""
+    """WM-M17: an `ETag` on a file, `304` when asked with it, the file again
+    once it changed -- also within the same second, and through the
+    folder matched ignoring case."""
     api, _cache, _sender = server
     status, body = _request(api, "/dcs_files/", None)
     assert (status, json.loads(body)) == (200, {"terrains": ["Syria"]})
 
-    url = f"http://127.0.0.1:{api.port}/dcs_files/Syria/towns.lua"
+    url = f"http://127.0.0.1:{api.port}/dcs_files/syria/towns.lua"
     with urllib.request.urlopen(url) as resp:
-        last_modified = resp.headers["Last-Modified"]
-    assert last_modified
-    request = urllib.request.Request(url, headers={"If-Modified-Since": last_modified})
+        etag = resp.headers["ETag"]
+    assert etag
+    request = urllib.request.Request(url, headers={"If-None-Match": etag})
     with pytest.raises(urllib.error.HTTPError) as unchanged:
         urllib.request.urlopen(request)
     assert unchanged.value.code == 304
 
+    # Rewritten 0.8 s later within the same whole second.
     path = tmp_path / "Mods" / "terrains" / "Syria" / "map" / "towns.lua"
     stat = path.stat()
-    os.utime(path, (stat.st_atime, stat.st_mtime + 3600))
+    second = stat.st_mtime_ns // 1_000_000_000 * 1_000_000_000
+    os.utime(path, ns=(stat.st_atime_ns, second + 100_000_000))
+    with urllib.request.urlopen(request) as resp:
+        first = resp.headers["ETag"]
+    os.utime(path, ns=(stat.st_atime_ns, second + 900_000_000))
+    request = urllib.request.Request(url, headers={"If-None-Match": first})
     with urllib.request.urlopen(request) as resp:
         assert resp.status == 200
-        assert resp.headers["Last-Modified"] != last_modified
+        assert resp.headers["ETag"] != first
 
 
 def test_dcs_files_route_without_an_install() -> None:

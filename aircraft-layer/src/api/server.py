@@ -87,9 +87,9 @@ swallow) -- except the audio paths, below.
 - `GET /dcs_files/` -- `{"terrains": [...]}`, the installed terrain
   folders (WM-M17). `GET /dcs_files/<theatre>/towns.lua` (named places) and
   `beacons.lua` (navaids, WM-M15) -- read from the DCS install
-  (`collector.dcs_files`, read-only), with `Last-Modified`; `304` when
-  `If-Modified-Since` names the same second; `404` when not served or
-  missing, `503` without `--dcs-install`.
+  (`collector.dcs_files`, read-only), with an `ETag`; `304` when
+  `If-None-Match` names it; `404` when not served or missing, `503`
+  without `--dcs-install`.
 - `POST /command/wingman` -- one WB-3 wingman goal (`schema.wingman_command`)
   to the mission-start Hook's listener.
 - `POST /command/message` `{"text"}` -- one DCS on-screen text message
@@ -135,7 +135,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import email.utils
 import json
 import logging
 import math
@@ -183,7 +182,7 @@ from collector.dcs_files import (
     DcsFileUnavailable,
     list_terrains,
     read_terrain_file,
-    terrain_file_mtime,
+    terrain_file_etag,
 )
 from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import EmitterTracker
@@ -1313,9 +1312,8 @@ def _make_handler(
 
         def _handle_dcs_file(self, rest: str) -> None:
             """`GET /dcs_files/` (installed terrains) and
-            `GET /dcs_files/<theatre>/<name>` with `Last-Modified`,
-            `304` when `If-Modified-Since` names that same second -- see
-            `collector.dcs_files`."""
+            `GET /dcs_files/<theatre>/<name>` with an `ETag`, `304` when
+            `If-None-Match` names it -- see `collector.dcs_files`."""
             if dcs_install is None:
                 self._respond_json(503, {"error": "DCS install not configured"})
                 return
@@ -1327,11 +1325,10 @@ def _make_handler(
                 self._respond_json(404, {"error": "not found"})
                 return
             try:
-                mtime = terrain_file_mtime(dcs_install, theatre, name)
-                last_modified = email.utils.formatdate(mtime, usegmt=True)
-                if self.headers.get("If-Modified-Since") == last_modified:
+                etag = terrain_file_etag(dcs_install, theatre, name)
+                if self.headers.get("If-None-Match") == etag:
                     self.send_response(304)
-                    self.send_header("Last-Modified", last_modified)
+                    self.send_header("ETag", etag)
                     self.end_headers()
                     return
                 body = read_terrain_file(dcs_install, theatre, name)
@@ -1342,7 +1339,7 @@ def _make_handler(
                 200,
                 "text/plain; charset=utf-8",
                 body,
-                {"Last-Modified": last_modified},
+                {"ETag": etag},
             )
 
         def _handle_command_terrain_points(self) -> None:

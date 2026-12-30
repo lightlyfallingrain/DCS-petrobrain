@@ -8,7 +8,7 @@ created. Registered theatres' stores have none: `THEATRE_PROJECTIONS`
 holds theirs, and `dcs_coords` never lets a store's override it.
 
 The same table records, per DCS terrain file the gatherer stored
-(`towns.lua`, `beacons.lua`), the `Last-Modified` it stored, so a mission
+(`towns.lua`, `beacons.lua`), the `ETag` it stored, so a mission
 start re-reads only a changed file.
 """
 
@@ -69,12 +69,25 @@ def register_store_projection(conn: sqlite3.Connection, theatre: str) -> bool:
     return has_projection(theatre)
 
 
+def adopt_theatre_name(conn: sqlite3.Connection, theatre: str) -> bool:
+    """Name the store's region `theatre` when it names the same terrain in
+    another case (a store made from the terrain folder name, a mission
+    naming it otherwise); True when renamed. The store path is the
+    lower-case name, so both already share it."""
+    row = conn.execute("SELECT name, theatre FROM region").fetchone()
+    if row is None or row[1] == theatre or str(row[1]).casefold() != theatre.casefold():
+        return False
+    conn.execute("UPDATE region SET theatre = ? WHERE name = ?", (theatre, row[0]))
+    conn.commit()
+    return True
+
+
 def _file_key(name: str) -> str:
     return f"dcs_file:{name}"
 
 
 def file_version(conn: sqlite3.Connection, name: str) -> str | None:
-    """The `Last-Modified` of the DCS terrain file `name` whose contents the
+    """The `ETag` of the DCS terrain file `name` whose contents the
     store holds; `None` when never stored, or stored without one."""
     row = conn.execute(
         "SELECT value FROM meta WHERE key = ?", (_file_key(name),)
