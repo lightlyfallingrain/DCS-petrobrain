@@ -20,9 +20,11 @@ from typing import Any
 import pytest
 from fixtures.synthetic_mission import write_synthetic_miz
 
+from dcs_coords.projections import TmercParams
 from player_intent.main import write_compact
 from schema.tags import Tagged
 from schema.understanding import SCHEMA_VERSION, MissionUnderstanding, Ownship
+from world_enrich.world_model_client import WorldModelClientError
 
 
 def _understanding() -> MissionUnderstanding:
@@ -83,6 +85,10 @@ class _FakeWorldModelClient:
         self, text: str, kinds: list[str] | None = None
     ) -> list[dict[str, Any]]:
         return []
+
+    def get_projection(self) -> TmercParams:
+        """The synthetic theatre has none (WM-M17's fetch fails loud)."""
+        raise WorldModelClientError("no projection")
 
 
 class _FakeOllamaClient:

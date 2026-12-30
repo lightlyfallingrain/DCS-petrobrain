@@ -14,7 +14,12 @@ from dcs_coords import (
     wgs84_to_dcs,
 )
 from dcs_coords.fit import FitRefused, GeoPair, fit_projection
-from dcs_coords.projections import THEATRE_PROJECTIONS, TmercParams
+from dcs_coords.projections import (
+    THEATRE_PROJECTIONS,
+    TmercParams,
+    params_from_mapping,
+    params_to_mapping,
+)
 
 #: pydcs's Mariana Islands parameters (github.com/pydcs/dcs, terrain
 #: projections), a theatre outside the registry.
@@ -171,3 +176,26 @@ def test_reregistering_replaces_cached_transform() -> None:
     )
     register_projection("MarianaIslands", shifted)
     assert dcs_to_wgs84("MarianaIslands", 0.0, 0.0) != first
+
+
+def test_params_round_trip_through_a_mapping() -> None:
+    params = THEATRE_PROJECTIONS["Kola"]
+    assert params_from_mapping(params_to_mapping(params)) == params
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"central_meridian": "21"},
+        {"false_easting": float("nan")},
+        {"scale_factor": 2.0},
+        {"central_meridian": 200},
+        {"confidence": "guessed"},
+        {"source": None},
+        {"lat_0": True},
+    ],
+)
+def test_a_malformed_mapping_is_refused(change: dict[str, object]) -> None:
+    data = {**params_to_mapping(THEATRE_PROJECTIONS["Kola"]), **change}
+    with pytest.raises(ValueError):
+        params_from_mapping(data)

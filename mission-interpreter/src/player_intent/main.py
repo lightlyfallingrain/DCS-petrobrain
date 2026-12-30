@@ -51,6 +51,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from coords import set_projection_source
 from filter.crew_available import filter_crew_available
 from filter.type_prior import derive_type_priors
 from miz.reader import read_miz
@@ -114,6 +115,11 @@ def interpret(
     crew_available = filter_crew_available(raw, own_side)
 
     world_client = WorldModelClient(base_url=world_model_url, theatre=raw.theatre)
+    set_projection_source(
+        lambda theatre: WorldModelClient(
+            base_url=world_model_url, theatre=theatre
+        ).get_projection()
+    )
     with _stage("world-model lookups (route, places)"):
         enriched = enrich_mission(crew_available, world_client)
     understanding = build_mission_understanding(enriched)

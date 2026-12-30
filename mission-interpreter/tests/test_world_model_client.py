@@ -11,6 +11,7 @@ importing world-model's real `api.server.WorldModelAPIServer` -- see
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 from collections.abc import Iterator
@@ -19,6 +20,9 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+import coords
+import dcs_coords
+from dcs_coords.projections import THEATRE_PROJECTIONS, params_to_mapping
 from world_enrich.world_model_client import WorldModelClient, WorldModelClientError
 
 _THEATRE = "TestTheatre"
@@ -37,6 +41,11 @@ _DESCRIBE_POSITION_HITS: list[str] = []
 _FIND_PLACE_BY_NAME_BODY = [
     {"name": "Jablah", "kind": "settlement", "feature_id": 1, "x": 10.0, "z": 20.0}
 ]
+
+
+_PROJECTION = params_to_mapping(
+    dataclasses.replace(THEATRE_PROJECTIONS["Syria"], confidence="fitted")
+)
 
 
 def _make_handler() -> type[BaseHTTPRequestHandler]:
@@ -67,6 +76,13 @@ def _make_handler() -> type[BaseHTTPRequestHandler]:
                     self._respond(400, {"error": "could not parse MGRS"})
                 else:
                     self._respond(200, {"x": 123.5, "z": 456.75})
+            elif parsed.path == "/projection":
+                if params.get("theatre") == "Broken":
+                    self._respond(200, {"central_meridian": "x"})
+                elif params.get("theatre") == "Elsewhere":
+                    self._respond(200, {"theatre": "Elsewhere", **_PROJECTION})
+                else:
+                    self._respond(400, {"error": "no projection"})
             elif parsed.path == "/not-json":
                 payload = b"not json"
                 self.send_response(200)
@@ -180,3 +196,52 @@ def test_describe_position_repeat_is_answered_from_the_run_cache(
 
     assert len(_DESCRIBE_POSITION_HITS) == 2
     assert second == _DESCRIBE_POSITION_BODY
+
+
+@pytest.fixture
+def empty_projections(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(dcs_coords, "_REGISTERED", {})
+    yield
+    coords.set_projection_source(None)
+    dcs_coords._dcs_to_wgs84_transformer.cache_clear()
+    dcs_coords._wgs84_to_dcs_transformer.cache_clear()
+
+
+def test_get_projection_parses_and_validates(server_url: str) -> None:
+    params = WorldModelClient(server_url, "Elsewhere").get_projection()
+    assert params.central_meridian == 39 and params.confidence == "fitted"
+    with pytest.raises(WorldModelClientError):
+        WorldModelClient(server_url, "Broken").get_projection()
+    with pytest.raises(WorldModelClientError):
+        WorldModelClient(server_url, "Nowhere").get_projection()
+
+
+@pytest.mark.usefixtures("empty_projections")
+def test_coords_convert_an_unregistered_terrain_from_world_model(
+    server_url: str,
+) -> None:
+    """WM-M17: the projection is fetched once, then converted in-process;
+    a theatre world-model has none for stays unconvertible."""
+    assert coords.position_to_mgrs("Elsewhere", 0.0, 0.0) is None
+    coords.set_projection_source(
+        lambda theatre: WorldModelClient(server_url, theatre).get_projection()
+    )
+    x, z = dcs_coords.wgs84_to_dcs("Syria", 34.6, 36.9)
+    assert coords.position_to_mgrs("Elsewhere", x, z) == coords.position_to_mgrs(
+        "Syria", x, z
+    )
+    assert coords.position_to_mgrs("Nowhere", x, z) is None
+
+
+@pytest.mark.usefixtures("empty_projections")
+def test_a_failed_projection_fetch_is_not_repeated_at_once() -> None:
+    calls: list[str] = []
+
+    def _failing(theatre: str) -> dcs_coords.projections.TmercParams:
+        calls.append(theatre)
+        raise WorldModelClientError("unreachable")
+
+    coords.set_projection_source(_failing)
+    assert coords.position_to_snail("Elsewhere", 0.0, 0.0) is None
+    assert coords.position_to_snail("Elsewhere", 0.0, 0.0) is None
+    assert calls == ["Elsewhere"]

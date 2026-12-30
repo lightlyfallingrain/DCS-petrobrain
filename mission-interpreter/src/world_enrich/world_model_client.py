@@ -38,6 +38,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
+from dcs_coords.projections import TmercParams, params_from_mapping
+
 _DEFAULT_TIMEOUT_S = 5.0
 
 
@@ -148,6 +150,19 @@ class WorldModelClient:
                 f"expected {{'clear': bool}} from /line_of_sight, got {result!r}"
             )
         return clear
+
+    def get_projection(self) -> TmercParams:
+        """`GET /projection?theatre=<theatre>` -> the theatre's projection
+        (WM-M17), for `coords` to convert in-process on a terrain absent
+        from the registry."""
+        query = urllib.parse.urlencode({"theatre": self.theatre})
+        result = self._get_json(f"/projection?{query}")
+        try:
+            return params_from_mapping(result if isinstance(result, dict) else {})
+        except ValueError as exc:
+            raise WorldModelClientError(
+                f"unusable projection from /projection: {exc}"
+            ) from exc
 
     def _get_json(self, path: str) -> Any:
         url = f"{self.base_url}{path}"
