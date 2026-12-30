@@ -53,6 +53,9 @@ return {
         },
         -- Left = pilot, right = operator (settled, `seats` above).
         slip_ball_args = { pilot = 15, operator = 94 },
+        -- Measured 2026-12-30 at 145 km/h: -0.0144 per deg of sideslip,
+        -- the Mi-24P's size (0.013) with the opposite sign.
+        slip_ball_sign = -1.0,
         cmd = { pitch = 2001, roll = 2002, pedals = 2003, collective = 2087 },
         sign = { pitch = 1.0, roll = 1.0, pedals = -1.0, collective = -1.0 },
         scale = { collective = -2.0 },

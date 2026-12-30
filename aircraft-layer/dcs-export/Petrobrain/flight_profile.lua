@@ -1118,6 +1118,9 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
     -- cannot be read from the argument before a write.
     write_bias_seed = {},
     write_bias_fast_axes = { pitch = true, roll = true },
+    -- This gauge reads 0 with the ball centred; the Mi-24P's 0.03 is its
+    -- own gauge's offset.
+    ball_centre = 0.0,
     -- The take's write is held at the captured stick position for at
     -- most this long while the trim is fitted from the argument's own
     -- settle (tau approx 0.1 s) -- the giving-up ceiling, not the

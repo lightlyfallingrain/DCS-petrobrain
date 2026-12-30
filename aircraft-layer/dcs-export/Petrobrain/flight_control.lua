@@ -78,10 +78,13 @@ local SEAT_ARGS = nil
 -- Slip-ball ADI draw args per seat (read-only, same class as `SEAT_ARGS`
 -- above -- a gauge, never written). Sourced from `DCS-Skunkworks/dcs-bios`
 -- (`aircraft-layer/research/2026-11-20-slip-ball-recon.md` finding (b)),
--- not cross-checked against this project's own installed tree. A
--- calibration readout: the values below feed only the status line, never
--- `law_*`; sign/scale is unmeasured.
+-- not cross-checked against this project's own installed tree. The pilot's
+-- feeds the estimator and the status line, the operator's the latter only.
 local SLIP_BALL_ARGS = nil
+-- The gauge's direction in the law's terms: + with + sideslip (`mode1_axes.
+-- slip_ball_sign`, 1 when absent). The law teaches its rest sideslip from
+-- the ball, so a reversed gauge runs the pedals away.
+local SLIP_BALL_SIGN = 1.0
 
 -- DCS control functions (`Scripts/Export.lua`, `iCommandPlane*`) -- the
 -- actual write channel, confirmed against the user's own DCS binding
@@ -353,6 +356,7 @@ local function configure(profile)
     local engine = ax.engine_rpm_args or {}
     SEAT_ARGS = ax.seat_args
     SLIP_BALL_ARGS = ax.slip_ball_args
+    SLIP_BALL_SIGN = ax.slip_ball_sign or 1.0
     CMD = ax.cmd
     SIGN = ax.sign
     LAW_DIR = ax.law_dir
@@ -1921,7 +1925,9 @@ local function read_estimator_raw(t, velocity_source)
         if law_is_finite(ang.y) then r_deg_s = -math.deg(ang.y) end
     end
     local ball_raw = safe_call(function() return GetDevice(0):get_argument_value(SLIP_BALL_ARGS.pilot) end)
-    if not law_is_finite(ball_raw) then
+    if law_is_finite(ball_raw) then
+        ball_raw = SLIP_BALL_SIGN * ball_raw
+    else
         ball_raw = nil
     end
 
