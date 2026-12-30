@@ -32,8 +32,7 @@ Two files under `Mods/aircraft/SA342/Cockpit/`:
   once a DCS install became reachable, and the same file class `2026-11-16-mi24p-operator-
   altimeter-recon.md` read for the Mi-24P's altimeter.
 
-Both files were read in full and parsed twice, by two independent routes, to build and cross-check
-the table below (see Checks). **114** `CreateGauge` blocks exist: **109 active**, **5 commented
+The table was parsed from both files by script, then checked by running them (see Checks). **114** `CreateGauge` blocks exist: **109 active**, **5 commented
 out** (`StickPitch`, `StickRoll`, `COLLECTIVE`, `Rudder`, `JVN_isON` -- matching the roadmap's
 existing "gauges commented out" claim for the first four, plus one more, the NVG indicator, not
 previously catalogued). Two further named arguments (`arg_int.IAS` = 51, `arg_int.Variometre` = 24)
@@ -182,6 +181,24 @@ existing BL-22 roadmap fact, not a new unit claim.
 | UNDEFINED/nil | `NADIR_fondbright` | NADIR (doppler nav) panel backlight | 0..1 | 0..1 | linear | active | `mainpanel_init.lua:173` |
 | UNDEFINED/nil | `JVN_isON` | NVG powered state (disabled both here and in arg_int.lua) | 0..1 | 0..1 | linear | COMMENTED OUT | `mainpanel_init.lua:407` |
 
+### Calibration of the gauges Mode 1 may read
+
+Needle argument value at each reading, from `mainpanel_init.lua`; interpolate between points.
+
+| Rotor rpm (arg 52) | 0 | 50 | 100 | 150 | 200 | 250 | 262 | 316.29 | 361.05 | 387 | 400 | 450 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| argument | 0.096 | 0.191 | 0.283 | 0.374 | 0.461 | 0.549 | 0.570 | 0.665 | 0.748 | 0.802 | 0.811 | 0.904 |
+
+| Turbine rpm (arg 135) | 0 | 5000 | 10000 | 15000 | 20000 | 25000 | 29000 | 35000 | 40000 | 43500 | 45000 | 50000 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| argument | 0.095 | 0.181 | 0.263 | 0.346 | 0.424 | 0.505 | 0.572 | 0.665 | 0.748 | 0.802 | 0.828 | 0.909 |
+
+| Torque % (arg 16) | 0 | 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 100 | 110 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| argument | 0.085 | 0.172 | 0.253 | 0.326 | 0.395 | 0.466 | 0.537 | 0.607 | 0.676 | 0.746 | 0.826 | 0.908 |
+
+Torque has a further point halfway between each pair, close to the straight line between them.
+
 ### A. What Mode 1 needs
 
 Mode 1 (BL-22 stage 3, not started) needs: pitch, roll, pedals, collective, slip ball, rotor RPM,
@@ -223,18 +240,22 @@ Three things worth flagging for the design, not just the lookup table:
    single-multiplier shape would either crash on a missing arg or read a materially wrong
    percentage across most of the range. A Gazelle `mode1_axes` profile needs a single engine-RPM
    field and the full inverse piecewise table (or an interpolation helper), not a scalar multiplier.
-3. **The control-position args (74/71/266/104) have no per-seat pair.** The Mi-24P's
-   `flight_control.lua` reads `SEAT_ARGS.pilot`/`SEAT_ARGS.operator` -- two independent draw-argument
-   sets, one per seat, used to tell which seat is actually flying. `arg_int.lua` defines only **one**
-   stick/pedal/collective position symbol each (`StickPitch`/`StickRoll`/`Rudder`/`Collective`); the
-   only other position-shaped symbols found (`Stick_Pitch_multi`/`Stick_Roll_multi`/`Rudder_multi`/
-   `Collective_multi` at 412-414/411, and their `Copilot_*_multi` counterparts at 407-410) are the
-   `_multi` **external-model** animation args DCS uses to animate the aircraft for other
-   network-visible players, not local cockpit draw arguments readable via
-   `GetDevice(0):get_argument_value` from inside one's own cockpit. Whether the single local
-   position arg set tracks whichever seat is actually flying (the way Mi-24P/Mi-8's *two* sets
-   individually do) or only ever reflects one specific seat is not established by anything in this
-   note -- it is listed under Unresolved below.
+3. **A second, per-seat set of control positions is named but unproven.** `arg_int.lua` also names
+   arguments that no shipped cockpit Lua uses; only their names say what they are, and nothing tells
+   whether they can be read in the cockpit or move:
+
+   | Named value | Pilot | Copilot |
+   |---|---|---|
+   | Collective | 411 | 407 |
+   | Stick pitch | 412 | 408 |
+   | Stick roll | 413 | 409 |
+   | Pedals | 414 | 410 |
+   | Stick trim actuator, pitch / roll | 399 / 431 | 436 / 437 |
+   | Pedal trim | 448 | 449 |
+
+   Also 358 to 361 (`..._brut_multi`: collective, stick pitch, stick roll, pedals, perhaps the raw
+   inputs) and 363 (`PilotIsControling_multi`, perhaps which seat flies). The "pilot" column is
+   inferred from the names without the `Copilot_` prefix.
 
 ### B. What only a flight can settle
 
@@ -254,9 +275,9 @@ can use it directly, per the brief:
    flagged here again because it is the load-bearing one for Mode 1: if arg 74/71/266/104 read zero
    or stale, Mode 1's capture-and-hold mechanism has no cockpit args to capture from on this
    aircraft at all.
-3. **Whether the single (non-per-seat) position arg set tracks the live/flying seat** (Unresolved
-   item 3 above) -- needs a two-seat flight, one occupant in each seat in turn, logging arg
-   74/71/266/104 while control is handed between them.
+3. **Which position arguments follow whom.** Log 71/74/104/266, 407 to 414, 358 to 361 and 363
+   together while each control is moved in turn from each seat: do the `_multi` ones move, and does 363
+   change with the flying seat?
 4. **The scale behind `IAS` (arg 51) and `Variometre` (arg 24).** Confirmed unreadable from any
    shipped Lua (Method, above) -- not resolvable without either a live probe correlating the arg
    against the cockpit's own displayed airspeed/VSI reading across a range of speeds, or reverse-
@@ -272,30 +293,21 @@ can use it directly, per the brief:
    comes from the clickable switches in table A). Listed only because the brief asked what's inferred
    to be marked as such.
 6. **What unit `QCOMB`/`Rsupp_aiguille` (fuel quantity, args 137/152) and `Aiguille_Volt`/
-   `Aiguille_TQuatre` (voltmeter/T4, args 14/15) read in** -- none is stated in the source; all four
-   are marked "(inferred)" in the table on range/convention grounds only (litres, volts, degC
-   respectively are the obvious physical quantity for each gauge, not confirmed). Not Mode-1-
+   `Aiguille_TQuatre` (voltmeter/T4, args 14/15) read in** -- none is stated in the source, so the table gives none; litres, volts and degC are likely from
+   the gauges' purpose, not confirmed. Not Mode-1-
    relevant; listed for completeness since the brief asked never to guess a unit silently.
 7. **`Rsupp_aiguille`'s own input domain, `{-1, 0, 0.25, 0.5, 0.75, 1}`, is unexplained** -- a fuel
    *quantity* gauge with a negative half to its calibrated input is unusual (every other quantity
    gauge in this table starts at 0); whether -1 is a real negative reading or a sentinel (e.g. "tank
    not fitted/empty of signal") is not stated anywhere read this session.
 
-### Checks (second route)
+### Checks
 
-The table above was built by a one-off parsing script (not committed -- a research aid, not a
-second generator; see Form, below) reading both files once. It was independently re-checked a
-second way -- direct `Read`/`grep` against the two source files, not the script's own output -- for
-more than fifteen entries, including every Mode-1-relevant one: `StickPitch`/`StickRoll`/
-`Collective`/`Rudder` (74/71/104/266, all commented), `HA_bille` (20), `Rotor_RPM`/`Turbine_RPM`
-(52/135, full 12-point tables both ways), `Aiguille_Torque`/`Curseur_Alert_Pourcent`/`Voyant_Torque`
-(16/55/17), `Heading` (26), `HA_Pitch`/`HA_Roll` (27/28), `Stdby_HA_Pitch`/`Stdby_HA_Roll`
-(213/214), `Radar_Altimeter`/`DangerRALT` (94/93), `Altimeter_thousands`/`Altimeter_tenth` (87/573),
-`IAS`/`Variometre` (51/24, confirmed absent from every `CreateGauge` call and from the rest of the
-Cockpit tree by `grep -rl`), `PE_fondbright`/`NADIR_fondbright` (confirmed undefined/commented in
-`arg_int.lua` by direct `grep`, independent of the script), and the autopilot switches
-(`PA_MASTER_PTR` etc.) cross-checked directly against `switch-reference.md` rather than re-derived.
-No discrepancy found between the two routes.
+The two source files were run in a Lua interpreter with DCS's functions stubbed, and every gauge they
+create was compared with the table: argument number, input and output range, number of calibration
+points, linear or not. All 108 distinct active arguments match. The five clock and compass gauges marked
+"effectively linear" deviate from a straight line only by the source's rounding. Not covered by the run: the
+"what it shows" texts (read from names and comments), the commented-out gauges and args 24 and 51.
 
 ### Form
 
