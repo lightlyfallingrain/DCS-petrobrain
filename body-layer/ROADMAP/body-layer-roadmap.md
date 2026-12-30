@@ -8,6 +8,7 @@
 - [[BL-22]] — Basic support for the Gazelle (SA342)
 - [[BL-23]] — Ka-50 support: wingmen only
 - [[BL-B185]] — Visually detect and report incoming fire
+- [BL-B186](BL-B186.md) — Group-first contact reporting: "looking", then one whole report
 
 ## Deferred
 
