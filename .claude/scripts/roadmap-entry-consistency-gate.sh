@@ -117,7 +117,9 @@ for dir in $DIRS; do
     # gate-shaped no-op).
     while IFS= read -r target; do
         [ -n "$target" ] || continue
-        if ! printf '%s\n' "$ALL_IDS" | grep -qxF "$target"; then
+        # Feed grep directly so a successful early match cannot turn an
+        # upstream SIGPIPE into a failed lookup under pipefail.
+        if ! grep -qxF "$target" <<< "$ALL_IDS"; then
             FAIL=1
             echo "roadmap-entry-consistency-gate: $dir -- dangling link [[$target]], no $target.md in any converted directory" >&2
         fi
