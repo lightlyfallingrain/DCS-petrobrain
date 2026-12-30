@@ -1,8 +1,8 @@
-# BL-24 — DCS's VOIP keys as the ICS and radio triggers
+# AC-9 — DCS's VOIP keys as the ICS and radio triggers
 
-- [ ] **BL-24 — Use DCS's own VOIP key bindings as Petrobrain's ICS and radio triggers in the Mi-8 and
+- [ ] **AC-9 — Use DCS's own VOIP key bindings as Petrobrain's ICS and radio triggers in the Mi-8 and
   the Gazelle.** Filed 2026-12-30 at user direction. Not started; starts on the user's word.
-  Cross-subproject: aircraft-layer, audio-adapter and body-layer. It is the trigger stage of BL-21 and
+  Cross-subproject: aircraft-layer owns the trigger state; audio-adapter and body-layer read it. It is the trigger stage of BL-21 and
   BL-22, and the Ka-50 trigger in BL-23 depends on it.
 
 DCS World video game add-on; no real hardware is controlled.
@@ -53,6 +53,8 @@ changed binding may need a Petrobrain restart.
 
 - `--ptt joystick` (`audio-adapter/src/ptt_source.py`) reads one button and cannot tell ICS from radio.
   `DcsPTT` can, through `take_channel()`.
+- body-layer reads the trigger too (`GET /ptt/state`, `belief/ptt_hold.py`). If only audio-adapter watched
+  the Gazelle's buttons, body-layer would not see them, so the state belongs in `/ptt/state`.
 - DCS numbers buttons from 1, `winmm` from 0.
 - The Gazelle's saved bindings are separate for pilot and copilot, so the seat matters if they differ.
 - Whether `SPU-9 PTT (VOIP)` moves a Ka-50 cockpit argument is not tested.
