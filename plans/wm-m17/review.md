@@ -1,50 +1,18 @@
-# WM-M17 review — self-review (non-agentic, U3)
+# WM-M17 independent code review
 
-Petrobrain is a single-player DCS World video game add-on; nothing controls real hardware.
+- Role: Reviewer.
+- Revision: feature/wm-m17 at `85c67207f`, tested for integration with main at `207706409` in isolated merge `83f9a0ef`.
+- Verdict: Changes requested.
 
-- **Role:** self-review (implementer = reviewer; no independent DoD).
-- **Revision:** `feature/wm-m17` (see the commit holding this file).
-- **Verdict:** ready for the user's live check and merge decision.
+## Findings
 
-## Coverage
+1. **P1. Refresh leaves stale DCS rows in stores created by the legacy build.** The current build writes DCS rows under `towns.lua` and `beacons.lua` (`world-model/src/build/pipeline.py:454`, `:479`). The refresh replaces rows only under its collector source IDs (`world-model/src/gather/towns.py:52`, `world-model/src/gather/airfields.py:198`). After an upgrade, deleted places and navaids remain queryable alongside refreshed rows. Handle the legacy DCS sources during refresh and verify that unrelated sources survive.
+2. **P2. Mission-start refresh depends on ownship and probe settings.** `world-model/src/gather/runner.py:363` returns before checking the files when ownship is unavailable. At lines 369–375 it also skips towns when scenery is disabled and beacons when airfields are disabled. The roadmap requires both checks at mission start. Run them on the mission transition independently of live probing.
+3. **P2. Store creation assumes the installed folder and mission theatre have identical names.** Startup writes the folder name as the region and projection identity (`world-model/src/gather/runner.py:191`, `world-model/src/gather/theatre_store.py:46`). Mission consumers use the event name literally. For names differing only in case, the lowercase database path resolves to the same file but both body-layer and the API reject the region identity (`body-layer/src/body.py:4574`, `world-model/src/api/server.py:364`). For names with different spelling, the mission-time collector lookup also uses the event name as the folder. The plan already identifies this risk. Resolve the identities consistently and cover both cases.
+4. **P3. A newer file within the same second is treated as unchanged.** `aircraft-layer/src/collector/dcs_files.py:63` truncates the timestamp, and `aircraft-layer/src/api/server.py:1332` uses that value to return 304. A synthetic file rewritten at two distinct times 800 ms apart in the same second produced identical validators. Preserve filesystem timestamp precision in the conditional request.
 
-| Decision | Where |
-|---|---|
-| U1 crew works anywhere | `dcs_coords.register_projection`; world-model gather/API/OSM import, body-layer `open_world_model` + mission-start guard, mission-interpreter `coords.ensure_projection` |
-| U2 registered stay known-good | `register_projection` ignores registered theatres; fit only when absent (`gather.theatre_store`) |
-| D1 fit | `dcs_coords/fit.py`; ≥8 pairs, ≤1 m, FE/FN rounded within 0.1 m |
-| D3 stores for installed terrains | `Gatherer._prepare_installed`, collector `GET /dcs_files/` |
-| D4 region from files | `gather.theatre_store.derive_region`; towns/navaids clip to the store's region |
-| D6 no counts | `dcs_data.towns`/`beacons`: empty table refused, any count read |
-| D7 refresh | collector `Last-Modified`/`304`; `Gatherer._fetch_changed` per mission sequence |
-| D8 derived zones/bands | `mark_geometry.region_zones_and_bands`, equal to the old tables for all four theatres |
+## Verification and next action
 
-## Evidence
-
-- Checks at this revision, each in its own venv: dcs-coords (ruff, mypy, 79 tests),
-  world-model `--verify` PASS, aircraft-layer `--verify` PASS, body-layer `--verify` PASS,
-  mission-interpreter `--verify` PASS. Full suites: world-model 742, body-layer 5298,
-  mission-interpreter 624, aircraft-layer 2497 passed + 1 failure that fails on `main` too
-  (`test_flight_control_one_law_gate`, a 1e-12 float drift; not touched here).
-- Fit tests reproduce all four registered projections and pydcs's Marianas (rounded) from
-  synthetic DCS-precision pairs; a 50 m bad pair, 7 pairs, out-of-range lat refuse.
-- An unregistered theatre with Syria's geometry: store fitted, conversions within 1 m of Syria,
-  gather gathers on it, API serves it, body-layer switches to it, mission-interpreter converts.
-- Refresh: unchanged → asked once, `304`, nothing stored; v2 with another count → stored.
-
-## Risk surfaces
-
-- **Security:** every theatre string from DCS or HTTP passes `[A-Za-z0-9_]{1,64}` before any
-  path or sqlite URI (gather, API, body-layer, collector, `create_theatre_store`). The listing
-  reads directory names only, regex-filtered, capped at 256. `If-Modified-Since` is compared as a
-  string, never parsed. Stored and fetched projections are validated (finite, in range).
-- **Performance:** fits run once per new terrain (31 meridians, ~100 pairs). Mission start adds
-  two conditional GETs. Zone/band derivation walks region edges once per region (cached).
-- **Known limits:** the fit refuses a terrain without `positionGeo` or not tmerc of this form
-  (logged; Hook `coord.LOtoLL` fit is non-scope). Body-layer refuses the player when gather has
-  not made the store yet (gather must run before the first mission on a new terrain). Collector
-  without `--dcs-install`: no stores (RUN.md says so).
-
-## Next
-
-- User: optional live check on Marianas (U5), then merge decision (no independent DoD).
+- The isolated integration merge was conflict-free. `git diff --check main HEAD` passed. Reproduced the timestamp collision with a temporary file using the collector's own timestamp helper. Other findings are from tracing the code paths.
+- Tests and live DCS acceptance remain unverified in this review. The supplied virtual environments point at unavailable macOS interpreters, and a temporary Linux dependency install exhausted disk space.
+- Resolve the findings and re-review the updated feature against main before integration.
