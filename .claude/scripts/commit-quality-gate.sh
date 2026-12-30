@@ -83,7 +83,7 @@ resolve_tool() {
 # subprojects have code", so this gate and every skill/doc agree by construction. If the
 # script is missing or fails, fall back to globbing every directory -- a broader list, never
 # a narrower one, because the src/ + tests/ guard below filters it anyway.
-SUBS=$("$(dirname "$0")/subprojects.sh" --code 2>/dev/null) || SUBS=""
+SUBS=$(bash "$(dirname "$0")/subprojects.sh" --code 2>/dev/null) || SUBS=""
 [ -n "$SUBS" ] || SUBS=$(for d in */; do printf '%s\n' "${d%/}"; done)
 for sub in $SUBS; do
     [ -d "$sub/src" ] && [ -d "$sub/tests" ] || continue
@@ -125,7 +125,7 @@ activate it before committing."
     # the Definition of Done's job. PETROBRAIN_FULL_TESTS=1 forces it here. Selection logic
     # lives in fast-tests.sh so the gate and the agents select the same way.
     # shellcheck disable=SC2046
-    run "$sub tests (smoke + changed)" "$(dirname "$0")/fast-tests.sh" "$sub" \
+    run "$sub tests (smoke + changed)" bash "$(dirname "$0")/fast-tests.sh" "$sub" \
         $(printf '%s\n' "$STAGED" | grep "^$sub/")
 done
 
@@ -133,7 +133,7 @@ done
 STAGED_JS=$(printf '%s\n' "$STAGED" | grep -E '^raster-chart-viewer/.*\.(js|mjs)$' || true)
 if [ -n "$STAGED_JS" ]; then
     # shellcheck disable=SC2086
-    run "raster-chart-viewer JS" "$(dirname "$0")/subproject-checks.sh" raster-chart-viewer --verify --js $STAGED_JS
+    run "raster-chart-viewer JS" bash "$(dirname "$0")/subproject-checks.sh" raster-chart-viewer --verify --js $STAGED_JS
 fi
 
 # Lua syntax (parse-only, Lua 5.1 = the version DCS embeds) for staged aircraft-layer Lua files.
@@ -157,8 +157,8 @@ fi
 # Check split entry filenames and index coverage, including existing wikilinks.
 if printf '%s\n' "$STAGED" | grep -qE '(^|/)ROADMAP/|^todo/(backlog|todo)/'; then
     gate_path=".claude/scripts/roadmap-entry-consistency-gate.sh"
-    if [ -x "$gate_path" ]; then
-        run roadmap-entry-consistency-gate "$gate_path"
+    if [ -f "$gate_path" ]; then
+        run roadmap-entry-consistency-gate bash "$gate_path"
     fi
 fi
 
@@ -192,9 +192,9 @@ roadmap_entry_touched() {
             ROADMAP/*.md|*/ROADMAP/*.md) return 0 ;;
             ROADMAP.md|*/ROADMAP.md)
                 [ -f "$path" ] || continue
-                [ -x "$ROADMAP_RESOLVER" ] || return 0
+                [ -f "$ROADMAP_RESOLVER" ] || return 0
                 # --is-pointer exits 0 if it IS a pointer (so it does not count), 1 if it is not.
-                "$ROADMAP_RESOLVER" --is-pointer "$path" >/dev/null 2>&1 || return 0
+                bash "$ROADMAP_RESOLVER" --is-pointer "$path" >/dev/null 2>&1 || return 0
                 ;;
         esac
     done

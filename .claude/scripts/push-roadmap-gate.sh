@@ -66,7 +66,7 @@ merge_commits=$(git log --merges --format=%H "$range" 2>/dev/null) || exit 0
 subproject_src_pattern=""
 # Candidates from subprojects.sh --code; glob fallback, as in commit-quality-gate.sh, if the
 # script is missing.
-SUBS=$("$(dirname "$0")/subprojects.sh" --code 2>/dev/null) || SUBS=""
+SUBS=$(bash "$(dirname "$0")/subprojects.sh" --code 2>/dev/null) || SUBS=""
 [ -n "$SUBS" ] || SUBS=$(for d in */; do printf '%s\n' "${d%/}"; done)
 for sub in $SUBS; do
     [ -d "$sub/src" ] && [ -d "$sub/tests" ] || continue
@@ -110,9 +110,9 @@ roadmap_touched() {
             ROADMAP/*.md|*/ROADMAP/*.md) return 0 ;;
             ROADMAP.md|*/ROADMAP.md)
                 [ -f "$path" ] || continue
-                [ -x "$RESOLVER" ] || return 0
+                [ -f "$RESOLVER" ] || return 0
                 # --is-pointer exits 0 if it IS a pointer (so it does not count), 1 if it is not.
-                "$RESOLVER" --is-pointer "$path" >/dev/null 2>&1 || return 0
+                bash "$RESOLVER" --is-pointer "$path" >/dev/null 2>&1 || return 0
                 ;;
         esac
     done

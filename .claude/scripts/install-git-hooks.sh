@@ -18,9 +18,9 @@
 # files have errors (user: "command and commit hook"); it still skips when it
 # cannot run, and `git commit --no-verify` bypasses it.
 #
-# If a hook already exists and is not ours, this appends rather than replacing
-# it -- silently discarding someone's existing hook would be worse than doing
-# nothing.
+# Re-running replaces an older petrobrain block with the current one. If a hook
+# already exists and is not ours, this appends rather than replacing it --
+# silently discarding someone's existing hook would be worse than doing nothing.
 
 set -uo pipefail
 
@@ -44,10 +44,24 @@ install_hook() {
     fi
     local marker="# petrobrain: $script"
     local path="$HOOKS/$name"
+    # Run through bash: a sandbox checkout can drop the exec bit on the host,
+    # and an exec-bit guard would then skip the hook without a word.
+    local call="    bash \"\$(git rev-parse --show-toplevel)/.claude/scripts/$script\" $on_fail"
 
     if [ -f "$path" ] && grep -qF "$marker" "$path" 2>/dev/null; then
-        echo "  $name already installed"
-        return
+        if grep -qxF "$call" "$path"; then
+            echo "  $name already installed"
+            return
+        fi
+        # Replace an older form of our block; leave everything else untouched.
+        local tmp
+        tmp=$(mktemp) || return 1
+        awk -v m="$marker" '
+            $0 == m { skip = 1; next }
+            skip { if ($0 == "fi") skip = 0; next }
+            { print }
+        ' "$path" | cat -s > "$tmp" && cat "$tmp" > "$path"
+        rm -f "$tmp"
     fi
 
     if [ ! -f "$path" ]; then
@@ -56,8 +70,8 @@ install_hook() {
 
     {
         printf '\n%s\n' "$marker"
-        printf 'if [ -x "$(git rev-parse --show-toplevel)/.claude/scripts/%s" ]; then\n' "$script"
-        printf '    "$(git rev-parse --show-toplevel)/.claude/scripts/%s" %s\n' "$script" "$on_fail"
+        printf 'if [ -f "$(git rev-parse --show-toplevel)/.claude/scripts/%s" ]; then\n' "$script"
+        printf '%s\n' "$call"
         printf 'fi\n'
     } >> "$path"
 

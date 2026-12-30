@@ -24,31 +24,31 @@
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/destructive-command-gate.sh",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/destructive-command-gate.sh\"",
             "timeout": 10,
             "statusMessage": "Checking for destructive commands..."
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/commit-quality-gate.sh",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/commit-quality-gate.sh\"",
             "timeout": 180,
             "statusMessage": "Quality gate: per-subproject ruff format / ruff check / mypy / pytest..."
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/push-roadmap-gate.sh",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/push-roadmap-gate.sh\"",
             "timeout": 30,
             "statusMessage": "Checking roadmap was updated alongside any feature merge..."
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/accepted-items-ledger.sh",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/accepted-items-ledger.sh\"",
             "timeout": 20,
             "statusMessage": "Accepted-items ledger: every accepted plan decision accounted for in implementation.md..."
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/branch-delete-guard.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/branch-delete-guard.sh\""
           }
         ]
       },
@@ -57,11 +57,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/agent-memory-path-gate.sh\""
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/agent-memory-path-gate.sh\""
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/skill-layout-gate.sh\""
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/skill-layout-gate.sh\""
           }
         ]
       },
@@ -70,23 +70,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/video-game-context-gate.sh\""
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/video-game-context-gate.sh\""
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/agent-sha-gate.sh\""
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/agent-sha-gate.sh\""
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/agent-worktree-reminder.sh\""
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/agent-worktree-reminder.sh\""
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-dispatch-gate.sh\""
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-dispatch-gate.sh\""
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/alignment-check-reminder.sh\""
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/alignment-check-reminder.sh\""
           }
         ]
       },
@@ -95,7 +95,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/scripts/video-game-context-gate.sh\""
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/video-game-context-gate.sh\""
           }
         ]
       }
@@ -105,13 +105,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/session-start.sh",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/session-start.sh\"",
             "timeout": 10,
             "statusMessage": "Checking session state..."
           },
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-gate.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-gate.sh\""
           }
         ]
       }
@@ -122,7 +122,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-clear.sh || true"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-clear.sh\" || true"
           }
         ]
       },
@@ -131,7 +131,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-clear.sh || true"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/flight-feedback-clear.sh\" || true"
           }
         ]
       }
