@@ -1,7 +1,8 @@
 # Delayed Lua triggers
 
-Light-workflow DoD at `1e4145387e2875787c50cb45c3b66f44e4fe71bb` — **PASSED**.
+Light-workflow DoD at `818ee4f4d0087bb92e37837005e4784579864179` — **PASSED**.
 
-- Verified against main baseline `90b74ecd5`. Lua delay parsing, simulation-time deadlines, actor and radio recipient retention, and dispatch from the body poll stay within the Lua rule subsystem. Co-due events carry forward after the tick budget in deadline order. The earlier loss of accepted firings is resolved.
-- Ran `.claude/scripts/subproject-checks.sh body-layer --verify`. Format, lint, types and collection passed. Fast suite had 3,868 passes, 6 deselections and 4 expected failures. The focused real-sandbox, poll and radio run had 140 passes. Additional Lua probes covered nil, queue-full rejection, aircraft-change cancellation, reload isolation and catch-up.
+- Verified against main baseline `90b74ecd5`. Simulation-time delivery preserves the original actor, aircraft and radio scope. Co-due events carry forward after the tick budget in deadline order.
+- The stdout follow-up prints counts with a flush for queue-full rejection and tick-budget carryover. Ordinary delivery stays quiet. Logging runs outside the queue lock. The queue limits, rejection and carryover behavior match the preceding approved revision.
+- At this revision, changed-path body-layer checks passed format, lint, types, collection and 1,255 tests with 5 deselections. The focused real-sandbox, poll and radio run had 140 passes. On `1e414538`, the wider fast suite had 3,868 passes, 6 deselections and 4 expected failures; additional Lua probes covered nil, queue-full rejection, aircraft change, reload isolation and catch-up.
 - BL-B95 and the API describe the behavior. Verification was offline. The tested revision is ready to integrate.
