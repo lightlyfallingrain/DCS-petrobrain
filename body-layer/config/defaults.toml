@@ -193,6 +193,12 @@ INTER_UTTERANCE_GAP_S = 0.75
 # source: belief/callouts.py:SPEECH_RATE_WPS
 SPEECH_RATE_WPS = 2.5
 
+[belief.contacts]
+# `[[BL-B186]]` U2 (user's choice): "Danger" is called when ownship is within a threat's max range plus this margin -- near its engagement range, not only inside it.
+# status: judgement | range: 0.0 .. 3000.0
+# source: belief/contacts.py:DANGER_NEAR_MARGIN_M
+DANGER_NEAR_MARGIN_M = 1000.0
+
 [belief.crew_console]
 # The tool loop's own round cap.
 # status: agreed-guess | range: 1.0 .. 8.0
@@ -386,6 +392,12 @@ IFF_MOVEMENT_FRONT_BAND_M = 10000.0
 # source: belief/iff.py:IFF_MOVEMENT_MIN_HEADING_CONFIDENCE
 IFF_MOVEMENT_MIN_HEADING_CONFIDENCE = 0.7
 
+[belief.mapping_look]
+# User's choice (BL-B186 U1): if the look never resolves, he reports what he has after this long.
+# status: judgement | range: 6.0 .. 30.0
+# source: belief/mapping_look.py:LOOK_CAP_S
+LOOK_CAP_S = 15.0
+
 [belief.mark_flight]
 # The closest-point-of-approach range (metres) below which the overflight is declared even if range is technically still falling (a mark passed very close abeam) -- the other declaration condition is range starting to *increase* (the pass has already happened).
 # status: agreed-guess | range: 10.0 .. 1000.0
@@ -548,6 +560,12 @@ SLEW_AZ_DPS = 20.0
 # status: derived | range: 2.0 .. 20.0
 # source: belief/sight_head.py:SLEW_EL_DPS
 SLEW_EL_DPS = 10.0
+
+[belief.speech]
+# BL-B186 U4 (user's choice): the fewest new members that make a doubled group news.
+# status: judgement | range: 1.0 .. 6.0
+# source: belief/speech.py:GROUP_GROWTH_MIN_NEW_MEMBERS
+GROUP_GROWTH_MIN_NEW_MEMBERS = 2
 
 [belief.target_choice]
 # How far from a mark a group may lie and still count for "<compass> of mark N" -- larger reaches groups well past the mark.
