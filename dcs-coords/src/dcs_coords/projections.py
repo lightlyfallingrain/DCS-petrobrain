@@ -10,7 +10,9 @@ the findings behind each registry entry.
 from dataclasses import dataclass
 from typing import Literal
 
-Confidence = Literal["provisional", "confirmed"]
+#: "fitted": computed at run time by `fit.fit_projection` from DCS's own
+#: position/lat-lon pairs, for a terrain absent from this registry.
+Confidence = Literal["provisional", "confirmed", "fitted"]
 
 
 @dataclass(frozen=True)

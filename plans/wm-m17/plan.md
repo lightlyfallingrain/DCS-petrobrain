@@ -16,10 +16,9 @@ mission start.
 - **U2 — Answered (2026-12-30): registered projections stay known-good.** Fit only unregistered
   terrains; tests fit the four registered ones and compare.
 - **U3 — Answered (2026-12-30): non-agentic workflow.**
-- **U4 — Open: plan approval**, including the fit source (D1) and pre-creating stores for every
-  installed terrain (D3).
-- **U5 — Open: live test terrain.** Which unregistered terrain module is installed on the Windows
-  machine, if any?
+- **U4 — Answered (2026-12-30): plan approved as written**, including D1 and D3.
+- **U5 — Answered (2026-12-30): live terrain Marianas** — "There may be Marianas. I can install it
+  if it is not there yet." Live check at the end only if the user agrees then.
 
 ## Design
 
