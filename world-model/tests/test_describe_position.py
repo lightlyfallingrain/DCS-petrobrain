@@ -493,6 +493,39 @@ def test_describe_position_probe_store_answers_inside_probed_cell_falls_back_out
     assert result_outside.elevation.coverage == "queried_with_data"
 
 
+def test_describe_position_probe_store_answers_for_its_theatre_in_another_case(
+    tmp_path: Path,
+) -> None:
+    """WM-M17: a probe store gathered as "Syria" answers a query for
+    "syria" (case is not identity); a wrong theatre still falls back."""
+    conn = _fixture_conn_with_grid(tmp_path)
+    probe_path = tmp_path / "probe.sqlite"
+    chunk_ix, chunk_iz = chunk_index_for(_ARP_X, _ARP_Z)
+    probe_conn = open_probe_store(probe_path, "Syria", SCHEMA_VERSION)
+    try:
+        upsert_grid_samples(
+            probe_conn,
+            "elevation",
+            100.0,
+            {(round(_ARP_X / 100.0), round(_ARP_Z / 100.0)): 999.0},
+            None,
+            "dcs_probe",
+        )
+        upsert_chunk_coverage(
+            probe_conn, "elevation", chunk_ix, chunk_iz, ChunkStatus.QUERIED_WITH_DATA
+        )
+    finally:
+        probe_conn.close()
+    try:
+        result = describe_position(
+            conn, "syria", _ARP_X, _ARP_Z, probe_db_path=probe_path
+        )
+    finally:
+        conn.close()
+    assert result.elevation.dcs_m == 999.0
+    assert result.elevation.source == "probe"
+
+
 def test_describe_position_probe_store_wrong_theatre_falls_back_to_base(
     tmp_path: Path,
 ) -> None:

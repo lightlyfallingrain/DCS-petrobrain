@@ -37,23 +37,17 @@ Some beacon types (RSBN, PRMG_LOCALIZER/GLIDESLOPE) carry a `channel` field
 instead of `frequency` -- `frequency` is therefore optional and `None` when
 absent, never guessed or defaulted to zero.
 
-`EXPECTED_BEACON_COUNT` is keyed per theatre, same reasoning and same
-counts source as
-`dcs_data.towns.EXPECTED_TOWN_COUNT` -- see that module's docstring.
-`parse_beacons_lua` takes an explicit `theatre` argument and raises
-`ValueError` (not `KeyError`) naming the theatre if it has no entry yet.
+No per-theatre entry count (WM-M17), as for `dcs_data.towns`: any
+terrain module's file parses; a malformed block or an empty table fails.
+
+`positionGeo` does fit an unregistered terrain's projection
+(`dcs_coords.fit`, WM-M17): that recovers the transform DCS uses, which is
+the point there; it is still never a check of a registered projection.
 """
 
 import re
 from dataclasses import dataclass
 from pathlib import Path
-
-EXPECTED_BEACON_COUNT: dict[str, int] = {
-    "Syria": 151,
-    "Afghanistan": 49,
-    "Caucasus": 164,
-    "Kola": 69,
-}
 
 _TABLE_START = "beacons = {"
 _BLOCK_START = "{"
@@ -167,27 +161,20 @@ def _parse_block(block_text: str) -> BeaconEntry:
     )
 
 
-def parse_beacons_lua(path: Path, theatre: str) -> list[BeaconEntry]:
+def parse_beacons_lua(path: Path) -> list[BeaconEntry]:
     """Parse a `beacons.lua` file at `path` into a list of `BeaconEntry`.
 
     Raises `ValueError` if a block inside the `beacons = { ... }` table is
     missing a required field, or if `beaconId` matches neither the
-    `airfield<N>_<M>` nor `world_<N>` form. Raises `ValueError` if the
-    parsed entry count does not exactly equal
-    `EXPECTED_BEACON_COUNT[theatre]`. Raises `ValueError` (not `KeyError`)
-    naming `theatre` if it has no entry in `EXPECTED_BEACON_COUNT` yet.
+    `airfield<N>_<M>` nor `world_<N>` form, and if the table holds no
+    block.
     """
-    return parse_beacons_text(path.read_text(encoding="utf-8"), theatre)
+    return parse_beacons_text(path.read_text(encoding="utf-8"))
 
 
-def parse_beacons_text(text: str, theatre: str) -> list[BeaconEntry]:
+def parse_beacons_text(text: str) -> list[BeaconEntry]:
     """`parse_beacons_lua` on the file's text, for a caller that received it
     from the collector (WM-M15); same checks."""
-    if theatre not in EXPECTED_BEACON_COUNT:
-        raise ValueError(
-            f"No EXPECTED_BEACON_COUNT entry for theatre {theatre!r} -- add "
-            "one before parsing this theatre's beacons.lua"
-        )
     entries: list[BeaconEntry] = []
     in_table = False
     block_lines: list[str] | None = None
@@ -219,10 +206,6 @@ def parse_beacons_text(text: str, theatre: str) -> list[BeaconEntry]:
             "beacons.lua ended with an unterminated block (no matching '};')"
         )
 
-    expected = EXPECTED_BEACON_COUNT[theatre]
-    if len(entries) != expected:
-        raise ValueError(
-            f"Expected {expected} beacons.lua entries, found "
-            f"{len(entries)} -- format or content may have changed"
-        )
+    if not entries:
+        raise ValueError("beacons.lua holds no block -- format may have changed")
     return entries

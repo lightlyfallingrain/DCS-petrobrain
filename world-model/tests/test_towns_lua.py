@@ -46,30 +46,22 @@ def _write_fixture(tmp_path: Path, entries: list[str]) -> Path:
     return fixture_path
 
 
-def _patch_expected_count(monkeypatch: pytest.MonkeyPatch, n: int) -> None:
-    import dcs_data.towns as towns_module
-
-    monkeypatch.setitem(towns_module.EXPECTED_TOWN_COUNT, "Syria", n)
-
-
 def test_parse_towns_lua_parses_all_entries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    _patch_expected_count(monkeypatch, len(_SMALL_FIXTURE_ENTRIES))
     fixture_path = _write_fixture(tmp_path, _SMALL_FIXTURE_ENTRIES)
 
-    entries = parse_towns_lua(fixture_path, "Syria")
+    entries = parse_towns_lua(fixture_path)
 
     assert len(entries) == len(_SMALL_FIXTURE_ENTRIES)
 
 
 def test_parse_towns_lua_parses_fields_exactly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    _patch_expected_count(monkeypatch, len(_SMALL_FIXTURE_ENTRIES))
     fixture_path = _write_fixture(tmp_path, _SMALL_FIXTURE_ENTRIES)
 
-    entries = parse_towns_lua(fixture_path, "Syria")
+    entries = parse_towns_lua(fixture_path)
 
     assert entries[2] == TownEntry(
         name="Jablah", display_name="Jablah", lat=35.363965, lon=35.927291
@@ -77,14 +69,13 @@ def test_parse_towns_lua_parses_fields_exactly(
 
 
 def test_parse_towns_lua_duplicate_name_survives(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """The whole point of returning a list, not a dict: 3 distinct
     'Yeniyurt' entries at different coordinates must all survive."""
-    _patch_expected_count(monkeypatch, len(_SMALL_FIXTURE_ENTRIES))
     fixture_path = _write_fixture(tmp_path, _SMALL_FIXTURE_ENTRIES)
 
-    entries = parse_towns_lua(fixture_path, "Syria")
+    entries = parse_towns_lua(fixture_path)
 
     yeniyurt_entries = [e for e in entries if e.name == "Yeniyurt"]
     assert len(yeniyurt_entries) == 3
@@ -96,36 +87,25 @@ def test_parse_towns_lua_duplicate_name_survives(
 
 
 def test_parse_towns_lua_raises_on_malformed_entry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     malformed_entries = [
         *_SMALL_FIXTURE_ENTRIES,
         '["Broken"] = { latitude = "not a number" },',
     ]
-    _patch_expected_count(monkeypatch, len(malformed_entries))
     fixture_path = _write_fixture(tmp_path, malformed_entries)
 
     with pytest.raises(ValueError, match="Unparseable"):
-        parse_towns_lua(fixture_path, "Syria")
+        parse_towns_lua(fixture_path)
 
 
-def test_parse_towns_lua_raises_on_count_mismatch(tmp_path: Path) -> None:
-    # Real EXPECTED_TOWN_COUNT["Syria"] is 1182; this fixture has 7
-    # entries, so the count assertion must fire without needing a
-    # malformed line.
-    fixture_path = _write_fixture(tmp_path, _SMALL_FIXTURE_ENTRIES)
-
-    with pytest.raises(ValueError, match="Expected 1182"):
-        parse_towns_lua(fixture_path, "Syria")
+def test_parse_towns_lua_takes_any_entry_count(tmp_path: Path) -> None:
+    """No per-theatre count (WM-M17): an updated file with fewer or more
+    entries is read as it is."""
+    entries = parse_towns_lua(_write_fixture(tmp_path, _SMALL_FIXTURE_ENTRIES[:3]))
+    assert len(entries) == 3
 
 
-def test_parse_towns_lua_raises_value_error_on_unknown_theatre(
-    tmp_path: Path,
-) -> None:
-    """A theatre with no `EXPECTED_TOWN_COUNT` entry must fail loudly with
-    a clear `ValueError` naming the theatre -- not a bare `KeyError` -- per
-    the multi-theatre-afghanistan plan's Stage 1."""
-    fixture_path = _write_fixture(tmp_path, _SMALL_FIXTURE_ENTRIES)
-
-    with pytest.raises(ValueError, match="Nevada"):
-        parse_towns_lua(fixture_path, "Nevada")
+def test_parse_towns_lua_rejects_an_empty_table(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="holds no"):
+        parse_towns_lua(_write_fixture(tmp_path, []))

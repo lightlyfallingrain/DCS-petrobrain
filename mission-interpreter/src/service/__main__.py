@@ -13,6 +13,7 @@ import logging
 import os
 from pathlib import Path
 
+from coords import set_projection_source
 from player_intent.main import (
     DEFAULT_OLLAMA_MODEL,
     DEFAULT_OLLAMA_URL,
@@ -26,6 +27,7 @@ from service.server import (
     MissionInterpreterServer,
 )
 from service.store import ReadingStore
+from world_enrich.world_model_client import WorldModelClient
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +120,11 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(message)s",
     )
 
+    set_projection_source(
+        lambda theatre: WorldModelClient(
+            base_url=args.world_model_url, theatre=theatre
+        ).get_projection()
+    )
     args.readings_dir.mkdir(parents=True, exist_ok=True)
     store = ReadingStore(args.readings_dir)
     manager = RunManager(

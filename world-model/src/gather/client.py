@@ -1,8 +1,9 @@
-"""The aircraft-layer collector API as the gatherer uses it: theatre,
-ownship, the `gather`, `scenery`, `roads` and `airbases` request/answer
-pairs (`aircraft-layer/src/schema/gather.py`, `scenery.py` and
-`roads_airbases.py` own the wire), and a theatre's `towns.lua` and
-`beacons.lua` read from the DCS install."""
+"""The aircraft-layer collector API as the gatherer uses it: the mission
+start (theatre, sequence), ownship, the `gather`, `scenery`, `roads` and
+`airbases` request/answer pairs (`aircraft-layer/src/schema/gather.py`,
+`scenery.py` and `roads_airbases.py` own the wire), and from the DCS
+install the installed terrains and a terrain's `towns.lua`/`beacons.lua`,
+asked with `If-None-Match` so an unchanged file is not sent (WM-M17)."""
 
 import json
 import math
@@ -21,6 +22,26 @@ _TEXT_MAX_BYTES = 4 * 1024 * 1024
 
 class CollectorUnavailable(Exception):
     """The collector did not answer, or answered something unusable."""
+
+
+@dataclass(frozen=True)
+class MissionStart:
+    theatre: str
+    #: The collector's mission-start count: a new value is a new mission.
+    sequence: int
+
+
+@dataclass(frozen=True)
+class DcsFile:
+    text: str
+    #: The collector's `ETag`, sent back as `If-None-Match`.
+    etag: str | None
+
+
+#: `dcs_file`'s answer when the file is unchanged since the version given.
+UNCHANGED = "unchanged"
+
+_TERRAINS_MAX = 256
 
 
 @dataclass(frozen=True)
@@ -95,10 +116,35 @@ class CollectorClient:
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise CollectorUnavailable(f"{path}: {exc}") from exc
 
-    def theatre(self) -> str | None:
+    def mission(self) -> MissionStart | None:
         event = self._call("/mission_start/latest")
-        theatre = event.get("theatre") if isinstance(event, dict) else None
-        return theatre if isinstance(theatre, str) and theatre else None
+        if not isinstance(event, dict):
+            return None
+        theatre = event.get("theatre")
+        sequence = event.get("sequence")
+        if not isinstance(theatre, str) or not theatre:
+            return None
+        if not isinstance(sequence, int) or isinstance(sequence, bool):
+            return None
+        return MissionStart(theatre, sequence)
+
+    def terrains(self) -> list[str] | None:
+        """Installed terrain folder names; `None` when the collector has no
+        DCS install configured."""
+        request = urllib.request.Request(f"{self._base}/dcs_files/")
+        try:
+            with urllib.request.urlopen(request, timeout=self._timeout_s) as resp:
+                answer = json.loads(resp.read(_TEXT_MAX_BYTES))
+        except urllib.error.HTTPError as exc:
+            if exc.code in (404, 503):
+                return None
+            raise CollectorUnavailable(f"terrains: {exc}") from exc
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise CollectorUnavailable(f"terrains: {exc}") from exc
+        names = answer.get("terrains") if isinstance(answer, dict) else None
+        if not isinstance(names, list) or len(names) > _TERRAINS_MAX:
+            raise CollectorUnavailable("terrains: unusable answer")
+        return [n for n in names if isinstance(n, str)]
 
     def ownship(self) -> Ownship | None:
         sample = self._call("/telemetry/latest")
@@ -214,23 +260,27 @@ class CollectorClient:
             bridge_call_ms=float(bridge_call_ms),
         )
 
-    def towns_lua(self, theatre: str) -> str | None:
-        """The theatre's `towns.lua` text; `None` when the collector does
-        not serve it (no `--dcs-install`, or no such file)."""
-        return self._dcs_file(theatre, "towns.lua")
-
-    def beacons_lua(self, theatre: str) -> str | None:
-        """The theatre's `beacons.lua` text (WM-M15); `None` as above."""
-        return self._dcs_file(theatre, "beacons.lua")
-
-    def _dcs_file(self, theatre: str, name: str) -> str | None:
+    def dcs_file(
+        self, theatre: str, name: str, if_none_match: str | None = None
+    ) -> DcsFile | str | None:
+        """The terrain's file `name` (`towns.lua`, `beacons.lua`);
+        `UNCHANGED` when the collector says it is unchanged since
+        `if_none_match`; `None` when not served (no `--dcs-install`, no
+        such file, or not text)."""
+        headers = {}
+        if if_none_match is not None:
+            headers["If-None-Match"] = if_none_match
         request = urllib.request.Request(
-            f"{self._base}/dcs_files/{urllib.parse.quote(theatre)}/{name}"
+            f"{self._base}/dcs_files/{urllib.parse.quote(theatre)}/{name}",
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(request, timeout=self._timeout_s) as resp:
                 data: bytes = resp.read(_TEXT_MAX_BYTES + 1)
+                etag = resp.headers.get("ETag")
         except urllib.error.HTTPError as exc:
+            if exc.code == 304:
+                return UNCHANGED
             if exc.code in (404, 503):
                 return None
             raise CollectorUnavailable(f"{name}: {exc}") from exc
@@ -239,9 +289,12 @@ class CollectorClient:
         if len(data) > _TEXT_MAX_BYTES:
             return None
         try:
-            return data.decode("utf-8")
+            text = data.decode("utf-8")
         except UnicodeDecodeError:
             return None
+        if etag is not None and len(etag) > 64:
+            etag = None
+        return DcsFile(text, etag)
 
     def latest_gather(self) -> GatherAnswer | None:
         answer = self._call("/gather/latest")

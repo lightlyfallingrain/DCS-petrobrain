@@ -2,8 +2,9 @@
 per-request theatre swap over two small fixture regions, an unknown
 theatre, a registered-but-unbuilt theatre, a built-region mismatch, and
 path injection through the mission's theatre field -- the theatre is
-checked against the real `dcs_coords.projections.THEATRE_PROJECTIONS`
-registry, before any path or SQLite URI is ever built.
+checked to be a plain name before any path or SQLite URI is ever built --
+and an unregistered terrain answered from its store's fitted projection
+(WM-M17).
 
 Mirrors `test_api.py`'s fixture-store-building pattern (`store.writer`
 directly, no real DCS/OSM raw files)."""
@@ -17,18 +18,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+import dcs_coords
 from api.server import WorldModelAPIServer
 from dcs_coords import dcs_to_wgs84
 from dcs_coords.mgrs import wgs84_to_mgrs
+from dcs_coords.projections import THEATRE_PROJECTIONS
 from gather.ingest import ingest_cell
 from gather.runner import theatre_probe_path
 from probe_store.writer import open_probe_store
 from store.models import Region, StoredFeature
 from store.schema import SCHEMA_VERSION
+from store.theatre import write_projection
 from store.writer import insert_features, insert_region, open_for_build
 
 _SYRIA = "Syria"
@@ -120,6 +125,18 @@ def test_describe_position_swaps_store_per_request_theatre(
     assert syria_body["lat"] != afghanistan_body["lat"]
 
 
+def test_case_variants_of_a_theatre_share_one_connection(
+    running_server: WorldModelAPIServer,
+) -> None:
+    for theatre in (_SYRIA, _SYRIA.upper(), _SYRIA.lower()):
+        status, _body = _get(
+            running_server, f"/describe_position?x=0&z=0&theatre={theatre}"
+        )
+        assert status == 200
+    cache = running_server._theatre_cache
+    assert cache is not None and len(cache._connections) == 1
+
+
 def test_find_place_by_name_swaps_store_per_request_theatre(
     running_server: WorldModelAPIServer,
 ) -> None:
@@ -159,7 +176,7 @@ def test_unknown_theatre_is_400_not_a_crash(
 ) -> None:
     status, body = _get(running_server, "/describe_position?x=0&z=0&theatre=Narnia")
     assert status == 400
-    assert "THEATRE_PROJECTIONS" in body["error"]
+    assert "not built" in body["error"]
 
 
 def test_registered_but_unbuilt_theatre_is_400(
@@ -209,10 +226,10 @@ def test_path_shaped_theatre_is_rejected_before_any_path_is_built(
     )
 
     assert status == 400
-    assert "THEATRE_PROJECTIONS" in body["error"]
+    assert "not a theatre name" in body["error"]
     # No file was created or touched anywhere under world_model_dir --
-    # the registry-membership check happens before any path is built at
-    # all (`_TheatreConnectionCache.resolve`, `api/server.py`).
+    # the name check happens before any path is built at all
+    # (`_TheatreConnectionCache.resolve`, `api/server.py`).
     assert set(world_model_dir.iterdir()) == before
 
 
@@ -223,8 +240,7 @@ def test_sqlite_uri_injection_theatre_is_rejected(
     the SQLite URI and let an injected `mode=rwc` override the code's own
     `?mode=ro` (the exact exploit the security memory `project_mission_
     theatre_field_unsanitized_into_path_and_sqlite_uri` demonstrated) --
-    rejected the same way any other non-registry theatre is, before a URI
-    is ever built."""
+    rejected as no theatre name, before a URI is ever built."""
     malicious = urllib.parse.quote("Syria?mode=rwc", safe="")
 
     status, body = _get(
@@ -232,7 +248,46 @@ def test_sqlite_uri_injection_theatre_is_rejected(
     )
 
     assert status == 400
-    assert "THEATRE_PROJECTIONS" in body["error"]
+    assert "not a theatre name" in body["error"]
+
+
+def test_an_unregistered_terrain_answers_from_its_fitted_projection(
+    world_model_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its store carries the projection (WM-M17); without one the theatre
+    is refused. `/projection` hands the parameters to mission-interpreter."""
+    monkeypatch.setattr(dcs_coords, "_REGISTERED", {})
+    _build_store(world_model_dir / "elsewhere-full.sqlite", "Elsewhere", "Nowhere")
+    _build_store(world_model_dir / "bare-full.sqlite", "Bare", "Nothing")
+    store = sqlite3.connect(world_model_dir / "elsewhere-full.sqlite")
+    fitted = replace(THEATRE_PROJECTIONS["Syria"], confidence="fitted", source="test")
+    write_projection(store, fitted)
+    store.close()
+    server = WorldModelAPIServer(
+        world_model_dir=world_model_dir, host="127.0.0.1", port=0
+    )
+    server.open()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _get(server, "/describe_position?x=100&z=200&theatre=Elsewhere")
+        assert status == 200, body
+        status, body = _get(server, "/projection?theatre=Elsewhere")
+        assert status == 200
+        assert body["central_meridian"] == 39  # type: ignore[index]
+        assert body["confidence"] == "fitted"  # type: ignore[index]
+        status, body = _get(server, "/projection?theatre=Syria")
+        assert status == 200 and body["confidence"] == "confirmed"  # type: ignore[index]
+        status, body = _get(server, "/describe_position?x=0&z=0&theatre=Bare")
+        assert status == 400 and "no projection" in body["error"]  # type: ignore[index]
+        # The mission may spell the terrain in another case than its store.
+        status, body = _get(server, "/describe_position?x=100&z=200&theatre=ELSEWHERE")
+        assert status == 200, body
+    finally:
+        server.close()
+        thread.join(timeout=5)
+        dcs_coords._dcs_to_wgs84_transformer.cache_clear()
+        dcs_coords._wgs84_to_dcs_transformer.cache_clear()
 
 
 def test_mgrs_to_position_requires_theatre_and_swaps_store(

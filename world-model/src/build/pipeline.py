@@ -459,7 +459,7 @@ def build_region(
             ),
         )
         with _stage("towns.lua", 1):
-            towns = parse_towns_lua(towns_lua_path, region.theatre)
+            towns = parse_towns_lua(towns_lua_path)
             town_features = ingest_towns(
                 towns,
                 region.theatre,
@@ -484,7 +484,7 @@ def build_region(
             ),
         )
         with _stage("beacons.lua", 2):
-            beacons = parse_beacons_lua(beacons_lua_path, region.theatre)
+            beacons = parse_beacons_lua(beacons_lua_path)
             beacon_features, beacon_stats = ingest_beacons(
                 beacons,
                 region.centre_x,

@@ -11,11 +11,15 @@ from __future__ import annotations
 
 import math
 
+import pytest
+from build.region import REGIONS
+
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from dcs_coords.mgrs import utm_to_wgs84, wgs84_to_mgrs, wgs84_to_utm
 from mission_memory.mark_geometry import (
     offset_from_mark,
     point_in_built_region,
+    region_zones_and_bands,
     resolve_snail,
 )
 from store.models import Region
@@ -217,7 +221,7 @@ def test_resolve_snail_afghanistan_cross_band_case_south_to_north() -> None:
     find it, even though it is not ownship's own band.
 
     The 30.0/38.0 pairing is wide enough to catch the mutation (removing
-    `"Afghanistan"` from `_THEATRE_MGRS_BANDS`): at a closer pairing such
+    `"R"` from Afghanistan's region bands): at a closer pairing such
     as 30.0/34.0 (~445 km apart), `mgrs_to_wgs84`'s own northing-cycle
     heuristic (`dcs_coords/mgrs.py`) picks the right 2,000 km cycle anyway
     from ownship's own band alone. Confirmed directly: dropping the table
@@ -252,8 +256,8 @@ def test_resolve_snail_afghanistan_cross_band_case_north_to_south() -> None:
     32-degree-N boundary (band S) naming a square south of it (band R).
 
     **Review-fix round 3**: the original 34.0/30.0 pairing also left this
-    test passing under the same mutation (dropping `"Afghanistan"` from
-    `_THEATRE_MGRS_BANDS`) -- trying only ownship's own band (S) for a
+    test passing under the same mutation (dropping Afghanistan's
+    region bands) -- trying only ownship's own band (S) for a
     target actually in band R still landed on the same cell by the same
     cycle-heuristic coincidence. This direction needed a target latitude
     far enough past Afghanistan's own real southern extent (29.7358) to
@@ -308,7 +312,7 @@ def test_resolve_snail_syria_cross_band_case_south_to_north() -> None:
     `mgrs_to_wgs84`'s own northing-cycle-selection heuristic
     (`dcs_coords/mgrs.py`, `mgrs_to_wgs84`) pick the wrong 2,000 km cycle
     once ownship's own real band is tried alone -- confirmed directly:
-    dropping "Syria" from `_THEATRE_MGRS_BANDS` makes this assertion fail
+    dropping Syria's region bands makes this assertion fail
     (resolves ~2,000 km off, matching the wrong cycle). A pair only
     ~445 km apart is too close together to trigger that heuristic's
     failure mode at all."""
@@ -361,8 +365,8 @@ def test_resolve_snail_syria_cross_band_case_north_to_south() -> None:
     fixture uses a region sized tightly around the real target instead
     of ownship's own huge 2,000 km-radius region above -- excluding the
     2,000 km-distant wrong-cycle candidate by bounds rather than relying
-    on proximity to pick it out, confirmed directly: dropping "Syria"
-    from `_THEATRE_MGRS_BANDS` then makes this resolve to `None` (no
+    on proximity to pick it out, confirmed directly: dropping Syria's
+    region bands then makes this resolve to `None` (no
     in-bounds candidate at all) instead of the real target."""
     ownship_lat, ownship_lon = 37.9, 36.5  # band S
     ownship_x, ownship_z = wgs84_to_dcs("Syria", ownship_lat, ownship_lon)
@@ -441,3 +445,30 @@ def test_resolve_snail_not_on_map_returns_none() -> None:
 def test_resolve_snail_unknown_theatre_returns_none() -> None:
     region = _huge_region("Nowhere", 0.0, 0.0)
     assert resolve_snail("Nowhere", "C", "U", "5-1-6", 0.0, 0.0, region) is None
+
+
+@pytest.mark.parametrize(
+    ("theatre", "zones", "bands"),
+    [
+        ("Syria", (36, 37), ("R", "S")),
+        ("Afghanistan", (41, 42, 43), ("R", "S")),
+        ("Caucasus", (37, 38), ("T",)),
+        ("Kola", (32, 33, 34, 35, 36, 37, 38), ("W",)),
+    ],
+)
+def test_region_zones_and_bands_match_the_published_theatre_extents(
+    theatre: str, zones: tuple[int, ...], bands: tuple[str, ...]
+) -> None:
+    """Derived from the region (WM-M17) where they were tabled from each
+    theatre's published bounding box; the same for all four."""
+    d = REGIONS[f"{theatre.lower()}-full"]
+    region = Region(
+        d.name,
+        d.theatre,
+        d.centre_x,
+        d.centre_z,
+        d.half_extent_x_m,
+        d.half_extent_z_m,
+        "2026-12-30",
+    )
+    assert region_zones_and_bands(theatre, region) == (zones, bands)

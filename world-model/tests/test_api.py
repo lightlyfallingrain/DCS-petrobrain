@@ -145,6 +145,16 @@ def test_describe_position_theatre_mismatch_returns_400(
     assert "theatre" in body["error"]
 
 
+def test_describe_position_accepts_the_bound_theatre_in_another_case(
+    running_server: WorldModelAPIServer,
+) -> None:
+    """WM-M17: a terrain folder and a mission may spell it differently."""
+    status, body = _get(
+        running_server, "/describe_position?x=41934.892&z=5685.076&theatre=SYRIA"
+    )
+    assert status == 200, body
+
+
 def test_find_place_by_name_happy_path(running_server: WorldModelAPIServer) -> None:
     status, body = _get(running_server, "/find_place_by_name?text=Jablah")
     assert status == 200

@@ -24,6 +24,7 @@ silently trusted) at every chunk write.
 import sqlite3
 
 from store.chunks import CHUNK_SIZE_M
+from store.theatre import same_theatre
 
 PROBE_SCHEMA_VERSION = 2
 
@@ -35,11 +36,21 @@ assert CHUNK_SIZE_M % PROBE_SPACING_M == 0, (
     "cell boundaries"
 )
 
+
 # The identity meta rows every probe store records at creation
 # (`writer.open_probe_store`) and that both the write path (reopening the
 # same store) and the read path (`check_probe_paired_with_base`, below)
 # validate against. Shared here so the two call sites can't drift apart on
 # which keys "identity" actually means.
+def identity_matches(key: str, stored: str | None, requested: str) -> bool:
+    """Whether a stored identity value matches the requested one; the
+    theatre name's case is ignored (`store.theatre.same_theatre`), since the
+    store path is its lower-case name either way."""
+    if key == "theatre" and stored is not None:
+        return same_theatre(stored, requested)
+    return stored == requested
+
+
 IDENTITY_META_KEYS = (
     "theatre",
     "chunk_size_m",
@@ -228,7 +239,7 @@ def check_probe_paired_with_base(
     mismatches = {
         key: (stored.get(key), value)
         for key, value in requested.items()
-        if stored.get(key) != value
+        if not identity_matches(key, stored.get(key), value)
     }
 
     base_version_row = conn.execute(

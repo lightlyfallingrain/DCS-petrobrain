@@ -10,9 +10,10 @@ than something read back from the store: the store itself does not
 self-report which theatre it was built for as a queryable string the same
 way `--theatre` needs to match for `describe_position`'s coordinate
 transform, so this stays explicit (the same risk exists in
-`describe_position`'s own signature). Multi-theatre mode needs no such flag -- the registry check
-inside `WorldModelAPIServer`/`_TheatreConnectionCache` is what each
-request's own `theatre` is checked against.
+`describe_position`'s own signature). Multi-theatre mode needs no such flag -- the name, region and projection
+checks inside `WorldModelAPIServer`/`_TheatreConnectionCache` are what each
+request's own `theatre` is checked against. An unregistered terrain's store
+must carry its fitted projection (WM-M17) in either mode.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from pathlib import Path
 
 from api.server import DEFAULT_HOST, DEFAULT_PORT, WorldModelAPIServer
 from store.schema import open_store_read_only
+from store.theatre import register_store_projection
 
 
 def main() -> None:
@@ -88,6 +90,12 @@ def main() -> None:
         conn = open_store_read_only(args.db, check_same_thread=False)
     except (sqlite3.Error, ValueError) as exc:
         parser.error(f"cannot open world-model store {args.db}: {exc}")
+    try:
+        convertible = register_store_projection(conn, args.theatre)
+    except ValueError as exc:
+        parser.error(f"world-model store {args.db} has an unusable projection: {exc}")
+    if not convertible:
+        parser.error(f"theatre {args.theatre!r} has no projection in {args.db}")
     server = WorldModelAPIServer(
         conn,
         args.theatre,
