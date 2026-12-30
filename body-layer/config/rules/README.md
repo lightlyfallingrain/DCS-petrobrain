@@ -161,17 +161,77 @@ handler as the spoken one, with the same gates and readback.
 
 ## Slot types
 
-| type | spoken | value | notes |
-|---|---|---|---|
-| `angle` | 1–3 digits, digit-by-digit, or a composed number word ("two zero", "20", "thirty") | int 1–359 | no anchor word of its own |
-| `heading` | exactly 3 digits — no anchor word of its own, the pattern supplies its own literal ("heading"/"bearing") | int 0–359 (360 normalises to 0) | world compass degrees; no ×5 checksum; no compass-word form; **takes only its first three digits and leaves the rest** when a digit slot (e.g. `distance`) immediately follows with no separator word — splits a merged numeral word mid-character if the three digits end inside one ("bearing 01515 km" leaves "15" for `distance`) |
-| `callsign` | flight index ("two"), two or three Soviet callsign digits ("six two"), or a briefing NATO flight and member ("Colt four two", "Colt42"). "Dragonfly one" is always available, with an optional member digit. | str, e.g. `"2"`, `"62"`, `"colt42"`, `"dragonfly1"` | case-insensitive, preserves leading zeroes, no sound-alike substitutions. A callsign slot identifies the spoken value without assigning a radio recipient. |
-| `mark_recipient` | “flight” or a callsign | str, e.g. `"flight"` or `"dragonfly12"` | the explicit destination for “send mark”. A named call never defaults to the flight |
-| `oclock` | 1–12 + "o'clock" | int hour | |
-| `quantity` | a digit run (1–4 digits) or a composed number word/phrase ("three two zero", "three hundred twenty") | int | no range check of its own — the using rule applies whatever range makes sense; paired forms ("three fifteen") do not parse as one number |
-| `speed_target` | `quantity`'s own grammar, or the literal word "max" | `{kind="number", value=N}` or `{kind="max"}` (a Lua table) | a union slot — the rule's own handler branches on `s.<name>.kind` |
-| `distance` | a digit run (digit-by-digit, concatenated — "1 5" is 15, not 1+5) or a composed number word, optionally followed by a decimal fraction (the spoken word "point", or a literal "." between two digits — both read as "point", "3.5" and "three point five" are the same 3.5), then a required unit word (`kilometer(s)`/`kilometre(s)`/`km` or `meter(s)`/`metre(s)`/`m`) | int metres | **this is the one slot in this grammar where "the digits spoken" is not "the digits summed"**; "k"/"klicks" are not accepted unit words (non-match, not a guessed unit); capped at `MARK_MAX_DISTANCE_M`; a literal "." is read as a decimal only when it sits between exactly one digit run on each side — a dotted multi-digit chain like "1.8.0" (the pre-existing way a bearing's three digits are sometimes written back) is left alone and still concatenates, not misread as a decimal (`vocabulary.normalize_for_match`'s own comment) |
-| `snail_digits` | 1–4 digits, each 1–9 (not 0), optionally joined by the word "dash" ("five dash one dash six", "five one six", "2 9"; a joined numeral "29" reads as its digits) | str, dash-joined ("5-1-6") | a 0 or a 5th digit is simply where the slot stops consuming — the pattern's own full-consumption rule turns the remainder into a non-match |
+### `angle`
+
+- **Spoken** — 1–3 digits, digit-by-digit, or a composed number word ("two zero", "20", "thirty")
+- **Value** — int 1–359
+- **Notes** — no anchor word of its own
+
+### `heading`
+
+- **Spoken** — exactly 3 digits — no anchor word of its own, the pattern supplies its own literal
+  ("heading"/"bearing")
+- **Value** — int 0–359 (360 normalises to 0)
+- **Notes** — world compass degrees; no ×5 checksum; no compass-word form; **takes only its first
+  three digits and leaves the rest** when a digit slot (e.g. `distance`) immediately follows with no
+  separator word — splits a merged numeral word mid-character if the three digits end inside one
+  ("bearing 01515 km" leaves "15" for `distance`)
+
+### `callsign`
+
+- **Spoken** — flight index ("two"), two or three Soviet callsign digits ("six two"), or a briefing
+  NATO flight and member ("Colt four two", "Colt42"). "Dragonfly one" is always available, with an
+  optional member digit.
+- **Value** — str, e.g. `"2"`, `"62"`, `"colt42"`, `"dragonfly1"`
+- **Notes** — case-insensitive, preserves leading zeroes, no sound-alike substitutions. A callsign
+  slot identifies the spoken value without assigning a radio recipient.
+
+### `mark_recipient`
+
+- **Spoken** — “flight” or a callsign
+- **Value** — str, e.g. `"flight"` or `"dragonfly12"`
+- **Notes** — the explicit destination for “send mark”. A named call never defaults to the flight
+
+### `oclock`
+
+- **Spoken** — 1–12 + "o'clock"
+- **Value** — int hour
+
+### `quantity`
+
+- **Spoken** — a digit run (1–4 digits) or a composed number word/phrase ("three two zero", "three
+  hundred twenty")
+- **Value** — int
+- **Notes** — no range check of its own — the using rule applies whatever range makes sense; paired
+  forms ("three fifteen") do not parse as one number
+
+### `speed_target`
+
+- **Spoken** — `quantity`'s own grammar, or the literal word "max"
+- **Value** — `{kind="number", value=N}` or `{kind="max"}` (a Lua table)
+- **Notes** — a union slot — the rule's own handler branches on `s.<name>.kind`
+
+### `distance`
+
+- **Spoken** — a digit run (digit-by-digit, concatenated — "1 5" is 15, not 1+5) or a composed
+  number word, optionally followed by a decimal fraction (the spoken word "point", or a literal "."
+  between two digits — both read as "point", "3.5" and "three point five" are the same 3.5), then a
+  required unit word (`kilometer(s)`/`kilometre(s)`/`km` or `meter(s)`/`metre(s)`/`m`)
+- **Value** — int metres
+- **Notes** — **this is the one slot in this grammar where "the digits spoken" is not "the digits
+  summed"**; "k"/"klicks" are not accepted unit words (non-match, not a guessed unit); capped at
+  `MARK_MAX_DISTANCE_M`; a literal "." is read as a decimal only when it sits between exactly one
+  digit run on each side — a dotted multi-digit chain like "1.8.0" (the pre-existing way a bearing's
+  three digits are sometimes written back) is left alone and still concatenates, not misread as a
+  decimal (`vocabulary.normalize_for_match`'s own comment)
+
+### `snail_digits`
+
+- **Spoken** — 1–4 digits, each 1–9 (not 0), optionally joined by the word "dash" ("five dash one
+  dash six", "five one six", "2 9"; a joined numeral "29" reads as its digits)
+- **Value** — str, dash-joined ("5-1-6")
+- **Notes** — a 0 or a 5th digit is simply where the slot stops consuming — the pattern's own
+  full-consumption rule turns the remainder into a non-match
 
 The `bearing` slot accepts a three-digit compass bearing in five-degree steps. The `report_filters` slot passes the parsed qualifiers directly as `s.descriptor`, `s.clock`, `s.sector`, `s.relative` and `s.band`. Only one of clock, sector and relative can be supplied.
 
