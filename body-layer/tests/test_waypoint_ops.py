@@ -26,7 +26,7 @@ from belief.waypoints import Waypoint
 from body import ConsolePerceptionRunner, _mark_ops_fn, _waypoint_ops_fn
 from mission_memory.entries import MarkPayload
 from mission_memory.mark_geometry import offset_from_mark
-from mission_memory.marks import mark_point
+from mission_memory.marks import mark_here, mark_point
 from mission_memory.store import MissionMemory
 from perception.source import OwnshipState
 from rules.actions import ACTION_NAMESPACES, ActionContext
@@ -281,6 +281,29 @@ def test_spoken_waypoint_flight_keeps_the_coordinate_and_label(mode: str) -> Non
     console.enrichment = replace(console.enrichment, ownship=_ownship(0.0, 8000.25))
     assert console.drain_mark_flight(11.0) == ["Over waypoint 0."]
     assert console.drain_mark_flight(12.0) == []
+
+
+def test_spoken_mark_flight_accepts_a_coordinate_beyond_the_scan_limit() -> None:
+    x, z = 2_000_100.0, 0.0
+    runner = _runner()
+    runner.enrichment = EnrichmentContext(
+        conn=None, theatre="Syria", ownship=_ownship(x + 400.0, z)
+    )
+    console = CrewConsole(store=ContactStore())
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="m2"
+    )
+    memory = MissionMemory()
+    mark_here(memory, x, z, 0.0, theatre=runner.theatre)
+    _wire_lua_rules(runner, console, memory)
+
+    assert console.handle_command("fly_to_mark", now_sim=1.0, slots={"index": 1}) == [
+        "turning to mark 1, heading 1 8 0."
+    ]
+    goal = console.mark_flight_goal
+    assert goal is not None and goal.world_center == (x, z)
+    transition = console.ai_pilot_goal_transition
+    assert transition is not None and transition.heading_deg == pytest.approx(180.0)
 
 
 def test_flight_accepts_a_standalone_coordinate(tmp_path: Path) -> None:

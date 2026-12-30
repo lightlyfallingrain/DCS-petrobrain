@@ -294,6 +294,12 @@ class ActionParam:
     optional: bool = False
 
 
+_FINITE_POSITION_XZ = (
+    ActionParam(name="x", kind="real", lo=-math.inf, hi=math.inf),
+    ActionParam(name="z", kind="real", lo=-math.inf, hi=math.inf),
+)
+
+
 @dataclass(frozen=True)
 class Action:
     """One callable action, named for its Lua call site (`flight.
@@ -672,8 +678,7 @@ FLIGHT_ACTIONS: tuple[Action, ...] = (
     Action(
         name="fly_to",
         params=(
-            ActionParam(name="x", kind="real", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
-            ActionParam(name="z", kind="real", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+            *_FINITE_POSITION_XZ,
             ActionParam(name="label", kind="str", optional=True),
         ),
         invoke=_flight_fly_to,
@@ -1023,12 +1028,6 @@ def _mark_add_offset(ctx: ActionContext, args: dict[str, object]) -> dict[str, o
     return ctx.mark_ops.add_offset(x, z, label[:MAX_SAY_LEN] if label else label)
 
 
-# Offset writes use the built region as their bounds and retain fractional metres.
-_POSITION_XZ: tuple[ActionParam, ...] = (
-    ActionParam(name="x", kind="real", lo=-math.inf, hi=math.inf),
-    ActionParam(name="z", kind="real", lo=-math.inf, hi=math.inf),
-)
-
 #: `mark.*` -- the pilot-pinned,
 #: numbered crew reference point ("mark N" / "unable, <why>"). Every
 #: action delegates to `ActionContext.mark_ops`'s closures (built in
@@ -1066,7 +1065,10 @@ MARK_ACTIONS: tuple[Action, ...] = (
     ),
     Action(
         name="add_offset",
-        params=(*_POSITION_XZ, ActionParam(name="label", kind="str", optional=True)),
+        params=(
+            *_FINITE_POSITION_XZ,
+            ActionParam(name="label", kind="str", optional=True),
+        ),
         invoke=_mark_add_offset,
     ),
     Action(
@@ -1656,7 +1658,7 @@ COORD_CONVERSIONS: tuple[Action, ...] = (
     Action(
         name="translate",
         params=(
-            *_POSITION_XZ,
+            *_FINITE_POSITION_XZ,
             ActionParam(name="bearing_deg", lo=0, hi=359),
             ActionParam(name="distance_m", lo=0, hi=1_000_000),
         ),

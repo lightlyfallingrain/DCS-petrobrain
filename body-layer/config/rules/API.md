@@ -410,7 +410,7 @@ Mode 1 uses the simulated controls. Mode 2 uses the AI-pilot wheel. The engine s
 Steers toward the coordinate until overflight, then holds heading. Use the `flight_control`
 category. The goal captures the horizontal position when called.
 
-- `coord` — coordinate object with finite DCS `x` and `z` in ±2,000,000 m.
+- `coord` — coordinate object with finite DCS `x` and `z` in metres.
 - `label` — optional target name for the arrival call (string, defaults to `"point"`).
 
 **Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, 0 when already there).

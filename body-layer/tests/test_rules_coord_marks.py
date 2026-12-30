@@ -264,7 +264,7 @@ def test_coord_translate_returns_an_offset_without_mutating_or_marking(
         'mark.add(coord.dcs(0, 0), nil, "target")',
         'mark.add(coord.dcs(math.huge, 0), nil, "offset")',
         "flight.fly_to({ x = 1, z = 2 })",
-        "flight.fly_to(coord.dcs(2000001, 0))",
+        "flight.fly_to(coord.dcs(math.huge, 0))",
     ],
 )
 def test_coordinate_actions_reject_invalid_arguments(
