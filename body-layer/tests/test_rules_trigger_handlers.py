@@ -806,3 +806,28 @@ end)
         "late pilot",
     ]
     assert rule_set.advance_delayed_triggers(104.0, sandbox, "Mi-24P").lines == []
+
+
+def test_due_triggers_over_the_tick_work_limit_stay_queued(tmp_path: Path) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": """
+trigger.register("deferred")
+when.trigger("deferred", "any", function() say("delivered") end)
+when.speech("probe", "probe", "always", function(s)
+    for i = 1, 33 do trigger.fire("deferred", 1) end
+end)
+"""
+        },
+        now_sim=lambda: 0.0,
+    )
+    assert rule_set.failures == ()
+    assert not run_rule(rule_set, "probe", None, sandbox).error
+    first = rule_set.advance_delayed_triggers(1.0, sandbox, None)
+    assert not first.error
+    assert first.lines == ["delivered"] * 32
+    second = rule_set.advance_delayed_triggers(2.0, sandbox, None)
+    assert not second.error
+    assert second.lines == ["delivered"]
+    assert rule_set.advance_delayed_triggers(3.0, sandbox, None).lines == []

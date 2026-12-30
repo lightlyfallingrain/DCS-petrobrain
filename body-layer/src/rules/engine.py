@@ -298,12 +298,15 @@ class RuleSet:
     def advance_delayed_triggers(
         self, now_sim: float, sandbox: RuleSandbox, aircraft_type: str | None
     ) -> TriggerOutcome:
-        """Run the events due at this tick, in deadline order."""
+        """Run due events in deadline order, leaving excess work queued."""
         due: list[tuple[float, _DelayedTrigger]] = []
         waiting: list[_DelayedTrigger] = []
         with self._delayed_lock:
             for event in self._delayed:
-                if event.aircraft_type != aircraft_type:
+                if (
+                    event.aircraft_type is not None
+                    and event.aircraft_type != aircraft_type
+                ):
                     continue
                 if event.queued_at is None:
                     event = replace(event, queued_at=now_sim)
@@ -313,18 +316,20 @@ class RuleSet:
                     due.append((deadline, event))
                 else:
                     waiting.append(event)
-            self._delayed[:] = waiting
+            due.sort(key=lambda item: item[0])
+            self._delayed[:] = [event for _, event in due] + waiting
 
         lines: list[str] = []
         error = False
-        remaining = CUSTOM_TRIGGER_WORK_LIMIT
-        for _, event in sorted(due, key=lambda item: item[0]):
-            if remaining == 0:
-                logger.error("delayed custom triggers: tick work limit exceeded")
-                error = True
+        work = 0
+        for _ in due:
+            # Give a started event its normal budget and leave other events
+            # queued once this tick has done a dispatch's worth of work.
+            if work >= CUSTOM_TRIGGER_WORK_LIMIT:
                 break
+            with self._delayed_lock:
+                event = self._delayed.pop(0)
             events = self._dispatch(event.role, event.aircraft_type, event.deliver)
-            events.remaining = remaining - 1
             events.pending.append(event.name)
             drain = partial(
                 _drain_custom_triggers,
@@ -335,7 +340,7 @@ class RuleSet:
                 event.aircraft_type,
             )
             outcome = event.deliver(drain) if event.deliver is not None else drain()
-            remaining = events.remaining
+            work += 1 + CUSTOM_TRIGGER_WORK_LIMIT - events.remaining
             lines.extend(outcome.lines)
             error |= outcome.error
         return TriggerOutcome(lines, error)

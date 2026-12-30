@@ -47,7 +47,7 @@ Declares a custom trigger at file load time. Declare the name once anywhere in t
 Queues a custom trigger from inside a speech or trigger handler. After that handler finishes, eligible listeners run with the firing handler's actor and aircraft. If a listener fires another trigger, it joins the end of the current event queue. A handler that errors drops the events it queued. Each dispatch limits the total emissions and listener calls, so cycles end with an action file error.
 
 - `name` — a previously registered custom trigger name.
-- `delay_s` — optional finite, nonnegative simulation seconds. Omit it or pass zero for immediate delivery after the handler. A positive delay delivers on the first body-layer tick at or after the deadline, keeping the original actor and aircraft. If the simulation clock is unavailable, the delay starts on the first tick with simulation time. Pending events are cleared on mission reload or aircraft change. The pending queue and the work per tick are bounded. Exceeding either limit reports an action file error.
+- `delay_s` — optional finite, nonnegative simulation seconds. Omit it or pass zero for immediate delivery after the handler. A positive delay delivers on the first body-layer tick at or after the deadline, keeping the original actor and aircraft. If the simulation clock is unavailable, the delay starts on the first tick with simulation time. Pending events are cleared on mission reload or aircraft change. A full pending queue reports an action file error. If several events are due together, any remaining after the tick reaches its work limit stay queued for the next tick.
 
 **Returns** No values.
 
