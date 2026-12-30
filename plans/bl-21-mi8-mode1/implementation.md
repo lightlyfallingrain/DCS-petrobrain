@@ -1,7 +1,6 @@
 # BL-21 Mode 1 for the Mi-8: implementation
 
-Stages 1-3 done, unchanged. Below: Stage 3's review (points 9-10), point 10 now a direct trim
-estimate.
+Stages 1-3 done. Below: Stage 3's review points, then Stage 4.
 
 ## Continuous law only (point 9)
 
@@ -26,8 +25,7 @@ condition now -- else commits it: a later re-trim is absorbed, not caught separa
 
 Verified against both real traces (private, adapted `guard_replay.py`, uncommitted): within 0.05
 of settled at release, 0.03 from 1 s on, for every good take but trim-flight 1's roll (-0.461,
-largest flown: 0.04-0.065 off at release under take-time uncertainty, 0.006 by 1 s, reported not
-hidden); bad take refused within 0.37 s; no good take hands back. A stick rate-limited over a
+largest flown: 0.04-0.065 off at release under take-time uncertainty, 0.006 by 1 s); bad take refused within 0.37 s; no good take hands back. A stick rate-limited over a
 long, non-trim distance now commits briefly before handing back (0.5 s, jolt up to 0.227 --
 accepted for dropping the settle-rate guard; closed-loop bench confirms the excursion stays
 bounded). Robustness (synthetic): plant lag 0.07/0.15 s, irregular 5-50 ms frames, a reading
@@ -43,16 +41,17 @@ U4 point 5/VRS, Stage 2c. U5 point 4, `rpm_zero_pct=90`, Stage 2f. U7 point 6, S
 ## Faster start out of the hover (Stage 4)
 
 `one_law.hover_out_accel_mps2` (Mi-8 2.2, about 10 deg nose down) raises the forward bound,
-jerk and snap in `speed_row`, fading by lambda to the routine pace at 80 km/h. Absent (Mi-24P): unchanged,
+jerk and snap in `speed_row` until the speed-up has ended, also after a stop command, fading
+by lambda to the routine pace at 80 km/h. Absent (Mi-24P): unchanged,
 commands identical to main. Bench 0-120 km/h: 20.6 s, was 30.9; height within 0.2 m.
-Barometric/radar height into the hover: already as decided, now tested.
+Barometric/radar height into the hover: as decided, now tested.
 
 ## Bench rewrite (`test_mi8_bench_lua.py`)
 
 Bounds against the acceptance document: turns, a roll-response fit, ±50 km/h, ±50 m, a drift
-hold, a light disturbance, with/without real trim -- all match except the 50 m descent, accepted
-not tuned (overshoots ~1.6 m vs flown 0.4 m).
+hold, a light disturbance, with/without real trim -- all match except the 50 m descent
+(overshoots ~1.6 m vs flown 0.4 m), accepted.
 
 ## Checks
 
-`ruff`/`ruff format`/`mypy` clean. Full aircraft-layer suite green (2737 collected).
+`ruff`/`ruff format`/`mypy` clean. Full suite green (2740 collected).

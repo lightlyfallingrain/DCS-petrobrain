@@ -1022,6 +1022,37 @@ def test_slowing_down_is_untouched_by_the_faster_start(
     assert fast["settled"] == pytest.approx(routine["settled"], abs=1.0)
 
 
+@pytest.mark.parametrize("stop_at_s", [2.0, 4.0, 6.0])
+def test_a_stop_during_the_faster_start_ends_it_briskly(stop_at_s: float) -> None:
+    """The goal drops to the hover while he still speeds up: the speed peaks within 4.5 s of the
+    command, as it does at the routine pace, and he comes to rest with no jump of the stick."""
+    out = _run(
+        f"""
+local vmax, t_peak, stopped, prev, step = 0.0, 0.0, false, nil, 0.0
+local r = T.run_case(L, S, P,
+    mi8_opts(0.0, 1.0, {{ slow = {{}}, c = 0.5, rpm_by_c = T.RPM_BY_C_MI8_FLIGHT2 }}),
+    goal_of({{ ias_kmh = 120.0 }}), 45.0,
+    function(p, s, cmd)
+        if not stopped and p.t >= {stop_at_s} then
+            stopped = true
+            local new = flight_control.law_apply_goal(s, {{ ias_kmh = 0.0 }}, MI8_LIMITS, P)
+            for k, v in pairs(new) do s[k] = v end
+        end
+        if p.V > vmax then vmax, t_peak = p.V, p.t end
+        if prev ~= nil then step = math.max(step, math.abs(cmd.s - prev)) end
+        prev = cmd.s
+    end)
+local _, k = vrs_key_kmh(r.plant)
+print(tostring(r.handback), show(t_peak), show(k), show(step))
+"""
+    )
+    assert out[0] == "nil", out
+    t_peak, rest_kmh, step = (float(x) for x in out[1:])
+    assert t_peak - stop_at_s <= 4.5, out
+    assert abs(rest_kmh) < 3.0, out
+    assert step < 0.01, out
+
+
 def test_a_small_hover_move_stays_gentle() -> None:
     """ "Move forward" at 5 km/h out of the hover: no dive of the nose for a crawl."""
     out = _run(

@@ -1593,8 +1593,9 @@ end
 -- user: "acceleration, use older model as reference"). While the speed-up
 -- for control runs (`pedal_binding`) the cap is `yaw_up_accel_mps2` and its
 -- jerk and snap are not scheduled down: controllability ranks above the
--- routine profile. `gaining` (the plan speeds up) with the profile's own
--- `hover_out_accel_mps2`: the forward bound under 80 km/h is that value at
+-- routine profile. `gaining` (the plan speeds up, or is still ending a
+-- speed-up after its goal dropped: he eases off as briskly as he pushed)
+-- with the profile's own `hover_out_accel_mps2`: the forward bound under 80 km/h is that value at
 -- λ 0, not scheduled down, blending by λ into the routine one, and the jerk
 -- and snap blend from unscheduled the same way. Slowing keeps the routine
 -- bounds; a profile without the value keeps them both ways.
@@ -2344,7 +2345,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
     end
     nx.speed_goal_flown_mps = speed_goal
     local s_row = speed_row(profile, g_s, inp.lam, nx.pedal_binding == true,
-        speed_goal > nx.ref_spd.x)
+        speed_goal > nx.ref_spd.x or nx.ref_spd.v > 0.0)
     if perf then
         -- Slowing for ground has its own pace, while the ground holds the
         -- speed goal flown under the commanded one and under the speed
