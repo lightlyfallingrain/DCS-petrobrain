@@ -128,6 +128,28 @@ Each reader takes zero arguments and reports the simulated crew’s current stat
 
 **Returns** in a `wingman`-role trigger, that wingman's flight number; else `nil`.
 
+### `param.wingman_flight()`
+
+**Returns** A fresh table for the currently scoped living wingman, or `nil`
+without a current actor. Unavailable readings are `nil`.
+
+| Field | Reading |
+| --- | --- |
+| `heading_deg`, `lead_heading_deg` | True headings in degrees, clockwise from north. |
+| `altitude_m`, `lead_altitude_m` | Altitudes in metres MSL. |
+| `ground_speed_kmh`, `lead_ground_speed_kmh` | Horizontal ground speeds in km/h. |
+| `right_m` | Configured formation right offset, or live offset to the right of flight lead in native formation. |
+| `actor_generation` | Opaque local value that changes when this wingman's actor is replaced. |
+
+During the roster feed's reconnect grace period, a retained actor's table
+contains only `actor_generation` and `roster_pending = true`. The zigzag retries
+the pending leg while the same actor is retained.
+
+Lead readings refer to flight slot 1. Call `trigger.fire("fly-zigzag")` from
+an existing wingman-scoped handler to start the shipped manoeuvre for that
+wingman. The sequence uses current headings and altitudes and retains its
+speed goal.
+
 ### `param.player_unit_id()`
 
 **Returns** The player's DCS mission-scripting unit ID (`Unit:getID()`) from the current mission's accepted flight roster, or `nil` when unavailable. Works in a solo flight.
@@ -238,6 +260,16 @@ Reads the DCS position.
 
 **Returns** Two numbers, `x, z`, in metres.
 
+### `c:translate(bearing_deg, distance_m)`
+
+Computes a coordinate offset using grid north in the origin’s UTM zone. Requires the
+loaded theatre. Map bounds are checked by the operation that uses the result.
+
+- `bearing_deg` — grid bearing (integer 0–359).
+- `distance_m` — offset in metres (integer 0–1,000,000).
+
+**Returns** A coordinate object at full precision.
+
 ### `c:latlon()`
 
 Converts the position to WGS84.
@@ -291,7 +323,7 @@ Checks whether a mark exists.
 
 ### `mark.from_mark(origin_index, bearing_deg, distance_m)`
 
-Marks a point offset from a mark, using grid north in the origin’s UTM zone.
+Compatibility action. Marks a point offset from a mark, using grid north in the origin’s UTM zone.
 
 - `origin_index` — mark number (integer 1–9999).
 - `bearing_deg` — grid bearing (integer 0–359).
@@ -301,7 +333,7 @@ Marks a point offset from a mark, using grid north in the origin’s UTM zone.
 
 ### `mark.from_waypoint(origin_index, bearing_deg, distance_m)`
 
-Marks a point offset from a mission waypoint using grid north.
+Compatibility action. Marks a point offset from a mission waypoint using grid north.
 
 - `origin_index` — waypoint number (integer 0–9999).
 - `bearing_deg` — grid bearing (integer 0–359).
@@ -328,12 +360,13 @@ Marks a snail cell’s centre, resolving the zone within the theatre.
 
 **Returns** An action result with `index` (integer), the new mark number.
 
-### `mark.add(coord [, label])`
+### `mark.add(coord [, label [, anchor]])`
 
-Adds a mark anchored as `"rule"` and requests its ground height.
+Adds a mark inside the built map region and requests its ground height.
 
 - `coord` — coordinate object from `coord.*`.
 - `label` — optional label (string).
+- `anchor` — `"rule"` (default, using whole metres) or `"offset"` (keeping the coordinate’s full precision).
 
 **Returns** An action result with `index` (integer), the new mark number.
 
@@ -353,7 +386,7 @@ Counts current mission marks.
 
 ### `mark.fly_to(index)`
 
-Steers toward a mark until overflight, then holds heading.
+Compatibility action. Steers toward a mark until overflight, then holds heading.
 
 - `index` — mark number (integer 1–9999).
 
@@ -384,7 +417,7 @@ Counts the loaded mission waypoints.
 
 ### `waypoint.fly_to(index)`
 
-Steers toward one waypoint until overflight, then holds heading.
+Compatibility action. Steers toward one waypoint until overflight, then holds heading.
 
 - `index` — waypoint number (integer 0–9999).
 
@@ -393,6 +426,16 @@ Steers toward one waypoint until overflight, then holds heading.
 ## Flight
 
 Mode 1 uses the simulated controls. Mode 2 uses the AI-pilot wheel. The engine selects the mode for actions that support both.
+
+### `flight.fly_to(coord [, label])`
+
+Steers toward the coordinate until overflight, then holds heading. Use the `flight_control`
+category. The goal captures the horizontal position when called.
+
+- `coord` — coordinate object with finite DCS `x` and `z` in metres.
+- `label` — optional target name for the arrival call (string, defaults to `"point"`).
+
+**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, 0 when already there).
 
 ### `flight.increment_heading(delta_deg)`
 
@@ -889,6 +932,55 @@ Ends standing contact watches.
 
 Calls queue commands for the addressed wingmen. `wingman` is an optional flight number (integer 1–16). Omit it to use the current recipients, the trigger’s wingman, or all flying AI wingmen, depending on context. For flight goals, omitted heading, speed and altitude retain existing goals or fall back to current flight values. Use `nil` for gaps.
 
+### `wingman.set_formation(shape [, spacing])` and `wingman.get_formation()`
+
+Selects the flight preset used by radio and Lua orders. Use a [formation
+name supported by the aircraft category](../../../docs/help/formation.md).
+Spacing defaults to `"normal"`. The Mode 1 four-ship also accepts `"tight"`
+and `"spread"`. Selecting a preset restores its offsets, retaining explicit
+lead assignments and detach state.
+
+The setter returns an action result when the request is accepted.
+For native formation, the crew poll sends the latest pending Lua preset.
+The getter reports the requested `shape` and `spacing` as soon as the
+setter accepts them.
+
+### `wingman.set_position(wingman, forward_m, right_m [, up_m])` and `wingman.get_position(wingman)`
+
+Sets one AI wingman's goal relative to its lead. Positive offsets mean
+ahead, right and above. Each offset is an integer from −3,000 to 3,000
+metres. Omit `up_m` for zero. Heading changes by the lead rotate forward
+and right offsets with it.
+
+The setter returns an action result. The getter returns a table with
+`forward_m`, `right_m` and `up_m` when Wingbrain has a slot goal. Native DCS
+slot geometry is unavailable to the getter.
+
+### `wingman.set_lead(wingman, kind, id)` and `wingman.get_lead(wingman)`
+
+Assigns one AI wingman to follow an aircraft. Use `"flight_number"` with a
+current flight slot or `"unit_id"` with a positive DCS Mission Scripting
+unit ID below 2⁵³. The lead can be a human-controlled aircraft or an aircraft
+from another flight. Self-follow and cycles within the roster are rejected.
+
+The setter returns an action result. The getter returns a table with
+`flight_number` and `unit_id` where known for the assigned lead or Wingbrain's
+default reference. A lead outside the flight has only `unit_id`.
+
+Setting a lead or a position enables Wingbrain guidance for the addressed
+wingman in any formation mode. The controller uses the existing lead or
+preset-derived slot for any part you leave unspecified. Independent flight
+tasks take precedence until they finish or you issue a rejoin. These
+functions report requests and configured goals. DCS needs an airborne lead
+and usable flight geometry before it can steer the wingman.
+
+```lua
+-- Position Two behind an aircraft from another flight.
+wingman.set_lead(2, "unit_id", other_flight_unit_id)
+wingman.set_position(2, -300, 150, 25)
+wingman.rejoin(2)
+```
+
 ### `wingman.fly(heading_deg, speed_kmh, altitude_m, ref, wingman)`
 
 Leaves formation to fly a heading, speed or altitude goal.
@@ -932,9 +1024,21 @@ position. Rejoin cancels the circle.
 
 **Returns** An action result.
 
+### `wingman.detach([wingman])`
+
+Leaves formation while retaining the assigned lead and slot. A free wingman
+maintains its current heading, speed and altitude. A wingman already flying an
+independent task continues it and remains detached when it ends. Issue
+`wingman.rejoin()` to resume formation.
+
+- `wingman` — optional flight number.
+
+**Returns** An action result.
+
 ### `wingman.rejoin([wingman])`
 
-Returns to formation and cancels any attack.
+Clears detach, cancels the independent task or attack, and returns to the
+wingman's assigned lead and slot or the selected controller's default.
 
 - `wingman` — optional flight number.
 

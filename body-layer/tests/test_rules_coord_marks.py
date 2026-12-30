@@ -6,11 +6,14 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
+import pytest
+
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from dcs_coords import dcs_to_wgs84
 from dcs_coords.mgrs import wgs84_to_mgrs
 from dcs_coords.snail import dcs_to_snail
+from mission_memory.mark_geometry import translate_grid
 from rules.actions import ACTION_NAMESPACES, ActionContext, MarkActionOps
 from rules.engine import RuleSet, run_rule
 from rules.sandbox import RuleSandbox
@@ -70,7 +73,13 @@ class _FakeMarks:
         )
 
 
-def _run(tmp_path: Path, body: str, *, marks: _FakeMarks | None = None) -> list[str]:
+def _run(
+    tmp_path: Path,
+    body: str,
+    *,
+    marks: _FakeMarks | None = None,
+    expect_error: bool = False,
+) -> list[str]:
     ctx = ActionContext(
         console=_console(),
         mark_ops=(marks or _FakeMarks()).ops(),
@@ -84,7 +93,7 @@ def _run(tmp_path: Path, body: str, *, marks: _FakeMarks | None = None) -> list[
     rule_set = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
     assert rule_set.failures == ()
     outcome = run_rule(rule_set, "probe", None, sandbox)
-    assert outcome.error is False, outcome.lines
+    assert outcome.error is expect_error, outcome.lines
     return outcome.lines
 
 
@@ -112,7 +121,7 @@ def test_mark_add_get_count(tmp_path: Path) -> None:
     marks = _FakeMarks()
     lines = _run(
         tmp_path,
-        f'local r = mark.add(coord.dcs({_X}, {_Z}), "bridge")\n'
+        f'local r = mark.add(coord.dcs({_X + 0.4}, {_Z - 0.4}), "bridge")\n'
         "local m = mark.get(r.index)\n"
         "local x, z = m.coord:dcs()\n"
         'say(m.index .. " " .. x .. " " .. z .. " " .. m.label .. " " .. m.anchor)\n'
@@ -224,3 +233,41 @@ def test_coord_latlon_out_of_range_is_a_rule_error(tmp_path: Path) -> None:
     )
     rule_set = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
     assert run_rule(rule_set, "probe", None, sandbox).error is True
+
+
+def test_coord_translate_returns_an_offset_without_mutating_or_marking(
+    tmp_path: Path,
+) -> None:
+    x, z = _X + 0.25, _Z + 0.5
+    lines = _run(
+        tmp_path,
+        f"local before = coord.dcs({x}, {z})\n"
+        "local after = before:translate(90, 2000)\n"
+        'say(string.format("%.9f,%.9f", before:dcs()))\n'
+        'say(string.format("%.9f,%.9f", after:dcs()))\n'
+        "say(tostring(mark.count()))",
+    )
+    expected = translate_grid(x, z, 90, 2000, "Caucasus")
+    assert expected is not None
+    assert tuple(map(float, lines[0].split(","))) == (x, z)
+    assert tuple(map(float, lines[1].split(","))) == pytest.approx(
+        expected, abs=1e-8, rel=0
+    )
+    assert lines[2] == "0"
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "coord.dcs(0, 0):translate(360, 2000)",
+        "coord.dcs(0, 0):translate(90, 1000001)",
+        'mark.add(coord.dcs(0, 0), nil, "target")',
+        'mark.add(coord.dcs(math.huge, 0), nil, "offset")',
+        "flight.fly_to({ x = 1, z = 2 })",
+        "flight.fly_to(coord.dcs(math.huge, 0))",
+    ],
+)
+def test_coordinate_actions_reject_invalid_arguments(
+    tmp_path: Path, expression: str
+) -> None:
+    assert _run(tmp_path, expression, expect_error=True) == []

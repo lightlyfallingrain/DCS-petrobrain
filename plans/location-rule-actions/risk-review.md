@@ -1,0 +1,8 @@
+# Performance and security review
+
+Performance & Security · APPROVED · `4ab1f6553ab0b6391790a71688ca78352a47f9f1` at `d03341cdc3e1ff0ff306df8e663cc5ac07d49511`
+
+- **Performance approved.** Each numbered command resolves its point once. The offset uses the existing grid projection and one region read before writing. Scan geometry and the per-poll steering algorithm retain their existing cost and state lifetime. An offline comparison of baseline and new Lua over the same Python runtime ran seven alternating batches of 1,500 calls per path. Median off-map offset dispatch was 29.03 µs and 30.80 µs, with one region read per call in both versions. Median waypoint flight dispatch was 22.15 µs and 22.95 µs, with zero region reads. The region was an in-memory stand-in for the store read.
+- **Security approved.** The Lua adapters use the existing protected coordinate type and action validators. Position values must be finite. Offset bearing, distance, provenance, labels and region membership are checked before side effects. Scan coordinate and altitude validation remains in the existing actions. Shipped flight commands retain the controls gate, bounded heading, arrival and cancellation, and the same driver serves the compatibility entry points. No network, file loading, or dependency changes were introduced.
+
+The 125 focused tests passed, including finite flight coordinates beyond scan limits, rejection of nonfinite inputs, authority gating, offset provenance and elevation, and scan behavior. The integration diff passed `git diff --check`. Verification was offline. Next action is independent DoD.

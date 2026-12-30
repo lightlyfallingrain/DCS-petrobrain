@@ -37,9 +37,15 @@ from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
 from dcs_coords.snail import MAX_DEPTH as SNAIL_MAX_DEPTH
 from dcs_coords.snail import dcs_to_snail, snail_to_dcs
+from mission_memory.mark_geometry import translate_grid
 from perception.geometry import GeoPosition
 from perception.light_level import light_period
-from wingbrain.commands import SPOKEN_WEAPONS
+from wingbrain.commands import (
+    MAX_FLIGHT_NUMBER,
+    MAX_FORMATION_OFFSET_M,
+    MAX_UNIT_ID,
+    SPOKEN_WEAPONS,
+)
 
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
@@ -112,6 +118,8 @@ class MarkActionOps:
     get: Callable[[int], dict[str, object]] | None = None
     count: Callable[[], dict[str, object]] | None = None
     send_to: Callable[[int, str], str] | None = None
+    #: Offset provenance keeps the translated coordinate at full precision.
+    add_offset: Callable[[float, float, str | None], dict[str, object]] | None = None
 
 
 @dataclass(frozen=True)
@@ -212,6 +220,8 @@ class ActionContext:
     #: `mark_ops` is. `None` for a bare `ActionContext` -- every
     #: `waypoint.*` action then answers `"NOT_READY"`.
     waypoint_ops: WaypointActionOps | None = None
+    #: Fly toward a resolved DCS point using the current ownship sample.
+    fly_to_location: Callable[[float, float, str], dict[str, object]] | None = None
     #: The current sim time for an action that registers a task
     #: (`point.scan`) -- `runner.last_t_sim`, read live by a closure built
     #: in `body.py` (same posture as `_mark_now_sim`: actions run on the
@@ -258,6 +268,11 @@ class ActionContext:
         lambda _n, _cid, _now: False
     )
     wingman_scope: WingmanScope = field(default_factory=WingmanScope)
+    wingman_formation: (
+        Callable[[str, dict[str, object], frozenset[int] | None], dict[str, object]]
+        | None
+    ) = None
+    wingman_flight: Callable[[int], dict[str, int | float] | None] = lambda _: None
     flight_unit_ids: Callable[[], tuple[int | None, tuple[tuple[int, int], ...]]] = (
         lambda: (None, ())
     )
@@ -287,6 +302,12 @@ class ActionParam:
     lo: float = 0
     hi: float = 0
     optional: bool = False
+
+
+_FINITE_POSITION_XZ = (
+    ActionParam(name="x", kind="real", lo=-math.inf, hi=math.inf),
+    ActionParam(name="z", kind="real", lo=-math.inf, hi=math.inf),
+)
 
 
 @dataclass(frozen=True)
@@ -620,6 +641,16 @@ def _release_controls(ctx: ActionContext, args: dict[str, object]) -> dict[str, 
     return ctx.console.release_controls()
 
 
+def _flight_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    if ctx.fly_to_location is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    x, z = args["x"], args["z"]
+    assert isinstance(x, float) and isinstance(z, float)
+    label = args["label"]
+    assert label is None or isinstance(label, str)
+    return ctx.fly_to_location(x, z, (label or "point")[: MAX_SAY_LEN - len("Over .")])
+
+
 #: One action per flight command. Every numeric bound is generous for the
 #: grammar that feeds it (never domain-tight): the action's own job is to
 #: validate type and bounds, not to re-enforce a range the pattern grammar
@@ -641,7 +672,8 @@ def _release_controls(ctx: ActionContext, args: dict[str, object]) -> dict[str, 
 #: shape `crew_console.py`'s own `hvrt_translate`/`hvrt_step` methods'
 #: docstrings describe) -- sharing one Python method, not duplicating it.
 #:
-#: **Mode dispatch**: the flight actions below are `_by_mode`-wrapped --
+#: **Mode dispatch**: heading-only `fly_to` uses the standing goal's driver.
+#: The paired mode-specific actions below are `_by_mode`-wrapped --
 #: `overlay=` is the mode-2 body, `axes=` the mode-1 one (`_by_mode`'s own
 #: docstring on why one combinator replaces a repeated branch).
 #: `turn_continuous`/`take_controls`/`release_controls` have no mode-2
@@ -653,6 +685,14 @@ def _release_controls(ctx: ActionContext, args: dict[str, object]) -> dict[str, 
 #: `cbtm_break`/`cbtm_break_away`'s `axes=` bodies are `_axes_break_turn`/
 #: `_axes_break_away`, the mode-1 break mechanism.
 FLIGHT_ACTIONS: tuple[Action, ...] = (
+    Action(
+        name="fly_to",
+        params=(
+            *_FINITE_POSITION_XZ,
+            ActionParam(name="label", kind="str", optional=True),
+        ),
+        invoke=_flight_fly_to,
+    ),
     Action(
         name="increment_heading",
         params=(ActionParam(name="delta_deg", lo=-359, hi=359),),
@@ -988,6 +1028,16 @@ def _mark_send_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, obje
     }
 
 
+def _mark_add_offset(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    if ctx.mark_ops is None or ctx.mark_ops.add_offset is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    x, z = args["x"], args["z"]
+    assert isinstance(x, float) and isinstance(z, float)
+    label = args["label"]
+    assert label is None or isinstance(label, str)
+    return ctx.mark_ops.add_offset(x, z, label[:MAX_SAY_LEN] if label else label)
+
+
 #: `mark.*` -- the pilot-pinned,
 #: numbered crew reference point ("mark N" / "unable, <why>"). Every
 #: action delegates to `ActionContext.mark_ops`'s closures (built in
@@ -1022,6 +1072,14 @@ MARK_ACTIONS: tuple[Action, ...] = (
             ActionParam(name="label", kind="str", optional=True),
         ),
         invoke=_mark_add,
+    ),
+    Action(
+        name="add_offset",
+        params=(
+            *_FINITE_POSITION_XZ,
+            ActionParam(name="label", kind="str", optional=True),
+        ),
+        invoke=_mark_add_offset,
     ),
     Action(
         name="get",
@@ -1546,6 +1604,20 @@ def _coord_from_latlon(
     return _dcs_result(theatre, lat, lon)
 
 
+def _coord_translate(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    theatre = _coord_theatre(ctx)
+    if theatre is None:
+        return {"ok": False, "reason": "OFF_MAP"}
+    x, z = args["x"], args["z"]
+    assert isinstance(x, float) and isinstance(z, float)
+    result = translate_grid(
+        x, z, _int_arg(args, "bearing_deg"), _int_arg(args, "distance_m"), theatre
+    )
+    if result is None:
+        return {"ok": False, "reason": "OFF_MAP"}
+    return {"ok": True, "x": result[0], "z": result[1]}
+
+
 def _coord_ref_arg(args: dict[str, object]) -> str | None:
     ref = args["ref"]
     assert isinstance(ref, str)
@@ -1588,12 +1660,20 @@ _COORD_XZ: tuple[ActionParam, ...] = (
 )
 
 #: The conversions behind a Lua coordinate (`engine._COORD_PRELUDE`):
-#: `from_*` build one from lat/lon, MGRS or a full snail reference (into
-#: DCS `x`/`z`, the only form a coordinate holds); the rest are its
-#: getters. All through `dcs_coords`. **Not** in `ACTION_NAMESPACES`: a
-#: rule never calls these directly, only `coord.*` and a coordinate's
-#: own getters.
+#: Constructors and grid translation all return DCS `x`/`z`, the only
+#: form a coordinate holds. The other actions read a coordinate in a
+#: different format. Rule files reach these through `coord.*` or a
+#: coordinate's methods.
 COORD_CONVERSIONS: tuple[Action, ...] = (
+    Action(
+        name="translate",
+        params=(
+            *_FINITE_POSITION_XZ,
+            ActionParam(name="bearing_deg", lo=0, hi=359),
+            ActionParam(name="distance_m", lo=0, hi=1_000_000),
+        ),
+        invoke=_coord_translate,
+    ),
     Action(
         name="from_latlon",
         params=(
@@ -1718,6 +1798,17 @@ def _param_wingman(ctx: ActionContext) -> int | None:
     return ctx.wingman_scope.number
 
 
+def _param_wingman_flight(ctx: ActionContext) -> dict[str, int | float] | None:
+    scope = ctx.wingman_scope
+    if (
+        scope.number is None
+        or scope.lost
+        or (scope.recipients is not None and scope.number not in scope.recipients)
+    ):
+        return None
+    return ctx.wingman_flight(scope.number)
+
+
 def _param_player_unit_id(ctx: ActionContext) -> int | None:
     return ctx.flight_unit_ids()[0]
 
@@ -1746,7 +1837,11 @@ def _param_light(ctx: ActionContext) -> str | None:
 #: `[[BL-B94]]`'s catalogue). Own-flight roster identities are separate from
 #: crew belief and contact data.
 PARAMS: dict[
-    str, Callable[[ActionContext], str | int | bool | dict[int, int] | None]
+    str,
+    Callable[
+        [ActionContext],
+        str | int | bool | dict[int, int] | dict[str, int | float] | None,
+    ],
 ] = {
     "flying": _param_flying,
     "flight_mode": _param_flight_mode,
@@ -1759,6 +1854,7 @@ PARAMS: dict[
     "mission_phase": _param_mission_phase,
     "waypoint_reached": _param_waypoint_reached,
     "wingman": _param_wingman,
+    "wingman_flight": _param_wingman_flight,
     "player_unit_id": _param_player_unit_id,
     "wingbrain_unit_ids": _param_wingbrain_unit_ids,
     "light": _param_light,
@@ -1902,7 +1998,24 @@ def _optional_int(name: str, lo: int, hi: int) -> ActionParam:
     return ActionParam(name=name, lo=lo, hi=hi, optional=True)
 
 
-_WINGMAN = _optional_int("wingman", 1, 16)
+def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
+    def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+        if ctx.wingman_formation is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        scope = ctx.wingman_scope
+        if name == "detach" and args["wingman"] is None and not scope.lost:
+            args["wingman"] = scope.number
+        result = ctx.wingman_formation(name, args, scope.recipients)
+        numbers = result.pop("numbers", ())
+        if result.get("ok") and isinstance(numbers, (list, tuple)):
+            scope.addressed.extend(n for n in numbers if n not in scope.addressed)
+        return result
+
+    return Action(name=name, params=params, invoke=invoke)
+
+
+_WINGMAN = _optional_int("wingman", 1, MAX_FLIGHT_NUMBER)
+_REQUIRED_WINGMAN = ActionParam(name="wingman", lo=1, hi=MAX_FLIGHT_NUMBER)
 _SPEED = _optional_int("speed_kmh", 0, 2000)
 _ALTITUDE = _optional_int("altitude_m", 0, 20_000)
 _REF = ActionParam(name="ref", kind="str", optional=True)
@@ -1943,6 +2056,32 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
     ),
     _wingman_action("hold_position", _WINGMAN),
     _wingman_action("rejoin", _WINGMAN),
+    _wingman_formation_action("detach", _WINGMAN),
+    _wingman_formation_action(
+        "set_formation",
+        ActionParam(name="shape", kind="str"),
+        _optional_text("spacing"),
+    ),
+    _wingman_formation_action("get_formation"),
+    _wingman_formation_action(
+        "set_position",
+        _REQUIRED_WINGMAN,
+        ActionParam(
+            name="forward_m", lo=-MAX_FORMATION_OFFSET_M, hi=MAX_FORMATION_OFFSET_M
+        ),
+        ActionParam(
+            name="right_m", lo=-MAX_FORMATION_OFFSET_M, hi=MAX_FORMATION_OFFSET_M
+        ),
+        _optional_int("up_m", -MAX_FORMATION_OFFSET_M, MAX_FORMATION_OFFSET_M),
+    ),
+    _wingman_formation_action("get_position", _REQUIRED_WINGMAN),
+    _wingman_formation_action(
+        "set_lead",
+        _REQUIRED_WINGMAN,
+        ActionParam(name="kind", kind="str"),
+        ActionParam(name="id", lo=1, hi=MAX_UNIT_ID),
+    ),
+    _wingman_formation_action("get_lead", _REQUIRED_WINGMAN),
 )
 
 

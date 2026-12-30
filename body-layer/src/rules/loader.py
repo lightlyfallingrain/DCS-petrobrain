@@ -1,15 +1,11 @@
-"""Reads `config/rules/*.lua` in sorted order and collects what each file
-registered, or why it could not be loaded. Knows nothing about the Lua *mechanics* beyond calling
-`RuleSandbox`'s own methods, and nothing about the action registry at
-all -- `engine.py` supplies `env_builder`, which is what actually wires a
-file's `when.speech` calls into this module's `RawRegistration`/
-`RuleLoadError` sinks, and layers the rule API/action tables on top of
-`RuleSandbox.base_env()`.
+"""Load Lua rule files in filename order and collect registrations and failures.
 
-**A whole file's registrations are discarded together on any load-time
-failure** (a Lua syntax error, or an error while the file runs at load)
--- a file loads in its own
-environment table, so one bad file never touches another's."""
+Rules may import the sibling `tools.lua` through the sandbox. The engine's
+`env_builder` supplies the rule API, action tables and registration callbacks.
+
+The loader discards a file's registrations together after a syntax error or
+failed initialization. Each file and its helper instance have separate globals.
+"""
 
 from __future__ import annotations
 
@@ -24,9 +20,12 @@ from rules.sandbox import (
     RuleCompileError,
     RuleRuntimeError,
     RuleSandbox,
+    RuleUnable,
 )
 
 DEFAULT_RULES_DIR = RULES_CONFIG_DIR
+_TOOLS_NAME = "tools"
+_TOOLS_FILE = f"{_TOOLS_NAME}.lua"
 
 
 @dataclass(frozen=True)
@@ -96,41 +95,94 @@ Registration = RawRegistration | RawTriggerBinding | RawTriggerDeclaration
 EnvBuilder = Callable[[str, list[Registration], list[RuleLoadError]], Any]
 
 
+def _load_rule_file(
+    path: Path,
+    sandbox: RuleSandbox,
+    env_builder: EnvBuilder,
+    instruction_budget: int,
+    tools_source: str | OSError | UnicodeError,
+) -> tuple[list[Registration], list[RuleLoadError]]:
+    file_label = path.name
+    registrations: list[Registration] = []
+    failures: list[RuleLoadError] = []
+    env = env_builder(file_label, registrations, failures)
+    loading_rule = True
+    loading_tools = False
+    tools: Any = None
+
+    def require(*args: object) -> Any:
+        nonlocal loading_tools, tools
+        if not loading_rule:
+            raise RuleRuntimeError('require("tools") is only allowed at file scope')
+        if args != (_TOOLS_NAME,):
+            raise RuleRuntimeError('require expects exactly one module name, "tools"')
+        if tools is not None:
+            return tools
+        if not isinstance(tools_source, str):
+            raise RuleRuntimeError(f"could not read {_TOOLS_FILE}: {tools_source}")
+        module_env = env_builder(_TOOLS_FILE, [], [])
+        module_env["when"] = None
+        module_env["trigger"] = None
+        chunk = sandbox.compile(tools_source, _TOOLS_FILE, module_env)
+        # The importer already has an instruction hook. Replacing it here
+        # would let the module bypass the importing file's load budget.
+        loading_tools = True
+        try:
+            exports = chunk()
+        except RuleUnable as exc:
+            reason = exc.reason or "no reason given"
+            raise RuleRuntimeError(
+                f"action refused during initialization ({reason})"
+            ) from exc
+        if not sandbox.is_table(exports):
+            raise RuleRuntimeError("expected the module to return a table")
+        loading_tools = False
+        tools = exports
+        return tools
+
+    env["require"] = require
+    try:
+        source = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return [], [RuleLoadError(file_label, None, f"could not read: {exc}")]
+    try:
+        chunk = sandbox.compile(source, file_label, env)
+        with sandbox.run_with_budget(instruction_budget):
+            chunk()
+    except (RuleCompileError, RuleRuntimeError, RuleBudgetExceeded) as exc:
+        reason = f"{_TOOLS_FILE}: {exc}" if loading_tools else str(exc)
+        return [], [RuleLoadError(file_label, None, reason)]
+    finally:
+        loading_rule = False
+    return registrations, failures
+
+
 def load_rules(
     rules_dir: Path,
     sandbox: RuleSandbox,
     env_builder: EnvBuilder,
     instruction_budget: int,
 ) -> tuple[list[Registration], list[RuleLoadError]]:
-    """Loads every `*.lua` file directly under `rules_dir`, sorted by
-    filename for a deterministic load order (and so a second run with no
-    file changes always produces the same `RuleSet.version`). A missing
-    `rules_dir` loads as zero files, zero failures -- no rules behaves
-    exactly like an empty directory, not a reportable error; `--rules-dir`'s own
-    default always points at a real, committed directory."""
+    """Load rule files directly under `rules_dir` in filename order.
+
+    Each importing rule file gets its own instance of `tools.lua`. A missing
+    rules directory behaves like an empty one.
+    """
     registrations: list[Registration] = []
     failures: list[RuleLoadError] = []
     if not rules_dir.is_dir():
         return registrations, failures
+    tools_source: str | OSError | UnicodeError
+    try:
+        tools_source = (rules_dir / _TOOLS_FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        tools_source = exc
     for path in sorted(rules_dir.glob("*.lua")):
-        file_label = path.name
-        file_registrations: list[Registration] = []
-        file_failures: list[RuleLoadError] = []
-        env = env_builder(file_label, file_registrations, file_failures)
-        try:
-            source = path.read_text(encoding="utf-8")
-        except OSError as exc:
-            failures.append(RuleLoadError(file_label, None, f"could not read: {exc}"))
+        if path.name == _TOOLS_FILE:
             continue
-        try:
-            chunk = sandbox.compile(source, file_label, env)
-            with sandbox.run_with_budget(instruction_budget):
-                chunk()
-        except (RuleCompileError, RuleRuntimeError, RuleBudgetExceeded) as exc:
-            # The whole file is discarded -- any registrations it made
-            # before the failure are dropped too.
-            failures.append(RuleLoadError(file_label, None, str(exc)))
-            continue
+        file_registrations, file_failures = _load_rule_file(
+            path, sandbox, env_builder, instruction_budget, tools_source
+        )
         registrations.extend(file_registrations)
         failures.extend(file_failures)
     return registrations, failures

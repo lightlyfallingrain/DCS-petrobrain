@@ -8,7 +8,7 @@ exception. The package rule (`mission_memory` imports `belief`, never the
 reverse) says nothing about the world-model seam, which is
 sanctioned project-wide (root `CLAUDE.md`, "Subprojects").
 
-Both public functions below take an already-loaded `Region` (`body.py`'s
+The region-aware operations take an already-loaded `Region` (`body.py`'s
 own `load_only_region` call, the same one `_maybe_switch_theatre` already
 makes at mission-start/theatre-switch) rather than re-deriving theatre
 extent from scratch -- `point_in_built_region` is the one bounds check
@@ -79,19 +79,25 @@ def offset_from_mark(
     theatre: str,
     region: Region,
 ) -> tuple[float, float] | None:
-    """Grid north of the origin mark's own natural UTM zone -- the
-    origin's `dcs_to_wgs84` position's own zone pick (`wgs84_to_mgrs`'s
-    zone, never a theatre-wide or universal one), add the bearing/
-    distance offset in UTM metres, convert back. `None` if the origin
-    does not resolve on `theatre`'s own projection (defensive -- every
-    real caller already has a registered theatre by the time a mark
-    exists), the UTM round-trip produces a non-finite intermediate
-    (`utm_to_wgs84` degrades to `(inf, inf)` rather than
-    raising for an extreme-enough offset, confirmed empirically against a
-    real `pyproj` install; checked explicitly here rather than relying on
-    `point_in_built_region`'s `<=` comparisons happening to reject NaN/Inf
-    too), or the result falls outside `region`'s built extent (the real
-    off-map backstop)."""
+    """Translate by grid bearing, keeping results inside the built region."""
+    result = translate_grid(origin_x, origin_z, bearing_deg, distance_m, theatre)
+    if result is None or not point_in_built_region(*result, region):
+        return None
+    return result
+
+
+def translate_grid(
+    origin_x: float,
+    origin_z: float,
+    bearing_deg: float,
+    distance_m: float,
+    theatre: str,
+) -> tuple[float, float] | None:
+    """Offset in UTM metres using grid north in the origin's own zone.
+
+    Return None if the point cannot be projected in the given theatre.
+    Membership of a built region is checked by the operation using the result.
+    """
     try:
         lat, lon = dcs_to_wgs84(theatre, origin_x, origin_z)
     except ValueError:
@@ -117,7 +123,7 @@ def offset_from_mark(
         new_x, new_z = wgs84_to_dcs(theatre, new_lat, new_lon)
     except ValueError:
         return None
-    if not point_in_built_region(new_x, new_z, region):
+    if not (math.isfinite(new_x) and math.isfinite(new_z)):
         return None
     return new_x, new_z
 

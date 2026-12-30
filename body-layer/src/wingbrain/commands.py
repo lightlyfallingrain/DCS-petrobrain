@@ -64,6 +64,8 @@ MAX_FLIGHT_NUMBER: Final = 16
 MAX_SPEED_KMH: Final = 2000
 MAX_ALTITUDE_M: Final = 20_000
 MAX_COORD_ABS_M: Final = 2_000_000
+MAX_FORMATION_OFFSET_M: Final = 3000
+MAX_UNIT_ID: Final = (1 << 53) - 1
 #: The aircraft layer checks the same bound before splicing the name.
 MAX_TARGET_BYTES: Final = 128
 
@@ -148,8 +150,11 @@ class Goal:
     target: str | None = None
     weapons: tuple[Weapon, ...] = ()
     leader: int | None = None
+    lead_slot: int | None = None
+    lead_unit_id: int | None = None
     forward_m: int | None = None
     right_m: int | None = None
+    up_m: int | None = None
     formation: str | None = None
 
     def describe(self) -> dict[str, object]:
@@ -166,8 +171,11 @@ class Goal:
                 ("then", self.then if self.kind == "fly_to" else None),
                 ("target", self.target),
                 ("leader", self.leader),
+                ("lead_slot", self.lead_slot),
+                ("lead_unit_id", self.lead_unit_id),
                 ("forward_m", self.forward_m),
                 ("right_m", self.right_m),
+                ("up_m", self.up_m),
                 ("formation", self.formation),
                 ("weapons", list(self.weapons) if self.weapons else None),
             )

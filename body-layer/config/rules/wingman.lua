@@ -86,6 +86,78 @@ when.speech("wingman_bingo_ack",
     "wingman", function() end)
 
 
+-- Called by a rule already running for one wingman.
+trigger.register("fly-zigzag")
+trigger.register("zig")
+trigger.register("zag")
+
+local zigzags = {}
+
+local function fly_zigzag()
+  local number = param.wingman()
+  if not number or zigzags[number] then return end
+  local state = param.wingman_flight()
+  if not state or state.right_m == nil or state.heading_deg == nil or
+    state.altitude_m == nil or state.lead_heading_deg == nil or state.lead_altitude_m == nil then
+    return
+  end
+
+  wingman.detach(number)
+  zigzags[number] = {
+    actor_generation = state.actor_generation,
+    zigzag_counter = 0,
+    side = state.right_m > 0 and "right" or "left"
+  }
+  trigger.fire("zig")
+end
+
+local function zigzag_leg(is_zag)
+  local number = param.wingman()
+  local maneuver = zigzags[number]
+  if not maneuver or is_zag ~= (maneuver.zigzag_counter % 2 == 1) then return end
+
+  -- A refused order stops its handler. Clear progress before issuing it.
+  zigzags[number] = nil
+  local state = param.wingman_flight()
+  if not state or state.actor_generation ~= maneuver.actor_generation then return end
+  if state.roster_pending then
+    trigger.fire(is_zag and "zag" or "zig", 3)
+    zigzags[number] = maneuver
+    return
+  end
+
+  local heading, altitude
+  if is_zag then
+    if state.lead_heading_deg and state.lead_altitude_m then
+      heading = state.lead_heading_deg
+      altitude = math.max(state.lead_altitude_m - 10, 50)
+    end
+  elseif state.heading_deg and state.altitude_m then
+    local turn = maneuver.side == "right" and 20 or -20
+    heading = state.heading_deg + turn
+    altitude = state.altitude_m + 20
+  end
+  if not heading then
+    wingman.rejoin(number)
+    return
+  end
+
+  local heading_goal = math.floor(heading + 0.5) % 360
+  local altitude_goal = math.max(0, math.min(20000, math.floor(altitude + 0.5)))
+  wingman.fly(heading_goal, nil, altitude_goal, "msl", number)
+  maneuver.zigzag_counter = maneuver.zigzag_counter + 1
+  if is_zag and maneuver.zigzag_counter > 5 then
+    wingman.rejoin(number)
+  else
+    trigger.fire(is_zag and "zig" or "zag", 3)
+    zigzags[number] = maneuver
+  end
+end
+
+when.trigger("fly-zigzag", "wingman", fly_zigzag)
+when.trigger("zig", "wingman", function() zigzag_leg(false) end)
+when.trigger("zag", "wingman", function() zigzag_leg(true) end)
+
 when.trigger("wingman-arrived", "wingman", function()
   say("At the point.")
 end)

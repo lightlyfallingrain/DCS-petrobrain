@@ -113,8 +113,8 @@ local JSON = loadfile("Scripts\\JSON.lua")()
 --:
 --: WB-3: it also stores the AI members' unit names by flight number in the
 --: scripting state (`_G.PetrobrainFlight.units`), so a wingman command
---: names a number, never a unit name. The player and other humans are
---: never stored, so no command can reach them.
+--: names a number, never a unit name. The separate lead map includes
+--: humans and is only used as a steering reference.
 local CENSUS_CODE = [[
 local player = world.getPlayer()
 if player == nil then return "WAIT" end
@@ -129,21 +129,24 @@ local function withUnitId(line, unit)
     return line
 end
 local lines = { withUnitId(playerName, player) }
-local units = {}
-local roster = {}
+local units, leadNames, roster = {}, {}, {}
 for number, u in ipairs(grp:getUnits() or {}) do
-    if u and u:isExist() and u:getName() ~= playerName then
-        local nameOk, pname = pcall(function() return u:getPlayerName() end)
-        local human = (nameOk and pname ~= nil) and "1" or "0"
-        if human == "0" then units[number] = u:getName() end
-        local line = u:getName() .. "\t" .. tostring(u:getTypeName()) .. "\t" .. human .. "\t" .. tostring(number)
-        lines[#lines + 1] = withUnitId(line, u)
-        roster[#roster + 1] = { name = u:getName(), human = human == "1", line = line }
+    if u and u:isExist() then
+        local name = u:getName()
+        leadNames[number] = name
+        if name ~= playerName then
+            local nameOk, pname = pcall(function() return u:getPlayerName() end)
+            local human = (nameOk and pname ~= nil) and "1" or "0"
+            if human == "0" then units[number] = name end
+            local line = name .. "\t" .. tostring(u:getTypeName()) .. "\t" .. human .. "\t" .. tostring(number)
+            lines[#lines + 1] = withUnitId(line, u)
+            roster[#roster + 1] = { name = name, human = human == "1", line = line }
+        end
     end
 end
 _G.PetrobrainFlight = {
     units = units, playerName = playerName, steer = {}, sequence = petrobrainSequence,
-    groupId = grp:getID(), roster = roster, withUnitId = withUnitId,
+    groupId = grp:getID(), roster = roster, withUnitId = withUnitId, leadNames = leadNames,
 }
 return table.concat(lines, "\n")
 ]]
@@ -214,7 +217,7 @@ local f = _G.PetrobrainFlight
 if f == nil then error("no census", 0) end
 local n = %d
 local u = Unit.getByName(f.units[n] or "")
-if u == nil or not u:isExist() then error("unit gone", 0) end
+if u == nil or not u:isExist() or u:getPlayerName() ~= nil then error("unit gone", 0) end
 local ctrl = u:getController()
 local p = u:getPoint()
 local desc = u:getDesc() or {}
@@ -386,22 +389,68 @@ if (heli and heliCode == 0) or (not heli and airplaneCode == 0) then
     ctrl:resetTask()
     error("formation unavailable for this category", 0)
 end
+local leader, leadSlot, leadId = %d, %d, %.0f
 f.steer[n] = {
-    leader = %d, forward = %d, right = %d, heli = heli,
+    leader = leader ~= 0 and leader or nil,
+    leadSlot = leadSlot ~= 0 and leadSlot or nil,
+    leadId = leadId ~= 0 and leadId or nil,
+    forward = %d, right = %d, up = %d, heli = heli, following = true,
     active = %d == 1
-        or (previousSteer ~= nil and (not previousSteer.leader or previousSteer.active)),
+        or (previousSteer ~= nil and (not previousSteer.following or previousSteer.active)),
 }
 return "follow"
 ]]
 
 local FOLLOW_FN = [[
+local function aircraftName(f, id)
+    local now = timer.getTime()
+    -- Share one lookup across missing leases and retry after late activation.
+    if not f.aircraftLookupAt or now >= f.aircraftLookupAt then
+        f.aircraftLookupAt, f.aircraftNames = now + 5, {}
+        for _, side in ipairs({coalition.side.NEUTRAL, coalition.side.RED, coalition.side.BLUE}) do
+            for _, category in ipairs({Group.Category.AIRPLANE, Group.Category.HELICOPTER}) do
+                for _, group in ipairs(coalition.getGroups(side, category) or {}) do
+                    local ok, units = pcall(function()
+                        if group:isExist() then return group:getUnits() end
+                    end)
+                    if ok then
+                        for _, unit in ipairs(units or {}) do
+                            local available, unitId, unitName = pcall(function()
+                                if unit:isExist() then return unit:getID(), unit:getName() end
+                            end)
+                            if available and unitId and unitName then
+                                f.aircraftNames[unitId] = unitName
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return f.aircraftNames[id]
+end
 local function follow(f, u, s)
-    local name = s.leader == 1 and f.playerName or f.units[s.leader]
+    local name
+    if s.leadId then
+        name = s.leadName or aircraftName(f, s.leadId)
+    elseif s.leadSlot then
+        name = f.leadNames[s.leadSlot]
+    else
+        name = s.leader == 1 and f.playerName or f.units[s.leader]
+    end
     local lead = name and Unit.getByName(name)
     local leadGroup = lead and lead:isExist() and lead:getGroup()
     local group = u:getGroup()
+    if s.leadId then
+        if not leadGroup or lead:getID() ~= s.leadId then
+            s.leadName = nil
+            return false
+        end
+        s.leadName = name
+    end
     if not leadGroup or not group or group:getID() ~= f.groupId
-        or leadGroup:getID() ~= f.groupId or not lead:inAir() or not u:inAir() then
+        or (not s.leadId and leadGroup:getID() ~= f.groupId)
+        or name == u:getName() or not lead:inAir() or not u:inAir() then
         return false
     end
     local orientation = lead:getPosition()
@@ -418,8 +467,9 @@ local function follow(f, u, s)
     local norm = math.sqrt(ahead.x * ahead.x + ahead.z * ahead.z)
     if norm < 0.1 or leadSpeed < minSpeed or leadSpeed > maxSpeed then return false end
     local fx, fz = ahead.x / norm, ahead.z / norm
-    local dx = lp.x + s.forward * fx - s.right * fz - p.x
-    local dz = lp.z + s.forward * fz + s.right * fx - p.z
+    local tx = lp.x + s.forward * fx - s.right * fz
+    local tz = lp.z + s.forward * fz + s.right * fx
+    local dx, dz = tx - p.x, tz - p.z
     local errorDistance = math.sqrt(dx * dx + dz * dz)
     local gain = math.min(0.2, 20 / math.max(errorDistance, 1))
     local vx, vz = velocity.x + gain * dx, velocity.z + gain * dz
@@ -428,9 +478,20 @@ local function follow(f, u, s)
     local hx, hz = fx, fz
     if requested >= 1 then hx, hz = vx / requested, vz / requested end
     local speed = math.max(minSpeed, math.min(maxSpeed, requested))
-    local alt = math.max(0, math.min(s.heli and 6000 or 15000, lp.y))
+    local ceiling = s.heli and 6000 or 15000
+    local alt = math.max(0, math.min(ceiling, lp.y + s.up))
     local x, z = p.x + 1500 * hx, p.z + 1500 * hz
-    if not s.x or (s.x - p.x)^2 + (s.z - p.z)^2 < 800^2
+    local terrainFloor
+    if s.leadSlot or s.leadId then
+        local slotGround = land.getHeight({x = tx, y = tz})
+        local waypointGround = land.getHeight({x = x, y = z})
+        if not finite(slotGround) or not finite(waypointGround) then return false end
+        terrainFloor = math.max(slotGround, waypointGround) + (s.heli and 10 or 50)
+        if terrainFloor > ceiling then return false end
+        alt = math.max(alt, terrainFloor)
+    end
+    if not s.x or (terrainFloor and s.alt < terrainFloor)
+        or (s.x - p.x)^2 + (s.z - p.z)^2 < 800^2
         or (s.hx - hx)^2 + (s.hz - hz)^2 >= 0.02
         or math.abs(s.speed - speed) >= 3 or math.abs(s.alt - alt) >= 20 then
         mission(u:getController(), x, z, speed, alt, 0)
@@ -451,9 +512,9 @@ for _, n in ipairs(active) do
     local s = f.steer[n]
     if s ~= nil then
         local u = Unit.getByName(f.units[n] or "")
-        if u == nil or not u:isExist() then
+        if u == nil or not u:isExist() or u:getPlayerName() ~= nil then
             f.steer[n] = nil
-        elseif s.leader then
+        elseif s.following then
             local ok, available = pcall(follow, f, u, s)
             if (not ok or not available) and s.active then
                 local released = pcall(function() u:getController():resetTask() end)
@@ -481,7 +542,7 @@ local f = _G.PetrobrainFlight
 if f == nil then return "OK|rejoin" end
 local n = %d
 local u = Unit.getByName(f.units[n] or "")
-if u and u:isExist() then u:getController():resetTask() end
+if u and u:isExist() and u:getPlayerName() == nil then u:getController():resetTask() end
 f.steer[n] = nil
 return "OK|rejoin"
 ]]
@@ -740,18 +801,37 @@ end
 local function buildGoal(number, decoded, current)
     local kind = decoded.kind
     if kind == "follow" then
-        local leader = strictInt(decoded.leader, 1, 3)
         local forward = strictInt(decoded.forward_m, -3000, 3000)
         local right = strictInt(decoded.right_m, -3000, 3000)
-        local shape = FORMATIONS[decoded.formation]
-        if not ((leader == 1 and (number == 2 or number == 3))
-            or (leader == 3 and number == 4)) or forward == nil or right == nil
-            or shape == nil then
-            return nil, "bad follow slot"
+        if forward == nil or right == nil then return nil, "bad follow offset" end
+        local leader, leadSlot, leadId, up = 0, 0, 0, 0
+        local heliCode, airplaneCode = 1, 1
+        if decoded.lead_slot ~= nil or decoded.lead_unit_id ~= nil then
+            if decoded.leader ~= nil or decoded.formation ~= nil
+                or (decoded.lead_slot ~= nil and decoded.lead_unit_id ~= nil) then
+                return nil, "ambiguous follow lead"
+            end
+            if decoded.lead_slot ~= nil then
+                leadSlot = strictInt(decoded.lead_slot, 1, MAX_FLIGHT_NUMBER)
+                if leadSlot == nil or leadSlot == number then return nil, "bad follow slot" end
+            else
+                leadId = strictInt(decoded.lead_unit_id, 1, 2 ^ 53 - 1)
+                if leadId == nil then return nil, "bad follow unit ID" end
+            end
+            up = strictInt(decoded.up_m, -3000, 3000)
+            if up == nil then return nil, "bad vertical follow offset" end
+        else
+            leader = strictInt(decoded.leader, 1, 3)
+            local shape = FORMATIONS[decoded.formation]
+            if not ((leader == 1 and (number == 2 or number == 3))
+                or (leader == 3 and number == 4)) or shape == nil or decoded.up_m ~= nil then
+                return nil, "bad follow slot"
+            end
+            heliCode, airplaneCode = shape[1], shape[2]
         end
         local replace = current and current.kind ~= "rejoin" and current.kind ~= "follow"
-        return goalChunk(number,
-            string.format(FOLLOW_BODY, shape[1], shape[2], leader, forward, right, replace and 1 or 0))
+        return goalChunk(number, string.format(FOLLOW_BODY, heliCode, airplaneCode,
+            leader, leadSlot, leadId, forward, right, up, replace and 1 or 0))
     end
     if kind == "attack" then
         local target = decoded.target

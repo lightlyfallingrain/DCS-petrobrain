@@ -24,7 +24,7 @@ import logging
 import math
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -55,6 +55,7 @@ from rules.loader import (
     load_rules,
 )
 from rules.sandbox import RuleBudgetExceeded, RuleRuntimeError, RuleSandbox
+from rules.sandbox import RuleUnable as RuleUnable  # noqa: PLC0414
 from wingbrain.triggers import WINGMAN_TRIGGER_NAMES
 
 logger = logging.getLogger(__name__)
@@ -69,23 +70,6 @@ RULE_LOAD_INSTRUCTION_BUDGET: Final[int] = 2_000_000
 RULE_DISPATCH_INSTRUCTION_BUDGET: Final[int] = 200_000
 #: Shared across the entire chain. Both emissions and custom listener calls use it.
 CUSTOM_TRIGGER_WORK_LIMIT: Final[int] = 64
-
-
-class RuleUnable(Exception):
-    """An action answered `ok = false`: the action's own wrapper raises
-    this instead of handing the rule a failure table, and `run_rule`
-    catches it and speaks `unable(reason)` (user's rule). Rules do not
-    check `r.ok` and cannot catch this (no `pcall` in the sandbox), so
-    every failure is handled in one place. Not an error: lines the handler
-    already said stay spoken, and nothing is rolled back.
-
-    lupa propagates a Python exception raised inside a callback unwrapped
-    through the Lua frames (`research/2026-11-17-lupa-sandbox.md`), so
-    this arrives at `run_rule` as itself, never as a `LuaError`."""
-
-    def __init__(self, reason: str | None) -> None:
-        super().__init__(reason)
-        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -277,12 +261,18 @@ class RuleSet:
     _now_sim: Callable[[], float | None] | None = field(
         default=None, repr=False, compare=False
     )
+    debug_log: bool = False
     _delayed: list[_DelayedTrigger] = field(
         default_factory=list, init=False, repr=False, compare=False
     )
     _delayed_lock: Lock = field(
         default_factory=Lock, init=False, repr=False, compare=False
     )
+
+    def _log_dispatch(self, event: str, name: str) -> None:
+        if self.debug_log:
+            with suppress(OSError):
+                print(f"{event}: {name!a}", flush=True)
 
     def _dispatch(
         self, role: str, aircraft_type: str | None, deliver: DelayedDelivery | None
@@ -392,6 +382,8 @@ class RuleSet:
         action_namespaces: dict[str, tuple[Action, ...]],
         ctx: ActionContext,
         known_aircraft: frozenset[str] | None = None,
+        *,
+        debug_log: bool = False,
     ) -> RuleSet:
         """`known_aircraft` is every aircraft type with a configuration
         (`belief.aircraft_config.known_aircraft_types`): an `aircraft`
@@ -441,6 +433,7 @@ class RuleSet:
             failures=tuple(failures),
             _sink_holder=sink_holder,
             _now_sim=ctx.now_sim,
+            debug_log=debug_log,
             trigger_handlers=tuple(trigger_handlers),
             _custom_triggers={
                 name: tuple(bindings) for name, bindings in custom.items()
@@ -842,11 +835,12 @@ def _digits_readback(n: object) -> str:
 #: Likewise rewraps `waypoint.get` -> `nil` or `{index, coord, altitude,
 #: label, planned_altitude_m, planned_altitude_ref, speed_mps, tot,
 #: notes, action}` and `waypoint.count` -> a number (`waypoint.fly_to`
-#: is unwrapped).
+#: is unwrapped). `flight.fly_to` accepts a coordinate and forwards the
+#: horizontal position and optional arrival label to its action wrapper.
 #: Runs in the trusted runtime (`RuleSandbox.trusted_function`) because it
 #: needs `setmetatable`, which rule files do not get.
 _COORD_PRELUDE = """
-function(conv, mark, waypoint)
+function(conv, mark, waypoint, flight)
   local Coord = {}
   Coord.__index = Coord
   Coord.__metatable = "coord"
@@ -867,6 +861,9 @@ function(conv, mark, waypoint)
     return conv.snail(round(self.x), round(self.z), depth).snail
   end
   local function from(r) return new(r.x, r.z) end
+  function Coord:translate(bearing, distance)
+    return from(conv.translate(self.x, self.z, bearing, distance))
+  end
   local api = {
     dcs = new,
     latlon = function(lat, lon) return from(conv.from_latlon(lat, lon)) end,
@@ -874,10 +871,18 @@ function(conv, mark, waypoint)
     snail = function(ref) return from(conv.from_snail(ref)) end,
   }
   if mark ~= nil then
-    local raw_add, raw_get, raw_count = mark.add, mark.get, mark.count
-    mark.add = function(c, label)
+    local raw_add, raw_add_offset = mark.add, mark.add_offset
+    local raw_get, raw_count = mark.get, mark.count
+    mark.add_offset = nil
+    mark.add = function(c, label, anchor)
       if getmetatable(c) ~= "coord" then
         error("mark.add(coord, label) needs a coordinate from coord.dcs()", 2)
+      end
+      if anchor == "offset" then
+        return raw_add_offset(c.x, c.z, label)
+      end
+      if anchor ~= nil and anchor ~= "rule" then
+        error("mark.add anchor must be 'rule' or 'offset'", 2)
       end
       return raw_add(round(c.x), round(c.z), label)
     end
@@ -913,6 +918,15 @@ function(conv, mark, waypoint)
       }
     end
     waypoint.count = function() return raw_count().count end
+  end
+  if flight ~= nil and flight.fly_to ~= nil then
+    local raw_fly_to = flight.fly_to
+    flight.fly_to = function(c, label)
+      if getmetatable(c) ~= "coord" then
+        error("flight.fly_to needs a coordinate", 2)
+      end
+      return raw_fly_to(c.x, c.z, label)
+    end
   end
   return api
 end
@@ -1095,7 +1109,9 @@ def _make_env_builder(
         shared[namespace] = _build_action_table(sandbox, actions, ctx)
     conversions = _build_action_table(sandbox, COORD_CONVERSIONS, ctx)
     install = sandbox.trusted_function(_COORD_PRELUDE)
-    shared["coord"] = install(conversions, shared.get("mark"), shared.get("waypoint"))
+    shared["coord"] = install(
+        conversions, shared.get("mark"), shared.get("waypoint"), shared.get("flight")
+    )
 
     shared["param"] = _build_param_table(sandbox, ctx)
     effector_actions: Any = shared.get("effector")
@@ -1165,6 +1181,7 @@ def _drain_custom_triggers(
     error = False
     while events.pending and not events.exhausted:
         name = events.pending.popleft()
+        rule_set._log_dispatch("Trigger fired", name)
         for binding in events.bindings[name]:
             if not binds(binding.role, role) or not serves(
                 binding.aircraft, aircraft_type
@@ -1224,6 +1241,7 @@ def run_rule(
         rule.handler(sandbox.table_from(slots) if slots else sandbox.table())
 
     events = rule_set._dispatch(role, aircraft_type, deliver_delayed)
+    rule_set._log_dispatch("Running rule", rule.id)
     outcome = _invoke_handler(
         rule_set, sandbox, events, f"rule {rule_id!r}", rule.file, invoke
     )
@@ -1280,6 +1298,7 @@ def run_trigger_handlers(
         return TriggerOutcome(lines=[])
     if trigger == FIRING_EVENTS_TRIGGER and not firing_events:
         return TriggerOutcome(lines=[])
+    rule_set._log_dispatch("Trigger fired", trigger)
     events = rule_set._dispatch(role, aircraft_type, deliver_delayed)
     lines: list[str] = []
     error = False

@@ -57,6 +57,7 @@ def _load(
     known_aircraft: frozenset[str] | None = None,
     *,
     now_sim: Callable[[], float | None] | None = None,
+    debug_log: bool = False,
 ) -> tuple[RuleSet, RuleSandbox, _Tables, CrewConsole]:
     for name, text in files.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
@@ -70,7 +71,14 @@ def _load(
     )
     sandbox = RuleSandbox()
     return (
-        RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx, known_aircraft),
+        RuleSet.load(
+            tmp_path,
+            sandbox,
+            ACTION_NAMESPACES,
+            ctx,
+            known_aircraft,
+            debug_log=debug_log,
+        ),
         sandbox,
         tables,
         console,
@@ -78,6 +86,54 @@ def _load(
 
 
 # --- binding ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("debug_log", [False, True])
+def test_debug_log_traces_dispatch_to_stdout(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], debug_log: bool
+) -> None:
+    rule_set, sandbox, *_ = _load(
+        tmp_path,
+        {
+            "a.lua": """
+                trigger.register("immediate")
+                trigger.register("later")
+                when.speech("run-check", "check status", "always", function()
+                    trigger.fire("immediate")
+                    trigger.fire("later", 2)
+                end)
+                when.speech("other-aircraft", "check aircraft", "always",
+                    function() end, { aircraft = "Mi-24P" })
+                when.trigger("later", "any", function() say("ready") end)
+            """,
+        },
+        now_sim=lambda: 10.0,
+        debug_log=debug_log,
+    )
+    assert not rule_set.failures
+    run_trigger_handlers(rule_set, "unknown-trigger", "pilot", sandbox)
+    run_trigger_handlers(rule_set, "firing-events", "pilot", sandbox)
+    run_trigger_handlers(rule_set, "seat-pilot", "pilot", sandbox)
+    run_rule(rule_set, "missing-rule", None, sandbox)
+    run_rule(rule_set, "other-aircraft", None, sandbox)
+    assert not run_rule(rule_set, "run-check", None, sandbox).error
+    assert rule_set.advance_delayed_triggers(11.0, sandbox, None).lines == []
+    assert capsys.readouterr().out.splitlines() == (
+        [
+            "Trigger fired: 'seat-pilot'",
+            "Running rule: 'run-check'",
+            "Trigger fired: 'immediate'",
+        ]
+        if debug_log
+        else []
+    )
+
+    assert rule_set.advance_delayed_triggers(12.0, sandbox, None).lines == ["ready"]
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == (
+        ["Trigger fired: 'later'"] if debug_log else []
+    )
+    assert not captured.err
 
 
 @pytest.mark.parametrize(

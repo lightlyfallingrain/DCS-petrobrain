@@ -16,7 +16,7 @@ limits.
 | fly_to | x, z, speed_kmh, altitude_m, ref |
 | hold | x and z, or neither (where it is) |
 | rejoin | none |
-| follow | leader, forward_m, right_m, formation |
+| follow | forward_m, right_m and either leader with formation, or lead_slot / lead_unit_id with up_m |
 | attack | target (DCS unit name), weapons (1-3 distinct of `atgm`, `cannon`, `rockets`, in preference order) |
 
 A formation request uses `{"kind": "formation", "sequence": <int>,
@@ -62,7 +62,15 @@ _FIELDS_BY_KIND: Final[dict[str, tuple[str, ...]]] = {
     "rejoin": (),
     "attack": ("target", "weapons"),
     "formation": ("formation",),
-    "follow": ("leader", "forward_m", "right_m", "formation"),
+    "follow": (
+        "forward_m",
+        "right_m",
+        "leader",
+        "formation",
+        "lead_slot",
+        "lead_unit_id",
+        "up_m",
+    ),
 }
 _BOUNDS: Final[dict[str, tuple[int, int]]] = {
     "sequence": (0, MAX_GOAL_ID),
@@ -70,6 +78,9 @@ _BOUNDS: Final[dict[str, tuple[int, int]]] = {
     "goal_id": (0, MAX_GOAL_ID),
     "heading_deg": (0, 359),
     "leader": (1, 3),
+    "lead_slot": (1, MAX_FLIGHT_NUMBER),
+    "lead_unit_id": (1, (1 << 53) - 1),
+    "up_m": (-3000, 3000),
     "forward_m": (-3000, 3000),
     "right_m": (-3000, 3000),
     "speed_kmh": (0, MAX_SPEED_KMH),
@@ -101,6 +112,17 @@ def parse_wingman_command(data: Any) -> dict[str, Any]:
     if unknown:
         raise WingmanCommandError(f"fields not allowed for {kind!r}: {unknown}")
     given = {key: value for key, value in data.items() if value is not None}
+    if kind == "follow":
+        custom = "lead_slot" in given or "lead_unit_id" in given
+        lead_fields = (
+            ({"lead_slot"} if "lead_slot" in given else {"lead_unit_id"}) | {"up_m"}
+            if custom
+            else {"leader", "formation"}
+        )
+        expected = {*identity, "kind", "forward_m", "right_m", *lead_fields}
+        if set(given) != expected:
+            raise WingmanCommandError("invalid follow goal fields")
+        allowed = tuple(key for key in allowed if key in expected)
     command: dict[str, Any] = {"kind": kind}
     for key in allowed:
         if key == "kind":
@@ -112,12 +134,17 @@ def parse_wingman_command(data: Any) -> dict[str, Any]:
         command[key] = _checked(key, given[key])
     if kind == "hold" and ("x" in command) != ("z" in command):
         raise WingmanCommandError("'x' and 'z' come together or not at all")
-    if kind == "follow" and (command["number"], command["leader"]) not in (
+    if "leader" in command and (command["number"], command["leader"]) not in (
         (2, 1),
         (3, 1),
         (4, 3),
     ):
         raise WingmanCommandError("unsupported formation leader and follower")
+    if (
+        command.get("lead_slot") is not None
+        and command["lead_slot"] == command["number"]
+    ):
+        raise WingmanCommandError("wingman cannot follow itself")
     return command
 
 

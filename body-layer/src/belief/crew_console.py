@@ -5668,27 +5668,33 @@ class CrewConsole:
         now_sim: float,
         kind: Literal["mark", "waypoint"] = "mark",
     ) -> dict[str, object]:
-        """Dispatch for "fly to mark N" -- and, with `kind="waypoint"`,
-        "fly to waypoint N" (same steering; `kind` only names the target in
-        the arrival line) -- `mark.fly_to`'s own body.
-        `world_center`/`ownship` are already resolved by the caller
-        (`body._mark_ops_fn`'s `fly_to` closure), per the import-direction
-        wall (`mission_memory`/mark position resolution stays on the
-        `body.py` side). Has-controls is already checked by the rule's own
-        `"flight_control"` category gate before this is ever called (the
-        gate owns the whole-category precondition -- the same reason
-        `increment_ai_heading` carries no `current is None` check of its
-        own).
-
-        The first heading is issued synchronously, here, not left for the
-        next poll's driver: after this call `mark_flight_goal` is non-None
-        and the transition carries the first heading. The rare degenerate
-        case (the mark is already within `MARK_FLIGHT_CPA_THRESHOLD_M`)
-        answers `already_there=True` instead of starting a goal at all --
-        nothing to fly to."""
-        goal = MarkFlightGoal(
-            mark_index=mark_index, world_center=world_center, kind=kind
+        """Compatibility entry point with a numbered mark or waypoint label."""
+        return self._start_location_flight(
+            MarkFlightGoal(mark_index=mark_index, world_center=world_center, kind=kind),
+            ownship,
+            now_sim,
         )
+
+    def fly_to_location(
+        self,
+        world_center: tuple[float, float],
+        ownship: OwnshipState,
+        now_sim: float,
+        arrival_label: str,
+    ) -> dict[str, object]:
+        """Fly a captured horizontal coordinate with a label for the arrival call."""
+        return self._start_location_flight(
+            MarkFlightGoal(
+                mark_index=None, world_center=world_center, arrival_label=arrival_label
+            ),
+            ownship,
+            now_sim,
+        )
+
+    def _start_location_flight(
+        self, goal: MarkFlightGoal, ownship: OwnshipState, now_sim: float
+    ) -> dict[str, object]:
+        """Issue the first heading immediately, with controls gated by the rule."""
         new_goal, heading_deg, _says = decide_mark_flight(ownship, goal, now_sim)
         self.mark_flight_goal = new_goal
         if new_goal is None or heading_deg is None:

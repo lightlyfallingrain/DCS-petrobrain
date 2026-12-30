@@ -5,6 +5,9 @@ waypoints are in-game positions."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+from functools import partial
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -23,8 +26,13 @@ from belief.waypoints import Waypoint
 from body import ConsolePerceptionRunner, _mark_ops_fn, _waypoint_ops_fn
 from mission_memory.entries import MarkPayload
 from mission_memory.mark_geometry import offset_from_mark
+from mission_memory.marks import mark_here, mark_point
 from mission_memory.store import MissionMemory
 from perception.source import OwnshipState
+from rules.actions import ACTION_NAMESPACES, ActionContext
+from rules.engine import RuleOutcome, RuleSet, run_rule
+from rules.loader import DEFAULT_RULES_DIR
+from rules.sandbox import RuleSandbox
 from store.models import Region
 
 
@@ -154,3 +162,165 @@ def test_mark_from_waypoint_zero_offsets_from_its_position(
     assert isinstance(entry.payload, MarkPayload) and entry.pos is not None
     assert (entry.pos.x, entry.pos.z) == pytest.approx(expected)
     assert len(runner._mark_heights_incoming) == 1
+
+
+def _wire_lua_rules(
+    runner: ConsolePerceptionRunner,
+    console: CrewConsole,
+    memory: MissionMemory,
+    rules_dir: Path = DEFAULT_RULES_DIR,
+) -> None:
+    sandbox = RuleSandbox()
+    ctx = ActionContext(
+        console=console,
+        mark_ops=_mark_ops_fn(memory, runner, console),
+        waypoint_ops=_waypoint_ops_fn(runner, console),
+        fly_to_location=partial(body._fly_to_location, runner, console),
+        theatre=lambda: runner.theatre,
+    )
+    rules = RuleSet.load(rules_dir, sandbox, ACTION_NAMESPACES, ctx)
+    assert rules.failures == ()
+    console.set_enabled_rule_ids(
+        frozenset(rules.rules),
+        {rule.id: rule.category for rule in rules.rules.values()},
+    )
+
+    def run(token: str, slots: dict[str, int | str] | None) -> tuple[list[str], bool]:
+        outcome: RuleOutcome = run_rule(rules, token, slots, sandbox)
+        return outcome.lines, outcome.error
+
+    console.rule_runner = run
+
+
+@pytest.mark.parametrize("kind, index", [("mark", 1), ("waypoint", 0)])
+@pytest.mark.parametrize("off_map", [False, True])
+def test_spoken_offset_writes_the_exact_in_bounds_point(
+    monkeypatch: pytest.MonkeyPatch, kind: str, index: int, off_map: bool
+) -> None:
+    x, z = 5000.25, 8000.75
+    extent = 500.0 if off_map else 15000.0
+    region = Region(
+        name="test",
+        theatre="Syria",
+        centre_x=x,
+        centre_z=z,
+        half_extent_x_m=extent,
+        half_extent_z_m=extent,
+        built_at="2026-12-13",
+    )
+    monkeypatch.setattr(body, "load_only_region", lambda _conn: region)
+    runner = _runner()
+    runner.world_model_conn = cast(Any, object())
+    runner.waypoints.set_all([Waypoint(index=0, x=x, z=z, label="Start")])
+    memory = MissionMemory()
+    source = mark_point(memory, x, z, 0.0, theatre="Syria")
+    assert source.pos is not None and source.pos.y is None
+    console = CrewConsole(store=ContactStore())
+    _wire_lua_rules(runner, console, memory)
+
+    lines = console.handle_command(
+        "set_mark_from",
+        now_sim=0.0,
+        slots={
+            "origin_kind": kind,
+            "origin_index": index,
+            "bearing_deg": 90,
+            "distance": 2000,
+        },
+    )
+    if off_map:
+        assert lines == ["Unable, not on this map."]
+        assert list(memory.entries) == [source]
+        assert len(runner._mark_heights_incoming) == 0
+        return
+
+    assert lines == ["mark 2."]
+    assert len(memory.entries) == 2
+    entry = memory.entries[-1]
+    expected = offset_from_mark(x, z, 90.0, 2000.0, "Syria", region)
+    assert expected is not None
+    assert isinstance(entry.payload, MarkPayload) and entry.payload.anchor == "offset"
+    assert entry.pos is not None and entry.pos.y is None
+    assert (entry.pos.x, entry.pos.z) == pytest.approx(expected, abs=1e-8, rel=0)
+    assert len(runner._mark_heights_incoming) == 1
+
+
+@pytest.mark.parametrize("mode", ["m1", "m2", "off"])
+def test_spoken_waypoint_flight_keeps_the_coordinate_and_label(mode: str) -> None:
+    runner = _with_enrichment(_runner())
+    runner.waypoints.set_all([Waypoint(index=0, x=0.0, z=8000.25, label="Start")])
+    console = CrewConsole(store=ContactStore())
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode=mode
+    )
+    _wire_lua_rules(runner, console, MissionMemory())
+
+    lines = console.handle_command("fly_to_waypoint", now_sim=0.0, slots={"index": 0})
+    if mode == "off":
+        assert lines == ["Unable, not flying."]
+        assert console.mark_flight_goal is None
+        return
+
+    assert lines == ["turning to waypoint 0, heading 9 0."]
+    transition = (
+        console.flight_control_goal_transition
+        if mode == "m1"
+        else console.ai_pilot_goal_transition
+    )
+    assert transition is not None and transition.heading_deg == pytest.approx(90.0)
+    runner.waypoints.set_all([Waypoint(index=0, x=-1.0, z=-1.0, label=None)])
+    goal = console.mark_flight_goal
+    assert goal is not None and goal.world_center == (0.0, 8000.25)
+    assert goal.arrival_label == "waypoint 0"
+    console.enrichment = EnrichmentContext(
+        conn=None, theatre="Syria", ownship=_ownship(0.0, 7000.0)
+    )
+    assert console.drain_mark_flight(10.0) == []
+    assert console.mark_flight_goal is not None
+    assert console.mark_flight_goal.arrival_label == "waypoint 0"
+    console.enrichment = replace(console.enrichment, ownship=_ownship(0.0, 8000.25))
+    assert console.drain_mark_flight(11.0) == ["Over waypoint 0."]
+    assert console.drain_mark_flight(12.0) == []
+
+
+def test_spoken_mark_flight_accepts_a_coordinate_beyond_the_scan_limit() -> None:
+    x, z = 2_000_100.0, 0.0
+    runner = _runner()
+    runner.enrichment = EnrichmentContext(
+        conn=None, theatre="Syria", ownship=_ownship(x + 400.0, z)
+    )
+    console = CrewConsole(store=ContactStore())
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="m2"
+    )
+    memory = MissionMemory()
+    mark_here(memory, x, z, 0.0, theatre=runner.theatre)
+    _wire_lua_rules(runner, console, memory)
+
+    assert console.handle_command("fly_to_mark", now_sim=1.0, slots={"index": 1}) == [
+        "turning to mark 1, heading 1 8 0."
+    ]
+    goal = console.mark_flight_goal
+    assert goal is not None and goal.world_center == (x, z)
+    transition = console.ai_pilot_goal_transition
+    assert transition is not None and transition.heading_deg == pytest.approx(180.0)
+
+
+def test_flight_accepts_a_standalone_coordinate(tmp_path: Path) -> None:
+    (tmp_path / "probe.lua").write_text(
+        'when.speech("probe", "fly probe", "flight_control", function()\n'
+        "  flight.fly_to(coord.dcs(0, 8000.25))\n"
+        "end)\n",
+        encoding="utf-8",
+    )
+    runner = _with_enrichment(_runner())
+    console = CrewConsole(store=ContactStore())
+    console.flight_authority_state = replace(
+        console.flight_authority_state, fd_mode="m2"
+    )
+    _wire_lua_rules(runner, console, MissionMemory(), tmp_path)
+
+    assert console.handle_command("probe", now_sim=0.0) == []
+    goal = console.mark_flight_goal
+    assert goal is not None and goal.world_center == (0.0, 8000.25)
+    assert goal.arrival_label == "point"

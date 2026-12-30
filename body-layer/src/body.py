@@ -5802,7 +5802,10 @@ def _check_for_new_mission(
     # (its collision check).
     if rule_runtime is not None:
         rule_runtime.rule_set = _load_rules(
-            rule_runtime.rules_dir, rule_runtime.sandbox, rule_runtime.ctx
+            rule_runtime.rules_dir,
+            rule_runtime.sandbox,
+            rule_runtime.ctx,
+            debug_log=rule_runtime.rule_set.debug_log,
         )
         if crew_console is not None:
             crew_console.action_file_error_pending = bool(
@@ -6134,19 +6137,7 @@ def _mark_ops_fn(
         )
         if result is None:
             return {"ok": False, "reason": "OFF_MAP"}
-        x, z = result
-        entry = marks.mark_offset(
-            memory,
-            x,
-            z,
-            _mark_now_sim(runner),
-            theatre=runner.theatre,
-            phase=None,
-            enrichment=runner.enrichment,
-        )
-        assert isinstance(entry.payload, MarkPayload)
-        queue_mark_elevation(runner, entry)
-        return {"ok": True, "index": entry.payload.index}
+        return _write_location_mark(*result, None, "offset")
 
     def from_waypoint(
         origin_index: int, bearing_deg: int, distance_m: int
@@ -6219,28 +6210,41 @@ def _mark_ops_fn(
             index, position, runner.enrichment.ownship, _mark_now_sim(runner)
         )
 
-    def add(x: int, z: int, label: str | None) -> dict[str, object]:
-        """`mark.add(coord, label)` -- a mark at a rule-given point, same
-        write and same DCS-height request as every spoken mark. Refuses a
-        point outside the loaded region (`"OFF_MAP"`)."""
-        if runner.world_model_conn is None or runner.theatre is None:
-            return {"ok": False, "reason": "NOT_READY"}
-        region = load_only_region(runner.world_model_conn)
-        if region is None or not point_in_built_region(x, z, region):
-            return {"ok": False, "reason": "OFF_MAP"}
-        entry = marks.mark_point(
+    def _write_location_mark(
+        x: float, z: float, label: str | None, anchor: Literal["rule", "offset"]
+    ) -> dict[str, object]:
+        write = marks.mark_offset if anchor == "offset" else marks.mark_point
+        entry = write(
             memory,
-            float(x),
-            float(z),
+            x,
+            z,
             _mark_now_sim(runner),
             theatre=runner.theatre,
-            phase=None,
             enrichment=runner.enrichment,
             label=label,
         )
         assert isinstance(entry.payload, MarkPayload)
         queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
+
+    def _add_location(
+        x: float, z: float, label: str | None, anchor: Literal["rule", "offset"]
+    ) -> dict[str, object]:
+        if runner.world_model_conn is None or runner.theatre is None:
+            return {
+                "ok": False,
+                "reason": "OFF_MAP" if anchor == "offset" else "NOT_READY",
+            }
+        region = load_only_region(runner.world_model_conn)
+        if region is None or not point_in_built_region(x, z, region):
+            return {"ok": False, "reason": "OFF_MAP"}
+        return _write_location_mark(x, z, label, anchor)
+
+    def add(x: int, z: int, label: str | None) -> dict[str, object]:
+        return _add_location(float(x), float(z), label, "rule")
+
+    def add_offset(x: float, z: float, label: str | None) -> dict[str, object]:
+        return _add_location(x, z, label, "offset")
 
     def get(index: int) -> dict[str, object]:
         # Newest first: a mark that has received its DCS ground height is
@@ -6312,9 +6316,25 @@ def _mark_ops_fn(
         snail=snail,
         fly_to=fly_to,
         add=add,
+        add_offset=add_offset,
         get=get,
         count=count,
         send_to=send_to,
+    )
+
+
+def _fly_to_location(
+    runner: ConsolePerceptionRunner,
+    console: CrewConsole,
+    x: float,
+    z: float,
+    label: str,
+) -> dict[str, object]:
+    enrichment = runner.enrichment
+    if enrichment is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return console.fly_to_location(
+        (x, z), enrichment.ownship, _mark_now_sim(runner), label
     )
 
 
@@ -7086,13 +7106,24 @@ def _print_rule_banner(heading: str, lines: list[str]) -> None:
         logger.error("rules: %s", line)
 
 
-def _load_rules(rules_dir: Path, sandbox: RuleSandbox, ctx: ActionContext) -> RuleSet:
+def _load_rules(
+    rules_dir: Path,
+    sandbox: RuleSandbox,
+    ctx: ActionContext,
+    *,
+    debug_log: bool = False,
+) -> RuleSet:
     """Loads/reloads `rules_dir` (`RuleSet.load`), printing the same
     banner shape as every other config loader in this file for each
     `RuleLoadError` found -- a file-level failure (`rule_id is None`) or a
     duplicate-id failure alike."""
     rule_set = RuleSet.load(
-        rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
+        rules_dir,
+        sandbox,
+        ACTION_NAMESPACES,
+        ctx,
+        known_aircraft_types(),
+        debug_log=debug_log,
     )
     lines = [
         f"{failure.file}"
@@ -7439,6 +7470,9 @@ def _run_crew_text_poll_loop(
             mission_memory, runner, crew_console, mark_radio
         )
         rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner, crew_console)
+        rule_runtime.ctx.fly_to_location = functools.partial(
+            _fly_to_location, runner, crew_console
+        )
     # Same seam, same reason: the brain's tool loop reaches `crew_console`
     # on the REPL/brain thread, and `belief.tool_api.ToolContext` needs a
     # live `MissionMemory` for `recall_memory` without `crew_console.py`
@@ -9929,6 +9963,11 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--debug-log",
+        action="store_true",
+        help="log fired triggers and executed rule IDs to stdout",
+    )
+    parser.add_argument(
         "--debug-api",
         action="store_true",
         help=(
@@ -10381,11 +10420,32 @@ def main() -> None:
             if crew_runner.light_level_from_clock
             else None
         ),
-        wingman_command=wingbrain_manager.submit,
-        wingman_radio_command=wingbrain_manager.submit_radio,
+        wingman_command=lambda data: wingbrain_manager.submit_rule(
+            data, crew_runner.last_mission_start_sequence
+        ),
+        wingman_radio_command=lambda data, recipients, four_heard: (
+            wingbrain_manager.submit_rule(
+                data, crew_runner.last_mission_start_sequence, recipients, four_heard
+            )
+        ),
         wingman_view=wingbrain_manager.rule_view,
         wingman_belief=wingbrain_manager.belief,
         wingman_has_target=wingbrain_manager.has_target,
+        wingman_formation=lambda action, args, eligible: (
+            wingbrain_manager.formation_rule(
+                action,
+                args,
+                crew_runner.last_mission_start_sequence,
+                crew_runner.last_t_sim,
+                eligible,
+            )
+        ),
+        wingman_flight=lambda number: wingbrain_manager.rule_flight(
+            number,
+            crew_runner.last_mission_start_sequence,
+            crew_runner.last_t_sim,
+            crew_runner.last_ownship_state,
+        ),
         flight_unit_ids=lambda: wingbrain_manager.rule_unit_ids(
             crew_runner.last_mission_start_sequence
         ),
@@ -10394,7 +10454,9 @@ def main() -> None:
         sandbox=rules_sandbox,
         ctx=rules_ctx,
         rules_dir=args.rules_dir,
-        rule_set=_load_rules(args.rules_dir, rules_sandbox, rules_ctx),
+        rule_set=_load_rules(
+            args.rules_dir, rules_sandbox, rules_ctx, debug_log=args.debug_log
+        ),
     )
     crew_console.action_file_error_pending = bool(rule_runtime.rule_set.failures)
     crew_console.set_enabled_rule_ids(

@@ -9,7 +9,7 @@ import pytest
 
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
-from rules.actions import Action, ActionContext, ActionParam
+from rules.actions import ACTION_NAMESPACES, Action, ActionContext, ActionParam
 from rules.engine import RuleSet, run_rule
 from rules.sandbox import RuleSandbox
 
@@ -29,6 +29,132 @@ def test_a_clean_rule_loads_and_dispatches(tmp_path: Path) -> None:
     assert set(rule_set.rules) == {"hello_rule"}
     outcome = run_rule(rule_set, "hello_rule", None, sandbox)
     assert outcome == type(outcome)(lines=["hi"], error=False)
+
+
+def test_tools_import_has_private_state_and_reloads_with_the_rules(
+    tmp_path: Path,
+) -> None:
+    helper = tmp_path / "tools.lua"
+    helper.write_text(
+        "local count = 0\n"
+        "return {step = function() count = count + 1; return count end}",
+        encoding="utf-8",
+    )
+    for rule_id in ("before", "z_after"):
+        (tmp_path / f"{rule_id}.lua").write_text(
+            'local tools = require("tools")\n'
+            'local again = require("tools")\n'
+            f'when.speech("{rule_id}", "{rule_id}", "always", function(s)\n'
+            "  if tools == again then say(tostring(tools.step())) end\n"
+            "end)",
+            encoding="utf-8",
+        )
+    sandbox = RuleSandbox()
+    rule_set = RuleSet.load(tmp_path, sandbox, {}, _ctx())
+    assert rule_set.failures == ()
+    assert list(rule_set.rules) == ["before", "z_after"]
+    assert run_rule(rule_set, "before", None, sandbox).lines == ["1"]
+    assert run_rule(rule_set, "before", None, sandbox).lines == ["2"]
+    assert run_rule(rule_set, "z_after", None, sandbox).lines == ["1"]
+
+    helper.write_text("return {step = function() return 7 end}", encoding="utf-8")
+    assert run_rule(rule_set, "before", None, sandbox).lines == ["3"]
+    reloaded = RuleSet.load(tmp_path, sandbox, {}, _ctx())
+    assert reloaded.failures == ()
+    assert run_rule(reloaded, "before", None, sandbox).lines == ["7"]
+
+
+def test_tools_import_has_rule_readbacks_and_no_registration_or_loader_api(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "tools.lua").write_text(
+        "return {reply = function()\n"
+        "  if not when and not trigger and not require and not package"
+        "      and not load and not loadfile and not dofile and not io and not os then\n"
+        '    say("tools ready")\n'
+        "  end\n"
+        "end}",
+        encoding="utf-8",
+    )
+    (tmp_path / "rule.lua").write_text(
+        'local tools = require("tools")\n'
+        'when.speech("rule", "rule", "always", function(s) tools.reply() end)',
+        encoding="utf-8",
+    )
+    sandbox = RuleSandbox()
+    rule_set = RuleSet.load(tmp_path, sandbox, {}, _ctx())
+    assert rule_set.failures == ()
+    assert run_rule(rule_set, "rule", None, sandbox).lines == ["tools ready"]
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        (None, "could not read"),
+        ("return {", "unexpected symbol"),
+        ("return os.time()", "nil value"),
+        ("while true do end", "instruction budget exceeded"),
+        ("return 1", "expected the module to return a table"),
+        (
+            "local first = mark.get(1)\nreturn {}",
+            "action refused during initialization (NOT_READY)",
+        ),
+    ],
+)
+def test_bad_tools_import_discards_only_the_importing_file(
+    tmp_path: Path, source: str | None, message: str
+) -> None:
+    if source is not None:
+        (tmp_path / "tools.lua").write_text(source, encoding="utf-8")
+    (tmp_path / "dependent.lua").write_text(
+        'when.speech("partial", "partial", "always", function(s) end)\n'
+        'local tools = require("tools")',
+        encoding="utf-8",
+    )
+    (tmp_path / "unrelated.lua").write_text(
+        'when.speech("other", "other", "always", function(s) end)',
+        encoding="utf-8",
+    )
+    rule_set = RuleSet.load(tmp_path, RuleSandbox(), ACTION_NAMESPACES, _ctx())
+    assert set(rule_set.rules) == {"other"}
+    (failure,) = rule_set.failures
+    assert failure.file == "dependent.lua"
+    assert "tools.lua" in failure.reason
+    assert message in failure.reason
+
+
+@pytest.mark.parametrize(
+    "arguments", ['"../tools"', '"tools.lua"', '"os"', '"tools", "extra"', ""]
+)
+def test_tools_import_only_accepts_the_exact_module_name(
+    tmp_path: Path, arguments: str
+) -> None:
+    (tmp_path / "tools.lua").write_text("return {}", encoding="utf-8")
+    (tmp_path / "rule.lua").write_text(
+        f"local tools = require({arguments})", encoding="utf-8"
+    )
+    rule_set = RuleSet.load(tmp_path, RuleSandbox(), {}, _ctx())
+    (failure,) = rule_set.failures
+    assert 'require expects exactly one module name, "tools"' in failure.reason
+
+
+def test_tools_import_is_unavailable_during_dispatch(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "tools.lua").write_text("return {}", encoding="utf-8")
+    (tmp_path / "rule.lua").write_text(
+        "local import = require\n"
+        'local tools = import("tools")\n'
+        'when.speech("rule", "rule", "always", function(s) import("tools") end)',
+        encoding="utf-8",
+    )
+    sandbox = RuleSandbox()
+    rule_set = RuleSet.load(tmp_path, sandbox, {}, _ctx())
+    assert rule_set.failures == ()
+    outcome = run_rule(rule_set, "rule", None, sandbox)
+    assert outcome.error
+    assert outcome.lines == []
+    assert 'require("tools") is only allowed at file scope' in caplog.text
 
 
 def test_slots_reach_the_handler(tmp_path: Path) -> None:
