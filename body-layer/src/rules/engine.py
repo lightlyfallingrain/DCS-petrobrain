@@ -835,11 +835,12 @@ def _digits_readback(n: object) -> str:
 #: Likewise rewraps `waypoint.get` -> `nil` or `{index, coord, altitude,
 #: label, planned_altitude_m, planned_altitude_ref, speed_mps, tot,
 #: notes, action}` and `waypoint.count` -> a number (`waypoint.fly_to`
-#: is unwrapped).
+#: is unwrapped). `flight.fly_to` accepts a coordinate and forwards the
+#: horizontal position and optional arrival label to its action wrapper.
 #: Runs in the trusted runtime (`RuleSandbox.trusted_function`) because it
 #: needs `setmetatable`, which rule files do not get.
 _COORD_PRELUDE = """
-function(conv, mark, waypoint)
+function(conv, mark, waypoint, flight)
   local Coord = {}
   Coord.__index = Coord
   Coord.__metatable = "coord"
@@ -860,6 +861,9 @@ function(conv, mark, waypoint)
     return conv.snail(round(self.x), round(self.z), depth).snail
   end
   local function from(r) return new(r.x, r.z) end
+  function Coord:translate(bearing, distance)
+    return from(conv.translate(self.x, self.z, bearing, distance))
+  end
   local api = {
     dcs = new,
     latlon = function(lat, lon) return from(conv.from_latlon(lat, lon)) end,
@@ -867,10 +871,18 @@ function(conv, mark, waypoint)
     snail = function(ref) return from(conv.from_snail(ref)) end,
   }
   if mark ~= nil then
-    local raw_add, raw_get, raw_count = mark.add, mark.get, mark.count
-    mark.add = function(c, label)
+    local raw_add, raw_add_offset = mark.add, mark.add_offset
+    local raw_get, raw_count = mark.get, mark.count
+    mark.add_offset = nil
+    mark.add = function(c, label, anchor)
       if getmetatable(c) ~= "coord" then
         error("mark.add(coord, label) needs a coordinate from coord.dcs()", 2)
+      end
+      if anchor == "offset" then
+        return raw_add_offset(c.x, c.z, label)
+      end
+      if anchor ~= nil and anchor ~= "rule" then
+        error("mark.add anchor must be 'rule' or 'offset'", 2)
       end
       return raw_add(round(c.x), round(c.z), label)
     end
@@ -906,6 +918,15 @@ function(conv, mark, waypoint)
       }
     end
     waypoint.count = function() return raw_count().count end
+  end
+  if flight ~= nil and flight.fly_to ~= nil then
+    local raw_fly_to = flight.fly_to
+    flight.fly_to = function(c, label)
+      if getmetatable(c) ~= "coord" then
+        error("flight.fly_to needs a coordinate", 2)
+      end
+      return raw_fly_to(c.x, c.z, label)
+    end
   end
   return api
 end
@@ -1088,7 +1109,9 @@ def _make_env_builder(
         shared[namespace] = _build_action_table(sandbox, actions, ctx)
     conversions = _build_action_table(sandbox, COORD_CONVERSIONS, ctx)
     install = sandbox.trusted_function(_COORD_PRELUDE)
-    shared["coord"] = install(conversions, shared.get("mark"), shared.get("waypoint"))
+    shared["coord"] = install(
+        conversions, shared.get("mark"), shared.get("waypoint"), shared.get("flight")
+    )
 
     shared["param"] = _build_param_table(sandbox, ctx)
     effector_actions: Any = shared.get("effector")

@@ -238,6 +238,16 @@ Reads the DCS position.
 
 **Returns** Two numbers, `x, z`, in metres.
 
+### `c:translate(bearing_deg, distance_m)`
+
+Computes a coordinate offset using grid north in the origin’s UTM zone. Requires the
+loaded theatre. Map bounds are checked by the operation that uses the result.
+
+- `bearing_deg` — grid bearing (integer 0–359).
+- `distance_m` — offset in metres (integer 0–1,000,000).
+
+**Returns** A coordinate object at full precision.
+
 ### `c:latlon()`
 
 Converts the position to WGS84.
@@ -291,7 +301,7 @@ Checks whether a mark exists.
 
 ### `mark.from_mark(origin_index, bearing_deg, distance_m)`
 
-Marks a point offset from a mark, using grid north in the origin’s UTM zone.
+Compatibility action. Marks a point offset from a mark, using grid north in the origin’s UTM zone.
 
 - `origin_index` — mark number (integer 1–9999).
 - `bearing_deg` — grid bearing (integer 0–359).
@@ -301,7 +311,7 @@ Marks a point offset from a mark, using grid north in the origin’s UTM zone.
 
 ### `mark.from_waypoint(origin_index, bearing_deg, distance_m)`
 
-Marks a point offset from a mission waypoint using grid north.
+Compatibility action. Marks a point offset from a mission waypoint using grid north.
 
 - `origin_index` — waypoint number (integer 0–9999).
 - `bearing_deg` — grid bearing (integer 0–359).
@@ -328,12 +338,13 @@ Marks a snail cell’s centre, resolving the zone within the theatre.
 
 **Returns** An action result with `index` (integer), the new mark number.
 
-### `mark.add(coord [, label])`
+### `mark.add(coord [, label [, anchor]])`
 
-Adds a mark anchored as `"rule"` and requests its ground height.
+Adds a mark inside the built map region and requests its ground height.
 
 - `coord` — coordinate object from `coord.*`.
 - `label` — optional label (string).
+- `anchor` — `"rule"` (default, using whole metres) or `"offset"` (keeping the coordinate’s full precision).
 
 **Returns** An action result with `index` (integer), the new mark number.
 
@@ -353,7 +364,7 @@ Counts current mission marks.
 
 ### `mark.fly_to(index)`
 
-Steers toward a mark until overflight, then holds heading.
+Compatibility action. Steers toward a mark until overflight, then holds heading.
 
 - `index` — mark number (integer 1–9999).
 
@@ -384,7 +395,7 @@ Counts the loaded mission waypoints.
 
 ### `waypoint.fly_to(index)`
 
-Steers toward one waypoint until overflight, then holds heading.
+Compatibility action. Steers toward one waypoint until overflight, then holds heading.
 
 - `index` — waypoint number (integer 0–9999).
 
@@ -393,6 +404,16 @@ Steers toward one waypoint until overflight, then holds heading.
 ## Flight
 
 Mode 1 uses the simulated controls. Mode 2 uses the AI-pilot wheel. The engine selects the mode for actions that support both.
+
+### `flight.fly_to(coord [, label])`
+
+Steers toward the coordinate until overflight, then holds heading. Use the `flight_control`
+category. The goal captures the horizontal position when called.
+
+- `coord` — coordinate object with finite DCS `x` and `z` in ±2,000,000 m.
+- `label` — optional target name for the arrival call (string, defaults to `"point"`).
+
+**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, 0 when already there).
 
 ### `flight.increment_heading(delta_deg)`
 

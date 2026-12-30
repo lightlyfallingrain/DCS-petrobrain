@@ -123,6 +123,11 @@ Each importing file gets its own module table and local state. Helpers can use
 rule actions and readbacks. Keep speech and trigger registrations in rule files.
 The sandbox import accepts the name `tools` and uses the sibling `tools.lua`.
 
+`tools.get_ground_position(kind, index)` returns the numbered point’s coordinate and DCS
+ground height, or speaks a refusal and returns `nil`. `tools.scan_at(coord, ground_altitude,
+radius)` starts a standing scan using a coordinate from any source. The radius defaults to
+1,000 m. An out-of-range radius produces a refusal and returns `false`.
+
 ## Categories
 
 Every rule belongs to one category, and that category's gate runs **before** the rule's handler

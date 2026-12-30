@@ -10,7 +10,7 @@ nothing here touches real hardware.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final, Literal
 
 import tuning
@@ -53,7 +53,7 @@ class MarkFlightGoal:
     happened) or falls under `MARK_FLIGHT_CPA_THRESHOLD_M`, `decide_
     mark_flight` declares the overflight and the goal is cleared."""
 
-    mark_index: int
+    mark_index: int | None
     world_center: tuple[float, float]
     last_issued_heading_deg: float | None = None
     min_range_m: float | None = None
@@ -61,6 +61,7 @@ class MarkFlightGoal:
     #: `"waypoint"` ("fly to waypoint N" -- same steering,
     #: the goal holds the point it started with even if the list changes).
     kind: Literal["mark", "waypoint"] = "mark"
+    arrival_label: str | None = None
 
 
 def decide_mark_flight(
@@ -89,7 +90,10 @@ def decide_mark_flight(
         goal.min_range_m is not None and range_to_mark_m > goal.min_range_m
     )
     if past_cpa:
-        return None, None, f"Over {goal.kind} {goal.mark_index}."
+        label = goal.arrival_label or (
+            f"{goal.kind} {goal.mark_index}" if goal.mark_index is not None else "point"
+        )
+        return None, None, f"Over {label}."
     desired_heading_deg = bearing_deg(observer, target)
     heading_to_issue: float | None = None
     if (
@@ -98,15 +102,13 @@ def decide_mark_flight(
         >= MARK_FLIGHT_HEADING_DEADBAND_DEG
     ):
         heading_to_issue = desired_heading_deg
-    new_goal = type(goal)(
-        mark_index=goal.mark_index,
-        world_center=goal.world_center,
+    new_goal = replace(
+        goal,
         last_issued_heading_deg=(
             desired_heading_deg
             if heading_to_issue is not None
             else goal.last_issued_heading_deg
         ),
         min_range_m=min_range_m,
-        kind=goal.kind,
     )
     return new_goal, heading_to_issue, None

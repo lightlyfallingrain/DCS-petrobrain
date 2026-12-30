@@ -73,14 +73,10 @@ when.speech(
   },
   "always",
   function(s)
-    if s.origin_kind == "waypoint" then
-      if not tools.get_point("waypoint", s.origin_index) then return end
-      local r = mark.from_waypoint(s.origin_index, s.bearing_deg, s.distance)
-      say("mark " .. digits(r.index) .. ".")
-      return
-    end
-    if not tools.mark_exists(s.origin_index) then return end
-    local r = mark.from_mark(s.origin_index, s.bearing_deg, s.distance)
+    local origin = tools.get_point(s.origin_kind, s.origin_index, true)
+    if not origin then return end
+    local location = origin.coord:translate(s.bearing_deg, s.distance)
+    local r = mark.add(location, nil, "offset")
     say("mark " .. digits(r.index) .. ".")
   end
 )
@@ -110,24 +106,13 @@ when.speech(
   end
 )
 
--- `[[BL-20]]`, `plans/use-marks/plan.md` Stage 6 -- "fly to mark N",
--- heading only. `"flight_control"` category -- the coarse, has-
--- controls-only gate (Q7: "unable, not flying" is the settled answer,
--- the same wording every other flight command already gives, not a
--- new one); `mark.fly_to` itself computes the first heading and
--- starts the standing goal, mode-agnostic (D8).
+-- Fly toward the mark's horizontal coordinate and hold heading after overflight.
 when.speech(
   "fly_to_mark",
   "fly to mark <index:quantity>",
   "flight_control",
   function(s)
-    if not tools.mark_exists(s.index) then return end
-    local r = mark.fly_to(s.index)
-    if r.already_there then
-      say("over mark " .. digits(s.index) .. ".")
-    else
-      say("turning to mark " .. digits(s.index) .. ", heading " .. digits(r.heading_deg) .. ".")
-    end
+    tools.fly_to_numbered_point("mark", s.index)
   end
 )
 
@@ -137,34 +122,14 @@ when.speech(
 -- The look angle needs the mark's ground height, which DCS supplies
 -- ~1-2 s after the mark is set (`mark.get(...).altitude`); until then
 -- the scan is refused rather than aimed at a guessed height.
--- 1 km by default -- the user's own number (`plans/use-marks/explore-notes.md`:
--- "set default radius to 1 km, make it configurable"); edit it here.
-local SCAN_MARK_DEFAULT_RADIUS_M = 1000
-local SCAN_MARK_MAX_RADIUS_M = 50000 -- `point.scan`'s own radius ceiling
 
 when.speech(
   "scan_mark",
   "scan mark <index:quantity> [radius <radius:distance>]",
   "always",
   function(s)
-    local m = tools.get_point("mark", s.index)
-    if not m then return end
-    if m.altitude == nil then
-      say("unable, mark " .. digits(s.index) .. " height not known yet.")
-      return
-    end
-    local radius = s.radius or SCAN_MARK_DEFAULT_RADIUS_M
-    if radius < 1 or radius > SCAN_MARK_MAX_RADIUS_M then
-      say("unable, radius out of range.")
-      return
-    end
-    local x, z = m.coord:dcs()
-    point.scan(
-      math.floor(x + 0.5),
-      math.floor(z + 0.5),
-      math.floor(m.altitude + 0.5),
-      math.floor(radius + 0.5)
-    )
+    local location, altitude = tools.get_ground_position("mark", s.index)
+    if not location or not tools.scan_at(location, altitude, s.radius) then return end
     -- `[[BL-B169]]` (user, 2026-12-17): every optic works the mark --
     -- the 9K113 too once OBSERV is on and its gyros have aligned, and
     -- only where its gimbal reaches. With OBSERV off he recommends it

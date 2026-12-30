@@ -11,33 +11,14 @@ local tools = require("tools")
 -- goes to the **ground** at the waypoint: `waypoint.get(...).altitude`
 -- is DCS ground height, never a planned flight altitude; until it is
 -- known the scan is refused rather than aimed at a guessed height.
--- 1 km by default, same as `scan_mark`; edit it here.
-local SCAN_WAYPOINT_DEFAULT_RADIUS_M = 1000
-local SCAN_WAYPOINT_MAX_RADIUS_M = 50000 -- `point.scan`'s own radius ceiling
 
 when.speech(
   "scan_waypoint",
   "scan waypoint <index:quantity> [radius <radius:distance>]",
   "always",
   function(s)
-    local w = tools.get_point("waypoint", s.index)
-    if not w then return end
-    if w.altitude == nil then
-      say("unable, waypoint " .. digits(s.index) .. " height not known yet.")
-      return
-    end
-    local radius = s.radius or SCAN_WAYPOINT_DEFAULT_RADIUS_M
-    if radius < 1 or radius > SCAN_WAYPOINT_MAX_RADIUS_M then
-      say("unable, radius out of range.")
-      return
-    end
-    local x, z = w.coord:dcs()
-    point.scan(
-      math.floor(x + 0.5),
-      math.floor(z + 0.5),
-      math.floor(w.altitude + 0.5),
-      math.floor(radius + 0.5)
-    )
+    local location, altitude = tools.get_ground_position("waypoint", s.index)
+    if not location or not tools.scan_at(location, altitude, s.radius) then return end
     say("scanning waypoint " .. digits(s.index) .. ".")
   end
 )
@@ -51,18 +32,10 @@ when.speech(
 local SCAN_LINE_MAX_WIDTH_M = 20000
 
 local function line_end(kind, index)
-  local p = tools.get_point(kind, index)
-  if not p then return nil end
-  if p.altitude == nil then
-    say("unable, " .. kind .. " " .. digits(index) .. " height not known yet.")
-    return nil
-  end
-  local x, z = p.coord:dcs()
-  return {
-    x = math.floor(x + 0.5),
-    z = math.floor(z + 0.5),
-    alt = math.floor(p.altitude + 0.5),
-  }
+  local location, altitude = tools.get_ground_position(kind, index)
+  if not location then return nil end
+  local x, z, alt = tools.ground_xyz(location, altitude)
+  return { x = x, z = z, alt = alt }
 end
 
 -- The corridor half-width in whole metres, nil for the default, false
@@ -137,21 +110,12 @@ when.speech(
   end
 )
 
--- "fly to waypoint N" (`[[BL-B143]]`, mirrors `fly_to_mark`): heading
--- only. `"flight_control"` category -- the coarse, has-controls-only
--- gate, same as `fly_to_mark`; `waypoint.fly_to` itself computes the
--- first heading and starts the standing goal, mode-agnostic.
+-- Fly toward the waypoint's horizontal coordinate without advancing the route.
 when.speech(
   "fly_to_waypoint",
   "fly to waypoint <index:quantity>",
   "flight_control",
   function(s)
-    if not tools.get_point("waypoint", s.index) then return end
-    local r = waypoint.fly_to(s.index)
-    if r.already_there then
-      say("over waypoint " .. digits(s.index) .. ".")
-    else
-      say("turning to waypoint " .. digits(s.index) .. ", heading " .. digits(r.heading_deg) .. ".")
-    end
+    tools.fly_to_numbered_point("waypoint", s.index)
   end
 )

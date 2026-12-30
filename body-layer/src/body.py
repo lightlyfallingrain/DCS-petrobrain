@@ -6128,19 +6128,7 @@ def _mark_ops_fn(
         )
         if result is None:
             return {"ok": False, "reason": "OFF_MAP"}
-        x, z = result
-        entry = marks.mark_offset(
-            memory,
-            x,
-            z,
-            _mark_now_sim(runner),
-            theatre=runner.theatre,
-            phase=None,
-            enrichment=runner.enrichment,
-        )
-        assert isinstance(entry.payload, MarkPayload)
-        queue_mark_elevation(runner, entry)
-        return {"ok": True, "index": entry.payload.index}
+        return _write_location_mark(*result, None, "offset")
 
     def from_waypoint(
         origin_index: int, bearing_deg: int, distance_m: int
@@ -6213,28 +6201,41 @@ def _mark_ops_fn(
             index, position, runner.enrichment.ownship, _mark_now_sim(runner)
         )
 
-    def add(x: int, z: int, label: str | None) -> dict[str, object]:
-        """`mark.add(coord, label)` -- a mark at a rule-given point, same
-        write and same DCS-height request as every spoken mark. Refuses a
-        point outside the loaded region (`"OFF_MAP"`)."""
-        if runner.world_model_conn is None or runner.theatre is None:
-            return {"ok": False, "reason": "NOT_READY"}
-        region = load_only_region(runner.world_model_conn)
-        if region is None or not point_in_built_region(x, z, region):
-            return {"ok": False, "reason": "OFF_MAP"}
-        entry = marks.mark_point(
+    def _write_location_mark(
+        x: float, z: float, label: str | None, anchor: Literal["rule", "offset"]
+    ) -> dict[str, object]:
+        write = marks.mark_offset if anchor == "offset" else marks.mark_point
+        entry = write(
             memory,
-            float(x),
-            float(z),
+            x,
+            z,
             _mark_now_sim(runner),
             theatre=runner.theatre,
-            phase=None,
             enrichment=runner.enrichment,
             label=label,
         )
         assert isinstance(entry.payload, MarkPayload)
         queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
+
+    def _add_location(
+        x: float, z: float, label: str | None, anchor: Literal["rule", "offset"]
+    ) -> dict[str, object]:
+        if runner.world_model_conn is None or runner.theatre is None:
+            return {
+                "ok": False,
+                "reason": "OFF_MAP" if anchor == "offset" else "NOT_READY",
+            }
+        region = load_only_region(runner.world_model_conn)
+        if region is None or not point_in_built_region(x, z, region):
+            return {"ok": False, "reason": "OFF_MAP"}
+        return _write_location_mark(x, z, label, anchor)
+
+    def add(x: int, z: int, label: str | None) -> dict[str, object]:
+        return _add_location(float(x), float(z), label, "rule")
+
+    def add_offset(x: float, z: float, label: str | None) -> dict[str, object]:
+        return _add_location(x, z, label, "offset")
 
     def get(index: int) -> dict[str, object]:
         # Newest first: a mark that has received its DCS ground height is
@@ -6306,9 +6307,25 @@ def _mark_ops_fn(
         snail=snail,
         fly_to=fly_to,
         add=add,
+        add_offset=add_offset,
         get=get,
         count=count,
         send_to=send_to,
+    )
+
+
+def _fly_to_location(
+    runner: ConsolePerceptionRunner,
+    console: CrewConsole,
+    x: float,
+    z: float,
+    label: str,
+) -> dict[str, object]:
+    enrichment = runner.enrichment
+    if enrichment is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    return console.fly_to_location(
+        (x, z), enrichment.ownship, _mark_now_sim(runner), label
     )
 
 
@@ -7444,6 +7461,9 @@ def _run_crew_text_poll_loop(
             mission_memory, runner, crew_console, mark_radio
         )
         rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner, crew_console)
+        rule_runtime.ctx.fly_to_location = functools.partial(
+            _fly_to_location, runner, crew_console
+        )
     # Same seam, same reason: the brain's tool loop reaches `crew_console`
     # on the REPL/brain thread, and `belief.tool_api.ToolContext` needs a
     # live `MissionMemory` for `recall_memory` without `crew_console.py`
