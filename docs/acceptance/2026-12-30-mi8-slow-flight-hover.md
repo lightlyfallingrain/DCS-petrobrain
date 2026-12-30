@@ -49,7 +49,7 @@ Rotor never below 95.3 %.
 ## Open
 
 - Faster start out of the hover: flown on the Mi-8 (`2026-12-31-mi8-hover-start.md`); the Mi-24P is
-  BL-B187.
+  BL-B188.
 - Height on entering the hover, decided: *"if player commanded barometric alt then keep it. If player
   commanded radar alt (default) then AGL as was flown."* The bench does both.
 - Speed and heading wander in turns at 80 km/h.

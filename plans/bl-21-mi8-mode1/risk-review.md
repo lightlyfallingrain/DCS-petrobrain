@@ -47,8 +47,8 @@ adds it to `ONE_LAW_KEYS` (line 369, bounds 0.8-3.0).
   mechanism (`debug_api.lua:1-60`, transport unmodified); this diff only adds one table entry and
   a comment. No widening of exposure.
 - **Secrets/personal data/device names/local addresses**: reviewed the full diff (Lua, both test
-  files, `BL-B187.md`, backlog, acceptance doc, `implementation.md`) -- none found. The verbatim
-  user quote in `BL-B187.md` is flight feedback, not personal data.
+  files, `BL-B188.md`, backlog, acceptance doc, `implementation.md`) -- none found. The verbatim
+  user quote in `BL-B188.md` is flight feedback, not personal data.
 
 ## Findings
 

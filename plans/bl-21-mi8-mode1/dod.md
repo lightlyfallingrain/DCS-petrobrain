@@ -32,7 +32,7 @@ described to me): `aircraft-layer/tests/test_flight_control_mi8_trim_reset_lua.p
 ## Decisions traced to code/tests
 
 U1-U7, continuous-law-only, trim-estimate-only guard, "Petrovich never presses trim", hover-entry
-alt-ref rule, faster hover start (Mi-8MT-only), Mi-24P BL-B187 filed separately and open, AC-9
+alt-ref rule, faster hover start (Mi-8MT-only), Mi-24P BL-B188 filed separately and open, AC-9
 untouched — all delivered and consistent; no stale mechanism remnants. The uncommitted
 `plan.md` edit now correctly states the Mi-8's live top-speed bound (220, matching
 `MAX_IAS_KMH_BY_TYPE`, review finding 2, `3d480190e`).
