@@ -380,7 +380,6 @@ def _dry_run_aircraft(
         rule_set = RuleSet.load(
             rules_dir, sandbox, namespaces, ctx, known_aircraft_types()
         )
-        sink = rule_set._sink_holder
         for rule in rule_set.rules.values():
             if not serves(rule.aircraft, aircraft.type_name):
                 continue
@@ -389,10 +388,12 @@ def _dry_run_aircraft(
                 console.parked_flight_state = state
                 console.flight_control_state = axes_state
                 console.flight_authority_state = _authority_for(state, axes_authority)
-                sink.lines = []
                 try:
                     lua_slots = sandbox.table_from(slots) if slots else sandbox.table()
-                    with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
+                    with (
+                        rule_set.handler_scope(),
+                        sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET),
+                    ):
                         rule.handler(lua_slots)
                 except RuleUnable:
                     pass
@@ -408,8 +409,6 @@ def _dry_run_aircraft(
                                 f"{aircraft.type_name})",
                             )
                         )
-                finally:
-                    sink.lines = None
     return findings
 
 
@@ -487,7 +486,6 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
     rule_set = RuleSet.load(
         rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
     )
-    sink = rule_set._sink_holder
     cases = [
         (aircraft, binding)
         for aircraft in _aircraft_cases()
@@ -501,9 +499,11 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
         current["where"] = f"trigger {binding.trigger!r}"
         if binding.role == "wingman":
             ctx.wingman_scope.begin(2, lost=binding.trigger == WINGMAN_LOST)
-            sink.lines = []
             try:
-                with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
+                with (
+                    rule_set.handler_scope(),
+                    sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET),
+                ):
                     binding.handler()
             except RuleUnable:
                 pass
@@ -520,7 +520,6 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
                         )
                     )
             finally:
-                sink.lines = None
                 ctx.wingman_scope.end()
             continue
         for seat in _PLAYER_SEATS:
@@ -534,9 +533,11 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
                     console.flight_authority_state = FlightAuthorityState(
                         fd_mode=fd_mode
                     )
-                    sink.lines = []
                     try:
-                        with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
+                        with (
+                            rule_set.handler_scope(),
+                            sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET),
+                        ):
                             binding.handler()
                     except RuleUnable:
                         pass
@@ -555,8 +556,6 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
                                     f"{aircraft.type_name})",
                                 )
                             )
-                    finally:
-                        sink.lines = None
     return findings
 
 

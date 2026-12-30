@@ -10388,6 +10388,7 @@ def main() -> None:
             slots,
             rule_runtime.sandbox,
             flown_type(),
+            role=crew_console.current_crew_state().seat,
         )
         return outcome.lines, outcome.error
 

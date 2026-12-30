@@ -1,6 +1,7 @@
 """`RuleSet` (id -> pattern/handler/file) and `run_rule`, plus the Lua-side
-API every rule file sees on top of `RuleSandbox.base_env()`: `when.speech`
-(registration), `say`/`unable`/`digits` (what a handler may *say*), and
+API every rule file sees on top of `RuleSandbox.base_env()`: `when.speech`,
+`when.trigger`, custom trigger registration and dispatch,
+`say`/`unable`/`digits` (what a handler may *say*), and
 one Lua table per `rules.actions.ACTION_NAMESPACES` entry (what a handler
 may *do`).
 
@@ -21,11 +22,15 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+from collections import deque
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, NoReturn
 
-from belief.crew_console import CrewConsole
+from belief.crew_console import ACTION_FILE_ERROR_LINE, CrewConsole
 from belief.effector_sequences import EffectorTrigger
 from belief.speech import render_unable
 from rules.actions import (
@@ -39,7 +44,14 @@ from rules.actions import (
     TableRowSpec,
 )
 from rules.gates import GATE_REGISTRY
-from rules.loader import RawRegistration, RawTriggerBinding, RuleLoadError, load_rules
+from rules.loader import (
+    RawRegistration,
+    RawTriggerBinding,
+    RawTriggerDeclaration,
+    Registration,
+    RuleLoadError,
+    load_rules,
+)
 from rules.sandbox import RuleBudgetExceeded, RuleRuntimeError, RuleSandbox
 from wingbrain.triggers import WINGMAN_TRIGGER_NAMES
 
@@ -53,6 +65,8 @@ logger = logging.getLogger(__name__)
 #: loop, not to ration ordinary rule logic.
 RULE_LOAD_INSTRUCTION_BUDGET: Final[int] = 2_000_000
 RULE_DISPATCH_INSTRUCTION_BUDGET: Final[int] = 200_000
+#: Shared across the entire chain. Both emissions and custom listener calls use it.
+CUSTOM_TRIGGER_WORK_LIMIT: Final[int] = 64
 
 
 class RuleUnable(Exception):
@@ -142,10 +156,9 @@ class TriggerOutcome:
 
 #: `when.trigger`'s role argument -- Petrovich's seat when the trigger
 #: fires, as a `.md` file's `petrovich-role`, plus `any`; and `wingman`
-#: (`[[WB-4]]`), which binds only the wingman triggers.
+#: (`[[WB-4]]`).
 TRIGGER_ROLES: Final[frozenset[str]] = frozenset({"pilot", "copilot", "any", "wingman"})
-#: Every trigger name a rule may bind -- the code's own trigger set:
-#: Petrovich's (`EffectorTrigger`) and the wingmen's (`[[WB-4]]`).
+#: Reserved built-in trigger names.
 TRIGGER_NAMES: Final[frozenset[str]] = (
     frozenset(t.value for t in EffectorTrigger) | WINGMAN_TRIGGER_NAMES
 )
@@ -158,25 +171,48 @@ def binds(binding_role: str, role: str) -> bool:
     return binding_role == role or (binding_role == "any" and role != "wingman")
 
 
+@dataclass
+class _CustomDispatch:
+    bindings: dict[str, tuple[CompiledTriggerHandler, ...]]
+    pending: deque[str] = field(default_factory=deque)
+    remaining: int = CUSTOM_TRIGGER_WORK_LIMIT
+    exhausted: bool = False
+
+    def charge(self) -> None:
+        if not self.remaining:
+            self.exhausted = True
+            raise RuleBudgetExceeded("custom trigger work limit exceeded")
+        self.remaining -= 1
+
+
+@dataclass
+class _HandlerDispatch:
+    events: _CustomDispatch
+    lines: list[str] = field(default_factory=list)
+    emissions: list[str] = field(default_factory=list)
+
+    def fire(self, args: tuple[object, ...]) -> None:
+        if len(args) != 1 or not isinstance(args[0], str) or not args[0]:
+            raise RuleRuntimeError("trigger.fire: expected one nonempty trigger name")
+        name = args[0]
+        if name not in self.events.bindings:
+            raise RuleRuntimeError(f"trigger.fire: unknown custom trigger {name!r}")
+        self.events.charge()
+        self.emissions.append(name)
+
+
 class _SinkHolder:
-    """The one mutable piece of per-dispatch state `say` needs, scoped to
-    one `RuleSet` (so a reload's fresh `RuleSet` gets its own, and the
-    handlers captured by a discarded `RuleSet` are never called again --
-    nothing shared at module level). `lines is None` between dispatches
-    (and while no `RuleSet` has been built yet) is the "nothing is
-    currently running" state; `say` is then a safe no-op rather than an
-    error, since a stray call from unrelated test code should not crash."""
+    """Lua callbacks share the current handler's context within one rule set."""
 
     def __init__(self) -> None:
-        self.lines: list[str] | None = None
+        self.active: ContextVar[_HandlerDispatch | None] = ContextVar(
+            "active_lua_rule_handler", default=None
+        )
 
     def say(self, text: object) -> None:
-        if self.lines is None:
-            return
-        rendered = str(text)
-        if len(rendered) > MAX_SAY_LEN:
-            rendered = rendered[:MAX_SAY_LEN]
-        self.lines.append(rendered)
+        active = self.active.get()
+        if active is not None:
+            active.lines.append(str(text)[:MAX_SAY_LEN])
 
 
 @dataclass(frozen=True)
@@ -190,14 +226,28 @@ class RuleSet:
     version: str
     rules: dict[str, CompiledLuaRule]
     failures: tuple[RuleLoadError, ...]
-    #: Not part of this dataclass's public meaning -- see `_SinkHolder`'s
-    #: own docstring. `repr=False`/`compare=False` so two `RuleSet`s with
-    #: identical rules/failures still compare equal in a test regardless
-    #: of which `_SinkHolder` instance backs them.
+    #: Callbacks use this holder to reach the active handler's context.
     _sink_holder: _SinkHolder = field(repr=False, compare=False)
     #: `when.trigger` bindings in load order -- file name, then the
     #: order the file declares them.
     trigger_handlers: tuple[CompiledTriggerHandler, ...] = ()
+    _custom_triggers: dict[str, tuple[CompiledTriggerHandler, ...]] = field(
+        default_factory=dict, repr=False
+    )
+
+    @contextmanager
+    def handler_scope(
+        self, events: _CustomDispatch | None = None
+    ) -> Iterator[_HandlerDispatch]:
+        """Capture a single handler, also used by the offline checker."""
+        active = _HandlerDispatch(
+            events if events is not None else _CustomDispatch(self._custom_triggers)
+        )
+        token = self._sink_holder.active.set(active)
+        try:
+            yield active
+        finally:
+            self._sink_holder.active.reset(token)
 
     def ids_and_pattern_lists(self) -> list[tuple[str, tuple[str, ...], str]]:
         """What `PUT /rules` sends -- `(id, patterns, category)` per
@@ -232,24 +282,42 @@ class RuleSet:
         rules, dup_failures = _dedupe(
             [reg for reg in registrations if isinstance(reg, RawRegistration)]
         )
-        failures = tuple(load_failures) + tuple(dup_failures)
-        trigger_handlers = tuple(
-            CompiledTriggerHandler(
+        failures = [*load_failures, *dup_failures]
+        custom: dict[str, list[CompiledTriggerHandler]] = {
+            reg.name: []
+            for reg in registrations
+            if isinstance(reg, RawTriggerDeclaration)
+        }
+        trigger_handlers: list[CompiledTriggerHandler] = []
+        for reg in registrations:
+            if not isinstance(reg, RawTriggerBinding):
+                continue
+            if reg.trigger not in TRIGGER_NAMES and reg.trigger not in custom:
+                failures.append(
+                    RuleLoadError(
+                        reg.file, None, f"when.trigger: unknown trigger {reg.trigger!r}"
+                    )
+                )
+                continue
+            binding = CompiledTriggerHandler(
                 trigger=reg.trigger,
                 role=reg.role,
                 handler=reg.handler,
                 file=reg.file,
                 aircraft=reg.aircraft,
             )
-            for reg in registrations
-            if isinstance(reg, RawTriggerBinding)
-        )
+            trigger_handlers.append(binding)
+            if reg.trigger in custom:
+                custom[reg.trigger].append(binding)
         return cls(
             version=_version_of(rules),
             rules=rules,
-            failures=failures,
+            failures=tuple(failures),
             _sink_holder=sink_holder,
-            trigger_handlers=trigger_handlers,
+            trigger_handlers=tuple(trigger_handlers),
+            _custom_triggers={
+                name: tuple(bindings) for name, bindings in custom.items()
+            },
         )
 
 
@@ -448,7 +516,7 @@ def _coerce_options(
 def _build_when_table(
     sandbox: RuleSandbox,
     file_label: str,
-    registrations: list[RawRegistration | RawTriggerBinding],
+    registrations: list[Registration],
     failures: list[RuleLoadError],
     known_aircraft: frozenset[str] | None = None,
 ) -> Any:
@@ -545,7 +613,7 @@ def _build_when_table(
             )
             return
         trigger_name, role, handler = args[:3]
-        if not isinstance(trigger_name, str) or trigger_name not in TRIGGER_NAMES:
+        if not isinstance(trigger_name, str) or not trigger_name:
             failures.append(
                 RuleLoadError(
                     file_label,
@@ -564,14 +632,16 @@ def _build_when_table(
                 )
             )
             return
-        if (role == "wingman") != (trigger_name in WINGMAN_TRIGGER_NAMES):
+        if trigger_name in TRIGGER_NAMES and (role == "wingman") != (
+            trigger_name in WINGMAN_TRIGGER_NAMES
+        ):
             failures.append(
                 RuleLoadError(
                     file_label,
                     None,
-                    f"when.trigger({trigger_name!r}): wingman triggers bind role "
-                    f"wingman, and role wingman binds only wingman triggers "
-                    f"({', '.join(sorted(WINGMAN_TRIGGER_NAMES))})",
+                    f"when.trigger({trigger_name!r}): built-in wingman triggers "
+                    f"require role wingman, and other built-ins require pilot, copilot or any "
+                    f"(wingman triggers: {', '.join(sorted(WINGMAN_TRIGGER_NAMES))})",
                 )
             )
             return
@@ -836,6 +906,52 @@ def _build_param_table(sandbox: RuleSandbox, ctx: ActionContext) -> Any:
     return table
 
 
+def _build_trigger_table(
+    sandbox: RuleSandbox,
+    sink: _SinkHolder,
+    file_label: str,
+    registrations: list[Registration],
+    failures: list[RuleLoadError],
+) -> Any:
+    def register(*args: object) -> None:
+        if sink.active.get() is not None:
+            raise RuleRuntimeError("trigger.register: only allowed while loading rules")
+        if len(args) != 1 or not isinstance(args[0], str) or not args[0]:
+            failures.append(
+                RuleLoadError(
+                    file_label,
+                    None,
+                    "trigger.register: expected one nonempty trigger name",
+                )
+            )
+            return
+        name = args[0]
+        if name in TRIGGER_NAMES:
+            failures.append(
+                RuleLoadError(
+                    file_label, None, f"trigger.register: reserved name {name!r}"
+                )
+            )
+            return
+        registrations.append(RawTriggerDeclaration(name))
+
+    def fire(*args: object) -> None:
+        active = sink.active.get()
+        if active is None:
+            failures.append(
+                RuleLoadError(
+                    file_label, None, "trigger.fire: only allowed inside handlers"
+                )
+            )
+            return
+        active.fire(args)
+
+    trigger = sandbox.table()
+    trigger["register"] = register
+    trigger["fire"] = fire
+    return trigger
+
+
 def _make_env_builder(
     sandbox: RuleSandbox,
     action_namespaces: dict[str, tuple[Action, ...]],
@@ -859,7 +975,7 @@ def _make_env_builder(
 
     def env_builder(
         file_label: str,
-        registrations: list[RawRegistration | RawTriggerBinding],
+        registrations: list[Registration],
         failures: list[RuleLoadError],
     ) -> Any:
         env = sandbox.base_env()
@@ -876,9 +992,74 @@ def _make_env_builder(
         env["when"] = _build_when_table(
             sandbox, file_label, registrations, failures, known_aircraft
         )
+        env["trigger"] = _build_trigger_table(
+            sandbox, sink_holder, file_label, registrations, failures
+        )
         return env
 
     return env_builder
+
+
+def _invoke_handler(
+    rule_set: RuleSet,
+    sandbox: RuleSandbox,
+    events: _CustomDispatch,
+    label: str,
+    file: str,
+    run: Callable[[], None],
+) -> RuleOutcome:
+    with rule_set.handler_scope(events) as active:
+        try:
+            with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
+                run()
+        except RuleUnable as exc:
+            logger.info("%s (%s) unable: %s", label, file, exc.reason)
+            rule_set._sink_holder.say(render_unable(exc.reason or "").text)
+        except Exception as exc:  # noqa: BLE001 -- Python callbacks in Lua may raise.
+            logger.error(
+                "%s (%s) dispatch error (%s): %s", label, file, type(exc).__name__, exc
+            )
+            return RuleOutcome(lines=[], error=True)
+        events.pending.extend(active.emissions)
+        return RuleOutcome(lines=active.lines)
+
+
+def _drain_custom_triggers(
+    rule_set: RuleSet,
+    sandbox: RuleSandbox,
+    events: _CustomDispatch,
+    role: str,
+    aircraft_type: str | None,
+) -> TriggerOutcome:
+    lines: list[str] = []
+    error = False
+    while events.pending and not events.exhausted:
+        name = events.pending.popleft()
+        for binding in events.bindings[name]:
+            if not binds(binding.role, role) or not serves(
+                binding.aircraft, aircraft_type
+            ):
+                continue
+            try:
+                events.charge()
+            except RuleBudgetExceeded:
+                logger.error("custom trigger %r: work limit exceeded", name)
+                break
+            outcome = _invoke_handler(
+                rule_set,
+                sandbox,
+                events,
+                f"trigger rule {name!r}",
+                binding.file,
+                binding.handler,
+            )
+            lines.extend(outcome.lines)
+            error |= outcome.error
+            if events.exhausted:
+                break
+    if events.exhausted:
+        events.pending.clear()
+    return TriggerOutcome(lines=lines, error=error or events.exhausted)
 
 
 def run_rule(
@@ -887,66 +1068,41 @@ def run_rule(
     slots: dict[str, int | str] | None,
     sandbox: RuleSandbox,
     aircraft_type: str | None = None,
+    *,
+    role: str = "copilot",
 ) -> RuleOutcome:
-    """Calls `rule_id`'s handler with `slots` as a Lua table (empty table
-    if `None`), inside the dispatch instruction budget. A rule that does
-    not serve `aircraft_type` (`serves`) answers a bare "Unable." without
-    running (BL-18: understood, not available on this aircraft). `rule_id` not in
-    `rule_set.rules` returns an empty, non-error outcome -- callers are
-    expected to check `rule_id in rule_set.rules`/`enabled_rule_ids`
-    before calling this at all; this is a defensive fallback, not the
-    primary gate.
+    """Run a speech handler and deliver its custom triggers for the same actor.
 
-    **An action failing ends the handler** (`RuleUnable`): the lines it
-    already said are kept and `unable(reason)` is appended -- an ordinary,
-    non-error outcome.
+    The handler takes a Lua slots table. Missing IDs produce an empty
+    outcome. An aircraft mismatch produces the standard refusal.
 
-    **Catches any bare Python exception, not only `RuleRuntimeError`/
-    `RuleBudgetExceeded`** -- lupa propagates a Python exception raised
-    inside a callback Lua calls *unwrapped* through the call boundary
-    (`research/2026-11-17-lupa-sandbox.md`), and several actions have an
-    `assert` precondition (`increment_ai_heading`'s `current is not None`
-    and its siblings), unreachable only because the category gate
-    guarantees it -- the kind of guarantee a later refactor can quietly
-    break. Degrading to "Action file error." here, the
-    same as any other dispatch-time failure, is strictly safer than
-    letting a bare `AssertionError` (or any other Python exception)
-    escape `run_rule` and crash the poll loop."""
+    An action refusal stops only its handler and keeps its earlier lines
+    and emissions. On a speech handler error, discard its lines and
+    emissions and let the caller roll back the command. Custom listener
+    failures keep the speech result and report an action-file error
+    alongside the readback.
+    """
     rule = rule_set.rules.get(rule_id)
     if rule is None:
-        return RuleOutcome(lines=[], error=False)
+        return RuleOutcome(lines=[])
     if not serves(rule.aircraft, aircraft_type):
         logger.info("rule %r: not for aircraft %s", rule_id, aircraft_type)
-        return RuleOutcome(lines=[render_unable("NO_EQUIPMENT").text], error=False)
-    sink = rule_set._sink_holder
-    sink.lines = []
-    error = False
-    try:
-        lua_slots = sandbox.table_from(slots) if slots else sandbox.table()
-        with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
-            rule.handler(lua_slots)
-    except RuleUnable as exc:
-        logger.info("rule %r (%s) unable: %s", rule_id, rule.file, exc.reason)
-        sink.say(render_unable(exc.reason or "").text)
-    except (RuleRuntimeError, RuleBudgetExceeded) as exc:
-        logger.error("rule %r (%s) dispatch error: %s", rule_id, rule.file, exc)
-        error = True
-    except Exception as exc:  # noqa: BLE001 -- the rule "any failure degrades
-        # to Action file error, never a crash" posture; see this function's
-        # own docstring.
-        logger.error(
-            "rule %r (%s) dispatch error (unhandled %s): %s",
-            rule_id,
-            rule.file,
-            type(exc).__name__,
-            exc,
-        )
-        error = True
-    lines = list(sink.lines) if sink.lines else []
-    sink.lines = None
-    if error:
-        return RuleOutcome(lines=[], error=True)
-    return RuleOutcome(lines=lines, error=False)
+        return RuleOutcome(lines=[render_unable("NO_EQUIPMENT").text])
+
+    def invoke() -> None:
+        rule.handler(sandbox.table_from(slots) if slots else sandbox.table())
+
+    events = _CustomDispatch(rule_set._custom_triggers)
+    outcome = _invoke_handler(
+        rule_set, sandbox, events, f"rule {rule_id!r}", rule.file, invoke
+    )
+    if outcome.error:
+        return outcome
+    emitted = _drain_custom_triggers(rule_set, sandbox, events, role, aircraft_type)
+    lines = outcome.lines + emitted.lines
+    if emitted.error:
+        lines.append(ACTION_FILE_ERROR_LINE)
+    return RuleOutcome(lines=lines)
 
 
 def run_trigger_handlers(
@@ -956,15 +1112,12 @@ def run_trigger_handlers(
     sandbox: RuleSandbox,
     aircraft_type: str | None = None,
 ) -> TriggerOutcome:
-    """Runs every handler bound to `trigger` whose role is `role`
-    (Petrovich's seat now, `pilot`/`copilot`, or `wingman`) or, for a seat,
-    `any` (`binds`), and that serves
-    `aircraft_type` (`serves`), in load order.
-    Each handler gets its own instruction budget. One handler failing does
-    not stop the next (the `[[BL-17]]` failure model); an action answering
-    `unable` ends that handler and speaks `unable(reason)`, as in
-    `run_rule`."""
-    sink = rule_set._sink_holder
+    """Dispatch a built-in trigger in load order, draining custom emissions
+    after each handler. Failed handlers contribute no lines or emissions.
+    """
+    if trigger not in TRIGGER_NAMES:
+        return TriggerOutcome(lines=[])
+    events = _CustomDispatch(rule_set._custom_triggers)
     lines: list[str] = []
     error = False
     for binding in rule_set.trigger_handlers:
@@ -972,30 +1125,20 @@ def run_trigger_handlers(
             continue
         if not serves(binding.aircraft, aircraft_type):
             continue
-        sink.lines = []
-        failed = False
-        try:
-            with sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET):
-                binding.handler()
-        except RuleUnable as exc:
-            logger.info(
-                "trigger rule %s (%s) unable: %s", trigger, binding.file, exc.reason
+        outcome = _invoke_handler(
+            rule_set,
+            sandbox,
+            events,
+            f"trigger rule {trigger!r}",
+            binding.file,
+            binding.handler,
+        )
+        lines.extend(outcome.lines)
+        error |= outcome.error
+        if events.pending:
+            emitted = _drain_custom_triggers(
+                rule_set, sandbox, events, role, aircraft_type
             )
-            sink.say(render_unable(exc.reason or "").text)
-        except Exception as exc:  # noqa: BLE001 -- as `run_rule`: any
-            # failure is "Action file error.", never a crash.
-            logger.error(
-                "trigger rule %s (%s) error (%s): %s",
-                trigger,
-                binding.file,
-                type(exc).__name__,
-                exc,
-            )
-            failed = True
-        handler_lines = list(sink.lines) if sink.lines else []
-        sink.lines = None
-        if failed:
-            error = True
-        else:
-            lines.extend(handler_lines)
+            lines.extend(emitted.lines)
+            error |= emitted.error
     return TriggerOutcome(lines=lines, error=error)
