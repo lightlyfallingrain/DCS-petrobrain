@@ -16,6 +16,8 @@
 
 ## Closed IDs
 
+- [x] [BL-B186](BL-B186.md) — Group-first contact reporting
+
 [[BL-16]], [[BL-0]], [[BL-1]], [[BL-W14]], [[BL-2]], [[BL-2.5]], [[BL-2.6]], [[BL-W15]], [[BL-3]], [[BL-W16]], [[BL-4]], [[BL-5]], [[BL-W17]]
 [[BL-W18]], [[BL-5a]], [[BL-6]], [[BL-7]], [[BL-W20]], [[BL-W22]], [[BL-W23]], [[BL-W24]], [[BL-W25]], [[BL-9]], [[BL-10]], [[BL-W26]]
 [[BL-W27]], [[BL-W28]], [[BL-W29]], [[BL-W30]], [[BL-W31]], [[BL-W11]], [[BL-W3]], [[BL-W4]], [[BL-W5]], [[BL-W6]], [[BL-W32]], [[BL-W33]]
