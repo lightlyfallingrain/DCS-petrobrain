@@ -17,4 +17,12 @@ The user requested Stage 11 after identifying the ten remaining Mi-24P tables an
 - E4. OBSERV and weapons commands still give their four existing spoken confirmations at the engine's usual completion point. Both run-end events still turn the selector off.
 - E5. The simulated ATGM run must continue waiting for its own impact reset while queued and executing, including the one-second wait and press/release. Unrelated work alone must not hold that gate open. `body.py` around line 8906 currently relies on the retiring trigger cursor. Losing that signal could advance the run early.
 
-No unresolved owner decision. Next, the architect should cover E1–E5 with particular attention to E5, overlapping events and role changes. Recheck consequential design choices before implementation.
+## Plan check
+
+Goal Aligner · 583cb19281879b5591e2da7166d2d7b81688cf25 · **ALIGNED**
+
+The plan covers E1–E4 through payload comparisons and real dispatch checks. The user chose serial execution in `plans/lua-trigger-rules/explore-notes.md` round 3. Completing an accepted table across a seat change follows existing Lua behavior. Test repeated firings, a seat change during a wait and common setup before airborne setup so the scheduling change stays explicit.
+
+E5 is covered by tracking outstanding work from the impact firing until the last matching table drains. This matches the waiting decision in `belief/atgm_run.py` and avoids an unrelated table delaying completion. Verify origin isolation through actual dispatch, including a handler failure followed by unrelated work.
+
+No unresolved owner decision. Proceed to implementation and independent verification.
