@@ -1,6 +1,4 @@
-"""`config/rules/waypoints.lua` and `marks.lua`'s `set_mark_from` waypoint
-branch, through the real sandbox and the shipped rule files, with fake
-mark/waypoint ops."""
+"""Numbered point rules through the real sandbox and shipped rule files."""
 
 from __future__ import annotations
 
@@ -107,7 +105,7 @@ def _mark_ops(
         here=unused,
         target=unused,
         target_referent=unused,
-        exists=unused,
+        exists=lambda index: {"ok": True, "found": index in (marks or {})},
         from_mark=unused,
         from_waypoint=from_waypoint,
         snail=unused,
@@ -124,6 +122,7 @@ def _run(
     fly_to_result: dict[str, object] | None = None,
     from_waypoint_calls: list[tuple[int, int, int]] | None = None,
     marks: dict[int, dict[str, object]] | None = None,
+    expect_error: bool = False,
 ) -> tuple[list[str], _Console]:
     console = _Console()
     ctx = ActionContext(
@@ -139,7 +138,7 @@ def _run(
     rule_set = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
     assert rule_id in rule_set.rules
     outcome = run_rule(rule_set, rule_id, slots, sandbox)
-    assert outcome.error is False, outcome.lines
+    assert outcome.error is expect_error, outcome.lines
     return outcome.lines, console
 
 
@@ -180,7 +179,7 @@ def test_fly_to_waypoint_turns() -> None:
     lines, _ = _run(
         "fly_to_waypoint",
         {"index": 2},
-        waypoints={2: _waypoint(10.0, index=2)},
+        waypoints={2: _waypoint(None, index=2)},
         fly_to_result={"ok": True, "heading_deg": 45, "already_there": False},
     )
     assert len(lines) == 1
@@ -215,7 +214,7 @@ def test_set_mark_from_waypoint_zero() -> None:
             "bearing_deg": 90,
             "distance": 2000,
         },
-        waypoints={0: _waypoint(120.4)},
+        waypoints={0: _waypoint(None)},
         from_waypoint_calls=calls,
     )
     assert lines == ["mark 4."]
@@ -236,6 +235,28 @@ def test_set_mark_from_missing_waypoint() -> None:
     )
     assert lines == ["unable, no waypoint 9."]
     assert calls == []
+
+
+@pytest.mark.parametrize("rule_id", ["set_mark_from", "fly_to_mark"])
+@pytest.mark.parametrize(
+    ("index", "readbacks", "expect_error"),
+    [(9, ["unable, no mark 9."], False), (0, [], True)],
+)
+def test_mark_existence_guard(
+    rule_id: str, index: int, readbacks: list[str], expect_error: bool
+) -> None:
+    slots = (
+        {"index": index}
+        if rule_id == "fly_to_mark"
+        else {
+            "origin_kind": "mark",
+            "origin_index": index,
+            "bearing_deg": 90,
+            "distance": 2000,
+        }
+    )
+    lines, _ = _run(rule_id, slots, expect_error=expect_error)
+    assert lines == readbacks
 
 
 def _mark(altitude: float | None, *, index: int) -> dict[str, object]:

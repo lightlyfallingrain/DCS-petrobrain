@@ -2,6 +2,8 @@
 -- reference point. Five spoken forms, one readback ("mark N") and one
 -- failure split ("say again" / "unable, <why>"), per D2/D9.
 
+local tools = require("tools")
+
 when.speech("send_wingman_mark", "send mark <index:quantity> to <recipient:mark_recipient>", "always", function(s)
   if not s.index or s.index < 1 or s.index > 9999 then
     say("Unable, invalid mark number.")
@@ -72,28 +74,12 @@ when.speech(
   "always",
   function(s)
     if s.origin_kind == "waypoint" then
-      -- `[[BL-B143]]` -- an offset from a mission waypoint, checked the
-      -- same way the mark origin below is (D9's dynamic "unable, no
-      -- waypoint N" a handler must speak itself).
-      local w = nil
-      if s.origin_index >= 0 and s.origin_index <= 9999 then
-        w = waypoint.get(s.origin_index)
-      end
-      if w == nil then
-        say("unable, no waypoint " .. digits(s.origin_index) .. ".")
-        return
-      end
+      if not tools.get_point("waypoint", s.origin_index) then return end
       local r = mark.from_waypoint(s.origin_index, s.bearing_deg, s.distance)
       say("mark " .. digits(r.index) .. ".")
       return
     end
-    local e = mark.exists(s.origin_index)
-    if not e.found then
-      -- D9 -- the one dynamic "unable, no mark N" a handler must speak
-      -- itself (`unable(reason)` only ever renders fixed wording).
-      say("unable, no mark " .. digits(s.origin_index) .. ".")
-      return
-    end
+    if not tools.mark_exists(s.origin_index) then return end
     local r = mark.from_mark(s.origin_index, s.bearing_deg, s.distance)
     say("mark " .. digits(r.index) .. ".")
   end
@@ -135,11 +121,7 @@ when.speech(
   "fly to mark <index:quantity>",
   "flight_control",
   function(s)
-    local e = mark.exists(s.index)
-    if not e.found then
-      say("unable, no mark " .. digits(s.index) .. ".")
-      return
-    end
+    if not tools.mark_exists(s.index) then return end
     local r = mark.fly_to(s.index)
     if r.already_there then
       say("over mark " .. digits(s.index) .. ".")
@@ -165,14 +147,8 @@ when.speech(
   "scan mark <index:quantity> [radius <radius:distance>]",
   "always",
   function(s)
-    local m = nil
-    if s.index >= 1 and s.index <= 9999 then
-      m = mark.get(s.index)
-    end
-    if m == nil then
-      say("unable, no mark " .. digits(s.index) .. ".")
-      return
-    end
+    local m = tools.get_point("mark", s.index)
+    if not m then return end
     if m.altitude == nil then
       say("unable, mark " .. digits(s.index) .. " height not known yet.")
       return

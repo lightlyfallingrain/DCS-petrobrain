@@ -100,6 +100,29 @@ when.speech("sau_check", "check the SAU", "always", function() ... end,
 - `tools/check_rules.py` dry-runs every rule on each configured aircraft and on one unconfigured
   aircraft, so a rule for every aircraft that writes a switch only one aircraft has is reported.
 
+## Shared Lua tools
+
+Define helpers in `tools.lua` in the active rules directory and return them in a table.
+Import that table at the top of any rule file.
+
+```lua
+local tools = require("tools")
+
+when.speech("check_waypoint", "check waypoint <index:quantity>", "always", function(s)
+  if tools.get_point("waypoint", s.index) then
+    say("waypoint " .. digits(s.index) .. ".")
+  end
+end)
+```
+
+`tools.get_point(kind, index)` returns a mark or waypoint, or speaks the numbered
+refusal and returns `nil`. `tools.mark_exists(index)` performs the mark existence
+check with the same refusal and returns a boolean.
+
+Each importing file gets its own module table and local state. Helpers can use
+rule actions and readbacks. Keep speech and trigger registrations in rule files.
+The sandbox import accepts the name `tools` and uses the sibling `tools.lua`.
+
 ## Categories
 
 Every rule belongs to one category, and that category's gate runs **before** the rule's handler

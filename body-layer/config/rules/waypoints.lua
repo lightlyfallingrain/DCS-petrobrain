@@ -3,6 +3,8 @@
 -- mission interpreter sets waypoints, so no rule here writes one.
 -- Numbered from 0 -- waypoint 0 is the mission start location.
 
+local tools = require("tools")
+
 -- "scan waypoint N [radius <distance>]" (mirrors `scan_mark`): eyes on
 -- the waypoint, binoculars sweep a box of +-radius around it
 -- (`point.scan`, a standing scan -- "cancel scan" ends it). The look
@@ -18,14 +20,8 @@ when.speech(
   "scan waypoint <index:quantity> [radius <radius:distance>]",
   "always",
   function(s)
-    local w = nil
-    if s.index >= 0 and s.index <= 9999 then
-      w = waypoint.get(s.index)
-    end
-    if w == nil then
-      say("unable, no waypoint " .. digits(s.index) .. ".")
-      return
-    end
+    local w = tools.get_point("waypoint", s.index)
+    if not w then return end
     if w.altitude == nil then
       say("unable, waypoint " .. digits(s.index) .. " height not known yet.")
       return
@@ -55,18 +51,8 @@ when.speech(
 local SCAN_LINE_MAX_WIDTH_M = 20000
 
 local function line_end(kind, index)
-  local p = nil
-  if kind == "waypoint" then
-    if index >= 0 and index <= 9999 then
-      p = waypoint.get(index)
-    end
-  elseif index >= 1 and index <= 9999 then
-    p = mark.get(index)
-  end
-  if p == nil then
-    say("unable, no " .. kind .. " " .. digits(index) .. ".")
-    return nil
-  end
+  local p = tools.get_point(kind, index)
+  if not p then return nil end
   if p.altitude == nil then
     say("unable, " .. kind .. " " .. digits(index) .. " height not known yet.")
     return nil
@@ -160,14 +146,7 @@ when.speech(
   "fly to waypoint <index:quantity>",
   "flight_control",
   function(s)
-    local w = nil
-    if s.index >= 0 and s.index <= 9999 then
-      w = waypoint.get(s.index)
-    end
-    if w == nil then
-      say("unable, no waypoint " .. digits(s.index) .. ".")
-      return
-    end
+    if not tools.get_point("waypoint", s.index) then return end
     local r = waypoint.fly_to(s.index)
     if r.already_there then
       say("over waypoint " .. digits(s.index) .. ".")

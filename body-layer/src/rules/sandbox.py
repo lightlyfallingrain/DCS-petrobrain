@@ -179,6 +179,11 @@ class RuleSandbox:
         itself."""
         return self._rt.table()
 
+    @staticmethod
+    def is_table(value: object) -> bool:
+        value_type: str | None = lua54.lua_type(value)
+        return value_type == "table"
+
     def trusted_function(self, source: str) -> Any:
         """Evaluates `source` -- a Lua expression this codebase wrote,
         never a rule file -- in the **unrestricted** runtime and returns
