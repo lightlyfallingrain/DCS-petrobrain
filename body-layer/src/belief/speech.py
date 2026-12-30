@@ -129,6 +129,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
+import tuning
 from belief.attention import (
     _SECTOR_CENTER_DEG,
     SECTORS,
@@ -1263,8 +1264,7 @@ def _summary_air_defence_clause(
     *class*-level SAM belief (`"OP_SRSAM"`) as well as a type-level one
     -- precisely the case this clause exists for. See `_summary_op_
     class`'s own note on why the lattice walk and not `object_model.
-    profile_for`; `_is_air_defence` resolves through the same helper, so
-    the two agree by construction."""
+    profile_for`."""
     counts: dict[str, int] = {}
     for facts in facts_list:
         op_class = _summary_op_class(facts)
@@ -1402,7 +1402,7 @@ def _summary_air_defence_freshness_clause(
     SAM.
 
     **Membership is `_summary_op_class` + `AIR_DEFENSE_OP_CLASSES`, the
-    same test `_summary_air_defence_clause` and `_is_air_defence` use.** It
+    same test `_summary_air_defence_clause` uses.** It
     resolves a `class`-level SAM belief (`"OP_LRSAM"`) as well as a
     type-level one, which is the scene this marker exists for.
 
@@ -2116,7 +2116,7 @@ _IFF_WORDS: dict[tuple[str, str], str] = {
     ("enemy", "plain"): "Enemy",
     ("enemy", "suspected"): "Suspected enemy",
     ("friendly", "plain"): "Friendly",
-    ("friendly", "suspected"): "Suspected friendly",
+    ("friendly", "suspected"): "Probably friendly",
     ("neutral", "plain"): "Neutral",
     ("neutral", "suspected"): "Suspected neutral",
 }
@@ -2685,7 +2685,7 @@ def _member_contacts_for(
     store: ContactStore, member_facts: Sequence[dict[str, object]]
 ) -> list[Contact]:
     """`member_facts`' own `Contact` objects, in the same order -- the real
-    `Contact.classification` `envelope_for`/the delta taxonomy need, which
+    `Contact.classification` `envelope_for` needs, which
     `describe_contact`'s facts dict deliberately does not carry (`belief.
     callouts` has no license to hold a `Contact` at all; this module, which
     already imports `Contact`, does)."""
@@ -2736,65 +2736,6 @@ def _is_differentiated(member_facts: Sequence[dict[str, object]]) -> bool:
     )
 
 
-def _is_air_defence(facts: dict[str, object]) -> bool:
-    """Whether `facts`' believed classification resolves to one of
-    `belief.classification.AIR_DEFENSE_OP_CLASSES` -- the delta taxonomy's
-    "more air defence is always news" test. Reads the classification's raw
-    *believed* value, never a DCS `object_type`.
-
-    **Resolves via `_summary_op_class` (so, `classification.
-    parent_class_of`), not `object_model.profile_for`.** `profile_for`
-    keyword-matches *type* designations, so a belief held at *class* level
-    carries an `OP_*` string that matches nothing and falls into the
-    default bucket: `profile_for("OP_SRSAM")` and `profile_for("OP_LRSAM")`
-    are both `OP_GROUPSOMETHING`. A class-level belief is what a contact
-    holds *before* it is identified to type, which at range is most of the
-    time -- so that lookup would be silent on the push path for the one
-    thing `_OP_CLASS_DISPLAY` calls out as mattering most.
-
-    **`parent_class_of` is a strict widening of `profile_for` here**: it
-    (via `classification._op_class_of`) early-returns any non-default
-    `OP_*` string and otherwise delegates to `profile_for`, so it agrees
-    with `profile_for` everywhere `profile_for` resolves. Measured over
-    1060 distinct candidate values (all declared `op_class` values, all
-    keyword entries in `perception.object_model`, and all real DCS type
-    names and reporting names in `perception.reporting_names`): 0
-    air-defence verdicts lost, 4 gained -- exactly `OP_SRSAM`, `OP_MRSAM`,
-    `OP_LRSAM`, `OP_SPAAG`.
-
-    Reusing `_summary_op_class` rather than minting a second lattice walk
-    is deliberate: it is what the pull path's `_summary_air_defence_
-    clause` and `crew_console.descriptor_verdict` already use, so push
-    and pull agree on what air defence is by construction instead of by
-    coincidence. A `facts` dict with no (or a non-dict) `classification`
-    answers `False`; no caller relies on a raise (both check
-    `_classification_level` first)."""
-    return _summary_op_class(facts) in AIR_DEFENSE_OP_CLASSES
-
-
-def _nearest_clock_position(member_facts: Sequence[dict[str, object]]) -> int | None:
-    """The clock position of the group's nearest member (by `relative_now.
-    range_m`) -- the same "report the near edge of a cluster" convention
-    `render_group_disclosure`'s own clock/range clause and `render_group_
-    report` already use, factored out so the membership-delta branch can
-    build its own "in {clock} o'clock group" clause without duplicating
-    the nearest-member scan."""
-    nearest_clock: int | None = None
-    nearest_range_m = math.inf
-    for facts in member_facts:
-        relative_now = facts.get("relative_now")
-        if not isinstance(relative_now, dict):
-            continue
-        range_m = relative_now["range_m"]
-        assert isinstance(range_m, float)
-        if range_m < nearest_range_m:
-            nearest_range_m = range_m
-            clock = relative_now["clock_position"]
-            assert isinstance(clock, int)
-            nearest_clock = clock
-    return nearest_clock
-
-
 def group_membership_state(
     store: ContactStore,
     group: Group,
@@ -2802,8 +2743,7 @@ def group_membership_state(
     enrichment: EnrichmentContext | None = None,
 ) -> tuple[frozenset[str], str | None, bool] | None:
     """`(member_contact_ids, leading_contact_id, differentiated)` -- the
-    three delta-taxonomy signals `render_group_disclosure` itself computes
-    to decide *what* to say, gathered again here for a caller
+    group's spoken-snapshot values, gathered for a caller
     (`belief.callouts.CalloutScheduler.tick`) that needs the exact same
     values to pass to `GroupStore.mark_spoken`/`ContactStore.
     mark_group_spoken` *after* a successful disclosure, so the next call to
@@ -2934,74 +2874,41 @@ def group_callout_member_id(store: ContactStore, group: Group) -> str | None:
 
 def _render_full_group_composition(
     member_facts: list[dict[str, object]],
-    leading_index: int | None,
     differentiated: bool,
     group: Group,
 ) -> tuple[str, str]:
-    """The full-roster disclosure composition -- `(text, content_signature)`
-    before either has its trailing `"."`/clock-range/watched clause
-    stripped by the caller's own needs. One implementation shared by
-    `render_group_disclosure`'s own never-spoken/first-differentiation
-    branches (the push path, gated by the delta taxonomy) and
-    `render_group_full_disclosure` below (the "report" pull path, which
-    always wants the full roster and must never see a delta or a silent
-    `None` -- see that function's own docstring for why the two paths
-    cannot share one taxonomy-gated function).
+    """The whole group report -- `(text, content_signature)`, shared by the
+    push path (`render_group_disclosure`, spoken once the look on it is
+    done, `[[BL-B186]]`) and the "report" pull path
+    (`render_group_full_disclosure`), so both describe one group alike.
 
-    `group` is read only for the trailing `", moving {compass}"` clause
-    below."""
-    if leading_index is not None:
-        leading_classification = member_facts[leading_index]["classification"]
-        assert isinstance(leading_classification, dict)
-        leading_word = _unit_type_display(
-            leading_classification.get("value"),
-            leading_classification.get("level"),
-        )
-        rest = member_facts[:leading_index] + member_facts[leading_index + 1 :]
-        if rest:
-            text = f"Danger, {leading_word}. Also {_group_composition_clause(rest)}"
+    Where first, then what (user, BL-B186): *"Group, 2 o'clock, medium
+    distance, two BMP, one Shilka"*. The lead names the shared IFF verdict
+    (`_group_lead`). A friendly group gets a broad kind, or *"that's
+    <callsign>"* when it is probably a briefed group, never a per-unit
+    breakdown. Every other group names its composition
+    (`_group_composition_clause`); air defence is named there like any
+    other member -- a close one already had its own "Danger" line.
+
+    Clock and band come from the nearest member, and only while the group
+    is within `_GROUP_SPOKEN_EXTENT_GUARD_M`: one bearing is false for a
+    wider group. The content signature is the line without that clause,
+    so range/clock drift is not "something changed"."""
+    lead = _group_lead(member_facts)
+    friendly = lead.lower().endswith("friendly group")
+    if friendly:
+        callsign = _group_callsign(member_facts)
+        if callsign is not None:
+            what: str | None = f"that's {callsign}"
         else:
-            text = f"Danger, {leading_word}."
+            what = _friendly_broad_kind(member_facts)
+    elif differentiated:
+        what = _group_composition_clause(member_facts)
     else:
-        is_pair = len(member_facts) == 2
-        homogeneous = len({_classification_key(facts) for facts in member_facts}) == 1
-        if differentiated and is_pair and homogeneous:
-            value, level = _classification_key(member_facts[0])
-            text = f"Pair of {_plural_unit_type_display(value, level)}"
-        elif differentiated:
-            composition = _group_composition_clause(member_facts)
-            text = composition[0].upper() + composition[1:]
-        elif is_pair:
-            value, level = _classification_key(member_facts[0])
-            # Read the shared hedge register instead of carrying a second,
-            # inconsistent literal -- `_cardinality_phrase(2, 2)` never
-            # returns `None` (that only happens for lo==hi==1), so the pair
-            # branch always gets a word here.
-            hedge = _cardinality_phrase(2, 2)
-            assert hedge is not None
-            text = f"{hedge.capitalize()} {_plural_unit_type_display(value, level)}"
-        else:
-            text = "Group"
+        what = _undifferentiated_phrase(len(member_facts))
 
-    # `content_signature` (see `OutgoingSpeech`): the composition decided
-    # above is the whole substance of a group disclosure -- clock/range is
-    # positional, not content, and must not be part of what decides
-    # whether this is "the same thing already said." Captured here,
-    # before the clock/range clause below is appended to `text`, and
-    # given the same trailing "watched"/"." treatment so the two strings
-    # differ only by the clock/range clause itself.
-    content_signature = text
-
-    # The extent guard is unconditional: do not speak a heading or a
-    # single bearing for a group wider than one believable bearing --
-    # bearing, range and direction are all false for a wide group, not
-    # direction alone. So this one condition gates both the clock/range
-    # clause below and the direction clause further down; a group over
-    # the threshold gets composition only, with nothing positional
-    # appended at all.
     within_spoken_extent = group.extent_m <= _GROUP_SPOKEN_EXTENT_GUARD_M
-
-    nearest_relative_now: dict[str, object] | None = None
+    nearest: dict[str, object] | None = None
     nearest_range_m = math.inf
     for facts in member_facts:
         relative_now = facts.get("relative_now")
@@ -3011,37 +2918,81 @@ def _render_full_group_composition(
         assert isinstance(range_m, float)
         if range_m < nearest_range_m:
             nearest_range_m = range_m
-            nearest_relative_now = relative_now
-    if nearest_relative_now is not None and within_spoken_extent:
-        clock = nearest_relative_now["clock_position"]
-        text += f", {clock} o'clock, {_format_range_km(nearest_range_m)}"
-    # After `content_signature` was taken, on purpose -- a verdict change
-    # is told by the "Update, ..." line (`belief.callouts`), not by
-    # re-disclosing the whole group.
-    text = _with_group_iff(text, member_facts)
+            nearest = facts
+    where = ""
+    if nearest is not None and within_spoken_extent:
+        relative_now = nearest["relative_now"]
+        assert isinstance(relative_now, dict)
+        where = (
+            f", {relative_now['clock_position']} o'clock, "
+            f"{_format_range_km(nearest_range_m)}"
+        )
 
-    # The spoken direction ("that column, now 2 o'clock, three kilometres,
-    # still moving north on the road") -- this clause speaks only the
-    # compass direction; road-following is not modelled.
+    tail = f", {what}" if what else ""
+    area_clause = _area_clause(nearest) if nearest is not None else None
+    if area_clause is not None:
+        tail += area_clause
     if (
         group.movement_state == "moving"
         and group.heading_deg is not None
         and within_spoken_extent
     ):
-        direction_word = _compass_word(group.heading_deg)
-        text += f", moving {direction_word}"
-        content_signature += f", moving {direction_word}"
+        tail += f", moving {_compass_word(group.heading_deg)}"
 
-    watched = any(
-        facts.get("attention") in ("watch", "priority") for facts in member_facts
-    )
-    if watched:
-        text += ", watched"
-        content_signature += ", watched"
+    return f"{lead}{where}{tail}.", f"{lead}{tail}."
 
-    text += "."
-    content_signature += "."
-    return text, content_signature
+
+def _group_lead(member_facts: Sequence[dict[str, object]]) -> str:
+    """`"Group"`, or the shared verdict ahead of it: `"Enemy group"`,
+    `"Friendly group"`, `"Probably friendly group"`... (`_IFF_WORDS`). A
+    group whose members do not share one verdict is just `"Group"`."""
+    leads = {_iff_lead(facts) for facts in member_facts}
+    if len(leads) == 1:
+        (lead,) = leads
+        if lead is not None:
+            return f"{lead} group"
+    return "Group"
+
+
+def _group_callsign(member_facts: Sequence[dict[str, object]]) -> str | None:
+    """The briefed callsign every member shares (`belief.iff.
+    briefed_callsigns`), or `None`."""
+    callsigns = set()
+    for facts in member_facts:
+        iff = facts.get("iff")
+        callsigns.add(iff.get("callsign") if isinstance(iff, dict) else None)
+    if len(callsigns) == 1:
+        (callsign,) = callsigns
+        if isinstance(callsign, str):
+            return callsign
+    return None
+
+
+#: The broad kinds a friendly group is named by (user, BL-B186 U3): armor
+#: or infantry when every identified member is that class, otherwise
+#: vehicles.
+_FRIENDLY_KIND_WORDS: Final[dict[str, str]] = {
+    "OP_ARMORED": "armor",
+    "OP_INFANTRY": "infantry",
+}
+
+
+def _friendly_broad_kind(member_facts: Sequence[dict[str, object]]) -> str | None:
+    """`"armor"`, `"infantry"` or `"vehicles"` for a friendly group;
+    `None` when no member is identified, so nothing is claimed."""
+    op_classes: set[str | None] = {
+        _summary_op_class(facts)
+        for facts in member_facts
+        if _classification_level(facts) not in ("presence", "unknown")
+    }
+    if not op_classes:
+        return None
+    if len(op_classes) == 1:
+        (op_class,) = op_classes
+        word = _FRIENDLY_KIND_WORDS.get(op_class) if op_class is not None else None
+        if word is not None:
+            return word
+    return "vehicles"
 
 
 def render_group_full_disclosure(
@@ -3054,11 +3005,11 @@ def render_group_full_disclosure(
     `belief.crew_console.CrewConsole._handle_report`'s "report" command,
     per the user's worked example: *`Pilot: "report"` -> "SRSAM, Shilka,
     armor 2 o'clock 2.5 km. ..."`* -- the report roll-up always names the
-    group's current full composition, never a delta, regardless of what
-    the group last said on the push path.
+    group's current full composition, regardless of what the group last
+    said on the push path.
 
     **Deliberately does not call `render_group_disclosure`.** That
-    function's taxonomy decides full/delta/silent by comparing against
+    function decides whole report or silence by comparing against
     `Group.last_spoken_*` -- exactly right for `CalloutScheduler`'s push
     path, which must not re-announce a group's whole roster on every tick,
     but exactly wrong for a report, which is pull-based and so always
@@ -3071,41 +3022,39 @@ def render_group_full_disclosure(
     member_facts = _group_member_facts(store, group, now_sim, enrichment)
     if member_facts is None:
         return None
-    member_contacts = _member_contacts_for(store, member_facts)
-    leading_index = _leading_index(member_contacts)
     differentiated = _is_differentiated(member_facts)
     text, content_signature = _render_full_group_composition(
-        member_facts, leading_index, differentiated, group
+        member_facts, differentiated, group
     )
     return OutgoingSpeech(
         text=text, template="contact_report", content_signature=content_signature
     )
 
 
-def _render_member_delta_clause(
-    delta_members: list[dict[str, object]],
-    member_facts: list[dict[str, object]],
-) -> tuple[str, str]:
-    """`render_group_disclosure`'s one delta-clause rendering, shared by
-    its two callers -- the opening line's "say only the new part" case
-    (branch 1's partially-covered sub-case) and a later tick's own arrival
-    delta (branch 4) -- which compose identically: just the newly-worth-
-    announcing `delta_members`, suffixed with the *group's* own nearest
-    clock position (`_nearest_clock_position(member_facts)`, never
-    `delta_members`' own nearest) so a line about one new truck still
-    reads as part of the group everyone already knows about, not as its
-    own independent position report. Returns `(text, content_signature)`;
-    the two are identical here -- this clause carries no clock/range
-    figure of its own to strip for signature purposes (the worked
-    examples in `render_group_disclosure`'s docstring)."""
-    composition = _group_composition_clause(delta_members)
-    composed = composition[0].upper() + composition[1:]
-    clock = _nearest_clock_position(member_facts)
-    if clock is not None:
-        text = f"{composed}, in {clock} o'clock group."
-    else:
-        text = f"{composed}, in the group."
-    return text, text
+def render_looking(facts_list: Sequence[dict[str, object]]) -> OutgoingSpeech:
+    """The line that opens a deliberate look (`[[BL-B186]]`): *"Contacts,
+    2 o'clock, looking."*, or *"Contact, ..."* for one contact believed to
+    be a single unit. Clock from the nearest contact; no clock without
+    `relative_now`."""
+    several = len(facts_list) > 1 or any(
+        isinstance(cardinality := facts.get("cardinality"), dict)
+        and cardinality.get("hi", 1) != 1
+        for facts in facts_list
+    )
+    nearest: dict[str, object] | None = None
+    nearest_range_m = math.inf
+    for facts in facts_list:
+        relative_now = facts.get("relative_now")
+        if isinstance(relative_now, dict):
+            range_m = relative_now["range_m"]
+            assert isinstance(range_m, float)
+            if range_m < nearest_range_m:
+                nearest, nearest_range_m = relative_now, range_m
+    where = f", {nearest['clock_position']} o'clock" if nearest is not None else ""
+    return OutgoingSpeech(
+        text=f"{'Contacts' if several else 'Contact'}{where}, looking.",
+        template="contact_report",
+    )
 
 
 def render_group_disclosure(
@@ -3116,266 +3065,63 @@ def render_group_disclosure(
     *,
     already_reported_contact_ids: frozenset[str] | None = None,
 ) -> OutgoingSpeech | None:
-    """The disclosure ladder for a persisted `belief.groups.Group` --
-    **not** `render_group_report` above, which is report-space bucketing
-    of contacts with no persisted group. This function reads a real,
-    persisted associative belief instead.
+    """The push-path line for a persisted `belief.groups.Group`, or `None`
+    when there is nothing to say (`[[BL-B186]]`: map the group, report it
+    whole, then stay quiet unless it matters).
 
-    Both `belief.callouts.CalloutScheduler.tick` (the live speech path)
-    and `belief.crew_console.CrewConsole._handle_report` (the on-demand
-    "report" command) read this same function so a pushed callout and a
-    pulled report describe one group identically.
+    - **Never spoken**: the whole report (`_render_full_group_composition`)
+      -- unless every current member was already told individually
+      (`already_reported_contact_ids`, which only `belief.callouts.
+      CalloutScheduler` can answer): the grouping alone is not news.
+      `None` for that argument means "no information": whole report.
+    - **Spoken, and the group grew a lot** (`group_grew_a_lot`): the whole
+      report again.
+    - **Otherwise silent.** A member identified later, or the leader
+      changing, is not news; a threat close enough to matter gets its own
+      "Danger" line (`CONTACT_ENGAGEMENT_CHANGED`), and "report" gives the
+      full current picture at any time.
 
-    Returns `None` if fewer than two members still resolve to a live
-    `Contact` (`_group_member_facts` returns `None`), or if the delta
-    taxonomy below decides this tick is silent at the group level.
-
-    **The delta taxonomy** (built against worked utterances rather than
-    rules inferred from them) decides whether this call is a full
-    disclosure, a short delta clause, or silent, by comparing the group's
-    *current* state against what it last said (`Group.last_spoken_
-    signature`/`.last_spoken_member_contact_ids`/`.last_spoken_leading_
-    contact_id`/`.last_spoken_differentiated`), in this priority order --
-    first match decides, since only one utterance is ever returned per
-    call:
-
-    1. **Never spoken** (`last_spoken_signature is None`): full disclosure
-       -- **unless every current member's own content has already reached
-       the pilot some other way**, per the caller-supplied
-       `already_reported_contact_ids`:
-
-       - **Every member already reported**: silent. The grouping itself is
-         never news on its own (user's rule: no "those are together",
-         prioritize less speaking) -- a group whose members were each
-         already told individually has nothing left to say by forming.
-       - **Some, but not all, members already reported**: a delta clause
-         naming only the unreported, differentiated members, through the
-         identical "worth-announcing" filter branch 4 below already
-         applies to a *later* arrival (new classification, or another
-         instance of an already-known air-defence class) -- this is that
-         same filter applied to the *opening* line instead, reusing one
-         taxonomy rather than inventing a second rule for "new" at time
-         zero. If nothing among the unreported members clears that filter,
-         silent, same as branch 5.
-       - **No member already reported** (the caller passed `None`, meaning
-         no information, or an empty set, meaning genuinely nothing was
-         ever said about any of them): full disclosure.
-
-       `already_reported_contact_ids` is deliberately not a `Contact` or
-       `Group` field -- it is a fact about *what `belief.callouts.
-       CalloutScheduler` has actually said*, which only that scheduler's
-       own `_last_spoken_signature` (plus the belief store's contact
-       graph, for a member whose own announcement was itself merge-echo-
-       suppressed -- see that scheduler's `_already_reported_member_ids`)
-       can answer; `render_group_disclosure` has no such state of its own
-       and is not the right place to grow one. `None` (the default) means
-       "no information available," not "nothing was reported" -- a caller
-       that does not pass it always gets full disclosure here.
-    2. **The leading member changed** (a new leader, or leader gained --
-       `None` to some contact id): a short `"Now leading: {type}."` delta,
-       never a full restatement -- reusing `_identification_lead`'s sibling
-       vocabulary, `_unit_type_display`. **Leader *lost* (some contact id
-       to `None`) is deliberately NOT this branch** -- no worked example
-       covers "the group just de-escalated," and losing the one
-       threat-capable member is, in every case this taxonomy's departure
-       rule already covers, a member *departing* the group (silent at
-       group level, told via that member's own lifecycle event if it
-       matters) rather than a new fact needing its own delta clause. A
-       judgment call, not a worked-example-backed rule.
-    3. **First differentiation** (`not last_spoken_differentiated and`
-       differentiated now): full disclosure, once.
-    4. **A newly arrived, differentiated member is worth announcing** --
-       either its class was not already known among the group's
-       *continuing* members (a genuinely new class joining), or it belongs
-       to `belief.classification.AIR_DEFENSE_OP_CLASSES` (another instance
-       of an already-known air-defence class still counts as news, user:
-       *"more air defense does make a difference"*): a delta clause
-       composing just the newly-worth-announcing arrivals via `_group_
-       composition_clause`, suffixed `", in {clock} o'clock group"` -- the
-       "group" disambiguation word the user's own examples use exactly
-       here (*"so it's not a single shilka that is detected"*). An
-       undifferentiated arrival (still `presence`/`unknown`) is never
-       itself delta-worthy; it simply joins the roster silently until it
-       differentiates (at which point it is a *continuing* member, not a
-       new arrival, so branch 3 above is what would speak it, if anything
-       does).
-    5. **Otherwise, silent** -- covers "one more truck/armor makes no
-       difference," "members only departed, no new arrivals, same leader,"
-       and a non-leading member's own type refinement (already told via
-       its own `CONTACT_CLASSIFICATION_CHANGED` event, per module
-       docstring's "Which lifecycle kinds get a template").
-
-    **Threat leads the full-disclosure line** (`belief.threat.envelope_for`,
-    called on each member's own `Contact.classification` -- the
-    no-omniscience boundary is upstream of this call, in `envelope_for`
-    itself): the member with the widest resolvable engagement envelope
-    leads with `"Danger, {type}."`, and every other member's composition
-    follows as `"Also {composition}"`.
-
-    **With no threat-capable member, the quantity word tracks classification
-    specificity, the same rule `_cardinality_phrase` already applies to a
-    single contact's own count clause -- never a precise count paired with
-    a vague class, never a vague count paired with a precise one** (user's
-    rule: count precision tracks classification specificity, across a
-    group's members as within one contact's cardinality). A two-member
-    group is the only size worded specially:
-
-    - **Undifferentiated** (every member still at `presence`/`unknown`
-      level -- nothing precise is known to speak): `"Couple {contacts}"`
-      for a pair, the bare word `"Group"` for three or more. The pair's
-      hedge word is `_cardinality_phrase(2, 2)` -- the identical register
-      call, bare stem and all, that a single contact's own count clause
-      uses for a lo-2-hi-3 interval -- because the quantity being hedged
-      is genuinely the same kind of vague count. Three-or-more stays the
-      bare word: there is no count to hedge, just a group Petrovich
-      believes in as one thing.
-    - **Differentiated, and every member shares one classification** (a
-      real, identical class/type across the whole group): `"Pair of
-      {plural}"` for a pair (e.g. *"Pair of T-72s"*) -- the exact-count form
-      of the same word, earned because the classification being counted is
-      itself exact. Three or more homogeneous members go through
-      `_group_composition_clause`'s `_SPOKEN_NUMBERS` ladder (`"Three
-      T-72s"`).
-    - **Differentiated but mixed** (a real classification exists, but not
-      every member shares it): `_group_composition_clause` --
-      `"Armor and truck"` already names each member exactly once, with
-      no quantity word to pick between at all and no indefinite article
-      on either.
-
-    A sentence never reaches for both "pair" and "couple" together,
-    because the classification specificity that selects one rules out the
-    other -- this is one ladder with two rungs, not two competing
-    vocabularies needing a tiebreak.
-
-    Clock/range are taken from the group's nearest member (`_contact_report_
-    text`'s single-contact convention, restated here since a group has no
-    such helper of its own); a trailing `", moving {compass}"` clause
-    (*"that column, now 2 o'clock, three kilometres, still moving north"*)
-    is appended when `Group.movement_state == "moving"`, a heading is
-    established, and the group's `extent_m` clears the unconditional
-    spoken-extent guard (`_GROUP_SPOKEN_EXTENT_GUARD_M`); and a trailing
-    `", watched"` is appended when any member is under `watch`/`priority`
-    attention -- the group-level analogue of a single contact's own
-    trailing motion clause. **None of these three clauses/trailing-words is
-    attached to a delta branch** (the user's worked examples --
-    `"Now leading: SRSAM."`, `"Shilka, in 2 o'clock group"` -- carry no
-    separate range figure, direction, or watched marker): the leader-delta
-    carries no positional clause at all, and the membership-delta's own
-    `", in {clock} o'clock group"` suffix already is its positional
-    clause."""
+    Returns `None` too when fewer than two members still resolve."""
     member_facts = _group_member_facts(store, group, now_sim, enrichment)
     if member_facts is None:
         return None
-    member_contacts = _member_contacts_for(store, member_facts)
-    leading_index = _leading_index(member_contacts)
-    leading_contact_id = (
-        member_contacts[leading_index].id if leading_index is not None else None
-    )
-    differentiated = _is_differentiated(member_facts)
-
-    never_spoken = group.last_spoken_signature is None
-    leader_changed = (
-        leading_contact_id is not None
-        and leading_contact_id != group.last_spoken_leading_contact_id
-    )
-    first_differentiation = not group.last_spoken_differentiated and differentiated
-
-    current_member_ids = frozenset(contact.id for contact in member_contacts)
-
-    # Never-spoken, but some/all current members' own content already
-    # reached the pilot some other way -- see this function's own
-    # docstring, branch 1's sub-cases. `already_reported_contact_ids is
-    # None` (the default, no caller opinion) always takes the ordinary
-    # full-disclosure path below, unchanged.
-    already_reported_now: frozenset[str] = frozenset()
-    if never_spoken and already_reported_contact_ids is not None:
-        already_reported_now = current_member_ids & already_reported_contact_ids
-    never_spoken_fully_covered = (
-        never_spoken
-        and already_reported_contact_ids is not None
-        and already_reported_now == current_member_ids
-    )
-    never_spoken_partially_covered = (
-        never_spoken and already_reported_now and not never_spoken_fully_covered
-    )
-
-    if never_spoken_fully_covered:
-        # Every current member was already told about individually (or
-        # via a merge-echo-suppressed duplicate) -- the grouping itself is
-        # not news. Silent, not a candidate.
-        return None
-
-    delta_members: list[dict[str, object]] = []
-    if never_spoken_partially_covered:
-        known_classes = {
-            _classification_key(facts)
-            for facts in member_facts
-            if facts["id"] in already_reported_now
-            and _classification_level(facts) not in ("presence", "unknown")
-        }
-        unreported_ids = current_member_ids - already_reported_now
-        for facts in member_facts:
-            if facts["id"] not in unreported_ids:
-                continue
-            if _classification_level(facts) in ("presence", "unknown"):
-                continue
-            key = _classification_key(facts)
-            is_new_class = key not in known_classes
-            is_air_defence_repeat = not is_new_class and _is_air_defence(facts)
-            if is_new_class or is_air_defence_repeat:
-                delta_members.append(facts)
-    elif not (never_spoken or leader_changed or first_differentiation):
-        new_arrival_ids = current_member_ids - group.last_spoken_member_contact_ids
-        known_classes = {
-            _classification_key(facts)
-            for facts in member_facts
-            if facts["id"] in group.last_spoken_member_contact_ids
-            and _classification_level(facts) not in ("presence", "unknown")
-        }
-        for facts in member_facts:
-            if facts["id"] not in new_arrival_ids:
-                continue
-            if _classification_level(facts) in ("presence", "unknown"):
-                continue
-            key = _classification_key(facts)
-            is_new_class = key not in known_classes
-            is_air_defence_repeat = not is_new_class and _is_air_defence(facts)
-            if is_new_class or is_air_defence_repeat:
-                delta_members.append(facts)
-
-    if never_spoken_partially_covered:
-        if not delta_members:
-            # Nothing among the unreported members clears the
-            # worth-announcing filter -- silent, same as the "otherwise"
-            # branch below gives a later tick's non-worth-announcing
-            # arrival.
+    current_member_ids = frozenset(str(facts["id"]) for facts in member_facts)
+    if group.last_spoken_signature is None:
+        if (
+            already_reported_contact_ids is not None
+            and current_member_ids <= already_reported_contact_ids
+        ):
             return None
-        text, content_signature = _render_member_delta_clause(
-            delta_members, member_facts
-        )
-    elif never_spoken or first_differentiation:
-        text, content_signature = _render_full_group_composition(
-            member_facts, leading_index, differentiated, group
-        )
-    elif leader_changed:
-        assert leading_index is not None
-        leading_classification = member_facts[leading_index]["classification"]
-        assert isinstance(leading_classification, dict)
-        leading_word = _unit_type_display(
-            leading_classification.get("value"), leading_classification.get("level")
-        )
-        text = f"Now leading: {leading_word}."
-        content_signature = text
-    elif delta_members:
-        text, content_signature = _render_member_delta_clause(
-            delta_members, member_facts
-        )
-    else:
+    elif not group_grew_a_lot(
+        len(group.last_spoken_member_contact_ids), len(current_member_ids)
+    ):
         return None
-
+    text, content_signature = _render_full_group_composition(
+        member_facts, _is_differentiated(member_facts), group
+    )
     return OutgoingSpeech(
         text=text, template="contact_report", content_signature=content_signature
     )
+
+
+def group_grew_a_lot(reported_count: int, current_count: int) -> bool:
+    """User's rule (BL-B186 U4): a reported group is re-reported only when
+    it has at least doubled and gained two or more members."""
+    return (
+        current_count >= 2 * reported_count
+        and current_count - reported_count >= GROUP_GROWTH_MIN_NEW_MEMBERS
+    )
+
+
+#: BL-B186 U4 (user's choice): the fewest new members that make a doubled
+#: group news. `hi` keeps "grows a lot" reachable for a mid-size group.
+GROUP_GROWTH_MIN_NEW_MEMBERS: Final[int] = tuning.whole(
+    "belief.speech.GROUP_GROWTH_MIN_NEW_MEMBERS",
+    2,
+    lo=1,
+    hi=6,
+    status="judgement",
+)
 
 
 def _render_lifecycle_text(result: ContactResult, event: Event) -> str | None:

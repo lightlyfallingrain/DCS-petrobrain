@@ -127,9 +127,10 @@ fields every other computation here does: `.position` (fused belief) and
 `.last_class_raw` (believed classification, via `_profile_for_contact` and
 `belief.classification.parent_class_of`) -- never a DCS `object_type`.
 
-**No spoken split/merge event.** A membership change is only ever visible
-as a changed rendered line (`belief.speech.render_group_disclosure`);
-there is no `CONTACT_SPLIT` event kind."""
+**No spoken split/merge event.** After its report a group speaks again
+only when it grows a lot (`belief.speech.render_group_disclosure`), or a
+member's threat cue speaks for itself; there is no `CONTACT_SPLIT` event
+kind."""
 
 from __future__ import annotations
 
@@ -218,11 +219,7 @@ _DEFAULT_COHESION_BACKSTOP: Final[CohesionBackstop] = CohesionBackstop.STRICT
 #: home. It is not the installation cap's question below:
 #: `_cluster_contacts`'s installation-cap selection asks the narrower
 #: "`profile.installation_component is True` on both members" and does not
-#: use the class set at all, while `belief.speech.render_group_disclosure`'s
-#: delta taxonomy asks the broader "is a newly arrived member's class air
-#: defence at all", because "more air defence is always news" applies to a
-#: single-vehicle SHORAD system as much as to a fixed site (an Osa joining
-#: a group that already has a Shilka is news for exactly this reason).
+#: use the class set at all.
 
 #: Flat cap, metres, on inter-member spacing for a pair where **both**
 #: members are fixed air-defence-installation components (`profile.

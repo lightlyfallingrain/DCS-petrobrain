@@ -2,6 +2,7 @@
 
 ## Open / in progress
 
+- [AC-9](AC-9.md) — DCS's VOIP keys as the ICS and radio triggers
 - [[AC-B10]] — A dead Hook and an empty scene are indistinguishable downstream
 - [[AC-B11]] — Unbounded `Content-Length` read on every `TelemetryAPIServer` POST handler
 - [[AC-B18]] — Per-frame `GetDevice(0)` lookups keep growing across `Export.lua` modules (18+ now)
