@@ -238,7 +238,13 @@ from belief.flight_control import (
     flight_control_limits,
     goal_request_fields,
 )
-from belief.iff import Strength, evaluate_iff, iff_context, judge_seen
+from belief.iff import (
+    Strength,
+    briefed_callsigns,
+    evaluate_iff,
+    iff_context,
+    judge_seen,
+)
 from belief.mission_phase import (
     HeldWaypointReachedTracker,
     MissionPhaseInfo,
@@ -274,6 +280,7 @@ from belief.optic_policy import (
     advance_sight_aim,
     area_look_covers,
     boresight_sweep,
+    deliberate_look_pending,
     is_steady,
     look_target_for,
     lower_binoculars,
@@ -755,6 +762,16 @@ class ConsolePerceptionRunner:
     #: mutated, so the decision stays a pure function and a replay
     #: reproduces it exactly.
     optic_state: OpticState = field(default_factory=OpticState)
+
+    #: `[[BL-B186]]`: the contacts Petrovich's open deliberate look covers,
+    #: set by the poll loop from `CalloutScheduler.look_contact_ids` after
+    #: each `drain_events`, read by the next poll's `decide_optic`.
+    deliberate_look_ids: frozenset[str] = frozenset()
+    #: Of those, the ones the optics are not done with after this poll's
+    #: decision (`deliberate_look_pending`), for the next `drain_events`.
+    #: `None` until the optics have decided once: a look then resolves at
+    #: once.
+    look_pending_ids: frozenset[str] | None = None
 
     #: The attack run's own phase, carried the same way `optic_state` is --
     #: replaced wholesale each poll, never mutated. `None` means "not
@@ -1305,6 +1322,9 @@ class ConsolePerceptionRunner:
             self.store.pilot_iff,
             self.store.held_iff,
         )
+        callsigns = briefed_callsigns(
+            context, self.store.contacts, self.store.groups, beliefs
+        )
         self.enrichment.iff_facts = {
             contact_id: {
                 "verdict": belief.verdict,
@@ -1314,6 +1334,7 @@ class ConsolePerceptionRunner:
                 "hostile": belief.hostile,
                 "pilot_set": belief.pilot_set,
                 "contradicted_by": belief.contradicted_by,
+                "callsign": callsigns.get(contact_id),
             }
             for contact_id, belief in beliefs.items()
         }
@@ -1642,15 +1663,16 @@ class ConsolePerceptionRunner:
             or bool(sight_wide_near or sight_wide_far or sight_narrow_far)
             or self.optic_state.bounded_look is not None
         )
+        look_targets = _look_targets(
+            self.store,
+            ownship,
+            self.enrichment.iff_facts if self.enrichment is not None else None,
+        )
         self.optic_state, optic_decision = decide_optic(
             self.optic_state,
             now_sim=ownship.t_sim,
             scan_cycle_period_s=sector_period_s,
-            targets=_look_targets(
-                self.store,
-                ownship,
-                self.enrichment.iff_facts if self.enrichment is not None else None,
-            ),
+            targets=look_targets,
             steady=is_steady(list(self.attitude_history)),
             search=_search_sweep(self.scan_plan, ownship),
             # This poll's swept sector (`_resolve_sector_scan`, above) --
@@ -1735,6 +1757,14 @@ class ConsolePerceptionRunner:
             # own call chain makes.
             sun_elevation_deg=sun_elevation_deg,
             sight_usable=sight_usable,
+            deliberate_look_ids=self.deliberate_look_ids,
+        )
+        self.look_pending_ids = deliberate_look_pending(
+            self.optic_state,
+            look_targets,
+            self.deliberate_look_ids,
+            ownship.t_sim,
+            sun_elevation_deg=sun_elevation_deg,
         )
         # `[[BL-B80]]`: Petrovich must not perceive through the sight
         # while the simulated head is not `free` yet -- capped to
@@ -9077,7 +9107,14 @@ def _run_crew_text_poll_loop(
                             fired_on_tracker,
                             lost_contact_tracker,
                         )
-                    crew_console.drain_events(runner.last_t_sim)
+                    crew_console.drain_events(
+                        runner.last_t_sim, look_pending_ids=runner.look_pending_ids
+                    )
+                    runner.deliberate_look_ids = (
+                        crew_console.scheduler.look_contact_ids(
+                            runner.store, runner.last_t_sim
+                        )
+                    )
                     # Speaks any positional readback deferred because the
                     # channel was modeled busy at command time, once it has
                     # cleared. Same per-poll hook point as `drain_events`/

@@ -163,9 +163,9 @@ never-spoken group, counting a member reported either because its own
 `CONTACT_DETECTED`/`CONTACT_REACQUIRED` was actually spoken, or because it
 was itself merge-echo-suppressed by the mechanism directly above -- and
 `belief.speech.render_group_disclosure`'s own first-disclosure branch uses
-that set to decide full disclosure / a delta naming only what is new /
-silence. See that function's own docstring for the three-way split; see
-`_already_reported_member_ids`'s own docstring for why this is computed
+that set to decide whole report or silence (`[[BL-B186]]`: never a line
+naming only what is new). See `_already_reported_member_ids`'s own
+docstring for why this is computed
 here rather than stored on `Contact`/`Group`."""
 
 from __future__ import annotations
@@ -195,6 +195,7 @@ from belief.events import (
     EventKind,
 )
 from belief.groups import Group
+from belief.mapping_look import MappingLook, covered_contact_ids, look_resolved
 from belief.playback_tracker import PlaybackTracker
 from belief.referent import Mention
 from belief.speech import (
@@ -207,6 +208,7 @@ from belief.speech import (
     render_group_disclosure,
     render_iff_contradiction,
     render_iff_update,
+    render_looking,
     route_event,
 )
 from belief.tools import acknowledge_event, describe_contact
@@ -473,6 +475,22 @@ _DEFAULT_THREAT_BAND: Final[int] = 0
 _FIRING_THREAT_BAND: Final[int] = -1
 _FIRING_TARGETS_OWNSHIP_THREAT_BAND: Final[int] = -2
 
+#: The *"Danger, ..."* line (`CONTACT_ENGAGEMENT_CHANGED` entering) preempts
+#: a deliberate look and its report (`[[BL-B186]]`, user: danger first, no
+#: "looking"), so it sorts ahead of `_DEFAULT_THREAT_BAND`, level with a
+#: firing report about someone else.
+_DANGER_THREAT_BAND: Final[int] = -1
+
+#: A finished deliberate look's report sorts right after the threat bands
+#: and ahead of every ordinary candidate: it is what the "looking" line
+#: promised (`[[BL-B186]]`). `-4` outranks `"priority"` attention (`-3`).
+_LOOK_REPORT_PRIORITY: Final[tuple[int, int, float, float]] = (
+    _DEFAULT_THREAT_BAND,
+    -4,
+    0.0,
+    0.0,
+)
+
 #: `belief.attention._ATTENTION_RANK`'s ordering, restated here rather than
 #: imported -- that name is module-private to `attention.py` (its own
 #: docstring: "the one place that ordering is encoded"), and no other
@@ -544,6 +562,8 @@ def callout_priority(
             if event.targets_ownship
             else _FIRING_THREAT_BAND
         )
+    elif event.kind == CONTACT_ENGAGEMENT_CHANGED and event.engaged is True:
+        threat_band = _DANGER_THREAT_BAND
     return (threat_band, -rank, range_m, -event.t_sim)
 
 
@@ -553,9 +573,7 @@ def group_priority(
     """`callout_priority`'s group-level analogue -- same tuple shape, so a `Group`
     candidate and an `Event` candidate sort in one shared list. `-attention_
     rank` uses the *highest* rank among `member_facts` -- any one watched/
-    prioritised member elevates the whole group's line, matching `belief.
-    speech.render_group_disclosure`'s own trailing `", watched"` clause,
-    which fires on the same "any member" test (user's rule). `range_m`
+    prioritised member elevates the whole group's line (user's rule). `range_m`
     is the nearest member's, the same convention `render_group_disclosure`/
     `render_group_report` both already use. `-now_sim` stands in for
     `-event.t_sim`: a group candidate has no event and no age -- it is read
@@ -622,6 +640,28 @@ _ChainItem = TypeVar("_ChainItem")
 #: `group_priority`'s identically-shaped tuples; `isinstance(candidate,
 #: Group)` at speak-time picks which render path applies.
 _Candidate = Event | Group
+
+
+def _is_danger(event: Event) -> bool:
+    """The "Danger" cue: ownship entering a threat's (near) envelope."""
+    return event.kind == CONTACT_ENGAGEMENT_CHANGED and event.engaged is True
+
+
+class _LookReport:
+    """The finished deliberate look's report, as a scored candidate."""
+
+
+#: Kinds a deliberate look holds back for the contacts it covers -- every
+#: kind but the two threat cues, which preempt it (`[[BL-B186]]`).
+_LOOK_PASS_KINDS: Final[frozenset[EventKind]] = frozenset(
+    {CONTACT_ENGAGEMENT_CHANGED, CONTACT_FIRING_SEEN}
+)
+
+#: The first-report kinds: an ungrouped contact's report goes through a
+#: deliberate look rather than straight out (`[[BL-B186]]`).
+_FIRST_REPORT_KINDS: Final[frozenset[EventKind]] = frozenset(
+    {CONTACT_DETECTED, CONTACT_REACQUIRED}
+)
 
 
 def _chain_by_clock(
@@ -819,6 +859,20 @@ class CalloutScheduler:
     #: still be correct, but setting it unconditionally means there is
     #: nothing to get wrong by reading it after an empty one too.
     last_spoken_mention: Mention | None = field(default=None, repr=False)
+    #: The open deliberate look (`belief.mapping_look`, `[[BL-B186]]`), from
+    #: its "looking" line to its report; `None` when none is open.
+    _look: MappingLook | None = field(default=None, repr=False)
+    #: When the last look closed. A first report that waited while it ran
+    #: ages from here, so the look itself never expires it.
+    _look_closed_sim: float | None = field(default=None, repr=False)
+
+    def look_contact_ids(self, store: ContactStore, now_sim: float) -> frozenset[str]:
+        """The contacts the open deliberate look covers -- what the optics
+        stay on (`belief.optic_policy.decide`'s `deliberate_look_ids`).
+        Empty when no look is open."""
+        if self._look is None:
+            return frozenset()
+        return covered_contact_ids(store, self._look, now_sim)
 
     @property
     def busy_until_sim(self) -> float:
@@ -917,6 +971,27 @@ class CalloutScheduler:
         Takes a single `Event`, never a list -- a group is a real
         `belief.groups.Group` candidate with its own render path (see
         `tick` below)."""
+        if event.kind in _FIRST_REPORT_KINDS and self._first_report_suppressed(
+            store, event, now_sim, enrichment
+        ):
+            return None
+        speech = route_event(store, event, now_sim, enrichment)
+        if speech is None:
+            return None
+        if event.kind in _FIRST_REPORT_KINDS:
+            self._last_spoken_signature[event.contact_id] = speech.text
+        return speech.text
+
+    def _first_report_suppressed(
+        self,
+        store: ContactStore,
+        event: Event,
+        now_sim: float,
+        enrichment: EnrichmentContext | None,
+    ) -> bool:
+        """Whether a `CONTACT_DETECTED`/`CONTACT_REACQUIRED` says nothing
+        new: its contact vanished, its report would repeat the last one
+        word for word, or it is a merge echo of an earlier contact."""
         if event.kind in (CONTACT_DETECTED, CONTACT_REACQUIRED):
             # Suppress a scheduled contact-report callout whose rendered text is
             # unchanged from the last one actually spoken for this
@@ -930,9 +1005,9 @@ class CalloutScheduler:
                 store, event.contact_id, now_sim, enrichment
             )
             if candidate is None:
-                return None
+                return True
             if self._last_spoken_signature.get(event.contact_id) == candidate.text:
-                return None
+                return True
         if event.kind == CONTACT_DETECTED:
             # Merge-echo suppression. Scoped to `CONTACT_DETECTED` only, never
             # `CONTACT_REACQUIRED`: that kind only ever fires for a contact
@@ -957,13 +1032,134 @@ class CalloutScheduler:
             if this_contact is not None and _is_merge_echo_of_earlier_contact(
                 this_contact, store, now_sim
             ):
+                return True
+        return False
+
+    def _open_look(
+        self,
+        store: ContactStore,
+        candidate: Event | Group,
+        now_sim: float,
+        enrichment: EnrichmentContext | None,
+    ) -> str | None:
+        """Opens the deliberate look on a first report and returns its
+        "looking" line (`[[BL-B186]]`), or `None` -- consuming the event
+        -- when the report would say nothing new."""
+        if isinstance(candidate, Group):
+            member_ids = sorted(candidate.member_contact_ids)
+            nearest = (
+                _nearest_member_facts(store, member_ids, now_sim, enrichment)
+                if enrichment is not None
+                else None
+            )
+            anchor_id = str(nearest["id"]) if nearest is not None else member_ids[0]
+            mention = Mention(kind="group", id=candidate.id, t_sim=now_sim)
+        else:
+            if self._first_report_suppressed(store, candidate, now_sim, enrichment):
+                self._consumed.add(candidate.id)
                 return None
-        speech = route_event(store, event, now_sim, enrichment)
+            anchor_id = candidate.contact_id
+            mention = Mention(kind="contact", id=anchor_id, t_sim=now_sim)
+        look = MappingLook(anchor_contact_id=anchor_id, opened_sim=now_sim)
+        covered = covered_contact_ids(store, look, now_sim)
+        facts_list = [
+            result["facts"]
+            for contact_id in sorted(covered)
+            if (
+                result := describe_contact(
+                    store, contact_id, now_sim, enrichment=enrichment
+                )
+            )
+            is not None
+        ]
+        if not facts_list:
+            return None
+        self._look = look
+        self.last_spoken_mention = mention
+        return render_looking(facts_list).text
+
+    def _speak_group(
+        self,
+        store: ContactStore,
+        group: Group,
+        now_sim: float,
+        enrichment: EnrichmentContext | None,
+    ) -> str | None:
+        """Renders a group's push-path line fresh and records it as spoken,
+        or returns `None` when it has nothing to say."""
+        already_reported = self._already_reported_member_ids(
+            store, group.member_contact_ids, now_sim
+        )
+        speech = render_group_disclosure(
+            store,
+            group,
+            now_sim,
+            enrichment,
+            already_reported_contact_ids=already_reported,
+        )
         if speech is None:
             return None
-        if event.kind in (CONTACT_DETECTED, CONTACT_REACQUIRED):
-            self._last_spoken_signature[event.contact_id] = speech.text
+        content_signature = speech.content_signature
+        assert content_signature is not None
+        membership_state = group_membership_state(store, group, now_sim, enrichment)
+        # `speech` being non-`None` means at least two members resolved a
+        # moment ago, within this one call.
+        assert membership_state is not None
+        member_contact_ids, leading_contact_id, differentiated = membership_state
+        store.mark_group_spoken(
+            group.id,
+            content_signature,
+            now_sim,
+            member_contact_ids=member_contact_ids,
+            leading_contact_id=leading_contact_id,
+            differentiated=differentiated,
+        )
+        self._told_iff[group.id] = _iff_key(
+            enrichment, next(iter(group.member_contact_ids), None)
+        )
+        # The group itself is the subject, not any one member;
+        # `resolve_referent`'s own group-reduction step is what turns this
+        # into a single contact id later.
+        self.last_spoken_mention = Mention(kind="group", id=group.id, t_sim=now_sim)
         return speech.text
+
+    def _speak_look_report(
+        self,
+        store: ContactStore,
+        covered: frozenset[str],
+        now_sim: float,
+        enrichment: EnrichmentContext | None,
+    ) -> str | None:
+        """The whole report a finished look promised: its group's, or the
+        lone contact's (`[[BL-B186]]`). Acknowledges the covered contacts'
+        first-report, identification and relocation events either way --
+        the report (or the group's earlier one) has said them."""
+        assert self._look is not None
+        anchor_id = self._look.anchor_contact_id
+        group = store.group_for_contact(anchor_id)
+        text: str | None = None
+        if (
+            group is not None
+            and _group_member_facts(store, group, now_sim, enrichment) is not None
+        ):
+            text = self._speak_group(store, group, now_sim, enrichment)
+        elif anchor_id in covered:
+            speech = render_contact_report(store, anchor_id, now_sim, enrichment)
+            if speech is not None:
+                text = speech.text
+                self._last_spoken_signature[anchor_id] = text
+                self._told_iff[anchor_id] = _iff_key(enrichment, anchor_id)
+                self.last_spoken_mention = Mention(
+                    kind="contact", id=anchor_id, t_sim=now_sim
+                )
+        said_kinds = _FIRST_REPORT_KINDS | {
+            CONTACT_CLASSIFICATION_CHANGED,
+            CONTACT_RELOCATED,
+        }
+        for event in store.unacknowledged_events:
+            if event.contact_id in covered and event.kind in said_kinds:
+                acknowledge_event(store, event.id)
+        return text
 
     def _iff_update(
         self, store: ContactStore, now_sim: float, enrichment: EnrichmentContext | None
@@ -1056,6 +1252,7 @@ class CalloutScheduler:
         *,
         attack_run_target_contact_id: str | None = None,
         hold_routine: bool = False,
+        look_pending_ids: frozenset[str] | None = None,
     ) -> list[str]:
         """Speak at most one thing, chosen fresh from current belief. See
         module docstring for the full algorithm -- two candidate sources (`store.
@@ -1086,7 +1283,19 @@ class CalloutScheduler:
         *current* belief the first tick `hold_routine` is `False` again --
         never a stale, pre-rendered line from before the missile launched.
         `False` (the default) is a true no-op -- this module has no other
-        reason to know an ATGM run exists."""
+        reason to know an ATGM run exists.
+
+        **First reports go through a deliberate look** (`[[BL-B186]]`,
+        `belief.mapping_look`): a new ungrouped contact's `CONTACT_DETECTED`/
+        `CONTACT_REACQUIRED`, or a group with something to report, opens
+        the look with *"Contact(s), <clock>, looking"* instead of its
+        report. While the look is open its contacts' lines are held (all
+        but the threat cues in `_LOOK_PASS_KINDS`), other first reports
+        wait their turn, and when it resolves the whole report is spoken
+        ahead of every ordinary candidate. `look_pending_ids` is the
+        covered contacts the optics are not done with (`belief.
+        optic_policy.deliberate_look_pending`); `None` means no optics, and
+        a look then resolves on the next call."""
         self.last_spoken_mention = None
         if now_sim < self.busy_until_sim:
             return []
@@ -1096,6 +1305,14 @@ class CalloutScheduler:
             ) or self._iff_contradiction(store, now_sim, enrichment)
             if update is not None:
                 return [update]
+
+        covered: frozenset[str] = frozenset()
+        look_report_ready = False
+        if self._look is not None:
+            covered = covered_contact_ids(store, self._look, now_sim)
+            look_report_ready = look_resolved(
+                self._look, covered, look_pending_ids, now_sim
+            )
 
         live: list[Event] = []
         #: Per-tick memo of `group_callout_member_id` -- one lookup per
@@ -1118,6 +1335,9 @@ class CalloutScheduler:
                 # lost: re-evaluated
                 # every tick until the check releases it.
                 continue
+            if event.contact_id in covered and event.kind not in _LOOK_PASS_KINDS:
+                # Held by the open deliberate look: its report will say it.
+                continue
             if (
                 event.kind
                 in (
@@ -1130,6 +1350,19 @@ class CalloutScheduler:
                 # skip without consuming, same "not yet" treatment
                 # `_WATCHED_ONLY_KINDS`'s not-watched-yet case gets below.
                 continue
+            if event.kind in _FIRST_REPORT_KINDS and self._look is not None:
+                # Waits for the open look to finish; ages from its end.
+                continue
+            if event.kind == CONTACT_CLASSIFICATION_CHANGED:
+                if store.group_for_contact(event.contact_id) is not None:
+                    # `[[BL-B186]]`: a group member identified after the
+                    # group's report is not news, and before it the report
+                    # will say it.
+                    self._consumed.add(event.id)
+                    continue
+                if event.contact_id not in self._last_spoken_signature:
+                    # Not reported yet: its report will say it.
+                    continue
             if event.kind in _WATCHED_ONLY_KINDS:
                 if event.contact_id == attack_run_target_contact_id:
                     # The gate that stops the struck range countdown (and every
@@ -1151,7 +1384,9 @@ class CalloutScheduler:
                     self._consumed.add(event.id)
                     continue
                 belief_group = store.group_for_contact(event.contact_id)
-                if belief_group is not None:
+                if belief_group is not None and not _is_danger(event):
+                    # The "Danger" line is per threat (`[[BL-B186]]`): a
+                    # group's watched keeper may be a truck beside the gun.
                     if belief_group.id not in group_keeper:
                         group_keeper[belief_group.id] = group_callout_member_id(
                             store, belief_group
@@ -1186,13 +1421,15 @@ class CalloutScheduler:
                 result = describe_contact(
                     store, event.contact_id, now_sim, enrichment=enrichment
                 )
-                if result is None or result["facts"].get("attention") not in (
-                    "watch",
-                    "priority",
+                if result is None or (
+                    not _is_danger(event)
+                    and result["facts"].get("attention") not in ("watch", "priority")
                 ):
                     # Not watched (yet) -- skip without consuming, so a
                     # contact watched later still gets this callout (see
-                    # `_WATCHED_ONLY_KINDS`'s own docstring).
+                    # `_WATCHED_ONLY_KINDS`'s own docstring). The "Danger"
+                    # line needs no watch (`[[BL-B186]]`): a close threat is
+                    # called whatever the attention.
                     continue
                 last_spoken = self._last_spoken_sim.get(event.contact_id)
                 if (
@@ -1219,6 +1456,8 @@ class CalloutScheduler:
                 if check is not None and check.released_sim is not None
                 else event.t_sim
             )
+            if event.kind in _FIRST_REPORT_KINDS and self._look_closed_sim is not None:
+                age_anchor_sim = max(age_anchor_sim, self._look_closed_sim)
             if now_sim - age_anchor_sim > CALLOUT_MAX_AGE_S:
                 self._consumed.add(event.id)
                 continue
@@ -1300,7 +1539,9 @@ class CalloutScheduler:
                 continue
             live.append(event)
 
-        scored: list[tuple[tuple[int, int, float, float], _Candidate]] = []
+        scored: list[
+            tuple[tuple[int, int, float, float], _Candidate | _LookReport]
+        ] = []
         for event in live:
             result = describe_contact(
                 store, event.contact_id, now_sim, enrichment=enrichment
@@ -1371,6 +1612,9 @@ class CalloutScheduler:
                 continue
             scored.append((group_priority(member_facts, now_sim), belief_group))
 
+        if look_report_ready and not hold_routine:
+            scored.append((_LOOK_REPORT_PRIORITY, _LookReport()))
+
         if not scored:
             return []
 
@@ -1378,69 +1622,19 @@ class CalloutScheduler:
 
         for _, candidate in scored:
             text: str | None
-            if isinstance(candidate, Group):
-                # Re-render fresh at the instant of speaking, not the
-                # scoring-time text -- the same "nothing exists ahead of
-                # being spoken" invariant every other candidate gets.
-                already_reported = self._already_reported_member_ids(
-                    store, candidate.member_contact_ids, now_sim
-                )
-                speech = render_group_disclosure(
-                    store,
-                    candidate,
-                    now_sim,
-                    enrichment,
-                    already_reported_contact_ids=already_reported,
-                )
-                if speech is None:
+            if isinstance(candidate, _LookReport):
+                text = self._speak_look_report(store, covered, now_sim, enrichment)
+                self._look = None
+                self._look_closed_sim = now_sim
+                if text is None:
                     continue
-                content_signature = speech.content_signature
-                assert content_signature is not None
-                if content_signature == candidate.last_spoken_signature:
-                    # Rare/defensive: belief moved between scoring and
-                    # speaking within this one `tick()` call. Fall through
-                    # to the next candidate exactly as a vanished event
-                    # candidate does.
+            elif isinstance(candidate, Group) or candidate.kind in _FIRST_REPORT_KINDS:
+                if self._look is not None:
+                    # Covered by the open look, or waiting for its turn.
                     continue
-                membership_state = group_membership_state(
-                    store, candidate, now_sim, enrichment
-                )
-                # `membership_state` re-gathers the same member facts
-                # `render_group_disclosure` just rendered against -- see
-                # that function's own docstring for why this is the
-                # existing double-gather pattern, not new duplication.
-                # `None` here would mean the group dissolved between the
-                # two calls; `speech` being non-`None` above makes that
-                # impossible within one `tick()`, so the assert documents
-                # the invariant rather than guessing past it.
-                assert membership_state is not None
-                member_contact_ids, leading_contact_id, differentiated = (
-                    membership_state
-                )
-                store.mark_group_spoken(
-                    candidate.id,
-                    content_signature,
-                    now_sim,
-                    member_contact_ids=member_contact_ids,
-                    leading_contact_id=leading_contact_id,
-                    differentiated=differentiated,
-                )
-                for member_event in store.unacknowledged_events:
-                    if (
-                        member_event.kind in (CONTACT_DETECTED, CONTACT_REACQUIRED)
-                        and member_event.contact_id in candidate.member_contact_ids
-                    ):
-                        acknowledge_event(store, member_event.id)
-                text = speech.text
-                self._told_iff[candidate.id] = _iff_key(
-                    enrichment, next(iter(candidate.member_contact_ids), None)
-                )
-                # The group itself is the subject, not
-                # any one member; `resolve_referent`'s own group-reduction
-                # step is what turns this into a single contact id later.
-                self.last_spoken_mention = Mention(
-                    kind="group", id=candidate.id, t_sim=now_sim
-                )
+                text = self._open_look(store, candidate, now_sim, enrichment)
+                if text is None:
+                    continue
             else:
                 text = self._render_event(store, candidate, now_sim, enrichment)
                 if text is None:
@@ -1448,26 +1642,17 @@ class CalloutScheduler:
                     continue
                 if candidate.kind in _WATCHED_ONLY_KINDS:
                     self._last_spoken_sim[candidate.contact_id] = now_sim
-                if candidate.kind in (CONTACT_DETECTED, CONTACT_REACQUIRED):
-                    self._told_iff[candidate.contact_id] = _iff_key(
-                        enrichment, candidate.contact_id
+                if (
+                    _is_danger(candidate)
+                    and candidate.contact_id not in self._last_spoken_signature
+                ):
+                    # `[[BL-B186]]`: the "Danger" line is this contact's
+                    # report -- no "looking" and no second line after it.
+                    report = render_contact_report(
+                        store, candidate.contact_id, now_sim, enrichment
                     )
-                if candidate.kind == CONTACT_REACQUIRED:
-                    # Suppress RELOCATED when REACQUIRED is spoken in the
-                    # same tick: a merge that reacquires a lost A
-                    # already states its place (`CONTACT_REACQUIRED`'s
-                    # own positional-callout text), so a pending
-                    # `CONTACT_RELOCATED` for that same contact would be
-                    # a second, redundant line about the identical move.
-                    # Acknowledged, not left for a later tick -- the
-                    # move it would have reported is the same move
-                    # `CONTACT_REACQUIRED` just reported.
-                    for other_event in store.unacknowledged_events:
-                        if (
-                            other_event.kind == CONTACT_RELOCATED
-                            and other_event.contact_id == candidate.contact_id
-                        ):
-                            acknowledge_event(store, other_event.id)
+                    if report is not None:
+                        self._last_spoken_signature[candidate.contact_id] = report.text
                 self.last_spoken_mention = Mention(
                     kind="contact", id=candidate.contact_id, t_sim=now_sim
                 )

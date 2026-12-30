@@ -58,6 +58,7 @@ from belief.events import (
 )
 from belief.expected_area import ExpectedAreaCheck
 from belief.groups import Group
+from belief.mapping_look import LOOK_CAP_S
 from belief.motion import MotionBelief
 from belief.speech import group_callout_member_id, render_group_report
 from belief.tasks import TaskStore
@@ -65,6 +66,32 @@ from belief.tools import scan_area, set_attention
 from perception.geometry import GeoPosition
 from perception.hybrid_source import SOURCE_PETROVICH_DETECTION_ASSOCIATED
 from perception.source import DerivedWorldPosition, Observation, OwnshipState
+
+#: The lines that open a deliberate look (BL-B186) without enrichment.
+LOOK = "Contact, looking."
+LOOKS = "Contacts, looking."
+
+
+def _speak_until_quiet(
+    store: ContactStore,
+    now_sim: float,
+    scheduler: CalloutScheduler | None = None,
+    **kwargs: object,
+) -> list[str]:
+    """Ticks `scheduler` each time the channel frees, from `now_sim`, until
+    it says nothing. A first report now takes two lines, *"Contact,
+    looking"* and the report (BL-B186), so a single tick no longer drains
+    it."""
+    scheduler = scheduler if scheduler is not None else CalloutScheduler()
+    spoken: list[str] = []
+    t_sim = now_sim
+    for _ in range(10):
+        t_sim = max(t_sim, scheduler.busy_until_sim)
+        lines = scheduler.tick(store, t_sim, **kwargs)  # type: ignore[arg-type]
+        if not lines:
+            break
+        spoken.extend(lines)
+    return spoken
 
 
 def _ownship(x: float = 0.0, z: float = 0.0) -> OwnshipState:
@@ -548,10 +575,9 @@ def test_vanished_contacts_candidate_is_skipped_and_the_next_is_taken(
         callouts_module, "describe_contact", _describe_contact_unless_vanished
     )
 
-    scheduler = CalloutScheduler()
-    spoken = scheduler.tick(store, now_sim=1.0)
+    spoken = _speak_until_quiet(store, 1.0)
 
-    assert spoken == ["T-72."]
+    assert spoken == [LOOK, "T-72."]
     # The vanished candidate's event was consumed (never retried), the live
     # one's was acknowledged (actually spoken).
     unacked_ids = {event.contact_id for event in store.unacknowledged_events}
@@ -620,7 +646,7 @@ def test_merge_echo_refounding_near_a_live_contact_is_not_spoken() -> None:
     spoken: list[str] = []
 
     def poll(now_sim: float) -> None:
-        spoken.extend(scheduler.tick(store, now_sim))
+        spoken.extend(_speak_until_quiet(store, now_sim, scheduler))
 
     store.ingest(
         [
@@ -632,14 +658,16 @@ def test_merge_echo_refounding_near_a_live_contact_is_not_spoken() -> None:
     store.tick(now_sim=0.0)
     assert len(store.contacts) == 2
 
-    # Two separate `tick()` calls, spaced past `busy_until_sim`'s
-    # occupancy -- only one candidate is ever rendered per call, so A and
-    # B's own `CONTACT_DETECTED` lines come out on separate polls.
-    poll(0.0)
-    poll(3.0)
-    assert spoken == ["Ural truck.", "Ural truck."]
+    # One line per call: A and B are each looked at, then reported.
+    spoken.extend(_speak_until_quiet(store, 0.0, scheduler))
+    assert spoken == [
+        "Contact, looking.",
+        "Ural truck.",
+        "Contact, looking.",
+        "Ural truck.",
+    ]
 
-    # t=4: the ambiguous founding -- ingest resolves 2+ gate-passing
+    # The ambiguous founding -- ingest resolves 2+ gate-passing
     # candidates (A and B, both still live) and founds a third contact
     # rather than merging into either.
     store.ingest(
@@ -649,10 +677,14 @@ def test_merge_echo_refounding_near_a_live_contact_is_not_spoken() -> None:
     store.tick(now_sim=6.0)
     assert len(store.contacts) == 3
 
-    poll(6.0)
-    poll(9.0)  # a second chance, in case the first poll only cleared occupancy
+    spoken.extend(_speak_until_quiet(store, 6.0, scheduler))
 
-    assert spoken == ["Ural truck.", "Ural truck."]  # C's founding never spoke
+    assert spoken == [
+        "Contact, looking.",
+        "Ural truck.",
+        "Contact, looking.",
+        "Ural truck.",
+    ]  # C never spoke
 
 
 def test_group_of_already_reported_and_merge_echo_suppressed_members_is_silent() -> (
@@ -693,7 +725,7 @@ def test_group_of_already_reported_and_merge_echo_suppressed_members_is_silent()
     spoken: list[str] = []
 
     def poll(now_sim: float) -> None:
-        spoken.extend(scheduler.tick(store, now_sim))
+        spoken.extend(_speak_until_quiet(store, now_sim, scheduler))
 
     store.ingest(
         [
@@ -705,7 +737,7 @@ def test_group_of_already_reported_and_merge_echo_suppressed_members_is_silent()
     store.tick(now_sim=0.0)
     poll(0.0)
     poll(3.0)
-    assert spoken == ["Ural truck.", "Ural truck."]
+    assert spoken == [LOOK, "Ural truck.", LOOK, "Ural truck."]
 
     store.ingest(
         [_br_observation(obs_id="OBS_C", t_sim=6.0, range_m=1500.0)],
@@ -714,7 +746,12 @@ def test_group_of_already_reported_and_merge_echo_suppressed_members_is_silent()
     store.tick(now_sim=6.0)
     poll(6.0)
     poll(9.0)
-    assert spoken == ["Ural truck.", "Ural truck."]  # unchanged -- C stays silent
+    assert spoken == [
+        LOOK,
+        "Ural truck.",
+        LOOK,
+        "Ural truck.",
+    ]  # unchanged -- C stays silent
 
     group = Group(
         id="GROUP_AC",
@@ -728,7 +765,12 @@ def test_group_of_already_reported_and_merge_echo_suppressed_members_is_silent()
     for t in (12.0, 15.0, 18.0, 21.0):
         poll(t)
 
-    assert spoken == ["Ural truck.", "Ural truck."]  # the group adds nothing
+    assert spoken == [
+        LOOK,
+        "Ural truck.",
+        LOOK,
+        "Ural truck.",
+    ]  # the group adds nothing
     assert store.groups[0].last_spoken_signature is None  # never became a candidate
 
 
@@ -749,7 +791,7 @@ def test_simultaneously_founded_mutually_close_contacts_both_speak() -> None:
     spoken: list[str] = []
 
     def poll(now_sim: float) -> None:
-        spoken.extend(scheduler.tick(store, now_sim))
+        spoken.extend(_speak_until_quiet(store, now_sim, scheduler))
 
     store.ingest(
         [
@@ -764,7 +806,7 @@ def test_simultaneously_founded_mutually_close_contacts_both_speak() -> None:
     poll(0.0)
     poll(3.0)
 
-    assert spoken == ["Ural truck.", "Ural truck."]
+    assert spoken == [LOOK, "Ural truck.", LOOK, "Ural truck."]
 
 
 def test_two_well_separated_foundings_both_speak() -> None:
@@ -776,7 +818,7 @@ def test_two_well_separated_foundings_both_speak() -> None:
     spoken: list[str] = []
 
     def poll(now_sim: float) -> None:
-        spoken.extend(scheduler.tick(store, now_sim))
+        spoken.extend(_speak_until_quiet(store, now_sim, scheduler))
 
     store.ingest(
         [_br_observation(obs_id="OBS_NEAR", t_sim=0.0, range_m=1000.0)],
@@ -796,7 +838,7 @@ def test_two_well_separated_foundings_both_speak() -> None:
     store.tick(now_sim=3.0)
     poll(3.0)
 
-    assert spoken == ["Ural truck.", "Ural truck."]
+    assert spoken == [LOOK, "Ural truck.", LOOK, "Ural truck."]
 
 
 def test_contact_reacquired_is_never_suppressed_by_a_nearby_contact() -> None:
@@ -817,7 +859,7 @@ def test_contact_reacquired_is_never_suppressed_by_a_nearby_contact() -> None:
     spoken: list[str] = []
 
     def poll(now_sim: float) -> None:
-        spoken.extend(scheduler.tick(store, now_sim))
+        spoken.extend(_speak_until_quiet(store, now_sim, scheduler))
 
     store.ingest(
         [
@@ -919,24 +961,16 @@ def test_contact_relocated_is_suppressed_when_reacquired_speaks_same_tick() -> N
         "CONTACT_REACQUIRED",
     ]
 
-    spoken = scheduler.tick(store, now_sim=reacquire_at)
+    spoken = _speak_until_quiet(store, reacquire_at, scheduler)
 
-    assert spoken == ["Ural truck."]  # CONTACT_REACQUIRED's own text
-    # CONTACT_DETECTED was also spoken by this same tick -- `tick` only
-    # ever speaks one *line*, but `CONTACT_DETECTED` and `CONTACT_
-    # REACQUIRED` are two different candidates; priority favours the
-    # newer one (`callout_priority`'s own `-event.t_sim` key), so
-    # REACQUIRED is the one actually rendered, and DETECTED (never
-    # rendered) is left for a later tick same as always. CONTACT_LOST
-    # has no template and is never consumed by this loop at all (module
-    # docstring) -- only RELOCATED/REACQUIRED clear this poll.
+    assert spoken == [LOOK, "Ural truck."]  # the look's report states the place
+    # The report acknowledges what it said -- the contact's first-report
+    # and relocation events; CONTACT_LOST has no template and stays.
     assert {e.kind for e in store.unacknowledged_events if e.contact_id == a_id} == {
-        "CONTACT_DETECTED",
         "CONTACT_LOST",
     }
-    # A second poll must not surface the relocation line either -- it
-    # was acknowledged, not merely skipped this tick.
-    spoken_again = scheduler.tick(store, now_sim=reacquire_at + 2.0)
+    # A later poll must not surface the relocation line either.
+    spoken_again = scheduler.tick(store, now_sim=reacquire_at + 20.0)
     assert "That group, now" not in "".join(spoken_again)
 
 
@@ -1027,15 +1061,14 @@ def test_group_never_speaks_an_exact_count_unless_every_member_is_attended_and_e
     assert both_watched.text.startswith("two trucks,")
 
 
-def test_2c_transcript_fixture_renders_three_lines_not_seven(
+def test_2c_transcript_fixture_reports_each_sighting_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reproduces the shape of a real sortie transcript: three infantry
     detections clustered at 12/1 o'clock and 0.5 km, a BTR-70
     identification at 1 o'clock and very close, two more infantry
     detections at 2 o'clock and very close, and a truck identification at
-    12 o'clock and very close -- seven lines in the real sortie, collapsed
-    here to four.
+    12 o'clock and very close -- seven lines in the real sortie.
 
     **Events are staggered over ~18s of sim time, not bunched at one
     instant.** A real sortie produces detections as Petrovich actually
@@ -1245,15 +1278,18 @@ def test_2c_transcript_fixture_renders_three_lines_not_seven(
     for t in (12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0):
         poll(t)
 
-    # Range bands (user's rule): every report says a band word, not a
-    # figure. The 12-o'clock infantry group's disclosure names only the
-    # pair not already announced individually (line 1) -- a real pair,
-    # reported once, not a repeat.
+    # BL-B186: each first sighting opens a look and is reported once
+    # resolved. `CONTACT_2` is looked at alone (the group admission gate
+    # keeps it out of the 12-o'clock pair until t=4); the BTR-70 and the
+    # truck are nearer than the infantry group, so within these 18 s they
+    # take the channel first and the group waits.
     assert spoken == [
+        "Contact, 1 o'clock, looking.",
         "infantry, 1 o'clock, close.",
-        "Pair of infantry, 12 o'clock, close.",
-        "armor 1 o'clock, very close is BTR-70.",
-        "unit 12 o'clock, very close is truck.",
+        "Contact, 1 o'clock, looking.",
+        "BTR-70, 1 o'clock, very close.",
+        "Contact, 12 o'clock, looking.",
+        "truck, 12 o'clock, very close.",
     ]
     # The grouping itself, asserted beside the sentences: the admission
     # gate (see this test's own docstring) excludes `CONTACT_4` (the
@@ -1467,7 +1503,7 @@ def _store_with_a_founded_contact_that_then_starts_moving() -> tuple[ContactStor
     )
     store.tick(now_sim=0.0)
     contact_id = store.contacts[0].id
-    CalloutScheduler().tick(store, now_sim=0.0)  # drain CONTACT_DETECTED
+    _speak_until_quiet(store, 0.0)  # drain CONTACT_DETECTED
     return store, contact_id
 
 
@@ -1698,9 +1734,7 @@ def test_scanned_but_unwatched_contact_never_speaks_a_range_crossing() -> None:
     store.tick(
         now_sim=0.0, ownship=_ownship()
     )  # silent seed; also fires CONTACT_DETECTED
-    CalloutScheduler().tick(
-        store, now_sim=0.0
-    )  # drain CONTACT_DETECTED (spoken regardless)
+    _speak_until_quiet(store, 0.0)  # drain CONTACT_DETECTED (spoken regardless)
     store.tick(
         now_sim=1.0, ownship=_ownship(x=800.0)
     )  # range=200 -> close to very close: would cross if watched
@@ -1740,7 +1774,7 @@ def test_attack_run_target_never_speaks_a_range_crossing() -> None:
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "priority")
     store.tick(now_sim=0.0, ownship=_ownship())  # silent seed: 1 km, close
-    CalloutScheduler().tick(store, now_sim=0.0)  # drain CONTACT_DETECTED
+    _speak_until_quiet(store, 0.0)  # drain CONTACT_DETECTED
     store.tick(now_sim=1.0, ownship=_ownship(x=800.0))  # 200 m -> very close
 
     scheduler = CalloutScheduler()
@@ -1817,7 +1851,7 @@ def _founded_far_threat_contact() -> tuple[ContactStore, str]:
     contact_id = store.contacts[0].id
     set_attention(store, contact_id, "watch")
     store.tick(now_sim=0.0, ownship=_ownship(x=-50000.0))  # far -- seeds both silently
-    CalloutScheduler().tick(store, now_sim=0.0)  # drain CONTACT_DETECTED
+    _speak_until_quiet(store, 0.0)  # drain CONTACT_DETECTED
     store.tick(now_sim=1.0, ownship=_ownship(x=-3000.0))  # range=4000 -- range-crossed
     CalloutScheduler().tick(store, now_sim=1.0)  # drain CONTACT_RANGE_CROSSED
     return store, contact_id
@@ -1830,28 +1864,6 @@ def test_watched_contact_speaks_a_danger_call_on_entering_an_envelope() -> None:
     scheduler = CalloutScheduler()
     spoken = scheduler.tick(store, now_sim=2.0)
     assert spoken == ["Danger, ZU-23-3 Sergey."]
-
-
-def test_unwatched_contact_never_speaks_an_engagement_change() -> None:
-    store = ContactStore()
-    store.ingest(
-        [
-            _observation(
-                obs_id="OBS_1",
-                t_sim=0.0,
-                classification_raw="ZU-23-3 Sergey",
-                classification_level=3,
-                dwp_x=1000.0,
-                dwp_z=0.0,
-            )
-        ],
-        now_sim=0.0,
-    )
-    store.tick(now_sim=0.0, ownship=_ownship())  # unwatched -- no-op
-    CalloutScheduler().tick(store, now_sim=0.0)  # drain CONTACT_DETECTED
-
-    scheduler = CalloutScheduler()
-    assert scheduler.tick(store, now_sim=0.0) == []
 
 
 # --- per-contact disclosure gating -------------------------------------------
@@ -1870,7 +1882,7 @@ def test_reacquired_with_unchanged_render_is_suppressed() -> None:
     )
     store.ingest([first], now_sim=0.0)
     store.tick(now_sim=0.0)
-    assert scheduler.tick(store, now_sim=0.0) == ["truck."]
+    assert _speak_until_quiet(store, 0.0, scheduler) == [LOOK, "truck."]
 
     lost_at = LOST_THRESHOLD_S + 1.0
     store.tick(now_sim=lost_at)
@@ -1920,7 +1932,7 @@ def test_reacquired_with_changed_render_is_still_spoken() -> None:
     )
     store.ingest([first], now_sim=0.0)
     store.tick(now_sim=0.0)
-    first_line = scheduler.tick(store, now_sim=0.0)
+    first_line = _speak_until_quiet(store, 0.0, scheduler)[-1:]
     assert first_line == ["ground."]
 
     lost_at = LOST_THRESHOLD_S + 1.0
@@ -1936,19 +1948,13 @@ def test_reacquired_with_changed_render_is_still_spoken() -> None:
     store.ingest([second], now_sim=lost_at + 1.0)
     store.tick(now_sim=lost_at + 1.0)
 
-    second_line = scheduler.tick(store, now_sim=lost_at + 1.0)
-    assert second_line == ["truck."]
-    assert second_line != first_line
+    second_lines = _speak_until_quiet(store, lost_at + 1.0, scheduler)
+    assert second_lines == [LOOK, "truck."]
+    assert second_lines[-1:] != first_line
 
-    # The CONTACT_CLASSIFICATION_CHANGED event is still live (only one
-    # thing is spoken per `tick()` call, and occupancy from the line just
-    # spoken must clear first) -- untouched by the signature gate (that
-    # gate only ever sees `CONTACT_DETECTED`/`CONTACT_REACQUIRED`), so it
-    # speaks on its own next turn regardless of what the reacquired line
-    # above already said. Still well within `CALLOUT_MAX_AGE_S` of the
-    # event's own `t_sim` (`lost_at + 1.0`).
-    third_line = scheduler.tick(store, now_sim=lost_at + 4.6)
-    assert third_line == ["unit is truck."]
+    # The CONTACT_CLASSIFICATION_CHANGED event was said by the look's
+    # report and acknowledged with it (BL-B186): no "unit is truck." after.
+    assert scheduler.tick(store, now_sim=lost_at + 9.0) == []
 
 
 def test_first_detection_is_never_suppressed() -> None:
@@ -1970,7 +1976,7 @@ def test_first_detection_is_never_suppressed() -> None:
     )
     store.tick(now_sim=0.0)
 
-    assert scheduler.tick(store, now_sim=0.0) == ["truck."]
+    assert _speak_until_quiet(store, 0.0, scheduler) == [LOOK, "truck."]
 
 
 # --- group disclosure wiring -------------------------------------------------
@@ -2057,98 +2063,34 @@ def test_fresh_cohering_trio_speaks_one_group_line_and_acknowledges_all_members(
     _cohering_group(store)
     scheduler = CalloutScheduler()
 
-    spoken = scheduler.tick(store, now_sim=0.0)
+    spoken = _speak_until_quiet(store, 0.0, scheduler)
 
-    assert spoken == ["Group."]
+    assert spoken == [LOOKS, "Group, three contacts."]
     assert store.unacknowledged_events == []
 
 
-def test_grouped_contacts_own_classification_changed_still_speaks_on_its_own() -> None:
-    """The "deliberately untouched" carve-out: a grouped contact's
-    `CONTACT_CLASSIFICATION_CHANGED` still fires and speaks on its own tick,
-    even while grouped -- only `CONTACT_DETECTED`/`CONTACT_REACQUIRED` are
-    gated on group membership.
-
-    Refines one member's belief directly (`Contact.classification`) rather
-    than via a second `store.ingest` -- a re-detection this close to two
-    *other* now-compatible (still-undifferentiated) group members is
-    genuinely ambiguous under `belief.association_over_time`'s spatial
-    gate (confirmed directly: `passes_gate` returns `True` against all
-    three, even hundreds of metres apart, because a fresh presence-level
-    percept's covariance is wide), and `ContactStore.ingest` correctly
-    refuses to guess which one it means -- it would found a *fourth*
-    contact instead of refining one of the three, which is not what this
-    test is isolating. Mutating belief directly sidesteps that unrelated
-    association question and drives `ContactStore.tick`'s own before/after
-    `last_emitted_classification` comparison exactly as a resolved
-    association would."""
+def test_group_stays_silent_after_its_report_when_a_member_is_identified() -> None:
+    """BL-B186: after a group's report, a member identified later is not
+    news -- neither a group line nor the member's own identification
+    line. "report" gives the current picture on demand."""
     store = ContactStore()
     _cohering_group(store)
     scheduler = CalloutScheduler()
-    assert scheduler.tick(store, now_sim=0.0) == ["Group."]
-
-    refined_id = store.contacts[0].id
-    store.contacts[0].classification = new_classification_belief(
-        value="OP_TRUCK", level=SpecificityLevel.CLASS, established_sim=1.0
-    )
-    store.tick(now_sim=1.0)
-    classification_events = [
-        e
-        for e in store.unacknowledged_events
-        if e.kind == "CONTACT_CLASSIFICATION_CHANGED"
+    assert _speak_until_quiet(store, 0.0, scheduler) == [
+        LOOKS,
+        "Group, three contacts.",
     ]
-    assert len(classification_events) == 1
-    assert classification_events[0].contact_id == refined_id
-
-    # Both the group's own now-changed composition and the classification
-    # event are live candidates this tick (the group's composition changing
-    # is exactly what a refined member is expected to do, per `belief.
-    # groups`' own docstring); which one wins *this* tick's priority
-    # contest is not guaranteed (both tuples tie on every key but recency,
-    # and that tie is an artefact of timing, not a rule) -- what this test
-    # pins is that the classification event is never dropped for being
-    # grouped: across two ticks (enough sim time for whichever wins the
-    # first to clear its own speaking budget), both lines are eventually
-    # heard.
-    spoken = scheduler.tick(store, now_sim=2.0) + scheduler.tick(store, now_sim=8.0)
-    assert "unit is truck." in spoken
-    assert store.unacknowledged_events == []
-
-
-def test_progressive_disclosure_silent_until_composition_changes() -> None:
-    """After a group's line is spoken once, an unchanged tick stays silent;
-    a composition change re-triggers it."""
-    store = ContactStore()
-    _cohering_group(store)
-    scheduler = CalloutScheduler()
-    assert scheduler.tick(store, now_sim=0.0) == ["Group."]
-
-    # Nothing changed -- a later tick (well past occupancy) must stay
-    # silent rather than re-speaking the identical group line.
     assert scheduler.tick(store, now_sim=5.0) == []
 
-    # A member's classification refines past `presence` -- the composition
-    # clause now differs from the stored signature ("Group."), which is
-    # exactly the live trigger this test needs. Mutated directly rather
-    # than via a second `store.ingest`, for the same spatial-gate-
-    # ambiguity reason `test_grouped_contacts_own_classification_changed_
-    # still_speaks_on_its_own`'s own docstring explains.
     store.contacts[0].classification = new_classification_belief(
         value="OP_TRUCK", level=SpecificityLevel.CLASS, established_sim=6.0
     )
     store.tick(now_sim=6.0)
-
-    # Both the classification event and the group's own changed line are
-    # live; drain across enough ticks that whichever wins first clears its
-    # own speaking budget, then confirm the group's line (not "Group.")
-    # was heard somewhere in there.
-    spoken = (
-        scheduler.tick(store, now_sim=7.0)
-        + scheduler.tick(store, now_sim=13.0)
-        + scheduler.tick(store, now_sim=20.0)
+    assert any(
+        e.kind == "CONTACT_CLASSIFICATION_CHANGED" for e in store.unacknowledged_events
     )
-    assert "Group." not in spoken
-    assert any(line for line in spoken)
+
+    assert _speak_until_quiet(store, 7.0, scheduler) == []
 
 
 def test_opening_range_alone_does_not_re_speak_the_group(
@@ -2172,9 +2114,9 @@ def test_opening_range_alone_does_not_re_speak_the_group(
     store = ContactStore()
     _cohering_group(store)
     scheduler = CalloutScheduler()
-    first = scheduler.tick(store, now_sim=0.0, enrichment=near_enrichment)
-    assert first != []
-    assert first[0].startswith("Group,")
+    first = _speak_until_quiet(store, 0.0, scheduler, enrichment=near_enrichment)
+    assert len(first) == 2
+    assert first[1].startswith("Group,")
 
     store.tick(now_sim=5.0)
     far_enrichment = EnrichmentContext(
@@ -2211,17 +2153,15 @@ def test_two_groups_changed_in_the_same_tick_one_speaks_the_other_stays_live() -
     assert len(store.groups) == 2
     scheduler = CalloutScheduler()
 
-    first = scheduler.tick(store, now_sim=0.0)
-    assert first == ["Group."]
+    assert scheduler.tick(store, now_sim=0.0) == [LOOKS]
+    assert scheduler.tick(store, now_sim=scheduler.busy_until_sim) == [
+        "Group, three contacts."
+    ]
 
-    # Both groups are still undifferentiated -- both render "Group.",
-    # identical to the winner's own already-spoken signature, so the loser
-    # from this tick is not "still live" in the sense of having a
-    # different pending line; it is simply not yet marked spoken. Confirm
-    # exactly one `Group.mark_spoken` occurred (one group's `last_spoken_
-    # signature` is now set, the other's is still `None`).
+    # One look at a time: one group's report is marked spoken, the other
+    # still waits for its own look.
     signatures = [g.last_spoken_signature for g in store.groups]
-    assert signatures.count("Group.") == 1
+    assert signatures.count("Group, three contacts.") == 1
     assert signatures.count(None) == 1
 
 
@@ -2248,7 +2188,7 @@ def _watched_cohering_group_that_starts_moving(
     tick`'s own `last_emitted_motion` comparison exactly as a resolved
     association would."""
     member_ids = _cohering_group(store, n=n, apparent_motion=None)
-    CalloutScheduler().tick(store, now_sim=0.0)  # drain the group's own line
+    _speak_until_quiet(store, 0.0)  # drain the group's own line
     for member_id in member_ids:
         set_attention(store, member_id, "watch")
     for contact in store.contacts:
@@ -2377,7 +2317,7 @@ def test_a_watched_peer_still_speaks_when_the_groups_keeper_is_unwatched() -> No
     Asserted below rather than assumed."""
     store = ContactStore()
     member_ids = _cohering_group(store, n=3, apparent_motion=None)
-    CalloutScheduler().tick(store, now_sim=0.0)  # drain the group's own line
+    _speak_until_quiet(store, 0.0)  # drain the group's own line
     belief_group = store.groups[0]
     unwatched_id = min(belief_group.member_contact_ids)
     watched_ids = sorted(set(member_ids) - {unwatched_id})
@@ -2445,7 +2385,7 @@ def test_ungrouped_singleton_output_is_byte_identical() -> None:
     )
     store.tick(now_sim=0.0)
 
-    assert scheduler.tick(store, now_sim=0.0) == ["truck."]
+    assert _speak_until_quiet(store, 0.0, scheduler) == [LOOK, "truck."]
 
 
 # --- The no-omniscience gate at the *speech* choke point ---------------------
@@ -2546,7 +2486,7 @@ def test_classification_change_still_speaks_about_an_observable_bearing() -> Non
     store = _store_with_one_presence_contact()
     store.tick(now_sim=0.0, ownship=_ownship_heading(_HEADING_CONTACT_AHEAD))
     scheduler = CalloutScheduler()
-    assert scheduler.tick(store, now_sim=0.0) == ["ground."]
+    assert _speak_until_quiet(store, 0.0, scheduler) == [LOOK, "ground."]
 
     _refine_classification(store, t_sim=1.0)
     store.tick(now_sim=1.0, ownship=_ownship_heading(_HEADING_CONTACT_AHEAD, t_sim=1.0))
@@ -2563,7 +2503,7 @@ def test_classification_change_speaks_inside_the_observability_grace_window() ->
     store = _store_with_one_presence_contact()
     store.tick(now_sim=0.0, ownship=_ownship_heading(_HEADING_CONTACT_AHEAD))
     scheduler = CalloutScheduler()
-    assert scheduler.tick(store, now_sim=0.0) == ["ground."]
+    assert _speak_until_quiet(store, 0.0, scheduler) == [LOOK, "ground."]
 
     inside_grace = CALLOUT_OBSERVABILITY_GRACE_S / 2.0
     _refine_classification(store, t_sim=inside_grace)
@@ -2586,7 +2526,7 @@ def test_classification_change_masked_past_the_grace_window_is_deferred_not_lost
     store = _store_with_one_presence_contact()
     store.tick(now_sim=0.0, ownship=_ownship_heading(_HEADING_CONTACT_AHEAD))
     scheduler = CalloutScheduler()
-    assert scheduler.tick(store, now_sim=0.0) == ["ground."]
+    assert _speak_until_quiet(store, 0.0, scheduler) == [LOOK, "ground."]
 
     masked_at = 2.0 * CALLOUT_OBSERVABILITY_GRACE_S
     _refine_classification(store, t_sim=masked_at)
@@ -2634,7 +2574,7 @@ def test_group_disclosure_speaks_when_any_one_member_is_observable() -> None:
     assert observable_member is not None
     observable_member.last_observable_sim = 0.0
 
-    assert CalloutScheduler().tick(store, now_sim=0.0) == ["Group."]
+    assert _speak_until_quiet(store, 0.0, None) == [LOOKS, "Group, three contacts."]
 
 
 def test_observability_gate_is_a_no_op_for_a_store_never_ticked_with_ownship() -> None:
@@ -2650,7 +2590,7 @@ def test_observability_gate_is_a_no_op_for_a_store_never_ticked_with_ownship() -
 
     assert contact.last_observable_sim is None
     assert store.callout_observable(contact, now_sim=0.0)
-    assert CalloutScheduler().tick(store, now_sim=0.0) == ["Group."]
+    assert _speak_until_quiet(store, 0.0, None) == [LOOKS, "Group, three contacts."]
 
 
 def test_masked_event_is_retired_once_it_outlives_the_candidate_max_age() -> None:
@@ -2665,7 +2605,7 @@ def test_masked_event_is_retired_once_it_outlives_the_candidate_max_age() -> Non
     store = _store_with_one_presence_contact()
     store.tick(now_sim=0.0, ownship=_ownship_heading(_HEADING_CONTACT_AHEAD))
     scheduler = CalloutScheduler()
-    assert scheduler.tick(store, now_sim=0.0) == ["ground."]
+    assert _speak_until_quiet(store, 0.0, scheduler) == [LOOK, "ground."]
 
     masked_at = 2.0 * CALLOUT_OBSERVABILITY_GRACE_S
     _refine_classification(store, t_sim=masked_at)
@@ -2818,7 +2758,7 @@ def test_engagement_change_is_silent_about_leaving_a_masked_envelope() -> None:
     scheduler = CalloutScheduler()
 
     # Astern throughout (heading 180 against a contact at +x), and inside
-    # the envelope at range 1000 < 2408 -- the entering transition, which
+    # the envelope at range 1000 < 3408 -- the entering transition, which
     # is exempt and does speak.
     store.tick(
         now_sim=0.0,
@@ -2830,12 +2770,12 @@ def test_engagement_change_is_silent_about_leaving_a_masked_envelope() -> None:
     # Past `EVENT_COOLDOWN_S` (15) and `WATCH_REPORT_MIN_GAP_S` (8) so
     # neither suppresses the leaving event, and well past `CALLOUT_MAX_
     # AGE_S` so the gated `CONTACT_DETECTED` is retired rather than
-    # competing. Range now 4000 > `2408 * ENGAGEMENT_LEAVING_HYSTERESIS`
-    # (3612), still astern.
+    # competing. Range now 6000 > `(2408 + DANGER_NEAR_MARGIN_M) *
+    # ENGAGEMENT_LEAVING_HYSTERESIS` (5112), still astern.
     left_at = 2.0 * CALLOUT_MAX_AGE_S
     store.tick(
         now_sim=left_at,
-        ownship=_threat_ownship(x=-3000.0, heading_true_deg=180.0, t_sim=left_at),
+        ownship=_threat_ownship(x=-5000.0, heading_true_deg=180.0, t_sim=left_at),
     )
 
     assert any(
@@ -2930,7 +2870,10 @@ def test_hold_routine_defers_a_routine_event_and_speaks_it_once_cleared() -> Non
     # Deferred, not consumed -- still there for the poll the hold lifts.
     assert len(store.unacknowledged_events) == 1
 
-    assert scheduler.tick(store, now_sim=1.0, hold_routine=False) == ["truck."]
+    assert _speak_until_quiet(store, 1.0, scheduler, hold_routine=False) == [
+        LOOK,
+        "truck.",
+    ]
 
 
 def test_hold_routine_still_lets_taking_fire_through(
@@ -3138,7 +3081,7 @@ def test_held_callout_is_deferred_past_callout_max_age_s_and_still_speaks_on_rel
     assert len(store.unacknowledged_events) == 1
 
     store.release_check(b_id, now_sim=past_deadline)
-    assert scheduler.tick(store, now_sim=past_deadline) == ["Ural truck."]
+    assert _speak_until_quiet(store, past_deadline, scheduler) == [LOOK, "Ural truck."]
 
 
 def test_believed_distinct_pair_is_exempt_from_merge_echo_suppression() -> None:
@@ -3156,7 +3099,7 @@ def test_believed_distinct_pair_is_exempt_from_merge_echo_suppression() -> None:
     store.tick(now_sim=0.0)
     a_id = store.contacts[0].id
     scheduler = CalloutScheduler()
-    assert scheduler.tick(store, now_sim=0.0) == ["Ural truck."]
+    assert _speak_until_quiet(store, 0.0, scheduler) == [LOOK, "Ural truck."]
 
     # C founds fresh at t=6 (too far from A, range 3900 vs 3000, to pass
     # the spatial gate at all -- `passes_gate` is `False` here) but is
@@ -3172,4 +3115,148 @@ def test_believed_distinct_pair_is_exempt_from_merge_echo_suppression() -> None:
 
     store.record_believed_distinct(a_id, c_id)
 
-    assert scheduler.tick(store, now_sim=9.0) == ["Ural truck."]
+    assert _speak_until_quiet(store, 9.0, scheduler) == [LOOK, "Ural truck."]
+
+
+# --- the deliberate look (BL-B186) --------------------------------------------
+
+
+def test_look_holds_the_report_while_the_optics_are_not_done() -> None:
+    """While the optics still have covered contacts pending, the look stays
+    open and silent; once nothing is pending, the whole report comes."""
+    store = ContactStore()
+    member_ids = _cohering_group(store)
+    scheduler = CalloutScheduler()
+
+    assert scheduler.tick(store, now_sim=0.0) == [LOOKS]
+    assert scheduler.look_contact_ids(store, 0.0) == frozenset(member_ids)
+    pending = frozenset(member_ids[:1])
+    assert scheduler.tick(store, now_sim=5.0, look_pending_ids=pending) == []
+    assert scheduler.look_contact_ids(store, 5.0) == frozenset(member_ids)
+
+    assert scheduler.tick(store, now_sim=6.0, look_pending_ids=frozenset()) == [
+        "Group, three contacts."
+    ]
+    assert scheduler.look_contact_ids(store, 6.0) == frozenset()
+
+
+def test_look_reports_what_it_has_at_the_cap() -> None:
+    """BL-B186 U1: a look that never resolves is reported at `LOOK_CAP_S`."""
+    store = ContactStore()
+    member_ids = _cohering_group(store)
+    scheduler = CalloutScheduler()
+    pending = frozenset(member_ids)
+
+    assert scheduler.tick(store, now_sim=0.0, look_pending_ids=pending) == [LOOKS]
+    assert scheduler.tick(store, LOOK_CAP_S - 0.5, look_pending_ids=pending) == []
+    assert scheduler.tick(store, LOOK_CAP_S, look_pending_ids=pending) == [
+        "Group, three contacts."
+    ]
+
+
+def test_new_contact_elsewhere_waits_for_the_look_and_is_not_lost() -> None:
+    """One look at a time: a contact seen elsewhere during a long look is
+    looked at after it, even when the look outlasted `CALLOUT_MAX_AGE_S`."""
+    store = ContactStore()
+    member_ids = _cohering_group(store)
+    scheduler = CalloutScheduler()
+    pending = frozenset(member_ids)
+    assert scheduler.tick(store, now_sim=0.0, look_pending_ids=pending) == [LOOKS]
+
+    store.ingest(
+        [_br_observation(obs_id="OBS_FAR", t_sim=1.0, bearing_deg=180.0)],
+        now_sim=1.0,
+    )
+    store.tick(now_sim=1.0)
+    assert scheduler.tick(store, now_sim=5.0, look_pending_ids=pending) == []
+
+    spoken = _speak_until_quiet(store, LOOK_CAP_S, scheduler)
+    assert spoken == ["Group, three contacts.", LOOK, "Ural truck."]
+
+
+def test_group_that_grew_a_lot_is_looked_at_and_reported_again() -> None:
+    """BL-B186 U4: a reported pair doubling to four is news."""
+    store = ContactStore()
+    _cohering_group(store, n=2)
+    scheduler = CalloutScheduler()
+    assert _speak_until_quiet(store, 0.0, scheduler) == [LOOKS, "Group, two contacts."]
+
+    _cohering_group(store, now_sim=10.0, n=4, obs_prefix="OBS_MORE")
+    assert len(store.groups) == 1
+    assert _speak_until_quiet(store, 10.0, scheduler) == [
+        LOOKS,
+        "Group, four contacts.",
+    ]
+
+
+def test_close_unwatched_threat_gets_danger_at_once_and_no_look() -> None:
+    """BL-B186: a close AAA is called at once, no "looking", and the danger
+    line stands as its report -- nothing follows it."""
+    store = ContactStore()
+    store.ingest(
+        [
+            _observation(
+                obs_id="OBS_1",
+                t_sim=0.0,
+                classification_raw="ZU-23-3 Sergey",
+                classification_level=3,
+            )
+        ],
+        now_sim=0.0,
+    )
+    store.tick(now_sim=0.0, ownship=_ownship())
+
+    assert _speak_until_quiet(store, 0.0) == ["Danger, ZU-23-3 Sergey."]
+
+
+def test_danger_preempts_an_open_look() -> None:
+    """The look holds its contacts' lines, but never the danger cue."""
+    store = ContactStore()
+    member_ids = _cohering_group(store)
+    scheduler = CalloutScheduler()
+    pending = frozenset(member_ids)
+    assert scheduler.tick(store, now_sim=0.0, look_pending_ids=pending) == [LOOKS]
+
+    store.ingest(
+        [
+            _observation(
+                obs_id="OBS_AAA",
+                t_sim=5.0,
+                classification_raw="ZU-23-3 Sergey",
+                classification_level=3,
+                dwp_x=1500.0,
+                dwp_z=1500.0,
+            )
+        ],
+        now_sim=5.0,
+    )
+    store.tick(now_sim=5.0, ownship=_ownship())
+
+    assert scheduler.tick(store, now_sim=5.0, look_pending_ids=pending) == [
+        "Danger, ZU-23-3 Sergey."
+    ]
+
+
+def test_danger_is_called_for_a_gun_beside_a_watched_truck() -> None:
+    """A group's watched keeper must not swallow its gun's "Danger" line."""
+    store = ContactStore()
+    store.ingest(
+        [
+            _observation(
+                obs_id=f"OBS_{i}",
+                t_sim=0.0,
+                classification_raw=raw,
+                classification_level=3,
+                ownship_x=float(i) * 5.0,
+            )
+            for i, raw in enumerate(("Ural-375", "Ural-375", "ZU-23-3 Sergey"))
+        ],
+        now_sim=0.0,
+    )
+    store.tick(now_sim=0.0)
+    assert len(store.groups) == 1
+    set_attention(store, store.contacts[0].id, "watch")
+    store.tick(now_sim=1.0, ownship=_ownship())
+
+    lines = _speak_until_quiet(store, 1.0)
+    assert "Danger, ZU-23-3 Sergey." in lines
