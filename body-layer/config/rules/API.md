@@ -58,7 +58,7 @@ Formats a number for digit-by-digit readback, e.g. `315` becomes `"3 1 5"`.
 
 - `n` — finite number.
 
-**Returns** A string.
+**Returns** A string. Fractions are truncated toward zero before formatting.
 
 ## Parameters
 
@@ -90,7 +90,7 @@ Each reader takes zero arguments and reports the simulated crew’s current stat
 
 ### `param.hover_end()`
 
-**Returns** why the last mode-1 hover goal ended without a command: `"floor"` (a move down reached its stop), `"pedal"` (the speed-up for control), `"mode"` (park, unpark or a handover), or `nil`.
+**Returns** The most recent hover end reason as a string, or `nil`. Values are `"floor"` (descent reached its stop height), `"hold"` (hold command), `"speed"` (speed goal above the hover boundary), `"pedal"` (speed-up for control) and `"mode"` (park, unpark or handover).
 
 ### `param.mission_phase()`
 
@@ -267,7 +267,7 @@ Marks a point offset from a mark, using grid north in the origin’s UTM zone.
 
 ### `mark.from_waypoint(origin_index, bearing_deg, distance_m)`
 
-Marks a point offset from a mission waypoint.
+Marks a point offset from a mission waypoint using grid north.
 
 - `origin_index` — waypoint number (integer 0–9999).
 - `bearing_deg` — grid bearing (integer 0–359).
@@ -323,7 +323,7 @@ Steers toward a mark until overflight, then holds heading.
 
 - `index` — mark number (integer 1–9999).
 
-**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, when steering is needed).
+**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, 0 when already there).
 
 ### `mark.send_to(index, recipient)`
 
@@ -354,7 +354,7 @@ Steers toward one waypoint until overflight, then holds heading.
 
 - `index` — waypoint number (integer 0–9999).
 
-**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, when steering is needed).
+**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, 0 when already there).
 
 ## Flight
 
@@ -394,7 +394,7 @@ Sets the speed hold.
 
 Sets the maximum speed hold.
 
-**Returns** An action result.
+**Returns** An action result. In mode 1 it also contains `is_max = true` and `speed_kmh` (integer IAS in km/h).
 
 ### `flight.step_speed(sign)`
 
@@ -597,7 +597,7 @@ Presses the operator’s Fire Shturm button. Requires speech rule ID `launch`.
 
 ## Scans and reports
 
-A new scan replaces the previous scan or sight look. Scans can refuse with `ON_GROUND`. For a point scan plus sight look, call the scan first.
+Scan actions in this section supersede the previous scan or sight look. Scans can refuse with `ON_GROUND`. For a point scan plus sight look, call the scan first.
 
 ### `scan.relative(direction)`
 
@@ -605,7 +605,7 @@ Starts a standing relative scan.
 
 - `direction` — `"left"`, `"right"`, `"ahead"` or `"full"`.
 
-**Returns** An action result.
+**Returns** An action result with `direction` (an empty string).
 
 ### `scan.sector(direction)`
 
@@ -613,7 +613,7 @@ Starts a standing compass-sector scan.
 
 - `direction` — one of the eight compass words (lowercase string).
 
-**Returns** An action result.
+**Returns** An action result with `direction` (the compass word).
 
 ### `scan.clock(hour)`
 
@@ -621,7 +621,7 @@ Starts a forward clock-sector scan.
 
 - `hour` — integer 8–12 or 1–4.
 
-**Returns** An action result.
+**Returns** An action result with `direction` (an empty string).
 
 ### `scan.bearing(bearing_degrees)`
 
@@ -635,7 +635,7 @@ Scans the compass sector nearest the requested bearing.
 
 Scans the HUD box.
 
-**Returns** An action result.
+**Returns** An action result with `direction` (an empty string).
 
 ### `report.contacts([descriptor [, clock [, sector [, relative [, band]]]]])`
 
