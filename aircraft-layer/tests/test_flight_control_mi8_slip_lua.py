@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 from test_flight_control_lua import _run
-from test_flight_control_mi8_cyclic_stillness_lua import _CONFIGURE_MI8, _PLANT
+from test_flight_control_mi8_write_bias_closed_loop_lua import _CONFIGURE_MI8, _PLANT
 
 _YAW = """
 local beta, course = __BETA0__, 0.0

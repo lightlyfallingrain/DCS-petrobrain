@@ -563,12 +563,8 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     """Each in-flight one-law key exists in the shipped profile as a number, and the shipped
     value sits inside the key's bounds (so `reset` returns to a value the aid would accept).
 
-    Checked against the Mi-8MT's own profile, not the Mi-24P's: BL-21 stage 3's 15 move-and-hold
-    cyclic keys (`cyclic_hold` and its own tuning) are Mi-8-only -- the Mi-24P keeps flying the
-    unmodified continuous law and never reads them, so they are absent from its own `one_law`
-    block by design (dynamic-table `set`/`reset` on it is still a harmless no-op, not a crash).
-    The Mi-8MT's own block carries every pre-existing key too, so this still covers all of
-    them."""
+    Checked against the Mi-8MT's own profile, not the Mi-24P's -- it carries every pre-existing
+    key too, so this still covers both aircraft."""
     lua = _lua_executable()
     if lua is None:
         pytest.skip("no Lua interpreter on PATH")
@@ -590,13 +586,10 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # top-level values, `ONE_LAW_SHARED_KEYS`), and 2 of amendment 15 (1.26 D15-7:
     # `yaw_out_fast_s`, `ped_margin_floor`), and 5 of amendment 16 (1.27 D16-6/D16-7:
     # `break_clear_agl_m`, `break_loss_max_m`, `break_arrest_mps2`, `break_spare`,
-    # `lift_short_test`). BL-B162 took out the six stage switches. And 15 of BL-21 stage 3
-    # (`cyclic_hold`, `cyc_k_hdg`, `cyc_lead_hdg`, `cyc_k_spd`, `cyc_lead_spd`, `cyc_a_max`,
-    # `cyc_nose`, `cyc_lvl_tau`, `band_p`, `band_r`, `still_p`, `still_r`, `settle_p`,
-    # `settle_r`, `cyclic_big_band_mult` -- the move-and-hold cyclic's own switch and tuning,
-    # Mi-8-only; `cyclic_hold_table_p`/`_r` are lookup tables, not bounded scalars, so they are
-    # not `ONE_LAW_KEYS` entries).
-    assert len(keys) == 58
+    # `lift_short_test`). BL-B162 took out the six stage switches. BL-21 stage 3 added 15
+    # move-and-hold cyclic keys (Mi-8-only) and later removed them again, the owner having
+    # chosen the continuous law for the Mi-8.
+    assert len(keys) == 43
     script = f"""
 local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-8MT"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do

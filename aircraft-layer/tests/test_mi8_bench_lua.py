@@ -52,12 +52,14 @@ def _mi8_limits_from_body_layer() -> dict[str, float]:
         ],
         "vrs_max_descent_mps": fc["VRS_MAX_DESCENT_MPS_BY_TYPE"]["Mi-8MT"],
         "vrs_tight_max_descent_mps": fc["VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE"]["Mi-8MT"],
-        # BL-21 stage 3, point 6: the Mi-8's own turn bank limit (30, not the
-        # Mi-24P's 20) -- missing here left every bank-hold/move-and-hold case
-        # clamped to the Mi-24P's figure, which saturated the heading branch's
-        # own wanted bank mid-roll-in and rang a 30 deg turn for tens of
-        # seconds instead of the ~8 s the real limit gives it (found on the
-        # bench; `MAX_TURN_BANK_DEG_BY_TYPE` in body-layer).
+        # BL-21 stage 3, point 6: the Mi-8's own turn bank limit (22, not the
+        # Mi-24P's 20) -- missing here left every bank-hold case clamped to
+        # the Mi-24P's figure, which saturated the heading branch's own
+        # wanted bank mid-roll-in and rang a 30 deg turn for tens of seconds
+        # instead of the ~8 s the real limit gives it (found on the bench;
+        # `MAX_TURN_BANK_DEG_BY_TYPE` in body-layer). Lowered from the first
+        # flown value (30) to 22 once the owner flew it and chose 20-25 deg
+        # for normal turns.
         "max_turn_bank_deg": fc["MAX_TURN_BANK_DEG_BY_TYPE"]["Mi-8MT"],
     }
 
@@ -200,41 +202,16 @@ function mi8_opts(v_kmh, response, extra)
     for k, v in pairs(extra or {{}}) do opts[k] = v end
     return opts
 end
--- Counts a "move" as a step where either axis's `cyc.target_u` changed from the previous step --
--- the move-and-hold LAW's own decision to move the stick, not the real written output further
--- down the output stage (write-bias commits, rate limiting, `FLIGHT_WOBBLE`): see
--- `test_flight_control_mi8_cyclic_stillness_lua.py` for the real written stick, through the
--- full stage.
-function make_tracker()
-    local prev_s, prev_l = nil, nil
-    local moves, still_steps, total_steps = 0, 0, 0
-    return function(p, state)
-        total_steps = total_steps + 1
-        local cyc, moved = state.cyc, false
-        if cyc ~= nil then
-            if cyc.s ~= nil then
-                if prev_s ~= nil and math.abs(cyc.s.target_u - prev_s) > 1e-6 then moved = true end
-                prev_s = cyc.s.target_u
-            end
-            if cyc.l ~= nil then
-                if prev_l ~= nil and math.abs(cyc.l.target_u - prev_l) > 1e-6 then moved = true end
-                prev_l = cyc.l.target_u
-            end
-        end
-        if moved then moves = moves + 1 else still_steps = still_steps + 1 end
-        return moves, still_steps, total_steps
-    end
-end
--- A heading turn under whichever cyclic law `CFG.cyclic_hold` currently selects (the Mi-8's own
--- default, move-and-hold, unless a case turns it off). Returns the hand-back reason, the time
--- (s) the heading error last stood outside `tol_deg` (nil if it was never inside, i.e. never
--- really turned), the peak bank (deg), the final roll rate (deg/s, near 0 once settled), the
--- lowest rotor RPM (%) and the move count (point 8).
+-- A heading turn under the continuous law. Returns the hand-back reason, the time (s) the
+-- heading error last stood outside `tol_deg` (nil if it was never inside, i.e. never really
+-- turned), the peak bank (deg), the final roll rate (deg/s, near 0 once settled), the lowest
+-- rotor RPM (%) and how far the heading ran past the target in the turn's own direction (deg,
+-- the acceptance document's own "past the heading" -- never negative, 0 if it never reached the
+-- target at all).
 function turn_case(opts, delta_deg, tol_deg, duration_s)
     local target = nil
-    local last_outside, bank_max, final_p, rpm_min = 0.0, -math.huge, nil, math.huge
-    local track = make_tracker()
-    local moves = 0
+    local sign = delta_deg >= 0.0 and 1.0 or -1.0
+    local last_outside, bank_max, final_p, rpm_min, past_deg = 0.0, -math.huge, nil, math.huge, 0.0
     local r = T.run_case(L, S, P, opts,
         function(st, p)
             target = (p.psi + delta_deg) % 360.0
@@ -242,16 +219,15 @@ function turn_case(opts, delta_deg, tol_deg, duration_s)
         end, duration_s,
         function(p, state)
             if math.abs(wrap180(target - p.psi)) > tol_deg then last_outside = p.t end
+            past_deg = math.max(past_deg, sign * wrap180(p.psi - target))
             bank_max = math.max(bank_max, math.abs(p.phi))
             rpm_min = math.min(rpm_min, p.rpm)
             final_p = p.p
-            moves = track(p, state)
         end)
-    return r.handback, last_outside, bank_max, final_p, rpm_min, moves
+    return r.handback, last_outside, bank_max, final_p, rpm_min, past_deg
 end
 -- A commanded speed change (`dv_kmh`). Returns the hand-back reason, the time the IAS error
--- last stood outside `tol_kmh`, the peak nose (deg), the lowest rotor RPM (%) and the move
--- count.
+-- last stood outside `tol_kmh`, the peak nose (deg) and the lowest rotor RPM (%).
 -- `command_kmh` (default `v_kmh + dv_kmh`): the goal actually commanded, when it differs from
 -- the value the tolerance check targets -- review finding 2's "maximum" case commands above the
 -- Mi-8's own ceiling and must be checked against what `speed_goal_bounded` clamps it to, not
@@ -259,28 +235,32 @@ end
 function speed_case(opts, v_kmh, dv_kmh, tol_kmh, duration_s, command_kmh)
     local target = v_kmh + dv_kmh
     local last_outside, nose_max, rpm_min = 0.0, -90.0, math.huge
-    local track = make_tracker()
-    local moves = 0
     local r = T.run_case(L, S, P, opts, goal_of({{ ias_kmh = command_kmh or target }}), duration_s,
-        function(p, state)
-            if math.abs(target - p.V * 3.6) > tol_kmh then last_outside = p.t end
-            nose_max = math.max(nose_max, p.theta)
-            rpm_min = math.min(rpm_min, p.rpm)
-            moves = track(p, state)
-        end)
-    return r.handback, last_outside, nose_max, rpm_min, moves
-end
--- A commanded AGL altitude change (`dh_m`, from 1000 m). Returns the hand-back reason, the time
--- the height error last stood outside `tol_m`, the peak nose (deg) and the lowest rotor RPM.
-function height_case(opts, dh_m, tol_m, duration_s)
-    local last_outside, nose_max, rpm_min = 0.0, -90.0, math.huge
-    local r = T.run_case(L, S, P, opts, goal_of({{ alt_m = 1000.0 + dh_m, alt_ref = "agl" }}), duration_s,
         function(p)
-            if math.abs((1000.0 + dh_m) - p.h) > tol_m then last_outside = p.t end
+            if math.abs(target - p.V * 3.6) > tol_kmh then last_outside = p.t end
             nose_max = math.max(nose_max, p.theta)
             rpm_min = math.min(rpm_min, p.rpm)
         end)
     return r.handback, last_outside, nose_max, rpm_min
+end
+-- A commanded AGL altitude change (`dh_m`, from 1000 m). Returns the hand-back reason, the time
+-- the height error last stood outside `tol_m`, the peak nose (deg), the lowest rotor RPM, the
+-- peak climb/sink rate (m/s, the acceptance document's own metric) and how far the height ran
+-- past the target in the climb/descent's own direction (m, "past" the same way `turn_case`
+-- reports it for heading -- never negative).
+function height_case(opts, dh_m, tol_m, duration_s)
+    local target = 1000.0 + dh_m
+    local sign = dh_m >= 0.0 and 1.0 or -1.0
+    local last_outside, nose_max, rpm_min, rate_max, past_m = 0.0, -90.0, math.huge, 0.0, 0.0
+    local r = T.run_case(L, S, P, opts, goal_of({{ alt_m = target, alt_ref = "agl" }}), duration_s,
+        function(p)
+            if math.abs(target - p.h) > tol_m then last_outside = p.t end
+            nose_max = math.max(nose_max, p.theta)
+            rpm_min = math.min(rpm_min, p.rpm)
+            rate_max = math.max(rate_max, math.abs(p.w))
+            past_m = math.max(past_m, sign * (p.h - target))
+        end)
+    return r.handback, last_outside, nose_max, rpm_min, rate_max, past_m
 end
 -- A heading turn and a speed change together. Returns the hand-back reason, the times each of
 -- the two goals last stood outside its own tolerance, and the peak bank.
@@ -301,38 +281,34 @@ function combo_case(opts, delta_deg, v_kmh, dv_kmh, duration_s)
     return r.handback, hdg_outside, spd_outside, bank_max
 end
 -- A straight, level, no-goal hold for `duration_s` while the plant's own still-stick bank drift
--- (`opts.drift`, off unless given) pulls at it uncorrected -- checks that move-and-hold still
--- catches and corrects it. Returns the hand-back reason, the peak bank, the height drift, the
--- lowest rotor RPM and the move count.
+-- (`opts.drift`, off unless given) pulls at it uncorrected -- checks that the continuous law
+-- still catches and corrects it, without oscillation or stick circling (the acceptance
+-- document's "steady hold" bench case). Returns the hand-back reason, the peak bank, the height
+-- drift and the lowest rotor RPM.
 function drift_case(opts, duration_s)
     local bank_max, h0, h_max, rpm_min = -math.huge, nil, -math.huge, math.huge
-    local track = make_tracker()
-    local moves = 0
     local r = T.run_case(L, S, P, opts, nil, duration_s,
-        function(p, state)
+        function(p)
             h0 = h0 or p.h
             bank_max = math.max(bank_max, math.abs(p.phi))
             h_max = math.max(h_max, math.abs(p.h - h0))
             rpm_min = math.min(rpm_min, p.rpm)
-            moves = track(p, state)
         end)
-    return r.handback, bank_max, h_max, rpm_min, moves
+    return r.handback, bank_max, h_max, rpm_min
 end
 -- A light, one-shot disturbance (`opts.bank_deg`/`opts.nose_deg`, the toy's own `T.new` offset
--- from trim) with no goal: how far move-and-hold lets a small knock stand and whether it costs
--- more than a couple of moves to settle. Returns the hand-back reason, the peak bank, the peak
--- nose and the move count.
-function gust_case(opts, duration_s)
-    local bank_max, nose_max = -math.huge, -90.0
-    local track = make_tracker()
-    local moves = 0
+-- from trim) with no goal: how far the continuous law lets a small knock stand and how quickly
+-- (s) it recovers the bank to within `tol_deg` of level and holds it there. Returns the
+-- hand-back reason, the peak bank, the peak nose and that recovery time.
+function gust_case(opts, duration_s, tol_deg)
+    local bank_max, nose_max, last_outside = -math.huge, -90.0, 0.0
     local r = T.run_case(L, S, P, opts, nil, duration_s,
-        function(p, state)
+        function(p)
             bank_max = math.max(bank_max, math.abs(p.phi))
             nose_max = math.max(nose_max, p.theta)
-            moves = track(p, state)
+            if math.abs(p.phi) > tol_deg then last_outside = p.t end
         end)
-    return r.handback, bank_max, nose_max, moves
+    return r.handback, bank_max, nose_max, last_outside
 end
 """
 
@@ -378,7 +354,7 @@ def test_mi8_limits_are_the_mi8s_own_not_the_mi24ps() -> None:
         "retreating_blade_stall_ias_kmh": 250.0,
         "vrs_max_descent_mps": 3.0,
         "vrs_tight_max_descent_mps": 1.5,
-        "max_turn_bank_deg": 30.0,
+        "max_turn_bank_deg": 22.0,
     }
 
 
@@ -391,17 +367,14 @@ def test_mi8_limits_are_the_mi8s_own_not_the_mi24ps() -> None:
 def test_point1_settle_term_moves_bank_with_no_hunting_or_handback(
     v_kmh: float,
 ) -> None:
-    """BL-21 stage 3 (cyclic move-and-hold): this finding is about the CONTINUOUS law's own
-    bank solve (`theta_star`/`phi_star`/`M.direction`), which the Mi-8's own default (`cyclic_
-    hold=1`) no longer flies on pitch/roll -- `CFG.cyclic_hold = 0.0` below pins this case to that
-    still-reachable fallback (point 5's debug-API switch) so the finding stays checked. A heading
-    hold through a 60 deg turn and a speed/height change, once with the law alone (no settle term
-    -- the law carries none) and once with the toy plant's own stand-in for the aircraft's
-    measured settle-to-attitude stacked on top. Both must converge (final roll rate near zero, no
-    hand-back); the settle term's own effect on peak bank is the finding."""
+    """This finding is about the continuous law's own bank solve (`theta_star`/`phi_star`/`M.
+    direction`), the only law the Mi-8 flies. A heading hold through a 60 deg turn and a
+    speed/height change, once with the law alone (no settle term -- the law carries none) and
+    once with the toy plant's own stand-in for the aircraft's measured settle-to-attitude stacked
+    on top. Both must converge (final roll rate near zero, no hand-back); the settle term's own
+    effect on peak bank is the finding."""
     out = _run(
         f"""
-CFG.cyclic_hold = 0.0
 local function turn_case(extra)
     local opts = {{ v_kmh = {v_kmh}, c = 0.3, h_m = 1000.0, limits = MI8_LIMITS }}
     for k, v in pairs(extra or {{}}) do opts[k] = v end
@@ -429,9 +402,7 @@ print(tostring(hb0), show(bank0), show(final0), tostring(hb1), show(bank1), show
     assert final0 is not None and abs(final0) < 0.01
     assert final1 is not None and abs(final1) < 0.01
     assert bank0 is not None and bank1 is not None
-    # Observed: 1.728/0.349/0.320 deg at 100/150/200 km/h (raised from an earlier run under the
-    # Mi-24P's own 20 deg bank limit, point 6's 30 deg fix since filled in below) -- bounded
-    # generously rather than silently tightened to force a pass.
+    # Bounded generously rather than silently tightened to force a pass.
     assert abs(bank1 - bank0) <= 2.0, (v_kmh, bank0, bank1)
 
 
@@ -442,16 +413,13 @@ print(tostring(hb0), show(bank0), show(final0), tostring(hb1), show(bank1), show
 
 @pytest.mark.parametrize("v_kmh", [100.0, 150.0, 200.0])
 def test_flat_a_r_mismatch_against_measured_roll_authority(v_kmh: float) -> None:
-    """BL-21 stage 3 (cyclic move-and-hold): the flat `a_r` model this mismatches only feeds
-    the CONTINUOUS law's own roll solve, which the Mi-8's own default no longer flies --
-    `CFG.cyclic_hold = 0.0` pins this case to that still-reachable fallback (point 5) so the
-    finding stays checked. Same turn, but the plant flies the third flight's own measured total
-    gain by speed (`TRUE_GP`/`TRUE_GR`) while the law still plans against its own profile -- the
+    """The flat `a_r` model this mismatches feeds the continuous law's own roll solve, the only
+    law the Mi-8 flies. Same turn, but the plant flies the third flight's own measured total gain
+    by speed (`TRUE_GP`/`TRUE_GR`) while the law still plans against its own profile -- the
     real-aircraft-vs-model mismatch the flat roll model leaves open. Reports bank overshoot and
     settling so a first flight's margin can be judged without changing the law here."""
     out = _run(
         f"""
-CFG.cyclic_hold = 0.0
 local bank_max, final_p = -math.huge, nil
 local r = T.run_case(L, S, P,
     {{ v_kmh = {v_kmh}, c = 0.3, h_m = 1000.0, limits = MI8_LIMITS,
@@ -471,12 +439,11 @@ print(tostring(r.handback), show(bank_max), show(final_p))
     handback, bank_max, final_p = out[0], _num(out[1]), _num(out[2])
     assert handback == "nil", (v_kmh, bank_max)
     assert final_p is not None and abs(final_p) < 0.01, (v_kmh, "did not settle")
-    # Observed bank_max: 23.075/26.087/25.818 deg at 100/150/200 (raised from an earlier run
-    # under the Mi-24P's own 20 deg bank limit, point 6's 30 deg fix since filled in below) --
-    # within 0.3 deg of the no-mismatch baseline (23.004/26.224/25.938) despite a +84/-36/-48
-    # deg/s^2 raw gain error: the closed loop absorbs it here. Bounded generously since this is a
-    # finding to report, not a pass/fail gate on the flat model's acceptability.
-    assert bank_max is not None and bank_max <= 27.0, (v_kmh, bank_max)
+    # Observed bank_max: 20.24/20.56/18.34 deg at 100/150/200 (the Mi-8's own 22 deg bank limit,
+    # lowered from 30 once the owner flew it and chose 20-25 deg for normal turns, clamps this
+    # well before the +84/-36/-48 deg/s^2 raw gain error could show through). Bounded generously
+    # since this is a finding to report, not a pass/fail gate on the flat model's acceptability.
+    assert bank_max is not None and bank_max <= 22.0, (v_kmh, bank_max)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -485,12 +452,10 @@ print(tostring(r.handback), show(bank_max), show(final_p))
 
 
 def _rpm_floor_case(rpm_by_c: str, v_kmh: float, c0: float) -> tuple[str, float, float]:
-    # BL-21 stage 3 (cyclic move-and-hold): the Mi-8's own pitch/roll now fly move-and-hold,
-    # which (like the real aircraft's SAU) relies on the aircraft holding its own attitude with
-    # the stick still -- `settle` is the toy's own stand-in for that (the third flight's measured
-    # settle-to-attitude), needed here so the toy's otherwise-open pitch/roll do not drift on
-    # their own while the collective's climb runs; this case is about the collective/RPM line,
-    # unaffected by the choice of cyclic law either way.
+    # The toy's own pitch/roll are otherwise open-loop -- `settle` stands in for the real
+    # aircraft's own SAU (the third flight's measured settle-to-attitude), needed here so pitch/
+    # roll do not drift on their own while the collective's climb runs. This case is about the
+    # collective/RPM line alone.
     out = _run(
         f"""
 local min_rpm, max_c = math.huge, -math.huge
@@ -535,10 +500,9 @@ def test_hover_descent_from_100_keeps_the_sink_inside_the_vrs_line() -> None:
     """Slowing from 100 km/h to a real hover (speed goal 0) while descending: checks the
     achieved sink against the production ceiling at every sampled step, confirms the hover was
     actually reached and that it was really descending, and that the hand-back sink (4.5 m/s)
-    never trips during this ordinary profile. BL-21 stage 3 (cyclic move-and-hold): the goal here
-    (`ias_kmh = 0.0`, a hover) is itself below the measured speed range from the first step, so
-    the Mi-8's own cyclic move-and-hold never engages for this whole run (`M.update`'s own goal-
-    aware gate) -- the continuous law flies it exactly as before, needing no `settle` term.
+    never trips during this ordinary profile. The goal here (`ias_kmh = 0.0`, a hover) needs no
+    `settle` term: the continuous law flies pitch/roll closed-loop throughout, measured attitude
+    and all.
 
     REPLACED (BL-21 stage 3, point 9): the old allowance (worst <= 1.0 m/s over the ceiling) was
     fit on the Mi-24P's own inherited, slower `speed_accel_cap_mps2`/`perf_slow_accel_mps2`
@@ -634,7 +598,7 @@ def test_hard_pullout_at_200_holds_the_rotor_and_does_not_hand_back() -> None:
     """A hard pull-out at 200 km/h (a sudden large height-above demand): no hand-back, rotor at
     or above 88 %, under a real collective demand. `settle` (the measured settle-to-attitude, see
     `_rpm_floor_case`) is needed here for the same reason: this case is about the collective/RPM
-    line, unaffected by the choice of cyclic law."""
+    line alone."""
     out = _run(
         """
 local min_rpm, max_c = math.huge, -math.huge
@@ -655,56 +619,109 @@ print(tostring(r.handback), show(min_rpm), show(max_c))
 
 
 # ---------------------------------------------------------------------------------------------
-# BL-21 stage 3: the move-and-hold cyclic's own bench (the user's bench spec) -- the measured
-# settle terms, true gain tables, delay 0.09 s plus argument lag 0.1 s, response 0.7/1.0/1.3,
-# at 100/150/200 km/h. Does not reproduce the flown circling and makes no claim to.
+# The continuous law's own bench -- bounds from the acceptance document (`docs/acceptance/
+# 2026-12-30-mi8-mode1-second-flight.md`'s fourth/fifth missions, continuous law, 22 deg bank
+# aim): 30 deg turns, peak bank 25 deg or less, about 8 s to settle within 2 deg, overshoot past
+# the heading under 2 deg; a 90 deg turn, same bank and overshoot bounds, settling by about 21 s
+# (167 km/h). True gain tables, delay 0.09 s plus argument lag 0.1 s, at 100/150/200 km/h -- the
+# bench's own closest grid points to the flown 120-176 km/h range. Does not reproduce the flown
+# circling and makes no claim to.
 # ---------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "delta_deg,v_kmh,duration_s,bound_s,bank_bound",
+    "delta_deg,v_kmh,duration_s,bound_s,bank_bound,past_bound",
     [
-        (10.0, 100.0, 25.0, 9.0, 20.0),
-        (10.0, 150.0, 25.0, 9.0, 20.0),
-        (10.0, 200.0, 25.0, 9.0, 20.0),
-        (30.0, 100.0, 30.0, 11.0, 30.0),
-        (30.0, 150.0, 30.0, 12.0, 30.0),
-        (30.0, 200.0, 30.0, 13.0, 30.0),
-        (90.0, 100.0, 45.0, 34.0, 34.0),
-        (90.0, 150.0, 45.0, 30.0, 34.0),
-        (90.0, 200.0, 45.0, 31.0, 34.0),
+        (30.0, 100.0, 30.0, 10.5, 24.0, 2.0),
+        (30.0, 150.0, 30.0, 10.5, 24.0, 2.0),
+        (30.0, 200.0, 30.0, 10.5, 24.0, 2.0),
+        (90.0, 100.0, 45.0, 25.0, 24.0, 2.0),
+        (90.0, 150.0, 45.0, 25.0, 24.0, 2.0),
+        (90.0, 200.0, 45.0, 25.0, 24.0, 2.0),
     ],
 )
-def test_turn_times_and_peak_bank_match_the_users_bench(
-    delta_deg: float, v_kmh: float, duration_s: float, bound_s: float, bank_bound: float
+def test_turn_times_and_peak_bank_match_the_flown_continuous_law(
+    delta_deg: float,
+    v_kmh: float,
+    duration_s: float,
+    bound_s: float,
+    bank_bound: float,
+    past_bound: float,
 ) -> None:
-    """The user's own bench: 30 deg in 7.5/8.1/9.1 s at 100/150/200 km/h, 10 deg about 5.5 s, 90
-    deg 24-30 s, bank at most 34, no hand-back -- the Mi-8's own default move-and-hold cyclic
-    (`CFG.cyclic_hold` left at 1). Observed here (nominal response): 10 deg 5.5/5.3/5.3 s, 30 deg
-    7.5/8.0/9.1 s, 90 deg 30.0/24.1/27.1 s, peak bank 5.0/7.7/10.2 (10 deg), 14.8/20.7/23.5 (30
-    deg), 30.0/30.7/30.4 (90 deg)."""
+    """The acceptance document's own flown figures: 30 deg turns about 8 s, peak bank 22-23.5
+    deg, 0.1-0.6 deg past the heading; a 90 deg turn at 167 km/h, bank 22-23.5 deg, 0.1 deg past,
+    settled by 21 s. Observed here (bank aim 22, 2 deg settle tolerance): 30 deg 7.4/8.2/9.8 s,
+    peak bank 17.4/22.6/23.1, past 1.7/0.8/0.5 deg at 100/150/200 km/h; 90 deg 14.6/19.2/24.4 s,
+    peak bank 22.4/22.8/23.1, past 1.8/0.8/0.6 deg -- the same ballpark as flown, bounded
+    generously rather than tightened to force a pass; no disagreement to report."""
     out = _run(
         f"""
-local hb, t_last, bank_max, final_p, rpm_min = turn_case(mi8_opts({v_kmh}, 1.0), {delta_deg}, 3.0, {duration_s})
-print(tostring(hb), show(t_last), show(bank_max), show(final_p), show(rpm_min))
+local hb, t_last, bank_max, final_p, rpm_min, past_deg =
+    turn_case(mi8_opts({v_kmh}, 1.0), {delta_deg}, 2.0, {duration_s})
+print(tostring(hb), show(t_last), show(bank_max), show(final_p), show(rpm_min), show(past_deg))
 """
     )
-    handback, t_last, bank_max, final_p, rpm_min = out
-    t_last, bank_max, final_p, rpm_min = (
+    handback, t_last, bank_max, final_p, rpm_min, past_deg = out
+    t_last, bank_max, final_p, rpm_min, past_deg = (
         _num(t_last),
         _num(bank_max),
         _num(final_p),
         _num(rpm_min),
+        _num(past_deg),
     )
     assert handback == "nil", (delta_deg, v_kmh, t_last, bank_max)
     assert t_last is not None and t_last <= bound_s, (delta_deg, v_kmh, t_last)
     assert bank_max is not None and bank_max <= bank_bound, (delta_deg, v_kmh, bank_max)
+    assert past_deg is not None and past_deg <= past_bound, (delta_deg, v_kmh, past_deg)
     assert final_p is not None and abs(final_p) < 0.5, (
         delta_deg,
         v_kmh,
         "did not settle",
     )
     assert rpm_min is not None and rpm_min >= 88.0, (delta_deg, v_kmh, rpm_min)
+
+
+def test_30deg_turn_against_the_flights_own_fitted_roll_response() -> None:
+    """The roll response fitted to the flights themselves (not the open-loop SAU-nudge bench
+    that gives `TRUE_GR`/`SETTLE_BY_V`): `p' = 1633*stick - 49.7*p - 15.4*bank` (deg, s, stick
+    1.0) at 176 km/h -- an overdamped second-order system whose own implied steady-state gain,
+    1633/15.4 ~= 106 deg of bank per 1.0 of stick, lands inside the trace's own separate "Read
+    from the trace" finding (90-105 deg per 1.0 of stick), a cross-check that this fit is
+    self-consistent. Wired in as `true_gr_table` (a flat 1633 by speed) plus `settle.d_r`/`h_r`
+    (-49.7/-15.4, `settle_for(176)`'s own `d_p`/`h_p` left for pitch), replacing the cruder
+    per-speed `TRUE_GR`/`SETTLE_BY_V` roll terms for this one case only."""
+    out = _run(
+        """
+local settle = settle_for(176.0)
+settle.d_r = -49.7
+settle.h_r = -15.4
+local opts = {
+    v_kmh = 176.0, c = 0.3, h_m = 1000.0, limits = MI8_LIMITS,
+    settle = settle,
+    true_gr_table = { { 0.0, 1633.0 }, { 999.0, 1633.0 } },
+    delay_s = 0.09, act_tau_s = 0.1,
+}
+local hb, t_last, bank_max, final_p, rpm_min, past_deg = turn_case(opts, 30.0, 2.0, 30.0)
+print(tostring(hb), show(t_last), show(bank_max), show(final_p), show(rpm_min), show(past_deg))
+"""
+    )
+    handback, t_last, bank_max, final_p, rpm_min, past_deg = out
+    t_last, bank_max, final_p, rpm_min, past_deg = (
+        _num(t_last),
+        _num(bank_max),
+        _num(final_p),
+        _num(rpm_min),
+        _num(past_deg),
+    )
+    assert handback == "nil", (t_last, bank_max)
+    # Observed: 8.85 s to settle within 2 deg, peak bank 24.32, overshoot 0.29 deg -- agrees with
+    # the acceptance document's own 30 deg turn (about 8 s, peak bank 25 or less, overshoot under
+    # 2 deg); no disagreement to report against this more faithful roll model either.
+    assert t_last is not None and t_last <= 10.0, t_last
+    assert bank_max is not None and bank_max <= 25.0, bank_max
+    assert past_deg is not None and past_deg <= 2.0, past_deg
+    assert final_p is not None and abs(final_p) < 0.5, "did not settle"
+    assert rpm_min is not None and rpm_min >= 88.0, rpm_min
 
 
 @pytest.mark.parametrize("v_kmh", [100.0, 150.0, 200.0])
@@ -751,9 +768,9 @@ end
 def test_speed_change_settles_without_handback_or_rotor_droop(
     v_kmh: float, dv_kmh: float
 ) -> None:
-    """+-20/+-50 km/h at 100/150/200 km/h under the Mi-8's own default move-and-hold cyclic: no
-    hand-back, rotor at or above 88 %, settles within a wire-band (5 km/h) in a plausible time
-    for the user's own pace (~8 s per 50 km/h, normal flying).
+    """+-20/+-50 km/h at 100/150/200 km/h under the continuous law: no hand-back, rotor at or
+    above 88 %, settles within a wire-band (5 km/h) in a plausible time for the user's own pace
+    (~8 s per 50 km/h, normal flying).
 
     100 - 50 = 50 (the slow-flight blend boundary, `lambda_forward_kmh` = 80) pushes the goal
     itself onto a limit rather than through open forward flight: no SAU-settle data there (point
@@ -772,10 +789,9 @@ print(tostring(hb), show(t_last), show(nose_max), show(rpm_min))
     handback, t_last, nose_max, rpm_min = out
     t_last, nose_max, rpm_min = _num(t_last), _num(nose_max), _num(rpm_min)
     assert handback == "nil", (v_kmh, dv_kmh, t_last, nose_max)
-    # The remaining edge case falls back to the continuous law for most of the run (point 1's
-    # own `goal_in_range` gate, the goal itself being below `lambda_forward_kmh`), which does not
-    # share the hold's own `cyc_nose` = 15 deg ceiling -- a slightly wider bound applies there
-    # (observed 15.70 at 100 -> 50).
+    # The remaining edge case decelerates onto the slow-flight blend boundary itself (the goal
+    # landing below `lambda_forward_kmh`) -- a slightly wider bound applies there (observed 15.70
+    # at 100 -> 50, against 13.06-14.51 for every other case).
     nose_bound = 20.0 if edge else 15.5
     assert nose_max is not None and abs(nose_max) <= nose_bound, (
         v_kmh,
@@ -795,8 +811,8 @@ def test_speed_goal_up_to_the_mi8s_own_ceiling_settles_without_a_lasting_descent
     """Review finding 2's own required case list: goals 200/210/220/"maximum" km/h from 200.
     220 is the Mi-8's own flown ceiling (`max_ias_kmh_by_type`, 10 km/h clear of the 230 km/h
     retreating-blade-stall line that forced the collective down without end above it on the
-    bench, at every response variant and under either cyclic law -- 229 still ran away, 226 held
-    height to within 0.3 m). 240 stands in for "maximum": `speed_goal_bounded` clamps it to 220
+    bench, at every response variant -- 229 still ran away, 226 held height to within 0.3 m).
+    240 stands in for "maximum": `speed_goal_bounded` clamps it to 220
     before it ever reaches the law, so it must behave exactly like 220, not like an unreached
     240. Checked against the clamped value (220), not the raw commanded one, for that case --
     `speed_case` itself ties its tolerance check to the commanded delta, which would otherwise
@@ -818,21 +834,19 @@ print(tostring(hb), show(t_last), show(nose_max), show(rpm_min))
 
 
 @pytest.mark.parametrize("response", [0.7, 1.0, 1.3])
-@pytest.mark.parametrize("hold", [1.0, 0.0])
 def test_a_take_above_the_stall_line_recovers_without_a_lasting_descent(
-    hold: float, response: float
+    response: float,
 ) -> None:
     """Review finding 2's own required case: a take at 235 km/h (above the 230 km/h stall line
     itself, not just a commanded goal above it -- the line reacts to measured IAS regardless of
     what is asked). `speed_goal_bounded` drops the stored goal to 220 at the take itself
     (`M.init_at_take`'s own comment: "a take at 290 km/h stores 280"), so the nose is already
-    asking to slow down from the first step, under either cyclic law. 90 s, height error
-    bounded (recovers, not a lasting descent) and no hand-back -- not a settle-time bound, since
-    this starts 15 km/h outside the measured table and the toy's own settle term is held flat
-    past its ends to cover it (`settle_for`)."""
+    asking to slow down from the first step. 90 s, height error bounded (recovers, not a lasting
+    descent) and no hand-back -- not a settle-time bound, since this starts 15 km/h outside the
+    measured table and the toy's own settle term is held flat past its ends to cover it
+    (`settle_for`)."""
     out = _run(
         f"""
-CFG.cyclic_hold = {hold}
 local h0, h_min, h_end = nil, math.huge, nil
 local r = T.run_case(L, S, P, mi8_opts(235.0, {response}), goal_of({{ ias_kmh = 220.0 }}), 90.0,
     function(p, state)
@@ -845,12 +859,11 @@ print(tostring(r.handback), show(h0 - h_min), show(h0 - h_end))
     )
     handback, worst_loss, end_loss = out
     worst_loss, end_loss = _num(worst_loss), _num(end_loss)
-    assert handback == "nil", (hold, response, worst_loss)
-    assert worst_loss is not None and worst_loss <= 450.0, (hold, response, worst_loss)
+    assert handback == "nil", (response, worst_loss)
+    assert worst_loss is not None and worst_loss <= 450.0, (response, worst_loss)
     # Recovering, not lasting: height 90 s later is well inside the worst excursion, not still
     # sitting at or past it.
     assert end_loss is not None and end_loss <= 0.6 * worst_loss, (
-        hold,
         response,
         worst_loss,
         end_loss,
@@ -859,25 +872,39 @@ print(tostring(r.handback), show(h0 - h_min), show(h0 - h_end))
 
 @pytest.mark.parametrize("v_kmh,dh_m", [(150.0, 50.0), (150.0, -50.0)])
 def test_altitude_step_50m_settles_without_handback(v_kmh: float, dh_m: float) -> None:
-    """A +-50 m AGL step: collective/RPM business, unaffected by which cyclic law flies, but
-    still part of the bench's own required case list. No hand-back, rotor at or above 88 %."""
+    """A +-50 m AGL step: the acceptance document's own fifth-mission figures (167 km/h) are up
+    to 7.4 m/s and 1.4 m past climbing, up to 6.3 m/s and 0.4 m past descending. No hand-back,
+    rotor at or above 88 %, and (reported, not gated below the generous bound) the rate/overshoot
+    observed here at 150 km/h."""
     out = _run(
         f"""
-local hb, t_last, nose_max, rpm_min = height_case(mi8_opts({v_kmh}, 1.0), {dh_m}, 3.0, 30.0)
-print(tostring(hb), show(t_last), show(nose_max), show(rpm_min))
+local hb, t_last, nose_max, rpm_min, rate_max, past_m = height_case(mi8_opts({v_kmh}, 1.0), {dh_m}, 3.0, 30.0)
+print(tostring(hb), show(t_last), show(nose_max), show(rpm_min), show(rate_max), show(past_m))
 """
     )
-    handback, t_last, nose_max, rpm_min = out
-    t_last, nose_max, rpm_min = _num(t_last), _num(nose_max), _num(rpm_min)
+    handback, t_last, nose_max, rpm_min, rate_max, past_m = out
+    t_last, nose_max, rpm_min, rate_max, past_m = (
+        _num(t_last),
+        _num(nose_max),
+        _num(rpm_min),
+        _num(rate_max),
+        _num(past_m),
+    )
     assert handback == "nil", (v_kmh, dh_m, t_last, nose_max)
     assert t_last is not None and t_last <= 20.0, (v_kmh, dh_m, t_last)
     assert rpm_min is not None and rpm_min >= 88.0, (v_kmh, dh_m, rpm_min)
+    # Observed at 150 km/h: climbing, 6.14 m/s / 1.60 m past (close to the flown 7.4 m/s / 1.4 m);
+    # descending, 6.18 m/s / 1.57 m past -- about 4x the flown 0.4 m past. Bounded generously
+    # (not tightened to force a pass); the descending overshoot disagreement is reported in
+    # implementation.md, not tuned away here.
+    assert rate_max is not None and rate_max <= 8.0, (v_kmh, dh_m, rate_max)
+    assert past_m is not None and past_m <= 2.5, (v_kmh, dh_m, past_m)
 
 
 @pytest.mark.parametrize("v_kmh", [100.0, 150.0, 200.0])
 def test_combined_turn_and_speed_change_settles_without_handback(v_kmh: float) -> None:
     """A 30 deg turn and a -20 km/h speed change together (point 1's "combined" bench case):
-    both goals must still be reached and the bank must still respect the Mi-8's own 30 deg
+    both goals must still be reached and the bank must still respect the Mi-8's own 22 deg
     limit, with no hand-back."""
     out = _run(
         f"""
@@ -890,14 +917,15 @@ print(tostring(hb), show(hdg_t), show(spd_t), show(bank_max))
     assert handback == "nil", (v_kmh, hdg_t, spd_t, bank_max)
     assert hdg_t is not None and hdg_t <= 14.0, (v_kmh, hdg_t)
     assert spd_t is not None and spd_t <= 12.0, (v_kmh, spd_t)
-    assert bank_max is not None and bank_max <= 34.0, (v_kmh, bank_max)
+    assert bank_max is not None and bank_max <= 24.0, (v_kmh, bank_max)
 
 
 @pytest.mark.parametrize("v_kmh", [100.0, 150.0, 200.0])
 def test_60s_drift_hold_keeps_bank_within_the_users_tolerance(v_kmh: float) -> None:
     """60 s straight and level with no goal, the still-stick flight's own uncorrected bank drift
     stacked on top (the third flight's own finding -- about 6 deg of drift in 20 s if nothing
-    corrects it). Move-and-hold must still catch it: the user's own bench says the held bank
+    corrects it): the acceptance document's own "steady hold" case, without oscillation or stick
+    circling. The continuous law must still catch it: the user's own bench says the held bank
     stays within 1.4 deg, no hand-back. Observed here: 1.37/1.34/1.30 deg at 100/150/200 km/h."""
     out = _run(
         f"""
@@ -917,108 +945,24 @@ print(tostring(hb), show(bank_max), show(h_max), show(rpm_min))
 @pytest.mark.parametrize("v_kmh", [100.0, 150.0, 200.0])
 def test_light_disturbance_recovers_without_excess_stick_movement(v_kmh: float) -> None:
     """A light one-shot disturbance (3 deg of bank, 1 deg of nose off trim, no gust model in the
-    toy -- the nearest proxy available) with no goal: move-and-hold must not need many moves to
-    bring it back, and must never make it worse."""
+    toy -- the nearest proxy available) with no goal: the continuous law must bring it back
+    within the same pace the turn/speed/height cases settle on (well under 30 s here), and must
+    never make it worse."""
     out = _run(
         f"""
 local opts = mi8_opts({v_kmh}, 1.0)
 opts.bank_deg = 3.0
 opts.nose_deg = interp_table(P.one_law.alpha_level_table, {v_kmh}) + 1.0
-local hb, bank_max, nose_max, moves = gust_case(opts, 30.0)
-print(tostring(hb), show(bank_max), show(nose_max), moves)
+local hb, bank_max, nose_max, last_outside = gust_case(opts, 30.0, 0.3)
+print(tostring(hb), show(bank_max), show(nose_max), show(last_outside))
 """
     )
-    handback, bank_max, nose_max, moves_s = out
-    bank_max, nose_max = _num(bank_max), _num(nose_max)
+    handback, bank_max, nose_max, last_outside = out
+    bank_max, nose_max, last_outside = (
+        _num(bank_max),
+        _num(nose_max),
+        _num(last_outside),
+    )
     assert handback == "nil", (v_kmh, bank_max, nose_max)
     assert bank_max is not None and bank_max <= 3.5, (v_kmh, bank_max)
-    assert int(moves_s) <= 15, (v_kmh, moves_s)
-
-
-def test_switching_cyclic_hold_in_flight_does_not_jump_the_stick() -> None:
-    """Point 5: `cyclic_hold` can be flipped mid-flight (the debug-API switch, for comparison in
-    one flight) without a jump in the written stick -- `nx.cyc` stays resynced to the true stick
-    every step regardless of which path is flying, so a flip never has to catch up from a stale
-    target."""
-    out = _run(
-        """
-local opts = mi8_opts(150.0, 1.0)
-local max_step_s, max_step_l, n = 0.0, 0.0, 0
-local prev_s, prev_l = nil, nil
-local r = T.run_case(L, S, P, opts,
-    function(st, p)
-        return flight_control.law_apply_goal(st, { heading_deg = (p.psi + 20.0) % 360.0 }, MI8_LIMITS, P)
-    end, 20.0,
-    function(p, state, cmd)
-        n = n + 1
-        if n == 150 then CFG.cyclic_hold = 0.0 end
-        if n == 300 then CFG.cyclic_hold = 1.0 end
-        if prev_s ~= nil then
-            max_step_s = math.max(max_step_s, math.abs(cmd.s - prev_s))
-            max_step_l = math.max(max_step_l, math.abs(cmd.l - prev_l))
-        end
-        prev_s, prev_l = cmd.s, cmd.l
-    end)
-print(tostring(r.handback), show(max_step_s), show(max_step_l), show(CFG.stick_rate_max))
-"""
-    )
-    handback, max_step_s, max_step_l, stick_rate_max = out
-    max_step_s, max_step_l, stick_rate_max = (
-        _num(max_step_s),
-        _num(max_step_l),
-        _num(stick_rate_max),
-    )
-    assert handback == "nil"
-    # No single step (at any of the two switch frames or otherwise) may exceed the shaper's own
-    # per-step rate limit -- a jump would show as a step larger than `stick_rate_max * law_dt`.
-    assert stick_rate_max is not None
-    step_bound = stick_rate_max * 0.038 * 1.5
-    assert max_step_s is not None and max_step_s <= step_bound, (max_step_s, step_bound)
-    assert max_step_l is not None and max_step_l <= step_bound, (max_step_l, step_bound)
-
-
-def test_real_stillness_moves_per_minute_in_steady_flight_a_turn_and_disturbance() -> (
-    None
-):
-    """Point 8: measures the move-and-hold LAW's own stick-target decisions only (`cyc.target_u`,
-    via `make_tracker`) -- the fraction of steps with no new decision, and decisions per axis per
-    minute, in steady flight, during a 30 deg turn, and after a light disturbance. This is not
-    the real written stick (write-bias commits, rate limiting, `FLIGHT_WOBBLE` sit downstream of
-    the law's decision and are NOT counted here -- see `test_flight_control_mi8_cyclic_stillness_lua.py`
-    for that, through the full output stage). Reported, not just asserted, so the flight can be
-    judged (see the implementation notes for the numbers)."""
-    out = _run(
-        """
-local function per_minute(moves, total)
-    return moves / (total * 0.038 / 60.0)
-end
-local opts0 = mi8_opts(150.0, 1.0)
-local track0 = make_tracker()
-local moves0, still0, total0 = 0, 0, 0
-T.run_case(L, S, P, opts0, nil, 30.0,
-    function(p, state) moves0, still0, total0 = track0(p, state) end)
-local _, _, _, _, _, moves1 = turn_case(mi8_opts(150.0, 1.0), 30.0, 3.0, 30.0)
-local opts2 = mi8_opts(150.0, 1.0)
-opts2.bank_deg = 3.0
-opts2.nose_deg = interp_table(P.one_law.alpha_level_table, 150.0) + 1.0
-local _, _, _, moves2 = gust_case(opts2, 30.0)
-print(show(100.0 * still0 / total0), show(per_minute(moves0, total0)),
-    show(per_minute(moves1, 790)), show(per_minute(moves2, 790)))
-"""
-    )
-    still_pct_steady, moves_per_min_steady, moves_per_min_turn, moves_per_min_gust = (
-        _num(out[0]),
-        _num(out[1]),
-        _num(out[2]),
-        _num(out[3]),
-    )
-    assert still_pct_steady is not None and still_pct_steady >= 90.0, still_pct_steady
-    assert moves_per_min_steady is not None and moves_per_min_steady <= 5.0, (
-        moves_per_min_steady
-    )
-    assert moves_per_min_turn is not None and moves_per_min_turn <= 40.0, (
-        moves_per_min_turn
-    )
-    assert moves_per_min_gust is not None and moves_per_min_gust <= 40.0, (
-        moves_per_min_gust
-    )
+    assert last_outside is not None and last_outside <= 15.0, (v_kmh, last_outside)

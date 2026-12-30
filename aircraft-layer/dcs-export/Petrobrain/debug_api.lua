@@ -345,9 +345,8 @@ local ONE_LAW_KEYS = {
     turn_ped_lead_s = { 0.0, 1.5 },
     bank_lead_share = { 0.0, 1.5 },
     beta_rest_ball = { 0.005, 0.05 },
-    -- BL-21 stage 3 (cyclic move-and-hold, point 4): raised from 1.4 to
-    -- 2.4 for the Mi-8's own pace (the Mi-24P's carried default, 1.4, is
-    -- still inside the range).
+    -- BL-21 stage 3: raised from 1.4 to 2.4 for the Mi-8's own pace (the
+    -- Mi-24P's carried default, 1.4, is still inside the range).
     speed_accel_cap_mps2 = { 0.5, 2.4 },
     lead_height_m = { 2.0, 10.0 },
     lift_per_vs_scale = { 0.0, 2.0 },
@@ -393,28 +392,6 @@ local ONE_LAW_KEYS = {
     break_arrest_mps2 = { 0.5, 3.0 },
     break_spare = { 0, 1 },
     lift_short_test = { 0.0, 0.4 },
-    -- BL-21 stage 3: the Mi-8 cyclic's move-and-hold (`flight_law_one.
-    -- lua`'s `M.cyclic_goal`/`M.cyclic_hold_step`) -- absent keys are
-    -- simply unused on a profile without the hold tables (the Mi-24P).
-    -- `cyclic_hold` is the on/off switch itself (1 default for the Mi-8,
-    -- 0 the previous continuous law); switching in flight does not jump
-    -- the stick (`M.update` keeps the hold state synced to the true
-    -- stick/attitude either way).
-    cyclic_hold = { 0.0, 1.0 },
-    cyc_k_hdg = { 0.1, 0.6 },
-    cyc_lead_hdg = { 0.0, 3.0 },
-    cyc_k_spd = { 0.1, 0.8 },
-    cyc_lead_spd = { 0.0, 3.0 },
-    cyc_a_max = { 0.5, 2.4 },
-    cyc_nose = { 5.0, 25.0 },
-    cyc_lvl_tau = { 0.5, 4.0 },
-    band_p = { 0.5, 6.0 },
-    band_r = { 0.5, 6.0 },
-    still_p = { 0.3, 4.0 },
-    still_r = { 0.3, 4.0 },
-    settle_p = { 1.0, 5.0 },
-    settle_r = { 1.0, 5.0 },
-    cyclic_big_band_mult = { 1.2, 6.0 },
 }
 
 -- The one value the one law reads from the profile's own top level that a

@@ -3037,6 +3037,190 @@ print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
         lines = _run(driver)
         assert abs(float(lines[0]) - _PEDAL_BIAS_SEED) <= 1e-6
 
+    def _configure_mi8(self) -> str:
+        """The shipped Mi-8 profile, unmodified -- `write_bias_fast_axes`
+        (pitch/roll), `write_bias_fast_hold_max_s` (0.3) and the guard's
+        own `write_bias_fast_plausible_bound` (0.3) all come from here;
+        no test-only override, so these tests exercise the real bound,
+        not a stand-in."""
+        return (
+            f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
+            '.PROFILES["Mi-8MT"]\n'
+            f'flight_control.configure(dofile("{_MI8MT_PROFILE_LUA.as_posix()}"))\n'
+        )
+
+    #: A two-axis extension of `_PLANT`'s own geometric decay, `K`/`STEP_S`
+    #: unchanged, for the real Mi-8 profile's own two fast axes (`_PLANT`
+    #: itself only ever modelled pitch -- left alone, every other test
+    #: here depends on that shape exactly).
+    _TWO_AXIS_PLANT = """
+local mech_offset = { pitch = __TRIM_PITCH__, roll = __TRIM_ROLL__ }
+local STEP_S = 0.037
+local K = 0.69
+local plant_t = nil
+local function plant_step(t)
+    if plant_t == nil then
+        plant_t = t
+        return
+    end
+    while t - plant_t >= STEP_S do
+        plant_t = plant_t + STEP_S
+        for _, axis in ipairs({ "pitch", "roll" }) do
+            local cmd = written[axis == "pitch" and 2001 or 2002]
+            if cmd ~= nil then
+                local landed = cmd - mech_offset[axis]
+                pilot_args[axis] = landed + K * (pilot_args[axis] - landed)
+            end
+        end
+    end
+end
+local function fly(t0, seconds, hz)
+    local dt = 1.0 / hz
+    local t = t0
+    while t < t0 + seconds do
+        t = t + dt
+        flight_control.run_flight_control(t)
+        plant_step(t)
+    end
+    return t
+end
+ap_parked = false
+ap_seat = "pilot"
+"""
+
+    @pytest.mark.parametrize("offset", [0.0, 0.1, -0.1, 0.27, -0.27])
+    def test_plausible_real_trims_on_both_axes_never_trip_the_take_guard(
+        self, offset: float
+    ) -> None:
+        """BL-21 stage 3, point 3's own review: every real trim actually
+        flown stayed at or under 0.27 on each axis (the "third flight"
+        default this class's own `offset` fixtures elsewhere are drawn
+        from). Both signs, both axes at once (a round trim rarely lands
+        on one axis alone) -- none of these may ever reach `command_for`'s
+        new `write_bias_fast_plausible_bound` check."""
+        driver = (
+            self._configure_mi8()
+            + self._TWO_AXIS_PLANT.replace("__TRIM_PITCH__", repr(offset)).replace(
+                "__TRIM_ROLL__", repr(offset)
+            )
+            + """
+pilot_args.pitch = 0.2
+pilot_args.roll = 0.2
+flight_control.request_take(1, 0.0)
+local t = fly(0.0, 1.0, 140.0)
+flight_control.push_flight_control_state(t + 0.01)
+print(sent_lines[#sent_lines])
+print(string.format("%.6f %.6f", flight_control.debug_get_write_bias("pitch"),
+    flight_control.debug_get_write_bias("roll")))
+"""
+        )
+        lines = _run(driver)
+        assert _field(lines[0], "fc_mode") == "active", (offset, lines[0])
+        assert _field(lines[0], "fc_release_reason") is None, (offset, lines[0])
+        bias_pitch, bias_roll = (float(x) for x in lines[1].split())
+        assert abs(bias_pitch - offset) <= 0.015, (offset, bias_pitch)
+        assert abs(bias_roll - offset) <= 0.015, (offset, bias_roll)
+
+    def test_a_retrim_mid_flight_after_the_pin_has_released_does_not_trip_the_guard(
+        self,
+    ) -> None:
+        """The guard lives entirely inside `command_for`'s `if pinned
+        then` branch -- once the fast fit has released (here, a small,
+        plausible 0.1 trim resolved well inside `write_bias_fast_hold_
+        max_s`), a later re-trim goes through the ordinary slow learner
+        alone (`pinned` false for the rest of this take), which this
+        guard never touches."""
+        driver = (
+            self._configure_mi8()
+            + self._TWO_AXIS_PLANT.replace("__TRIM_PITCH__", "0.1").replace(
+                "__TRIM_ROLL__", "0.1"
+            )
+            + """
+pilot_args.pitch = 0.2
+pilot_args.roll = 0.2
+flight_control.request_take(1, 0.0)
+local t = fly(0.0, 1.0, 140.0)
+-- The player re-trims further while still flying, well past the fast
+-- fit's own window -- a large change, on purpose: even this must never
+-- hand back, since the guard cannot see it at all once unpinned.
+mech_offset.pitch = -0.45
+mech_offset.roll = -0.45
+t = fly(t, 4.0, 140.0)
+flight_control.push_flight_control_state(t + 0.01)
+print(sent_lines[#sent_lines])
+"""
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active", line
+        assert _field(line, "fc_release_reason") is None, line
+
+    def test_a_rate_limited_stick_over_a_long_distance_hands_back_before_it_commits(
+        self,
+    ) -> None:
+        """BL-21 stage 3, point 3's own defect (2026-12-30 third mission): a
+        rate-limited stick moving a long, genuinely mechanical distance
+        breaks `fast_write_bias`'s exponential-settle assumption (`tau`
+        0.1 s) -- here, a constant 1.4/s argument rate that has not
+        resolved to two agreeing exponential readings by the hold
+        ceiling (0.3 s) gives up and reads the latest sample as if
+        landed, well past the real profile's own `write_bias_fast_
+        plausible_bound` (0.3) since the stick is nowhere near its real,
+        far-off rest. `command_for` must hand back at once
+        (`handback_trim`) rather than commit it, and the write already
+        sent every frame up to and including that one must still read
+        exactly the take's own capture (0.0) -- the pin never unlocks."""
+        driver = (
+            self._configure_mi8()
+            + """
+local TARGET = -5.0
+local RATE = 1.4
+local STEP_S = 0.037
+local plant_t = nil
+local function plant_step(t)
+    if plant_t == nil then
+        plant_t = t
+        return
+    end
+    while t - plant_t >= STEP_S do
+        plant_t = plant_t + STEP_S
+        local cmd = written[2001]
+        if cmd == nil then break end
+        local target_arg = cmd - TARGET
+        local diff = target_arg - pilot_args.pitch
+        local step = math.min(math.abs(diff), RATE * STEP_S)
+        pilot_args.pitch = pilot_args.pitch + step * (diff >= 0.0 and 1.0 or -1.0)
+    end
+end
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = 0.0
+pilot_args.roll = 0.0
+flight_control.request_take(1, 0.0)
+local worst_pin_break, pin = 0.0, nil
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 55 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+    if pin == nil then
+        pin = written[2001]
+    else
+        worst_pin_break = math.max(worst_pin_break, math.abs(written[2001] - pin))
+    end
+end
+flight_control.push_flight_control_state(t + 0.01)
+print(sent_lines[#sent_lines])
+print(string.format("%.6f", worst_pin_break))
+"""
+        )
+        lines = _run(driver)
+        assert _field(lines[0], "fc_mode") == "off", lines[0]
+        assert _field(lines[0], "fc_release_reason") == "handback_trim", lines[0]
+        # Bit-exact but for output wobble: the write never once chased the
+        # implausible fit before the hand-back took it off the stick.
+        assert float(lines[1]) <= 0.002, lines[1]
+
 
 class TestPedalWriteBias:
     """Debug-2026-11-24c, finding 1: the in-flight pedal write lands 0.32

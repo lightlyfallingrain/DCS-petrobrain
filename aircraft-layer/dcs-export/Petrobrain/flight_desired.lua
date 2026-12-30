@@ -447,14 +447,16 @@ end
 -- `output_hold` (an axis held for a non-finite target)/the one law's
 -- hand-back in an abnormal state (`handback_nose`, `handback_bank`,
 -- `handback_vrs`, `handback_yaw`)/`sau_lost` (BL-21 stage 3, point 6 --
--- a forced hand-back, no less urgent than the one law's own). Any
--- reason not passed through here reads as `release`, which body-layer
--- keeps silent (stage 2f review: this table missed `sau_lost`, which
--- collapsed to the silent `release` and so U7's "he hands back with a
--- callout" never fired on the Mi-8).
+-- a forced hand-back, no less urgent than the one law's own)/
+-- `handback_trim` (BL-21 stage 3, the take with the stick far off -- a
+-- fast-axis write-bias fit distrusted outright, `flight_control.lua`'s
+-- own `command_for`). Any reason not passed through here reads as
+-- `release`, which body-layer keeps silent (stage 2f review: this table
+-- missed `sau_lost`, which collapsed to the silent `release` and so
+-- U7's "he hands back with a callout" never fired on the Mi-8).
 local HANDBACK_REASONS = {
     handback_nose = true, handback_bank = true, handback_vrs = true, handback_yaw = true,
-    sau_lost = true,
+    sau_lost = true, handback_trim = true,
 }
 local function derive_cause(prev_mode, new_mode)
     if new_mode == "off" then

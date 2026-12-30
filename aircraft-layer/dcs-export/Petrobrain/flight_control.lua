@@ -2939,6 +2939,17 @@ end
 -- nothing of that reaches the write until it is committed. Any other
 -- axis (the Mi-24P's pedals) is untouched: `fast_axes[axis]` is false,
 -- so it falls straight to the original `command[axis] + b` every frame.
+--
+-- Review (2026-12-30, the third mission's take with the stick far off):
+-- `fast_write_bias`'s fit assumes an exponential settle, which a stick
+-- rate-limited over a long distance violates -- it can resolve a
+-- confidently-wrong, large `b` within the hold window (observed -0.356
+-- on both axes, every write then landing 0.80/0.48 off and the nose
+-- reaching 26 deg before the law's own hand-back caught it). Returns a
+-- second value, the hand-back reason, set (and the resolved `b` NOT
+-- committed, the axis left pinned) the frame a fast axis resolves
+-- implausibly -- before the pin ever unlocks, so the write this frame is
+-- still exactly the unchanged take-time pin (jolt-free).
 local function command_for(law_out, t, dt, learn)
     local profile = flight_profile.ACTIVE
     local command = law_domain(law_out)
@@ -2951,6 +2962,10 @@ local function command_for(law_out, t, dt, learn)
         fast_axes = {}
     end
     local commit_eps = profile.write_bias_fast_commit_eps or 0.01
+    -- Real trims flown so far stayed <= 0.27; the rate-limited-stick
+    -- take's own exponential mis-fit answered -0.356 (session trace).
+    local plausible = law_profile_num(profile.write_bias_fast_plausible_bound, 1.0)
+    local trim_handback = nil
     for _, axis in ipairs({ "pitch", "roll", "pedals", "collective" }) do
         if command[axis] ~= nil and (seeds[axis] ~= nil or fast_axes[axis]) then
             local b = fc_write_bias[axis]
@@ -2974,9 +2989,13 @@ local function command_for(law_out, t, dt, learn)
                 if not claimed_by_ceiling then
                     if pinned then
                         local resolved, done = fast_write_bias(axis, b, t, profile)
-                        b = resolved
-                        if done then
-                            fc_write_bias_fast_pending[axis] = nil
+                        if done and math.abs(resolved) > plausible then
+                            trim_handback = "handback_trim"
+                        else
+                            b = resolved
+                            if done then
+                                fc_write_bias_fast_pending[axis] = nil
+                            end
                         end
                     else
                         b = learn_write_bias(axis, b, t, dt, profile)
@@ -3011,7 +3030,7 @@ local function command_for(law_out, t, dt, learn)
             end
         end
     end
-    return command
+    return command, trim_handback
 end
 
 -- Testing aid: the current write bias per axis, as trace text (same
@@ -3284,8 +3303,13 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     -- warm long before an ordinary take) -- the shapers/integrators stay
     -- frozen this frame; the law's outputs are still written.
     if not fc_est.primed then
-        write_outputs(command_for(flight_law_one.outputs(
-            fc_law, measured, flight_profile.ACTIVE), t, dt, true), dt)
+        local pre_command, pre_trim_handback = command_for(flight_law_one.outputs(
+            fc_law, measured, flight_profile.ACTIVE), t, dt, true)
+        if pre_trim_handback ~= nil then
+            release_take(pre_trim_handback)
+            return
+        end
+        write_outputs(pre_command, dt)
         if output_hold_axis(flight_profile.ACTIVE) ~= nil then
             release_take("output_hold")
         end
@@ -3424,8 +3448,16 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             end
         end
     end
-    local command = command_for(flight_law_one.outputs(
+    local command, trim_handback = command_for(flight_law_one.outputs(
         fc_law, measured, flight_profile.ACTIVE), t, dt, true)
+    if trim_handback ~= nil then
+        -- Hand back now, before the pin ever unlocks: the write this
+        -- frame (and every frame since the take) is still exactly the
+        -- unchanged take-time pin, so there is nothing to un-write --
+        -- the existing release is jolt-free here by construction.
+        release_take(trim_handback)
+        return
+    end
     -- Testing aid (`flight_step_aid.lua`): while armed, the written step
     -- goes on top of the law's command, outside the law.
     if flight_step_aid ~= nil and flight_step_aid.ARMED then
@@ -3754,8 +3786,11 @@ local function push_flight_control_state(t)
     -- Slip-ball calibration readout (`aircraft-layer/research/
     -- 2026-11-20-slip-ball-recon.md`) -- read every status push, in every
     -- `fc_mode`, so a pilot-flown calibration flight (Petrovich never
-    -- holding the controls) can still read these. Read-only: not
-    -- consulted by `law_*` (sign/scale unmeasured).
+    -- holding the controls) can still read these. Read-only and raw
+    -- (never scaled by `SLIP_BALL_SIGN`): feeds only the status line,
+    -- never `law_*` directly -- the estimator reads its OWN signed copy
+    -- in `read_estimator_raw`, the sign measured per aircraft (the
+    -- Mi-8MT's is reversed from the Mi-24P's).
     local slip_ball_pilot_raw = safe_call(
         function() return GetDevice(0):get_argument_value(SLIP_BALL_ARGS.pilot) end)
     local slip_ball_operator_raw = safe_call(
