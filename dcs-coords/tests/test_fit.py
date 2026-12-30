@@ -168,6 +168,15 @@ def test_static_registry_is_never_overridden() -> None:
     assert dcs_to_wgs84("Syria", 0.0, 0.0) == before
 
 
+def test_theatre_names_match_ignoring_case() -> None:
+    """A terrain folder and a mission may spell a theatre differently."""
+    register_projection("SYRIA", _MARIANAS)
+    assert projection_for("syria") == THEATRE_PROJECTIONS["Syria"]
+    register_projection("MarianaIslands", _MARIANAS)
+    assert projection_for("marianaislands") == _MARIANAS
+    assert has_projection("MARIANAISLANDS")
+
+
 def test_reregistering_replaces_cached_transform() -> None:
     register_projection("MarianaIslands", _MARIANAS)
     first = dcs_to_wgs84("MarianaIslands", 0.0, 0.0)

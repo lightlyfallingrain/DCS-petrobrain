@@ -411,7 +411,7 @@ from run_log_paths import per_run_log_path
 from sight_trace_writer import SightTraceWriter
 from speech_log import SpeechLogWriter
 from store.reader import load_only_region
-from store.theatre import is_theatre_name
+from store.theatre import is_theatre_name, same_theatre
 from tuning import render_print_tuning, render_startup_block, validate_against_defaults
 from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
@@ -4571,7 +4571,9 @@ def _maybe_switch_theatre(
         )
         _enter_refusal_mode(runner, crew_console)
         return
-    if built_region is not None and built_region.theatre != event_theatre:
+    if built_region is not None and not same_theatre(
+        built_region.theatre, event_theatre
+    ):
         new_conn.close()
         logger.error(
             "world model %s was built for theatre %r, but the mission "
@@ -10060,7 +10062,9 @@ def main() -> None:
             parser.error(f"world model for {theatre} not built: {world_model_db}")
         except ValueError as exc:
             parser.error(f"world model {world_model_db} is unusable: {exc}")
-        if built_region is not None and built_region.theatre != theatre:
+        if built_region is not None and (
+            theatre is None or not same_theatre(built_region.theatre, theatre)
+        ):
             parser.error(
                 f"--world-model-db {world_model_db} was built for theatre "
                 f"{built_region.theatre!r}, but the resolved theatre is "

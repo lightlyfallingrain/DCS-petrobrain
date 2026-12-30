@@ -223,29 +223,31 @@ def test_a_failed_terrain_is_tried_again_at_the_next_mission(tmp_path: Path) -> 
     assert theatre_store_path(tmp_path, NEW).exists()
 
 
-def test_the_mission_spelling_of_a_terrain_name_is_adopted(tmp_path: Path) -> None:
-    """A store made from the folder name answers a mission naming the
-    terrain in another case: body-layer and the API match its region."""
+@pytest.mark.parametrize(
+    ("folder", "mission"), [("ELSEWHERE", NEW), ("Syria", "syria")]
+)
+def test_a_terrain_spelled_in_another_case_is_one_terrain(
+    tmp_path: Path, folder: str, mission: str
+) -> None:
+    """The store made from the folder name serves a mission spelling the
+    terrain in another case, fitted or registered (the registry ignores
+    case); its region keeps the folder's spelling."""
     collector = _serving(_GatherCollector(theatre=None))
-    collector.installed = ["ELSEWHERE"]  # type: ignore[attr-defined]
+    collector.installed = [folder]  # type: ignore[attr-defined]
     gatherer = Gatherer(
         collector,  # type: ignore[arg-type]
         tmp_path,
         GatherSettings(scenery=False, roads=False, airfields=False),
     )
     gatherer.step()
-    path = theatre_store_path(tmp_path, NEW)
-    store = sqlite3.connect(path)
-    assert load_only_region(store).theatre == "ELSEWHERE"  # type: ignore[union-attr]
-    store.close()
-
-    collector.theatre_name = NEW  # type: ignore[attr-defined]
+    collector.theatre_name = mission  # type: ignore[attr-defined]
     gatherer.step()
     gatherer.close()
-    store = sqlite3.connect(path)
-    assert load_only_region(store).theatre == NEW  # type: ignore[union-attr]
+    assert len(collector.requests) == 1  # type: ignore[attr-defined]
+    store = sqlite3.connect(theatre_store_path(tmp_path, mission))
+    assert load_only_region(store).theatre == folder  # type: ignore[union-attr]
     store.close()
-    assert has_projection(NEW)
+    assert has_projection(mission)
 
 
 def test_terrain_files_are_checked_without_ownship_or_their_gathering(

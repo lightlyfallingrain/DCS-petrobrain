@@ -50,7 +50,6 @@ from probe_store.writer import insert_source, open_probe_store
 from store.models import Source
 from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
 from store.theatre import (
-    adopt_theatre_name,
     file_version,
     is_theatre_name,
     register_store_projection,
@@ -199,11 +198,9 @@ class Gatherer:
         # Only now: a collector lost mid-list lists again next step.
         self._installed_done = True
 
-    def _ensure_store(self, theatre: str, *, mission: bool = False) -> bool:
+    def _ensure_store(self, theatre: str) -> bool:
         """`theatre`'s store exists and its projection is usable in this
-        process; created from the terrain's files when missing. For the
-        `mission` theatre the store takes the mission's spelling of a name
-        differing only in case, which body-layer and the API match."""
+        process; created from the terrain's files when missing."""
         if theatre in self._unusable and (
             self._unusable[theatre] == self._mission_sequence
         ):
@@ -224,8 +221,6 @@ class Gatherer:
                 if created:
                     logger.info("created world-model store for %s", theatre)
                     self._trace.write("store", outcome="created", theatre=theatre)
-            if mission:
-                self._adopt_name(path, theatre)
             store = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             try:
                 usable = register_store_projection(store, theatre)
@@ -244,20 +239,10 @@ class Gatherer:
         self._unusable.pop(theatre, None)
         return True
 
-    def _adopt_name(self, path: Path, theatre: str) -> None:
-        store = sqlite3.connect(f"file:{path}?mode=rw", uri=True)
-        try:
-            renamed = adopt_theatre_name(store, theatre)
-        finally:
-            store.close()
-        if renamed:
-            logger.info("store %s now names its theatre %s", path.name, theatre)
-            self._trace.write("store", outcome="renamed", theatre=theatre)
-
     def _use_theatre(self, theatre: str) -> bool:
         if theatre == self._theatre:
             return True
-        if not self._ensure_store(theatre, mission=True):
+        if not self._ensure_store(theatre):
             return False
         self.close()
         path = theatre_probe_path(self._dir, theatre)

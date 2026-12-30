@@ -3,7 +3,7 @@
 Petrobrain is a single-player DCS World video game add-on; nothing controls real hardware.
 
 - Role: implementer. Branch `feature/wm-m17`; revision is the commit holding this file.
-- Status: review findings of `review.md` (independent review at `85c67207`) addressed; re-review
+- Status: findings of the review (`85c67207`) and re-review (`8c5b1069`) addressed; re-review
   requested.
 
 ## Coverage
@@ -24,7 +24,9 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
 |---|---|---|
 | P1 legacy rows | A refresh also deletes the deprecated build's `towns.lua` rows and `beacons.lua` navaids (`store.writer.delete_features_of_source`); its airfields and every other source stay | `test_a_refresh_replaces_the_full_builds_rows_and_keeps_others` |
 | P2 refresh gated | Both file checks run on the mission transition before the ownship check, whatever `scenery`/`airfields` | `test_terrain_files_are_checked_without_ownship_or_their_gathering` |
-| P3 name identity | Case: the collector matches the folder ignoring case; gather renames a store's region to the mission's spelling (`store.theatre.adopt_theatre_name`). Other spelling: not resolved, see limits | `test_the_mission_spelling_of_a_terrain_name_is_adopted`, `test_dcs_files_route_lists_terrains_and_answers_unchanged_files` |
+| P3 name identity | Case: theatre names compare ignoring case wherever read: collector folder lookup, `dcs_coords` registry (`projection_for`, `known_good_projection`), store-region checks in body-layer and the API (`store.theatre.same_theatre`). No store is rewritten, so nothing depends on gather seeing the mission first. Other spelling: not resolved, see limits | `test_a_terrain_spelled_in_another_case_is_one_terrain` (fitted + registered), `test_maybe_switch_theatre_takes_a_store_spelling_its_terrain_in_another_case` (before gather), `test_theatre_names_match_ignoring_case`, API `ELSEWHERE` case, `test_dcs_files_route_lists_terrains_and_answers_unchanged_files` |
+| R1 first-mission race (re-review) | Superseded rename removed; body-layer accepts the folder-spelled store at once | as P3 |
+| R2 registered alias (re-review) | Registry lookup ignores case, so `syria` keeps Syria's known-good projection | `test_a_terrain_spelled_in_another_case_is_one_terrain[Syria-syria]` |
 | P4 same-second change | `ETag` = nanosecond mtime + size replaces whole-second `Last-Modified` | same aircraft-layer test (0.8 s apart within one second) |
 
 ## Deviations from plan
@@ -35,10 +37,11 @@ Petrobrain is a single-player DCS World video game add-on; nothing controls real
 
 ## Checks
 
-- dcs-coords 79 passed (ruff, mypy clean). `--verify` PASS: world-model, aircraft-layer,
+- dcs-coords 80 passed (ruff, mypy clean). `--verify` PASS: world-model, aircraft-layer,
   body-layer, mission-interpreter.
-- Full suites: world-model 745 passed; aircraft-layer 2497 passed, 1 failure that also fails on
-  `main` (`test_flight_control_one_law_gate`, 1e-12 float drift; untouched here).
+- Full suites: world-model 746, body-layer 5299, mission-interpreter 624 passed; aircraft-layer
+  2497 passed, 1 failure that also fails on `main` (`test_flight_control_one_law_gate`, 1e-12
+  float drift; untouched here).
 
 ## Limits
 

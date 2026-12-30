@@ -16,9 +16,8 @@ region is refitted when a file changes later; the files' contents are
 import datetime
 from pathlib import Path
 
-from dcs_coords import register_projection, wgs84_to_dcs
+from dcs_coords import known_good_projection, register_projection, wgs84_to_dcs
 from dcs_coords.fit import GeoPair, fit_projection
-from dcs_coords.projections import THEATRE_PROJECTIONS
 from dcs_data.beacons import BeaconEntry, parse_beacons_text
 from dcs_data.towns import TownEntry, parse_towns_text
 from store.models import Region
@@ -73,7 +72,7 @@ def create_theatre_store(
     towns = parse_towns_text(towns_text) if towns_text is not None else []
     beacons = parse_beacons_text(beacons_text) if beacons_text is not None else []
     fitted = None
-    if theatre not in THEATRE_PROJECTIONS:
+    if known_good_projection(theatre) is None:
         fitted = fit_projection(
             [GeoPair(b.x, b.z, b.lat, b.lon) for b in beacons],
             f"{theatre} beacons.lua",

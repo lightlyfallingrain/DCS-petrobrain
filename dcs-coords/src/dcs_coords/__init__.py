@@ -28,15 +28,28 @@ from .projections import THEATRE_PROJECTIONS, TmercParams
 _WGS84_CRS = CRS.from_epsg(4326)
 
 #: Projections fitted for terrains absent from `THEATRE_PROJECTIONS`, as
-#: this process's consumers registered them (from their world-model store).
+#: this process's consumers registered them (from their world-model store),
+#: by case-folded theatre name.
 _REGISTERED: dict[str, TmercParams] = {}
+
+def known_good_projection(theatre: str) -> TmercParams | None:
+    """`theatre`'s `THEATRE_PROJECTIONS` entry, its name's case ignored."""
+    exact = THEATRE_PROJECTIONS.get(theatre)
+    if exact is not None:
+        return exact
+    key = theatre.casefold()
+    for name, params in THEATRE_PROJECTIONS.items():
+        if name.casefold() == key:
+            return params
+    return None
 
 
 def projection_for(theatre: str) -> TmercParams | None:
     """`theatre`'s projection: the static registry's entry, else a
-    registered fitted one, else `None`."""
-    static = THEATRE_PROJECTIONS.get(theatre)
-    return static if static is not None else _REGISTERED.get(theatre)
+    registered fitted one, else `None`. A theatre name's case is ignored:
+    a terrain folder and a mission may spell it differently (WM-M17)."""
+    static = known_good_projection(theatre)
+    return static if static is not None else _REGISTERED.get(theatre.casefold())
 
 
 def has_projection(theatre: str) -> bool:
@@ -50,9 +63,10 @@ def register_projection(theatre: str, params: TmercParams) -> None:
     A theatre in `THEATRE_PROJECTIONS` keeps its known-good entry: the
     registration is ignored (WM-M17 U2). Registering different params for
     the same theatre replaces them and drops the cached transformers."""
-    if theatre in THEATRE_PROJECTIONS or _REGISTERED.get(theatre) == params:
+    key = theatre.casefold()
+    if known_good_projection(theatre) is not None or _REGISTERED.get(key) == params:
         return
-    _REGISTERED[theatre] = params
+    _REGISTERED[key] = params
     _dcs_to_wgs84_transformer.cache_clear()
     _wgs84_to_dcs_transformer.cache_clear()
 

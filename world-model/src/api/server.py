@@ -107,7 +107,7 @@ from query.line_of_sight import line_of_sight_clear
 from query.search import find_place_by_name
 from store.reader import feature_layer_bbox, load_only_region
 from store.schema import open_store_read_only
-from store.theatre import is_theatre_name, register_store_projection
+from store.theatre import is_theatre_name, register_store_projection, same_theatre
 
 logger = logging.getLogger(__name__)
 
@@ -361,7 +361,7 @@ class _TheatreConnectionCache:
             # but this code cannot read it -- say so, not "not built".
             return f"world-model store {db_path} is unusable: {exc}"
 
-        if built_region is not None and built_region.theatre != theatre:
+        if built_region is not None and not same_theatre(built_region.theatre, theatre):
             conn.close()
             return (
                 f"world-model store {db_path} was built for theatre "

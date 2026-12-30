@@ -1053,6 +1053,47 @@ def test_maybe_switch_theatre_takes_an_unregistered_terrain_with_its_projection(
     dcs_coords._wgs84_to_dcs_transformer.cache_clear()
 
 
+def test_maybe_switch_theatre_takes_a_store_spelling_its_terrain_in_another_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WM-M17: gather made the store from the folder name; the mission's
+    spelling differs in case only. Accepted before gather has seen the
+    mission, for a fitted and a registered terrain alike."""
+    import dcs_coords
+    from dcs_coords.projections import THEATRE_PROJECTIONS
+    from store.theatre import write_projection
+
+    monkeypatch.setattr(dcs_coords, "_REGISTERED", {})
+    syria_path = tmp_path / "syria-full.sqlite"
+    _build_region_store(syria_path, "Syria")
+    elsewhere_path = tmp_path / "elsewhere-full.sqlite"
+    _build_region_store(elsewhere_path, "ELSEWHERE")
+    conn = sqlite3.connect(elsewhere_path)
+    write_projection(
+        conn,
+        dataclasses.replace(
+            THEATRE_PROJECTIONS["Syria"], confidence="fitted", source="test"
+        ),
+    )
+    conn.close()
+    runner = _runner_on(syria_path, "Syria")
+    crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
+
+    for theatre in ("Elsewhere", "syria"):
+        _maybe_switch_theatre(
+            runner,
+            crew_console,
+            theatre,
+            tmp_path,
+            trace_sink=None,
+            forest_occlusion=False,
+        )
+        assert crew_console.refused is False
+        assert runner.theatre == theatre
+    dcs_coords._dcs_to_wgs84_transformer.cache_clear()
+    dcs_coords._wgs84_to_dcs_transformer.cache_clear()
+
+
 def test_maybe_switch_theatre_enters_refusal_mode_when_store_not_built(
     tmp_path: Path,
 ) -> None:

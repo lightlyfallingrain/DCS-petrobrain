@@ -69,17 +69,11 @@ def register_store_projection(conn: sqlite3.Connection, theatre: str) -> bool:
     return has_projection(theatre)
 
 
-def adopt_theatre_name(conn: sqlite3.Connection, theatre: str) -> bool:
-    """Name the store's region `theatre` when it names the same terrain in
-    another case (a store made from the terrain folder name, a mission
-    naming it otherwise); True when renamed. The store path is the
-    lower-case name, so both already share it."""
-    row = conn.execute("SELECT name, theatre FROM region").fetchone()
-    if row is None or row[1] == theatre or str(row[1]).casefold() != theatre.casefold():
-        return False
-    conn.execute("UPDATE region SET theatre = ? WHERE name = ?", (theatre, row[0]))
-    conn.commit()
-    return True
+def same_theatre(a: str, b: str) -> bool:
+    """Whether two theatre names name one terrain: case is ignored, as a
+    terrain folder and a mission may spell it differently (WM-M17); the
+    store path is the lower-case name either way."""
+    return a.casefold() == b.casefold()
 
 
 def _file_key(name: str) -> str:

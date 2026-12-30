@@ -268,6 +268,9 @@ def test_an_unregistered_terrain_answers_from_its_fitted_projection(
         assert status == 200 and body["confidence"] == "confirmed"  # type: ignore[index]
         status, body = _get(server, "/describe_position?x=0&z=0&theatre=Bare")
         assert status == 400 and "no projection" in body["error"]  # type: ignore[index]
+        # The mission may spell the terrain in another case than its store.
+        status, body = _get(server, "/describe_position?x=100&z=200&theatre=ELSEWHERE")
+        assert status == 200, body
     finally:
         server.close()
         thread.join(timeout=5)
