@@ -37,7 +37,7 @@ flowchart TD
 | --- | --- |
 | Group, not friendly | "Group, 2 o'clock, medium distance, two BMP, one Shilka." |
 | Lone contact | "BMP, 2 o'clock, close." |
-| Friendly group | "Friendly group, 2 o'clock, close, armour." (suspected: "Probably friendly group, ...") |
+| Friendly group | "Friendly group, 2 o'clock, close, armor." (suspected: "Probably friendly group, ...") |
 | Friendly, briefed | "Friendly group, 2 o'clock, close, that's Dagger." |
 
 - Where-first ordering. Range is a band word from `belief.range_bands`, not kilometres.
@@ -51,9 +51,11 @@ flowchart TD
 
 ## Decisions Requiring User Input
 
+**Answered** 2026-12-30 by the user: U1–U5 below.
+
 - **U1** — Look cap. **Answered:** 15 s from "looking", then report what is known.
 - **U2** — "Near" engagement range. **Answered:** max range + 1 km.
-- **U3** — Friendly broad kind. **Answered:** only "armour", "vehicles", "infantry" ("vehicles" for anything else or mixed). A suspected friendly verdict: "Probably friendly group, ...".
+- **U3** — Friendly broad kind. **Answered:** only "armor", "vehicles", "infantry" ("vehicles" for other identified or mixed kinds; nothing identified: no kind word). A suspected friendly verdict: "Probably friendly group, ...".
 - **U4** — "Grows a lot". **Answered:** member count at least doubles since the report and adds 2 or more; re-speaks the whole report.
 - **U5** — Enemy word in reports. **Answered:** keep it: "Enemy group, 2 o'clock, ..."; no verdict: "Group, ..."; lone: "Enemy BMP, 2 o'clock, close".
 
