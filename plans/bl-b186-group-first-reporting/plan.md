@@ -56,7 +56,7 @@ flowchart TD
 - **U1** — Look cap. **Answered:** 15 s from "looking", then report what is known.
 - **U2** — "Near" engagement range. **Answered:** max range + 1 km.
 - **U3** — Friendly broad kind. **Answered:** only "armor", "vehicles", "infantry" ("vehicles" for other identified or mixed kinds; nothing identified: no kind word). A suspected friendly verdict: "Probably friendly group, ...".
-- **U4** — "Grows a lot". **Answered:** member count at least doubles since the report and adds 2 or more; re-speaks the whole report.
+- **U4** — "Grows a lot". **Answered:** member count at least doubles since the report and adds 2 or more; re-speaks the whole report. A grown group whose report words the same (friendly: no count) stays silent; friendly groups get less reporting (user, on review finding 4).
 - **U5** — Enemy word in reports. **Answered:** keep it: "Enemy group, 2 o'clock, ..."; no verdict: "Group, ..."; lone: "Enemy BMP, 2 o'clock, close".
 
 Autonomous (reversible): one look at a time, nearest first; held lines deferred not consumed; class-or-type word in the danger line; moving clause kept.
