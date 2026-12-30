@@ -11,6 +11,8 @@ description: Integrate a completed feature into main only.
 - Close merged scope in the actual roadmap entry and update root status for milestone completion. No flight-test queue. Record only explicitly agreed live checks.
 - If spoken vocabulary or rule files changed, check `command-map-check.py`; update the map if stale.
 - With explicit publishing approval, run `git push origin main` from its checkout.
-- After verifying integration and the feature tip, remove clean harvested worktrees without force and remove only merged feature branches.
+- After verifying integration, list registered worktrees with `git worktree list --porcelain`. Check the feature worktree and any older feature worktrees present in this filesystem.
+- Remove a worktree with `git worktree remove <path>` only if it is clean, including untracked files, its HEAD is an ancestor of `main`, and it is unlocked and no longer in use. Keep the integration checkout, missing paths, detached worktrees and any worktree with uncertain ownership or status.
+- Delete the merged feature branch only after verifying its tip is reachable from `main`.
 
 Never use a destructive reset to resolve a failure.
