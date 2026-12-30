@@ -8072,6 +8072,9 @@ def _run_crew_text_poll_loop(
                         for carried_decision in decide_carried_value_speech(
                             previous_flight_authority,
                             crew_console.flight_authority_state,
+                            crew_console.aircraft_config.type_name
+                            if crew_console.aircraft_config
+                            else None,
                         ):
                             crew_console.speak_flight_authority_decision(
                                 carried_decision, runner.last_t_sim

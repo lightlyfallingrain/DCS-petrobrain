@@ -601,10 +601,21 @@ def clamp_altitude(m: float, ref: AltitudeRef) -> float:
     return m
 
 
-def clamp_speed(kmh: float) -> float:
-    """The `set_speed`/`step_speed` clamp: `[0, MAX_IAS_KMH]`, never a
-    floor above the commanded value."""
-    return max(0.0, min(MAX_IAS_KMH, kmh))
+def max_ias_kmh_for(aircraft_type: str | None) -> float:
+    """The speed ceiling `clamp_speed`/the mode-1 axes commands apply for
+    `aircraft_type` -- `MAX_IAS_KMH_BY_TYPE`'s own per-type number, or the
+    Mi-24P's (== `MAX_IAS_KMH`) for `None`/an unrecognised type, the same
+    fallback `_by_type` resolves everywhere else in this module."""
+    return _by_type(MAX_IAS_KMH_BY_TYPE, aircraft_type)
+
+
+def clamp_speed(kmh: float, aircraft_type: str | None = None) -> float:
+    """The `set_speed`/`step_speed` clamp: `[0, max_ias_kmh_for(aircraft_
+    type)]` (review, BL-21 stage 3: a Mi-8 goal above 220 was silently
+    pulled back in `Export.lua` while the spoken read-back and `is_max`
+    still used the type-agnostic `MAX_IAS_KMH`/280 -- every caller should
+    now pass the latched type), never a floor above the commanded value."""
+    return max(0.0, min(max_ias_kmh_for(aircraft_type), kmh))
 
 
 def flight_control_limits(

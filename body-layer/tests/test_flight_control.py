@@ -24,6 +24,7 @@ from aircraft_client import AircraftLayerClient
 from belief.flight_control import (
     FLOOR_AGL_M,
     MAX_IAS_KMH,
+    MAX_IAS_KMH_BY_TYPE,
     MAX_TURN_BANK_DEG,
     RETREATING_BLADE_STALL_IAS_KMH,
     VRS_MAX_DESCENT_MPS,
@@ -35,6 +36,7 @@ from belief.flight_control import (
     clamp_speed,
     flight_control_limits,
     goal_request_fields,
+    max_ias_kmh_for,
     release_controls,
     take_controls,
 )
@@ -338,11 +340,29 @@ class TestClampHelpers:
         assert clamp_altitude(-50.0, "baro") == -50.0
 
     def test_clamp_speed_has_no_floor_only_a_ceiling(self) -> None:
-        """No lower bound -- `clamp_speed` only ever ceils."""
+        """No lower bound -- `clamp_speed` only ever ceils. No aircraft
+        type given -- the Mi-24P's own bound, `MAX_IAS_KMH` unchanged."""
         assert clamp_speed(-10.0) == 0.0
         assert clamp_speed(0.0) == 0.0
         assert clamp_speed(MAX_IAS_KMH + 10.0) == MAX_IAS_KMH
         assert clamp_speed(150.0) == 150.0
+
+    def test_clamp_speed_ceils_to_the_given_aircraft_types_own_bound(self) -> None:
+        """Review, BL-21 stage 3: `clamp_speed` must ceil to the LATCHED
+        aircraft's own `MAX_IAS_KMH_BY_TYPE` entry, not the type-agnostic
+        `MAX_IAS_KMH` -- a Mi-8 goal of 235 must clamp to 220, not 280."""
+        assert clamp_speed(235.0, "Mi-8MT") == MAX_IAS_KMH_BY_TYPE["Mi-8MT"]
+        assert clamp_speed(235.0, "Mi-8MT") == 220.0
+        assert clamp_speed(150.0, "Mi-8MT") == 150.0
+        # Mi-24P and an unrecognised/unlatched type keep the old bound.
+        assert clamp_speed(MAX_IAS_KMH + 10.0, "Mi-24P") == MAX_IAS_KMH
+        assert clamp_speed(MAX_IAS_KMH + 10.0, "Some-Other-Type") == MAX_IAS_KMH
+        assert clamp_speed(MAX_IAS_KMH + 10.0, None) == MAX_IAS_KMH
+
+    def test_max_ias_kmh_for_resolves_the_same_table_clamp_speed_uses(self) -> None:
+        assert max_ias_kmh_for("Mi-8MT") == 220.0
+        assert max_ias_kmh_for("Mi-24P") == MAX_IAS_KMH
+        assert max_ias_kmh_for(None) == MAX_IAS_KMH
 
 
 class TestWireHelpers:

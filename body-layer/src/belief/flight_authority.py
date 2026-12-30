@@ -29,10 +29,10 @@ import tuning
 from aircraft_client import AircraftLayerClient
 from belief.flight_control import (
     HANDOVER_ACK_TIMEOUT_S,
-    MAX_IAS_KMH,
     FlightControlState,
     clamp_altitude,
     clamp_speed,
+    max_ias_kmh_for,
 )
 from belief.speech import render_unable
 
@@ -424,24 +424,33 @@ def _digit_readback(value: int) -> str:
     return " ".join(str(int(value)))
 
 
-def _take_over_cap_speech(new: FlightAuthorityState) -> list[FlightAuthorityDecision]:
-    """The take-edge half of `decide_carried_value_speech`."""
+def _take_over_cap_speech(
+    new: FlightAuthorityState, aircraft_type: str | None
+) -> list[FlightAuthorityDecision]:
+    """The take-edge half of `decide_carried_value_speech`. Review, BL-21
+    stage 3: the bound named here must be the latched aircraft's own
+    (`max_ias_kmh_for`), not the type-agnostic `MAX_IAS_KMH` -- "speed
+    280" read back on a Mi-8 take above 220 would not match what
+    `Export.lua` actually holds the aircraft to."""
+    bound = max_ias_kmh_for(aircraft_type)
     measured = new.measured_ias_kmh
     if measured is None or not math.isfinite(measured):
         return []
-    if new.ias_kmh is not None and new.ias_kmh <= MAX_IAS_KMH:
+    if new.ias_kmh is not None and new.ias_kmh <= bound:
         return []
-    if measured <= MAX_IAS_KMH + TAKE_OVER_CAP_SAID_KMH:
+    if measured <= bound + TAKE_OVER_CAP_SAID_KMH:
         return []
     return [
         FlightAuthorityDecision(
-            says=f"Speed {_digit_readback(int(MAX_IAS_KMH))}.", urgent=False
+            says=f"Speed {_digit_readback(int(bound))}.", urgent=False
         )
     ]
 
 
 def decide_carried_value_speech(
-    prev: FlightAuthorityState, new: FlightAuthorityState
+    prev: FlightAuthorityState,
+    new: FlightAuthorityState,
+    aircraft_type: str | None = None,
 ) -> list[FlightAuthorityDecision]:
     """A carried value the new mode cannot fly exactly is announced once,
     not urgent -- the m2->m1 half (the m1->m2 half, `m2_flown`, is not
@@ -465,25 +474,27 @@ def decide_carried_value_speech(
 
     The same speed line on an edge
     into `m1` by a take (cause `take`), when the measured speed is more
-    than `TAKE_OVER_CAP_SAID_KMH` above `MAX_IAS_KMH` and no speed was
+    than `TAKE_OVER_CAP_SAID_KMH` above the bound and no speed was
     commanded with the take -- the one law slows him to the bound, and a
     nose that rises with nothing said reads as a fault. A commanded speed
-    is always at or under `MAX_IAS_KMH` (`clamp_speed`), so `fd_ias`
+    is always at or under the bound (`clamp_speed`), so `fd_ias`
     above it is the take's own reseed from the speed flown, not a command.
     A missing measured speed says nothing. Like the urgent line, it needs
     the link to body-layer: with the link down he hands back
-    after 5 s and says nothing."""
+    after 5 s and says nothing. `aircraft_type` (review, BL-21 stage 3)
+    picks the bound itself (`max_ias_kmh_for`) -- `None`/unrecognised
+    keeps the prior type-agnostic `MAX_IAS_KMH`/280 behaviour."""
     if prev.mode_n is None or new.mode_n is None or prev.mode_n == new.mode_n:
         return []
     if new.fd_mode != "m1":
         return []
     if new.mode_cause == "take":
-        return _take_over_cap_speech(new)
+        return _take_over_cap_speech(new, aircraft_type)
     if new.mode_cause != "unpark":
         return []
     out: list[FlightAuthorityDecision] = []
     if new.ias_kmh is not None:
-        flown_ias = clamp_speed(new.ias_kmh)
+        flown_ias = clamp_speed(new.ias_kmh, aircraft_type)
         if flown_ias != new.ias_kmh:
             out.append(
                 FlightAuthorityDecision(

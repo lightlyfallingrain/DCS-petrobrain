@@ -168,7 +168,6 @@ from belief.flight_authority import (
     resolve_pending_take,
 )
 from belief.flight_control import (
-    MAX_IAS_KMH,
     SPEED_STEP_KMH,
     AltitudeRef,
     FlightControlGoalRequest,
@@ -176,6 +175,7 @@ from belief.flight_control import (
     HoverDirection,
     clamp_altitude,
     clamp_speed,
+    max_ias_kmh_for,
     release_controls,
     take_controls,
 )
@@ -6685,6 +6685,7 @@ class CrewConsole:
         + `body.py`'s own three-field read."""
         altitude, altitude_ref = self._axes_current_altitude()
         speed = self._axes_current_speed()
+        aircraft_type = self.aircraft_config.type_name if self.aircraft_config else None
         self.mark_flight_goal = None  # ends any fly-to-mark
         self.flight_control_goal_transition = FlightControlGoalRequest(
             turn=0,
@@ -6692,37 +6693,48 @@ class CrewConsole:
             if altitude is not None
             else None,
             altitude_ref=altitude_ref,
-            ias_kmh=clamp_speed(speed) if speed is not None else None,
+            ias_kmh=clamp_speed(speed, aircraft_type) if speed is not None else None,
         )
         return {"ok": True, "reason": None}
 
     def axes_set_speed(self, value: int) -> dict[str, object]:
         """Mode-1 axes body for `flight.set_speed` -- "speed
-        &lt;value&gt;", clamped to `[0, MAX_IAS_KMH]` (no floor; unlike
-        mode 2, no discrete wheel steps -- this is a continuous goal)."""
-        clamped = clamp_speed(float(value))
+        &lt;value&gt;", clamped to `[0, max_ias_kmh_for(aircraft_type)]`
+        (no floor; unlike mode 2, no discrete wheel steps -- this is a
+        continuous goal). Review, BL-21 stage 3: the bound and the
+        read-back must be the latched aircraft's own (e.g. 220 for the
+        Mi-8MT), not the type-agnostic 280 -- `clamp_speed` silently
+        differing from what `Export.lua` actually flies is the bug this
+        fixes."""
+        aircraft_type = self.aircraft_config.type_name if self.aircraft_config else None
+        bound = max_ias_kmh_for(aircraft_type)
+        clamped = clamp_speed(float(value), aircraft_type)
         self.flight_control_goal_transition = FlightControlGoalRequest(ias_kmh=clamped)
-        is_max = clamped >= MAX_IAS_KMH
+        is_max = clamped >= bound
         return {"ok": True, "is_max": is_max, "speed_kmh": int(clamped)}
 
     def axes_set_speed_max(self) -> dict[str, object]:
         """Mode-1 axes body for `flight.set_speed_max` -- "speed max", IAS
-        goal = `MAX_IAS_KMH` exactly (not mode 2's sentinel -- mode 1 has
-        no wheel step to aim past, the ceiling itself is the goal)."""
-        self.flight_control_goal_transition = FlightControlGoalRequest(
-            ias_kmh=MAX_IAS_KMH
-        )
-        return {"ok": True, "is_max": True, "speed_kmh": int(MAX_IAS_KMH)}
+        goal = `max_ias_kmh_for(aircraft_type)` exactly (not mode 2's
+        sentinel -- mode 1 has no wheel step to aim past, the ceiling
+        itself is the goal)."""
+        aircraft_type = self.aircraft_config.type_name if self.aircraft_config else None
+        bound = max_ias_kmh_for(aircraft_type)
+        self.flight_control_goal_transition = FlightControlGoalRequest(ias_kmh=bound)
+        return {"ok": True, "is_max": True, "speed_kmh": int(bound)}
 
     def axes_step_speed(self, sign: int) -> dict[str, object]:
         """Mode-1 axes body for `flight.step_speed` -- "slow down"/"speed
         up", one `SPEED_STEP_KMH` step from `_axes_current_speed`'s own
-        held-or-measured value, clamped."""
+        held-or-measured value, clamped to the latched aircraft's own
+        bound."""
         current = self._axes_current_speed()
         assert current is not None
-        clamped = clamp_speed(current + sign * SPEED_STEP_KMH)
+        aircraft_type = self.aircraft_config.type_name if self.aircraft_config else None
+        bound = max_ias_kmh_for(aircraft_type)
+        clamped = clamp_speed(current + sign * SPEED_STEP_KMH, aircraft_type)
         self.flight_control_goal_transition = FlightControlGoalRequest(ias_kmh=clamped)
-        is_max = clamped >= MAX_IAS_KMH
+        is_max = clamped >= bound
         return {"ok": True, "is_max": is_max, "speed_kmh": int(clamped)}
 
     def axes_set_altitude(self, m: int, reference_code: int) -> dict[str, object]:

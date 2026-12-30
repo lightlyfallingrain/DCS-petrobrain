@@ -665,6 +665,33 @@ class TestTakeOverCapSpeech:
         new = advance_flight_authority(prev, client)
         assert len(decide_carried_value_speech(prev, new)) == 1
 
+    def test_a_mi8_take_says_its_own_bound_not_the_type_agnostic_one(self) -> None:
+        """Review, BL-21 stage 3: a take above the Mi-8's own 220 km/h
+        bound (but under the type-agnostic 280) must still speak -- and
+        must say 220, not 280, which `Export.lua` never flies."""
+        prev, new = _take_edge(250.0, 250.0)
+        assert decide_carried_value_speech(prev, new) == []
+        assert decide_carried_value_speech(prev, new, "Mi-8MT") == [
+            FlightAuthorityDecision(says="Speed 2 2 0.", urgent=False)
+        ]
+        # Mi-24P (explicit) and an unrecognised type keep the old line.
+        assert decide_carried_value_speech(prev, new, "Mi-24P") == []
+        assert decide_carried_value_speech(prev, new, "Some-Other-Type") == []
+
+    def test_a_mi8_unpark_carries_its_own_bound(self) -> None:
+        prev = FlightAuthorityState(fd_mode="m2", mode_n=3)
+        new = FlightAuthorityState(
+            fd_mode="m1",
+            mode_n=4,
+            mode_cause="unpark",
+            ias_kmh=235.0,
+            measured_ias_kmh=235.0,
+        )
+        assert decide_carried_value_speech(prev, new) == []
+        assert decide_carried_value_speech(prev, new, "Mi-8MT") == [
+            FlightAuthorityDecision(says="Speed 2 2 0.", urgent=False)
+        ]
+
 
 class TestParseAcks:
     """`parse_acks` reads `Export.lua`'s own semicolon-joined `fd_acks`
