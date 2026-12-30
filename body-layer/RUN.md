@@ -238,16 +238,23 @@ at a steady speed comfortably within the follower speed range. For a Mi-24P
 flight, use 180 km/h and start with about 300 m between adjacent aircraft.
 
 Point `PETROBRAIN_TUNING` at a TOML file and restart body-layer for each
-run. The first run uses native DCS formation, with detachment steering
-applied to Three alone.
+run. The controller values below are the existing tuning values.
+
+| Formation flight mode | `CONTROLLER` | Who handles formation |
+| --- | --- | --- |
+| Mode 1 | `2` | Wingbrain issues speed, altitude, and heading guidance. DCS flies the aircraft. |
+| Mode 2 | `1` | DCS keeps formation. Wingbrain passes along rejoin and formation-change commands. |
+
+For Mode 1, use:
 
 ```toml
 [wingbrain.formation]
-CONTROLLER = 1
+CONTROLLER = 2
 ```
 
-Repeat with `CONTROLLER = 2` to use the Wingbrain moving-slot controller.
-Omitting the setting or setting it to `0` keeps paired WB-B9 steering.
+Repeat with `CONTROLLER = 1` for Mode 2. In that run, detachment steering
+applies to Three alone. Omitting the setting or setting it to `0` keeps
+paired WB-B9 steering.
 
 1. Say “Flight, formation wedge.” Observe that Two and Three track the
    player and Four tracks Three. Use the same initial conditions for both runs.
@@ -256,7 +263,7 @@ Omitting the setting or setting it to `0` keeps paired WB-B9 steering.
    course. Observe the displacement of Four from its slot relative to Three,
    how it closes that displacement and the smallest separation.
 3. Say “Three, rejoin formation.” Record the time and configuration in
-   which the element rejoins. With Wingbrain active, repeat with
+   which the element rejoins. In Mode 1, repeat with
    “Flight, formation wedge tight” and “Flight, formation wedge spread.”
 4. Record any aircraft that takes over from formation for its own order,
    including whether it resumes formation on rejoin.
