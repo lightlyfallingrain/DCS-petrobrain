@@ -20,6 +20,7 @@ from rules.sandbox import (
     RuleCompileError,
     RuleRuntimeError,
     RuleSandbox,
+    RuleUnable,
 )
 
 DEFAULT_RULES_DIR = RULES_CONFIG_DIR
@@ -126,7 +127,13 @@ def _load_rule_file(
         # The importer already has an instruction hook. Replacing it here
         # would let the module bypass the importing file's load budget.
         loading_tools = True
-        exports = chunk()
+        try:
+            exports = chunk()
+        except RuleUnable as exc:
+            reason = exc.reason or "no reason given"
+            raise RuleRuntimeError(
+                f"action refused during initialization ({reason})"
+            ) from exc
         if not sandbox.is_table(exports):
             raise RuleRuntimeError("expected the module to return a table")
         loading_tools = False

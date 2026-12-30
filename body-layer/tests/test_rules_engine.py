@@ -9,7 +9,7 @@ import pytest
 
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
-from rules.actions import Action, ActionContext, ActionParam
+from rules.actions import ACTION_NAMESPACES, Action, ActionContext, ActionParam
 from rules.engine import RuleSet, run_rule
 from rules.sandbox import RuleSandbox
 
@@ -95,6 +95,10 @@ def test_tools_import_has_rule_readbacks_and_no_registration_or_loader_api(
         ("return os.time()", "nil value"),
         ("while true do end", "instruction budget exceeded"),
         ("return 1", "expected the module to return a table"),
+        (
+            "local first = mark.get(1)\nreturn {}",
+            "action refused during initialization (NOT_READY)",
+        ),
     ],
 )
 def test_bad_tools_import_discards_only_the_importing_file(
@@ -111,7 +115,7 @@ def test_bad_tools_import_discards_only_the_importing_file(
         'when.speech("other", "other", "always", function(s) end)',
         encoding="utf-8",
     )
-    rule_set = RuleSet.load(tmp_path, RuleSandbox(), {}, _ctx())
+    rule_set = RuleSet.load(tmp_path, RuleSandbox(), ACTION_NAMESPACES, _ctx())
     assert set(rule_set.rules) == {"other"}
     (failure,) = rule_set.failures
     assert failure.file == "dependent.lua"

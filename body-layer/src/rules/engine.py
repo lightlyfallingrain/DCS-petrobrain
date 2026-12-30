@@ -55,6 +55,7 @@ from rules.loader import (
     load_rules,
 )
 from rules.sandbox import RuleBudgetExceeded, RuleRuntimeError, RuleSandbox
+from rules.sandbox import RuleUnable as RuleUnable  # noqa: PLC0414
 from wingbrain.triggers import WINGMAN_TRIGGER_NAMES
 
 logger = logging.getLogger(__name__)
@@ -69,23 +70,6 @@ RULE_LOAD_INSTRUCTION_BUDGET: Final[int] = 2_000_000
 RULE_DISPATCH_INSTRUCTION_BUDGET: Final[int] = 200_000
 #: Shared across the entire chain. Both emissions and custom listener calls use it.
 CUSTOM_TRIGGER_WORK_LIMIT: Final[int] = 64
-
-
-class RuleUnable(Exception):
-    """An action answered `ok = false`: the action's own wrapper raises
-    this instead of handing the rule a failure table, and `run_rule`
-    catches it and speaks `unable(reason)` (user's rule). Rules do not
-    check `r.ok` and cannot catch this (no `pcall` in the sandbox), so
-    every failure is handled in one place. Not an error: lines the handler
-    already said stay spoken, and nothing is rolled back.
-
-    lupa propagates a Python exception raised inside a callback unwrapped
-    through the Lua frames (`research/2026-11-17-lupa-sandbox.md`), so
-    this arrives at `run_rule` as itself, never as a `LuaError`."""
-
-    def __init__(self, reason: str | None) -> None:
-        super().__init__(reason)
-        self.reason = reason
 
 
 @dataclass(frozen=True)

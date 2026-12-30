@@ -91,6 +91,18 @@ class RuleRuntimeError(Exception):
     `RuleCompileError`."""
 
 
+class RuleUnable(Exception):
+    """A host action returned `ok = false` and aborted the Lua call.
+
+    Lupa propagates the callback's exception through Lua. During dispatch the
+    engine turns it into a refusal and keeps any readbacks already spoken.
+    """
+
+    def __init__(self, reason: str | None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 class RuleBudgetExceeded(Exception):
     """The instruction-count cap (`run_with_budget`) fired -- a loop (or a
     chain of handler calls) that did not finish within its own budget.
