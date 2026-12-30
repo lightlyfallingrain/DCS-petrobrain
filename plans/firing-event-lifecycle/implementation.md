@@ -19,3 +19,11 @@ Implementer · 565ab37b · Ready for independent re-review
 - Rotate pending entries across bounded reads. Preserve FIFO delivery for final records and leave one slot for pending records during a sustained final backlog.
 
 The aircraft-layer changed-file verification and Lua 5.1 syntax checks passed. Regression cases cover the excluded successor burst, a delayed packet after reset, and fair pending pages without releasing final records until acknowledgement. Body-layer code is identical to the already verified revision. Next action is independent re-review.
+
+## Crew-poll latency correction
+
+Implementer · 1b32c33b · Ready for independent performance recheck
+
+The existing firing summary remains on its current timeout. The added record GET and ACK share a 100 ms socket timeout budget, or the configured client timeout if shorter. The ACK uses only the remaining time. If GET or ACK times out, the next crew poll can read and acknowledge any final records still retained by the collector. Python applies socket timeouts to blocking network operations, so the shared budget is not an absolute deadline against a peer that continually sends partial data.
+
+Changed-file body-layer verification passed. Loopback coverage stalls GET and ACK independently and checks each returns within half a tick. The successful ACK test checks that the POST receives only the remaining budget. The actual body client also read and acknowledged a final over loopback against the aircraft server. Next action is independent performance and security recheck.
