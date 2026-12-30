@@ -81,10 +81,12 @@ from belief.flight_authority import FlightAuthorityState
 from belief.flight_control import FlightControlState
 from rules.actions import ACTION_NAMESPACES, Action, ActionContext, TableRowSpec
 from rules.engine import (
+    FIRING_EVENTS_TRIGGER,
     RULE_DISPATCH_INSTRUCTION_BUDGET,
     CompiledLuaRule,
     RuleSet,
     RuleUnable,
+    firing_events_table,
     serves,
 )
 from rules.gates import rule_channel
@@ -538,7 +540,28 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
                             rule_set.handler_scope(),
                             sandbox.run_with_budget(RULE_DISPATCH_INSTRUCTION_BUDGET),
                         ):
-                            binding.handler()
+                            if binding.trigger == FIRING_EVENTS_TRIGGER:
+                                binding.handler(
+                                    firing_events_table(
+                                        sandbox,
+                                        [
+                                            {
+                                                "initiator": 1,
+                                                "initiator_class": "AAA",
+                                                "initiator_position": {"x": 0, "y": 0},
+                                                "target": 2,
+                                                "target_class": "aircraft",
+                                                "target_position": {"x": 10, "y": 20},
+                                                "start_time": 1,
+                                                "end_time": 2,
+                                                "weapon": "sample",
+                                                "hit": True,
+                                            }
+                                        ],
+                                    )
+                                )
+                            else:
+                                binding.handler()
                     except RuleUnable:
                         pass
                     except Exception as exc:  # noqa: BLE001 -- report every failure

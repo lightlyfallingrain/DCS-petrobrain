@@ -403,7 +403,7 @@ from rules.actions import (
     TableRowSpec,
     WaypointActionOps,
 )
-from rules.engine import RuleSet, run_rule, run_trigger_handlers
+from rules.engine import FIRING_EVENTS_TRIGGER, RuleSet, run_rule, run_trigger_handlers
 from rules.gates import active_modes
 from rules.loader import DEFAULT_RULES_DIR
 from rules.sandbox import RuleSandbox
@@ -8794,9 +8794,31 @@ def _run_crew_text_poll_loop(
                             is True
                         ):
                             try:
-                                aircraft_client.read_firing_records()
+                                firing_records = aircraft_client.read_firing_records()
                             except AircraftLayerError:
                                 logger.debug("firing records unavailable this poll")
+                            else:
+                                firing_events = [
+                                    record
+                                    for records in firing_records.values()
+                                    for record in records
+                                ]
+                                if firing_events and rule_runtime is not None:
+                                    outcome = run_trigger_handlers(
+                                        rule_runtime.rule_set,
+                                        FIRING_EVENTS_TRIGGER,
+                                        crew_console.current_crew_state().seat,
+                                        rule_runtime.sandbox,
+                                        runner.aircraft_config.type_name
+                                        if runner.aircraft_config is not None
+                                        else None,
+                                        firing_events=firing_events,
+                                    )
+                                    crew_console.drain_effector_speech(
+                                        runner.last_t_sim, tuple(outcome.lines)
+                                    )
+                                    if outcome.error:
+                                        crew_console.action_file_error_pending = True
                         own_weapon_events = own_weapon_tracker.poll(
                             firing_latest_for_atgm,
                             runner.last_t_sim,

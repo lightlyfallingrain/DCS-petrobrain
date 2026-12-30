@@ -830,8 +830,11 @@ def test_slow_firing_records_request_does_not_stall_the_crew_tick(
         try:
             client = AircraftLayerClient(f"http://127.0.0.1:{server.server_port}")
             started = time.monotonic()
-            with pytest.raises(AircraftLayerError, match="timed out"):
-                client.read_firing_records()
+            if slow_method == "POST":
+                assert client.read_firing_records() == {"9": [final]}
+            else:
+                with pytest.raises(AircraftLayerError, match="timed out"):
+                    client.read_firing_records()
             assert entered.is_set()
             assert time.monotonic() - started < 0.5
         finally:

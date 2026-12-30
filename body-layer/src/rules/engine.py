@@ -23,7 +23,7 @@ import hashlib
 import logging
 import math
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -160,9 +160,13 @@ class TriggerOutcome:
 #: fires, as a `.md` file's `petrovich-role`, plus `any`; and `wingman`
 #: (`[[WB-4]]`).
 TRIGGER_ROLES: Final[frozenset[str]] = frozenset({"pilot", "copilot", "any", "wingman"})
+FIRING_EVENTS_TRIGGER: Final = "firing-events"
+
 #: Reserved built-in trigger names.
 TRIGGER_NAMES: Final[frozenset[str]] = (
-    frozenset(t.value for t in EffectorTrigger) | WINGMAN_TRIGGER_NAMES
+    frozenset(t.value for t in EffectorTrigger)
+    | WINGMAN_TRIGGER_NAMES
+    | {FIRING_EVENTS_TRIGGER}
 )
 
 
@@ -1232,6 +1236,33 @@ def run_rule(
     return RuleOutcome(lines=lines)
 
 
+def firing_events_table(
+    sandbox: RuleSandbox, records: Sequence[Mapping[str, Any]]
+) -> Any:
+    """Copy the observed fields into a fresh Lua array for each handler."""
+    rows = {}
+    for index, record in enumerate(records, start=1):
+        row = {
+            field: record.get(field)
+            for field in (
+                "initiator",
+                "initiator_class",
+                "target",
+                "target_class",
+                "start_time",
+                "end_time",
+                "weapon",
+                "hit",
+            )
+        }
+        for key in ("initiator_position", "target_position"):
+            position = record.get(key)
+            if position is not None:
+                row[key] = sandbox.table_from({"x": position["x"], "y": position["y"]})
+        rows[index] = sandbox.table_from(row)
+    return sandbox.table_from(rows)
+
+
 def run_trigger_handlers(
     rule_set: RuleSet,
     trigger: str,
@@ -1240,11 +1271,14 @@ def run_trigger_handlers(
     aircraft_type: str | None = None,
     *,
     deliver_delayed: DelayedDelivery | None = None,
+    firing_events: Sequence[Mapping[str, Any]] = (),
 ) -> TriggerOutcome:
     """Dispatch a built-in trigger in load order, draining custom emissions
     after each handler. Failed handlers contribute no lines or emissions.
     """
     if trigger not in TRIGGER_NAMES:
+        return TriggerOutcome(lines=[])
+    if trigger == FIRING_EVENTS_TRIGGER and not firing_events:
         return TriggerOutcome(lines=[])
     events = rule_set._dispatch(role, aircraft_type, deliver_delayed)
     lines: list[str] = []
@@ -1254,13 +1288,18 @@ def run_trigger_handlers(
             continue
         if not serves(binding.aircraft, aircraft_type):
             continue
+        invoke = binding.handler
+        if trigger == FIRING_EVENTS_TRIGGER:
+            invoke = partial(
+                binding.handler, firing_events_table(sandbox, firing_events)
+            )
         outcome = _invoke_handler(
             rule_set,
             sandbox,
             events,
             f"trigger rule {trigger!r}",
             binding.file,
-            binding.handler,
+            invoke,
         )
         lines.extend(outcome.lines)
         error |= outcome.error
