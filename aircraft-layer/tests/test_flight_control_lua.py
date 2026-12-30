@@ -2767,19 +2767,20 @@ pilot_args.collective = 0.3
 
 
 class TestFastWriteBiasTrim:
-    """BL-21 stage 3, point 3/defect 2 (2026-12-29 sortie feedback): a
-    `write_bias_fast_axes` member (the Mi-8's pitch/roll) has its write
-    held at the captured take position while DCS's own trim-add settles
-    the argument -- never the ordinary slow learner's `write_bias_tau_s`/
-    `write_bias_settle_s` -- and is re-learnt from the seed (never
-    carried over) at every take -- the player may have re-trimmed in
-    between. The Mi-24P's profile has no `write_bias_fast_axes` table, so
-    this is a no-op for it; these tests configure the fields directly on
-    the harness's own `flight_profile.ACTIVE` (same technique `TestPedal
-    WriteBias` already uses for `write_bias_seed`), on the `pitch` axis
-    (scale=1, offset=0 on the Mi-24P's own axis mapping -- the mechanism
-    under test here is `write_bias_fast_axes`, not the affine mapping
-    `TestAffineAxisMapping` already covers)."""
+    """A `write_bias_fast_axes` member (the Mi-8's pitch/roll) has its
+    write held at the captured take position while `fast_write_bias`
+    estimates the trim directly from how the argument tracks the write
+    through a known lag, rather than the ordinary slow learner's
+    `write_bias_tau_s`/`write_bias_settle_s` fit -- and is re-estimated
+    from the seed (never carried over) at every take, since the player
+    may have re-trimmed in between. The Mi-24P's profile has no `write_
+    bias_fast_axes` table, so this is a no-op for it; these tests
+    configure the fields directly on the harness's own `flight_profile.
+    ACTIVE` (same technique `TestPedalWriteBias` already uses for
+    `write_bias_seed`), on the `pitch` axis (scale=1, offset=0 on the
+    Mi-24P's own axis mapping -- the mechanism under test here is `write_
+    bias_fast_axes`, not the affine mapping `TestAffineAxisMapping`
+    already covers)."""
 
     #: A mutable mechanical-offset plant for pitch, matching the sortie's
     #: own evidence: the argument does not track the write continuously --
@@ -2819,7 +2820,7 @@ local function fly(t0, seconds, hz)
     return t
 end
 flight_profile.ACTIVE.write_bias_fast_axes = { pitch = true }
-flight_profile.ACTIVE.write_bias_fast_hold_max_s = 0.3
+flight_profile.ACTIVE.write_bias_fast_hold_s = 0.3
 ap_parked = false
 ap_seat = "pilot"
 """
@@ -2846,12 +2847,11 @@ print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
         # up to floating point.
         assert abs(bias - 0.1) <= 0.01
 
-    def test_the_write_stays_pinned_while_the_fit_is_still_pending(self) -> None:
-        """The handover itself (point 3's own "as small a jolt as
-        possible"): the write must not chase the drifting argument while
-        the fit is still pending -- it is held at the take's own capture
-        until the two post-take samples resolve it (here, well under
-        `write_bias_fast_hold_max_s`)."""
+    def test_the_write_stays_pinned_while_the_hold_is_still_running(self) -> None:
+        """The handover itself: the write must not chase the drifting
+        argument while the take's own hold (`write_bias_fast_hold_s`) is
+        still running -- it stays at the take's own capture regardless of
+        how far along the estimate is."""
         driver = (
             self._PLANT
             + """
@@ -2870,10 +2870,9 @@ print(string.format("%.6f", worst))
 """
         )
         worst = float(_run(driver)[0])
-        # 12 frames (~0.086 s) is still inside the two-sample fit window
-        # (resolves by the second distinct argument reading, well before
-        # the hold ceiling) -- the write never leaves the captured
-        # position by more than the ordinary output wobble.
+        # 12 frames (~0.086 s) is well inside the 0.3 s hold -- the write
+        # never leaves the captured position by more than the ordinary
+        # output wobble.
         assert worst <= 0.002, worst
 
     def test_the_jolt_once_the_fit_releases_stays_well_under_the_offset(
@@ -2984,7 +2983,7 @@ local function noisy_value_at(elapsed)
     return real_value_at(elapsed) + flicker * 1e-4
 end
 flight_profile.ACTIVE.write_bias_fast_axes = {{ pitch = true }}
-flight_profile.ACTIVE.write_bias_fast_hold_max_s = 0.3
+flight_profile.ACTIVE.write_bias_fast_hold_s = 0.3
 ap_parked = false
 ap_seat = "pilot"
 pilot_args.pitch = X0
@@ -3005,8 +3004,9 @@ print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
         offset = self._X0 - self._LANDED
         driver = self._noisy_replay_driver(offset)
         bias = float(_run(driver)[0])
-        # Neither the flicker (mistaken for the start of the approach) nor
-        # the skipped update (an uneven gap) defeats the time-correct fit.
+        # Neither the flicker (mistaken for real movement) nor the
+        # skipped update (an uneven gap) throws off the continuous
+        # estimate.
         assert abs(bias - offset) <= 0.01, (offset, bias)
 
     @pytest.mark.parametrize("offset", [0.05, -0.05, 0.1, -0.1, 0.27, -0.27])
@@ -3039,12 +3039,9 @@ print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
 
     def _configure_mi8(self) -> str:
         """The shipped Mi-8 profile, unmodified -- `write_bias_fast_axes`
-        (pitch/roll) and `write_bias_fast_hold_max_s` (0.3) come from
-        here; no test-only override, so these tests exercise the real
-        profile, not a stand-in. The take-time guard (`fast_write_bias`'s
-        own `trustworthy`) no longer reads a profile-level bound at all
-        -- see `test_plausible_real_trims_on_both_axes_never_trip_the_
-        take_guard`'s own docstring."""
+        (pitch/roll) and `write_bias_fast_hold_s` (0.3) come from here;
+        no test-only override, so these tests exercise the real profile,
+        not a stand-in."""
         return (
             f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
             '.PROFILES["Mi-8MT"]\n'
@@ -3094,13 +3091,10 @@ ap_seat = "pilot"
     def test_plausible_real_trims_on_both_axes_never_trip_the_take_guard(
         self, offset: float
     ) -> None:
-        """BL-21 stage 3 review (the trim flight): the first mission's own
-        real roll trim was 0.46, not 0.27 as first thought -- flown well,
-        bank peaking near 12 deg before settling (session report). Both
-        signs, both axes at once (a round trim rarely lands on one axis
-        alone) -- none of these may ever trip `command_for`'s take-time
-        guard (`fast_write_bias`'s own `trustworthy`, a cross-check, not
-        a bound on the resolved size)."""
+        """Plausible real trims, both signs, both axes at once (a round
+        trim rarely lands on one axis alone), up to 0.46 (a real flight's
+        own roll trim) -- none of these may ever exceed `write_bias_
+        bound` and trip `command_for`'s hand-back."""
         driver = (
             self._configure_mi8()
             + self._TWO_AXIS_PLANT.replace("__TRIM_PITCH__", repr(offset)).replace(
@@ -3121,26 +3115,21 @@ print(string.format("%.6f %.6f", flight_control.debug_get_write_bias("pitch"),
         assert _field(lines[0], "fc_mode") == "active", (offset, lines[0])
         assert _field(lines[0], "fc_release_reason") is None, (offset, lines[0])
         bias_pitch, bias_roll = (float(x) for x in lines[1].split())
-        # A larger magnitude leaves the fast fit's own small model-mismatch
-        # residual a little larger too (0.021 at 0.46, well under the real
-        # 0.46 take's own 0.1 residual before the slow learner closed it).
+        # A larger magnitude leaves a little more of the estimate's own
+        # small model-mismatch residual outstanding at 2 s too.
         tol = 0.02 if abs(offset) < 0.4 else 0.025
         assert abs(bias_pitch - offset) <= tol, (offset, bias_pitch)
         assert abs(bias_roll - offset) <= tol, (offset, bias_roll)
 
-    def test_a_small_retrim_mid_flight_after_the_pin_has_released_does_not_trip_the_guard(
+    def test_a_small_retrim_mid_flight_after_the_hold_has_released_is_absorbed(
         self,
     ) -> None:
-        """The take-time guard lives entirely inside `command_for`'s `if
-        pinned` branch -- once the fast fit has released (here, a small,
-        plausible 0.1 trim resolved well inside `write_bias_fast_hold_
-        max_s`), a later SMALL re-trim (0.1, comfortably under `FAST_
-        BIAS_MISMATCH_BOUND`) goes through the ordinary slow learner
-        and the new mid-flight mismatch check without tripping either --
-        `fast_write_bias_mismatch`'s own margin (BL-21 stage 3 review,
-        point B) is sized for exactly this. A LARGE post-release re-trim
-        now DOES trip the same check by design: see
-        `test_flight_control_mi8_trim_reset_lua.py`."""
+        """A trim change in flight is absorbed into the continuous
+        estimate, not handed back -- design item 4: here, a further
+        small re-trim (0.1 to 0.2, still comfortably under `write_bias_
+        bound`) well after the take's own hold has released. A re-trim
+        large enough to exceed the bound DOES hand back by the same
+        single check: see `test_flight_control_mi8_trim_reset_lua.py`."""
         driver = (
             self._configure_mi8()
             + self._TWO_AXIS_PLANT.replace("__TRIM_PITCH__", "0.1").replace(
@@ -3151,10 +3140,9 @@ pilot_args.pitch = 0.2
 pilot_args.roll = 0.2
 flight_control.request_take(1, 0.0)
 local t = fly(0.0, 1.0, 140.0)
--- A further small re-trim while still flying, well past the fast fit's
--- own window -- small enough that the mid-flight mismatch check must
--- let it through (the player flies through it, same as any ordinary
--- slow re-trim).
+-- A further small re-trim while still flying, well past the take's own
+-- hold -- the continuous estimate just tracks it, same as any ordinary
+-- slow re-trim.
 mech_offset.pitch = 0.2
 mech_offset.roll = 0.2
 t = fly(t, 4.0, 140.0)
@@ -3166,21 +3154,18 @@ print(sent_lines[#sent_lines])
         assert _field(line, "fc_mode") == "active", line
         assert _field(line, "fc_release_reason") is None, line
 
-    def test_a_rate_limited_stick_over_a_long_distance_hands_back_before_it_commits(
+    def test_a_rate_limited_stick_over_a_long_distance_hands_back_within_a_bounded_jolt(
         self,
     ) -> None:
-        """BL-21 stage 3, point 3's own defect (2026-12-30 third mission): a
-        rate-limited stick moving a long, genuinely mechanical distance
-        breaks `fast_write_bias`'s exponential-settle assumption (`tau`
-        0.1 s) -- here, a constant 1.4/s argument rate that has not
-        resolved to two agreeing exponential readings by the hold
-        ceiling (0.3 s) gives up and reads the latest sample as if
-        landed, well past the real profile's own `write_bias_fast_
-        plausible_bound` (0.3) since the stick is nowhere near its real,
-        far-off rest. `command_for` must hand back at once
-        (`handback_trim`) rather than commit it, and the write already
-        sent every frame up to and including that one must still read
-        exactly the take's own capture (0.0) -- the pin never unlocks."""
+        """A rate-limited stick moving a long, genuinely mechanical
+        distance -- never settling near any real trim -- is not the
+        lag-plus-constant-trim model `fast_write_bias` assumes. The take's
+        own hold (0.3 s) releases before the estimate has grown past
+        `write_bias_bound`, so the write briefly follows it; hand-back
+        (`handback_trim`) still arrives soon after and the write-side
+        jolt in between stays well under the bound itself -- the real
+        trade of simplicity for the two-point fit this replaced, which
+        never committed at all here."""
         driver = (
             self._configure_mi8()
             + """
@@ -3209,9 +3194,10 @@ pilot_args.pitch = 0.0
 pilot_args.roll = 0.0
 flight_control.request_take(1, 0.0)
 local worst_pin_break, pin = 0.0, nil
+local handback_t = nil
 local dt = 1.0 / 140.0
 local t = 0.0
-for i = 1, 55 do
+for i = 1, 100 do
     t = t + dt
     flight_control.run_flight_control(t)
     plant_step(t)
@@ -3220,18 +3206,163 @@ for i = 1, 55 do
     else
         worst_pin_break = math.max(worst_pin_break, math.abs(written[2001] - pin))
     end
+    flight_control.push_flight_control_state(t + 0.001)
+    if handback_t == nil and sent_lines[#sent_lines]:find('"fc_mode":"off"') then
+        handback_t = t
+    end
 end
-flight_control.push_flight_control_state(t + 0.01)
-print(sent_lines[#sent_lines])
-print(string.format("%.6f", worst_pin_break))
+print(string.format("%s %.6f", tostring(handback_t), worst_pin_break))
 """
         )
-        lines = _run(driver)
-        assert _field(lines[0], "fc_mode") == "off", lines[0]
-        assert _field(lines[0], "fc_release_reason") == "handback_trim", lines[0]
-        # Bit-exact but for output wobble: the write never once chased the
-        # implausible fit before the hand-back took it off the stick.
-        assert float(lines[1]) <= 0.002, lines[1]
+        handback_t_text, worst_pin_break_text = _run(driver)[0].split()
+        assert handback_t_text != "nil", "never handed back"
+        # The old design's own ceiling (`write_bias_fast_hold_s`, 0.3 s)
+        # plus a little margin for the estimate to cross the bound once
+        # the write is briefly following the stick.
+        assert float(handback_t_text) <= 0.5, handback_t_text
+        assert float(worst_pin_break_text) <= 0.3, worst_pin_break_text
+
+    def test_a_live_committed_bias_does_not_corrupt_its_own_estimate(self) -> None:
+        """Design item 2's own bench: `fast_write_bias` reads `fc_last_
+        command`, what was actually written -- once the estimate starts
+        committing (`write_bias_fast_commit_eps`), that write itself
+        changes, several times before this converges (checked here, not
+        assumed). The estimate still lands on the true offset: `samples.
+        lag` and the real argument answer to the identical written
+        history, whatever this function chose to make of it, so their
+        difference stays the trim regardless (the module-level comment's
+        own derivation)."""
+        driver = (
+            self._PLANT.replace("value = 0.1", "value = 0.46")
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local seen, writes = {}, 0
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 140 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+    local w = written[2001]
+    if w ~= nil and seen[w] == nil then
+        seen[w] = true
+        writes = writes + 1
+    end
+end
+print(string.format("%d %.6f", writes, flight_control.debug_get_write_bias("pitch")))
+"""
+        )
+        writes_text, bias_text = _run(driver)[0].split()
+        # More than one write value proves the estimate really did feed
+        # back into what `fast_write_bias` itself reads next frame.
+        assert int(writes_text) > 1, writes_text
+        assert abs(float(bias_text) - 0.46) <= 0.02, bias_text
+
+    #: A continuous first-order-lag plant, `plant_tau` set independently
+    #: of the estimator's own `FAST_BIAS_TAU_S` (0.1 s) -- for the
+    #: robustness checks below, not the flight-fitted geometric-decay
+    #: `_PLANT` the rest of this class uses.
+    @staticmethod
+    def _lag_plant(plant_tau: float, offset: float, x0: float) -> str:
+        return f"""
+local plant_tau = {plant_tau!r}
+local plant_arg = {x0!r}
+local function plant_step(dt)
+    local cmd = written[2001]
+    if cmd == nil then return end
+    local target = cmd - {offset!r}
+    local k = math.min(1.0, dt / plant_tau)
+    plant_arg = plant_arg + k * (target - plant_arg)
+    pilot_args.pitch = plant_arg
+end
+flight_profile.ACTIVE.write_bias_fast_axes = {{ pitch = true }}
+ap_parked = false
+ap_seat = "pilot"
+"""
+
+    @pytest.mark.parametrize("plant_tau", [0.07, 0.15])
+    def test_a_plant_lag_away_from_the_estimators_own_tau_still_resolves(
+        self, plant_tau: float
+    ) -> None:
+        """Robustness (design's own "consider"): the estimator always
+        assumes `FAST_BIAS_TAU_S` (0.1 s); a plant that actually settles
+        faster (0.07 s) or slower (0.15 s) is still within the acceptance
+        window's own tolerance by 2 s."""
+        driver = (
+            self._lag_plant(plant_tau, 0.27, 0.2)
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 280 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(dt)
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
+"""
+        )
+        bias = float(_run(driver)[0])
+        assert abs(bias - 0.27) <= 0.03, bias
+
+    def test_irregular_frame_spacing_still_resolves(self) -> None:
+        """Robustness: real export frames are not evenly spaced (5 to
+        50 ms here, cycling), not the fixed 140 Hz every other test in
+        this class uses."""
+        driver = (
+            self._lag_plant(0.1, 0.27, 0.2)
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local dts = { 0.005, 0.05, 0.012, 0.03, 0.008, 0.02, 0.05, 0.015 }
+local t = 0.0
+for i = 1, 200 do
+    local dt = dts[((i - 1) % #dts) + 1]
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(dt)
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
+"""
+        )
+        bias = float(_run(driver)[0])
+        assert abs(bias - 0.27) <= 0.03, bias
+
+    def test_a_stick_reading_updated_only_every_few_frames_still_resolves(
+        self,
+    ) -> None:
+        """Robustness: the real traces' own argument readback updates
+        only every 2 to 8 export frames, not every one -- held stale in
+        between (cycling through that range here) rather than read
+        fresh."""
+        driver = (
+            self._lag_plant(0.1, 0.27, 0.2)
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local holds = { 2, 3, 4, 5, 6, 7, 8 }
+local hi, remaining, stale = 1, 0, 0.2
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 280 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(dt)
+    if remaining <= 0 then
+        stale = pilot_args.pitch
+        hi = (hi % #holds) + 1
+        remaining = holds[hi]
+    end
+    remaining = remaining - 1
+    pilot_args.pitch = stale
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
+"""
+        )
+        bias = float(_run(driver)[0])
+        assert abs(bias - 0.27) <= 0.03, bias
 
 
 class TestPedalWriteBias:
@@ -4246,16 +4377,20 @@ print(string.format("%.6f", worst))
 """
         )
         bias, worst = (float(x) for x in _run(driver))
-        # The learnt bias lands on the real offset within the handover
-        # window.
-        assert abs(bias - offset) <= 0.02, (offset, bias)
+        # The estimate lands close to the real offset within the
+        # handover window -- a little further off at the larger
+        # magnitudes (measured: 0.0225 at 0.27), the estimator's own
+        # take-time safety margin trading a little accuracy this early
+        # for never mistaking an early reading for the whole trim (see
+        # `fast_write_bias`'s own comment).
+        assert abs(bias - offset) <= 0.03, (offset, bias)
         # The largest departure from the captured take position, inside
         # that same window, never reaches the offset itself -- bounded,
         # not sustained or amplified by the handover (an unresolved
         # bias, by contrast, drives the write to chase the argument
         # without limit -- `command_for`'s own `base.l = inp.l`
         # feedback).
-        assert worst <= abs(offset) + 0.02, (offset, worst, bias)
+        assert worst <= abs(offset) + 0.03, (offset, worst, bias)
 
     def test_measured_control_matches_the_real_argument_through_the_handover(
         self,

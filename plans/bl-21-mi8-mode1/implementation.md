@@ -1,61 +1,57 @@
 # BL-21 Mode 1 for the Mi-8: implementation
 
-Stages 1-3 are done, unchanged. Below: Stage 3's review (plan.md points 9-10), then its
-correction on new flight evidence.
+Stages 1-3 done, unchanged. Below: Stage 3's review (points 9-10), point 10 now a direct trim
+estimate.
 
 ## Continuous law only (point 9)
 
-Removed: `M.cyclic_goal`/`M.cyclic_hold_step` (`flight_law_one.lua`), the `use_hold` branches,
-the Mi-8's `cyc_*`/`band_*`/`still_*`/`settle_*`/`cyclic_big_band_mult` profile keys, their 15
-`ONE_LAW_KEYS` entries and 8 trace fields. Kept: the take-time trim fit, write-bias handling,
-the slip-ball sign, the Mi-8's own speed/acceleration values.
+Removed: `M.cyclic_goal`/`M.cyclic_hold_step`, the `use_hold` branches, the Mi-8's `cyc_*`/
+`band_*`/`still_*`/`settle_*`/`cyclic_big_band_mult` keys, their `ONE_LAW_KEYS` entries and
+trace fields. Bit-identical to code at `158027108` with `one_law.cyclic_hold=0` (diffed
+bit-for-bit, retrim and 30/90 deg turn bench cases). Turn bank lowered 30 -> 22
+(`MAX_TURN_BANK_DEG_BY_TYPE`).
 
-Equivalence: every removed branch was reachable only through the removed keys, so code at
-`158027108` with `one_law.cyclic_hold=0` is bit-identical -- confirmed by diffing output
-bit-for-bit on a mid-flight retrim and the 30/90 deg turn bench cases. No Mi-24P value changed.
+## Take guard: a direct trim estimate (point 10, third correction, implemented unreviewed)
 
-Turn bank lowered 30 -> 22 (`MAX_TURN_BANK_DEG_BY_TYPE`, regenerated `defaults.toml`).
+Deleted: the two-point fit, `trustworthy`, the mismatch guard, the release allowance and their
+constants/profile keys, `learn_write_bias`'s fast branches -- one continuous estimator replaces
+all of it. `fast_write_bias` keeps `samples.lag`, a lag (`FAST_BIAS_TAU_S=0.1s`, both flights'
+fit) of `fc_last_command`, seeded at the take from the pin. Since the real argument answers to
+the identical `written` history, `lag - measured = trim * (1 - exp(-elapsed/tau))` always,
+whatever bias this fed back into `written` earlier -- dividing the (smoothed) gap by that factor
+recovers the trim without self-corruption (bench: `test_a_live_committed_bias_does_not_corrupt_
+its_own_estimate`). The factor runs `FAST_BIAS_FACTOR_LEAD_S=0.02s` ahead and floors at
+`FAST_BIAS_FACTOR_FLOOR=0.15` -- both traces' first reading is already part-settled, so an
+underestimated elapsed is not inverted into a wild one. The pin (`write_bias_fast_hold_s=0.3s`,
+a fixed hold) holds the write regardless of estimate quality; `command_for` hands back
+(`handback_trim`) the first frame the estimate exceeds `write_bias_bound` (0.5) -- the only
+condition now -- else commits it: a later re-trim is absorbed, not caught separately.
 
-## Take guard and mid-flight mismatch (point 10, corrected after a second review)
+Verified against both real traces (private, adapted `guard_replay.py`, uncommitted): within 0.05
+of settled at release, 0.03 from 1 s on, for every good take but trim-flight 1's roll (-0.461,
+largest flown: 0.04-0.065 off at release under take-time uncertainty, 0.006 by 1 s, reported not
+hidden); bad take refused within 0.37 s; no good take hands back. A stick rate-limited over a
+long, non-trim distance now commits briefly before handing back (0.5 s, jolt up to 0.227 --
+accepted for dropping the settle-rate guard; closed-loop bench confirms the excursion stays
+bounded). Robustness (synthetic): plant lag 0.07/0.15 s, irregular 5-50 ms frames, a reading
+stale 2-8 frames -- all resolve. Tests: `TestFastWriteBiasTrim`, `..._closed_loop_lua.py`,
+`..._trim_reset_lua.py` (steps absorbed over 20 s, except one past the bound). Identical output
+at `b90c1d883` and HEAD.
 
-Second review: `write_bias_fast_plausible_bound` (0.3) assumed real trims stay <=0.27; a real
-0.46 roll trim (first mission) would have been wrongly handed back, while the bad take (0.80
-pitch/0.48 roll) must still hand back -- magnitude alone cannot separate them. `fast_write_bias`
-now returns `trustworthy`: two-point bounds its fit by `write_bias_bound` (0.5); give-up
-cross-checks a write-once first sample (`xf`/`tf`, never overwritten) against the latest through
-the same model (`FAST_BIAS_GIVE_UP_AGREE_TOL=0.08`) -- the old check used a *sliding* anchor
-already matched to the latest sample by give-up, passing trivially. `command_for` hands back
-when untrustworthy -- the bad take now hands back inside the hold window (nose 4.4, bank 3.6
-deg), not 3 s/26 deg later. Did not redesign the fit: a rate-limited stick needs the true,
-unmeasured rate limit to correct; guarding is simpler.
+## Decisions U1-U7 (plan.md)
 
-A real mid-flight trim snap (the reset key, ~0.33 roll/~0.3 s) is real, not synthetic -- a
-synthetic -0.272 step once ran the bank to ~96 deg unguarded, now fixed, not merely reported.
-New `fast_write_bias_mismatch` runs every unpinned frame against
-`FAST_BIAS_MISMATCH_BOUND=0.25` -- above every normal-flight residual replayed off-tree (worst:
-0.124 pitch, 0.171 roll), below every problem step. Steps of +-0.15/+-0.27/+-0.33/+-0.46, both
-axes, level/banked: 0.27+ hands back fast, attitude barely moves; 0.15 flies through or drifts
-into an unrelated guard -- bounded, never a runaway.
-
-New tests: `TestFastWriteBiasTrim` (0/+-0.1/+-0.27/+-0.46 pass);
-`test_flight_control_mi8_write_bias_closed_loop_lua.py` (0.80/0.48 hands back, nose/bank
-reported); `test_flight_control_mi8_trim_reset_lua.py` (step table). Unreachable on the Mi-24P.
+U1 weight: mission loadout, no code; 13 t deferred Stage 4. U2 SAU pitch/roll on: existing law.
+U3 forward flight first; slow/hover deferred Stage 4. U4 sink by horizontal speed: point 5/VRS,
+Stage 2c. U5 RPM floor 88%, no collective cap: point 4, `rpm_zero_pct=90`, Stage 2f. U6 slow
+flight/hover, no refusal: deferred Stage 4. U7 SAU loss hands back, callout: point 6, Stage 2d.
 
 ## Bench rewrite (`test_mi8_bench_lua.py`)
 
-Replaced move-and-hold-tied cases with bounds measured against the acceptance document: 30/90
-deg turns, a roll-response-fit case, ±50 km/h, a drift hold and a light disturbance, with and
-without real trim -- all match. One disagreement, accepted not tuned: the 50 m descent
-overshoots ~1.6 m vs the flown 0.4 m. Deleted `test_flight_control_mi8_cyclic_stillness_lua.py`
-("still stick" no longer applies); replaced with `test_flight_control_mi8_write_bias_closed_
-loop_lua.py` (shared plant, one trim-convergence test -- since extended, see point 10).
+Bounds against the acceptance document: turns, a roll-response fit, ±50 km/h, ±50 m, a drift
+hold, a light disturbance, with/without real trim -- all match except the 50 m descent, accepted
+not tuned (overshoots ~1.6 m vs flown 0.4 m).
 
 ## Checks
 
-Stage 3 review, first pass: `ruff`/`mypy src` clean; full suite green. body-layer: full suite
-green; `ruff`/`mypy src` clean; `generate_defaults.py --write` clean.
-
-Second review: `ruff`/`mypy src` clean on touched files. `test_flight_law_one_lua.py` split into
-10 parallel chunks (no xdist here) -- all green; rest of aircraft-layer -- 1967 passed, 6
-skipped, one pre-existing flake (`test_mission_start_receiver.py`, untouched, passes alone).
-body-layer untouched, not run.
+`ruff`/`ruff format`/`mypy` clean. Full suite, 10 parallel chunks: green (2603 passed, 6 skipped,
+12 xfailed). body-layer untouched.
