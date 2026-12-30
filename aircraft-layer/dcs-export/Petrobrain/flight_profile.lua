@@ -1139,11 +1139,16 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
     -- gets a (small) movement of its own rather than waiting
     -- indefinitely for one that may not come.
     write_bias_fast_commit_eps = 0.01,
-    -- BL-21 stage 3 (cyclic move-and-hold, point 4): the TOP-LEVEL cap
-    -- (the hover-side blend in `speed_row`), raised with its one-law
-    -- namesake below for the user's own pace (8 s nominal for a +-50
-    -- km/h change); only the one-law one is live-tunable (`ONE_LAW_
-    -- KEYS`).
+    -- The third mission's take with the stick far off (2026-12-30): a
+    -- rate-limited stick over a long distance breaks `fast_write_bias`'s
+    -- exponential-settle assumption -- real trims flown stayed <= 0.27,
+    -- the bad fit answered -0.356. A resolved fast-axis bias past this is
+    -- distrusted outright: hand back at once, before the pin unlocks.
+    write_bias_fast_plausible_bound = 0.3,
+    -- BL-21 stage 3: the TOP-LEVEL cap (the hover-side blend in `speed_
+    -- row`), raised with its one-law namesake below for the user's own
+    -- pace (8 s nominal for a +-50 km/h change); only the one-law one is
+    -- live-tunable (`ONE_LAW_KEYS`).
     speed_accel_cap_mps2 = 2.4,
 
     one_law = {
@@ -1229,54 +1234,13 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
         -- at about 120 km/h", findings "Power").
         best_climb_kmh = 120.0,
 
-        -- BL-21 stage 3 (cyclic move-and-hold, point 4): the one-law
-        -- namesake of the top-level cap above, and the ground-slowing
+        -- The one-law namesake of the top-level cap above (the user's own
+        -- pace, ~8 s per 50 km/h, normal flying), and the ground-slowing
         -- performance end raised to stay above it (`M.slow_pace`'s
         -- `clamp(x, routine, max(perf, routine))` degenerates to a flat
         -- `routine` once `perf < routine`).
         speed_accel_cap_mps2 = 2.4,
         perf_slow_accel_mps2 = 3.0,
-
-        -- The move-and-hold cyclic itself (plan "Cyclic"; `M.cyclic_
-        -- goal`/`M.cyclic_hold_step`), on by default for the Mi-8
-        -- (`cyclic_hold`, a debug-API switch, `ONE_LAW_KEYS`; 0 falls
-        -- back to the continuous solve above, for comparison in one
-        -- flight -- switching never jumps the stick, `M.update`).
-        cyclic_hold = 1.0,
-        -- Held attitude per 1.0 of stick, deg, speed km/h -> deg (`K` in
-        -- the plan): the third flight's own fit (`a*stick + d*rate +
-        -- h*attitude`, steady-state K = a/(-h) in degrees, `research/
-        -- 2026-12-29-bl21-mi8-mode1-probe-findings.md`'s "short fits").
-        -- Held flat outside 100-200 (untuned there, U3/U6; below the
-        -- measured speed range `M.update` does not use these at all).
-        cyclic_hold_table_p = { { 100.0, 93.0 }, { 150.0, 71.0 }, { 200.0, 70.0 } },
-        cyclic_hold_table_r = { { 100.0, 71.0 }, { 150.0, 79.0 }, { 200.0, 76.0 } },
-        -- The heading/speed stills' own gain and lead (user: "~8 s to
-        -- turn 30 degrees or accelerate/decelerate 50 km/h, normal
-        -- flying"; bench, 30 deg nominal 7.5/8.1/9.1 s at 100/150/200
-        -- km/h, worst 12.7 s at +-30 % response; bank at most 34 deg,
-        -- straight-hold drift held within 1.4 deg, no hand-back).
-        cyc_k_hdg = 0.3,
-        cyc_lead_hdg = 1.2,
-        cyc_k_spd = 0.4,
-        cyc_lead_spd = 1.5,
-        cyc_a_max = 2.4,
-        cyc_nose = 15.0,
-        -- The level attitude's own low-pass, around which the speed
-        -- still's lead is read (the nose settles well inside this
-        -- against the measured acceleration's own noise).
-        cyc_lvl_tau = 2.0,
-        -- Band (deg), still and settle time (s) per axis, and the
-        -- "much bigger difference may interrupt sooner" multiplier --
-        -- the bench's own settled values (roll settles slower than
-        -- pitch at this aircraft's own authority).
-        band_p = 1.5,
-        still_p = 1.4,
-        settle_p = 2.0,
-        band_r = 2.0,
-        still_r = 2.0,
-        settle_r = 3.0,
-        cyclic_big_band_mult = 4.0,
     },
 })
 

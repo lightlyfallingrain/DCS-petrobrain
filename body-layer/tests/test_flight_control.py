@@ -481,17 +481,18 @@ class TestPerAircraftLimits:
     def test_mi8mt_gets_its_own_measured_limits(self) -> None:
         """Stage 2f review point 5: plan.md's own Limits table -- 250 km/h
         blade stall, 3.0/1.5 m/s VRS sink -- not the Mi-24P's wider
-        numbers. Stage 3 point 6: 30 deg turn bank, not the Mi-24P's 20.
-        Stage 3 review point 2: the *flown* ceiling (`max_ias_kmh`) is
-        220, not the manual's own 250 top speed -- a goal at or above
-        the blade-stall line (230) pulled the collective down without
-        end on the bench."""
+        numbers. Stage 3 point 6: a 22 deg turn bank (lowered from the
+        first flown 30 once the owner flew it and chose 20-25 deg for
+        normal turns), not the Mi-24P's 20. Stage 3 review point 2: the
+        *flown* ceiling (`max_ias_kmh`) is 220, not the manual's own 250
+        top speed -- a goal at or above the blade-stall line (230)
+        pulled the collective down without end on the bench."""
         limits = flight_control_limits(12.5, "Mi-8MT")
         assert limits["max_ias_kmh"] == 220.0
         assert limits["retreating_blade_stall_ias_kmh"] == 250.0
         assert limits["vrs_max_descent_mps"] == 3.0
         assert limits["vrs_tight_max_descent_mps"] == 1.5
-        assert limits["max_turn_bank_deg"] == 30.0
+        assert limits["max_turn_bank_deg"] == 22.0
 
     def test_by_type_resolves_a_real_entry_once_one_exists(self) -> None:
         """`_by_type` itself, isolated from any real table -- the

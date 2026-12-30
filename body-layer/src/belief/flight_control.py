@@ -137,14 +137,15 @@ MAX_TURN_BANK_DEG: Final[float] = tuning.real(
 )
 
 #: BL-21 stage 3, point 6: the wire's own `max_turn_bank_deg` (consumed
-#: by the move-and-hold cyclic's `bank_limit_deg` and the continuous
-#: law's own bank solve), keyed by DCS type name like `MAX_IAS_KMH_BY_
-#: TYPE` above -- "Mi-24P" kept equal to `MAX_TURN_BANK_DEG` (unchanged)
-#: so the two never silently diverge; "Mi-8MT" raised to 30, the user's
-#: own figure for this aircraft's roll authority, not a measurement.
+#: by the continuous law's own bank solve), keyed by DCS type name like
+#: `MAX_IAS_KMH_BY_TYPE` above -- "Mi-24P" kept equal to `MAX_TURN_BANK_
+#: DEG` (unchanged) so the two never silently diverge; "Mi-8MT" lowered
+#: to 22 (flown at that bank with a 23.5 deg peak), the owner's own
+#: figure for normal turns on this aircraft ("Mi-8 could aim for 20-25
+#: degree bank in normal turns") -- a flown choice, not a measurement.
 MAX_TURN_BANK_DEG_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.MAX_TURN_BANK_DEG_BY_TYPE",
-    {"Mi-24P": 20.0, "Mi-8MT": 30.0},
+    {"Mi-24P": 20.0, "Mi-8MT": 22.0},
     lo=5.0,
     hi=45.0,
     status="judgement",
