@@ -455,6 +455,17 @@ def test_formation_requires_a_complete_supported_name(text: str) -> None:
     assert match_radio_transcript(text, RADIO).token is None
 
 
+@pytest.mark.parametrize("phrase", ["hold position", "hold position circle"])
+def test_hold_position_matches_the_shipped_rule(phrase: str) -> None:
+    match = match_radio_transcript(f"Two, {phrase}", RADIO)
+    assert match.radio_addressee == 2
+    assert match.token == "wingman_hold_position"
+
+
+def test_hold_position_hover_does_not_match_circle() -> None:
+    assert match_radio_transcript("Two, hold position hover", RADIO).token is None
+
+
 def test_the_radio_prompt_contains_formation_names() -> None:
     prompt = radio_prompt(RADIO, frozenset()).split()
     assert {"formation", "echelon", "wedge", "abreast", "column"} <= set(prompt)
@@ -502,6 +513,7 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
         "wingman_engage",
         "wingman_disengage",
         "wingman_rejoin",
+        "wingman_hold_position",
         "wingman_status",
         "wingman_formation",
         "wingman_cover_me",

@@ -126,6 +126,11 @@ when.speech("wingman_engage", {
   elseif r.reason == "TARGET_LOST" then say("Unable, target lost.") end
 end)
 
+when.speech("wingman_hold_position", "hold position [circle]", "wingman",
+  function()
+    if wingman.hold_position().ok then say("Circle requested.") end
+  end)
+
 when.speech("wingman_rejoin", "rejoin [formation]", "wingman",
   function()
     if wingman.rejoin().ok then say("Rejoin requested.") end

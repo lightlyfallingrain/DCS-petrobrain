@@ -40,7 +40,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-29. Read left to right and say the words on each node in order. Dashed arrows show optional words.</p>
+  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-30. Read left to right and say the words on each node in order. Dashed arrows show optional words.</p>
   <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
   <p>A half-heard command still needs its first word to sound right: “candle task” cancels the task, “be careful” does nothing. Every command's wording now comes from the rule files: reword a command in <code>body-layer/config/rules/</code>, restart, and he hears and matches the new wording; the old one stops working.</p>
 </header>
@@ -282,6 +282,9 @@ flowchart LR
   G -.-> W
   W --> V["guns · rockets · missiles"]
   E --> C["attack selected contact"]
+  HP(["hold position ⟵ new"]) -.-> HPO["circle"]
+  HP --> HC["circle at current position"]
+  HPO --> HC
   RJ(["rejoin [formation]"]) --> RF["return to formation"]
   X(["abort · disengage · stop attack"]) --> J["rejoin and keep target"]
   WS(["status"]) --> SR["remaining weapons, total fuel, overall damage"]
@@ -290,7 +293,7 @@ flowchart LR
   TD(["send target data · transmit target data"]) -.-> TF{{"what or where · card 2"}}
   TD --> TR["Petrovich reports on selected frequency"]
   TF --> TR
-  SM(["send mark ⟵ new"]) --> SMN{{"mark number"}} --> SMT["to"] --> SMR{{"flight or callsign"}}
+  SM(["send mark"]) --> SMN{{"mark number"}} --> SMT["to"] --> SMR{{"flight or callsign"}}
   RT(["set radio channel"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
   </pre></div>
   <p class="note">Wingmen call when a carried weapon type runs out or total fuel drops below the flight’s bingo threshold, set in Briefing → Loadout and defaulting to 200 kilograms. Say “copy” or “roger”, optionally followed by “bingo fuel”, to acknowledge the latest bingo call on your frequency. Say “Two, roger” to acknowledge wingman two. A wingman repeats its bingo warning after 20 seconds without acknowledgement.</p>
@@ -337,6 +340,7 @@ flowchart LR
   "rule:wingman_radio_channel": 11,
   "rule:wingman_set_target": 11,
   "rule:wingman_engage": 11,
+  "rule:wingman_hold_position": 11,
   "rule:wingman_rejoin": 11,
   "rule:wingman_disengage": 11,
   "rule:set_mark_snail": 8,
@@ -405,7 +409,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "cc1d90e62bdab92316a13d65f8540f9a837aaae9d0f29c0fe6682c3859d2e4d9"
+ "rules_sha256": "e35c0f8a44b0fde2da61c7e14b87fd91be0f0e9eb3cc6494837f1279f2c35e77"
 }
 </script>
 </div>

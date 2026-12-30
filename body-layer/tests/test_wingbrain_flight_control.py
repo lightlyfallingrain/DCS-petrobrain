@@ -90,6 +90,7 @@ class TestSubmit:
             {"kind": "fly_to", "x": 1},
             {"kind": "fly_to", "x": 1, "z": 1, "then": "loiter"},
             {"kind": "hold", "z": 1},
+            {"kind": "hold_position", "x": 1},
             {"kind": "fly", "heading_deg": 360},
             {"kind": "fly", "speed_kmh": "fast"},
             {"kind": "climb"},

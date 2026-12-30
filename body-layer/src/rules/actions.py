@@ -1941,6 +1941,7 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
         _optional_int("z", -_COORD_LIMIT_M, _COORD_LIMIT_M),
         _WINGMAN,
     ),
+    _wingman_action("hold_position", _WINGMAN),
     _wingman_action("rejoin", _WINGMAN),
 )
 

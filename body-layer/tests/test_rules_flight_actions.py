@@ -234,6 +234,7 @@ def test_shipped_rule_files_load_with_zero_failures() -> None:
         "wingman_set_target",
         "wingman_engage",
         "wingman_disengage",
+        "wingman_hold_position",
         "wingman_rejoin",
         "wingman_status",
         "wingman_formation",

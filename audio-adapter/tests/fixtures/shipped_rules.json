@@ -823,6 +823,14 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_hold_position",
+  "patterns": [
+   "hold position [circle]"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_radio_channel",
   "patterns": [
    "set radio channel <channel:quantity> <radio:radio_name>"

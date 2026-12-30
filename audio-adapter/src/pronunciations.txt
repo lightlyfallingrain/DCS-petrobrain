@@ -71,6 +71,7 @@ cancel K AE N S AX L
 channel CH AE N AX L
 charlie CH AA R L IY
 check CH EH K
+circle S ER K AX L
 climb K L AY M
 clock K L AA K
 close K L OW S

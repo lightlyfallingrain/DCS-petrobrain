@@ -63,6 +63,7 @@ class TestParse:
                 "ref": "msl",
             },
             {**_BASE, "kind": "hold", "x": 1, "z": -1},
+            {**_BASE, "kind": "hold_position"},
             {**_BASE, "kind": "rejoin"},
             {**_BASE, "kind": "attack", "target": "Tank", "weapons": ["atgm"]},
             {
@@ -85,6 +86,7 @@ class TestParse:
         [
             [],
             {**_BASE, "kind": "loop"},
+            {**_BASE, "kind": "hold_position", "x": 1},
             {**_FORMATION, "number": 2},
             {**_FORMATION, "goal_id": 41},
             {**_FORMATION, "formation": "left"},
