@@ -27,12 +27,19 @@ Registers a spoken or brain-dispatched rule.
 
 Registers a handler for a built-in or custom trigger. Handlers run in filename order, then declaration order.
 
-- `trigger` — an exact name from the [effector trigger list](../sequences/triggers.md), the [wingman trigger list](README.md#trigger-rules-and-effector-tables), or a name declared with `trigger.register`.
+- `trigger` — an exact name from the [effector trigger list](../sequences/triggers.md), the [wingman trigger list](README.md#trigger-rules-and-effector-tables), `firing-events`, or a name declared with `trigger.register`.
 - `role` — `"pilot"` or `"copilot"` for Petrovich's current seat, `"any"` for either seat, or `"wingman"` for a wingman. Built-in wingman triggers require `"wingman"`. Custom triggers can use any of these roles.
-- `handler` — function called without arguments.
+- `handler` — function called without arguments. For `firing-events`, the handler receives one Lua array of firing records.
 - `options` — optional table with an aircraft list in `aircraft`.
 
 **Returns** No values.
+
+`firing-events` runs once per non-empty page read by the body layer. Each record has
+`initiator`, `initiator_class`, `initiator_position`, `target`, `target_class`,
+`target_position`, `start_time`, `end_time`, `weapon`, and `hit`. Positions use
+horizontal DCS coordinates `{x, y}`, and times are mission seconds. Unknown fields
+are `nil`. Pending records may appear in multiple reads. A false `hit` means no
+correlated hit has been observed. The payload is raw simulator telemetry.
 
 ### `trigger.register(name)`
 

@@ -841,3 +841,51 @@ end)
     assert second.lines == ["delivered"]
     assert capsys.readouterr().out == ""
     assert rule_set.advance_delayed_triggers(3.0, sandbox, None).lines == []
+
+
+def test_firing_events_delivers_isolated_lua_arrays(tmp_path: Path) -> None:
+    rule_set, sandbox, _, _ = _load(
+        tmp_path,
+        {
+            "firing.lua": """
+                when.trigger("firing-events", "any", function(events)
+                    if #events == 2
+                        and events[1].initiator == 11
+                        and events[1].initiator_class == "AAA"
+                        and events[1].initiator_position.y == 42
+                        and events[1].target_class == "aircraft"
+                        and events[1].hit == false
+                        and events[1].end_time == nil
+                        and events[1].ack == nil
+                        and events[2].id == nil
+                        and events[2].initiator == 22 then
+                        events[1].initiator_position.y = 0
+                        say("received")
+                    end
+                end)
+                when.trigger("firing-events", "any", function(events)
+                    if events[1].initiator_position.y == 42 then
+                        say("independent copy")
+                    end
+                end)
+            """,
+        },
+    )
+    assert not rule_set.failures
+    assert not run_trigger_handlers(rule_set, "firing-events", "pilot", sandbox).lines
+    records = [
+        {
+            "initiator": 11,
+            "initiator_class": "AAA",
+            "initiator_position": {"x": 1, "y": 42},
+            "target_class": "aircraft",
+            "hit": False,
+            "ack": "collector metadata",
+        },
+        {"initiator": 22, "id": "unrecognized metadata"},
+    ]
+    outcome = run_trigger_handlers(
+        rule_set, "firing-events", "pilot", sandbox, firing_events=records
+    )
+    assert outcome.lines == ["received", "independent copy"]
+    assert not outcome.error

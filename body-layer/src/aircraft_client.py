@@ -93,6 +93,7 @@ sends only on change, installed by `set_watch_args` (`POST
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import urllib.error
@@ -102,6 +103,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from time import monotonic
 from typing import Any, Literal
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT_S = 2.0
 
@@ -335,7 +338,7 @@ class AircraftLayerClient:
         return result
 
     def read_firing_records(self) -> dict[str, list[dict[str, Any]]]:
-        """Read the raw firing records and acknowledge the final records received."""
+        """Return a validated page and attempt to acknowledge its final records."""
         path = "/firing/records"
         budget = min(self.timeout_s, _FIRING_RECORDS_BUDGET_S)
         deadline = monotonic() + budget
@@ -353,9 +356,11 @@ class AircraftLayerClient:
                     tokens.append(record["ack"])
         if tokens:
             remaining = deadline - monotonic()
-            if remaining <= 0:
-                raise AircraftLayerError("firing record read exhausted its ACK budget")
-            self._post_json(path, {"ack": tokens}, timeout_s=remaining)
+            if remaining > 0:
+                try:
+                    self._post_json(path, {"ack": tokens}, timeout_s=remaining)
+                except AircraftLayerError:
+                    logger.debug("firing record acknowledgement unavailable this poll")
         return result
 
     def get_watched_args_latest(self) -> dict[str, Any] | None:
