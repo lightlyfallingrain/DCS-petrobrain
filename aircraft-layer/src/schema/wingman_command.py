@@ -8,7 +8,7 @@ again by unit category, so the bounds here are input limits, not flight
 limits.
 
     {"sequence": <int>, "number": <int>, "goal_id": <int>,
-     "kind": "fly"|"fly_to"|"hold"|"rejoin"|"attack"|"follow", ...}
+     "kind": "fly"|"fly_to"|"hold"|"hold_position"|"rejoin"|"attack"|"follow", ...}
 
 | kind | fields |
 |---|---|
@@ -58,6 +58,7 @@ _FIELDS_BY_KIND: Final[dict[str, tuple[str, ...]]] = {
     "fly": ("heading_deg", *_FLIGHT_FIELDS),
     "fly_to": ("x", "z", *_FLIGHT_FIELDS),
     "hold": ("x", "z"),
+    "hold_position": (),
     "rejoin": (),
     "attack": ("target", "weapons"),
     "formation": ("formation",),

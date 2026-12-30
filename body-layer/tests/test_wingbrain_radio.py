@@ -538,6 +538,40 @@ class TestRadioCommands:
         assert shipped.said == ["Two, Speed 2 0 0.", "Three."]
         assert shipped.queued() == [{"kind": "fly", "number": None}]
 
+    @pytest.mark.parametrize(
+        ("phrase", "addressee", "heard", "expected"),
+        [
+            ("hold position", 2, {2}, {2}),
+            ("hold position circle", "flight", {2, 3}, {2, 3}),
+        ],
+    )
+    def test_hold_position_sends_a_fieldless_goal_to_addressed_wingmen(
+        self,
+        shipped: Radio,
+        feeds: PlayerFeeds,
+        phrase: str,
+        addressee: RadioAddressee,
+        heard: set[int],
+        expected: set[int],
+    ) -> None:
+        shipped.radio.receive(
+            RadioCommand(
+                phrase,
+                "wingman_hold_position",
+                None,
+                frozenset(heard),
+                addressee=addressee,
+            )
+        )
+        _poll(shipped.manager, 0.0)
+        assert shipped.said[0] == "Two, Circle requested."
+        assert {message["number"] for message in feeds.sent} == expected
+        assert all(
+            message["kind"] == "hold_position"
+            and set(message) == {"kind", "number", "sequence", "goal_id"}
+            for message in feeds.sent
+        )
+
     def test_broadcast_is_limited_to_radio_recipients(self, shipped: Radio) -> None:
         shipped.radio.command(
             "speed 200", "wingman_speed", False, {"speed_kmh": 200}, frozenset({3})

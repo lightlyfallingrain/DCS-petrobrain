@@ -28,7 +28,7 @@ points once a second of model time, and resets a wingman whose goal has not
 been resent for `GOAL_RELEASE_S` of real time. Inbound, one JSON object per datagram
 (`collector.command_sender.WingmanSender`):
     {"op": "wingman", "sequence": <int>, "number": <int>, "goal_id": <int>,
-     "kind": "fly"|"fly_to"|"hold"|"rejoin"|"attack",
+     "kind": "fly"|"fly_to"|"hold"|"hold_position"|"rejoin"|"attack",
      "heading_deg", "speed_kmh", "altitude_m": <int>, "ref": "agl"|"msl",
      "x", "z": <int>, "target": "<unit name>", "weapons": ["atgm", ...]}
 `heading_deg` (grid) is `fly` only; `x`/`z` are `fly_to`, and `hold` when
@@ -176,7 +176,11 @@ return table.concat(lines, "\n")
 --: `MISSION_FN` is WB-1's proven one-point `Mission` task; `alt_type`
 --: `RADIO` is above ground, `BARO` above sea level.
 local MISSION_FN = [[
-local function mission(ctrl, x, z, speed, alt, agl)
+local function finite(value)
+    return type(value) == "number" and value > -math.huge and value < math.huge
+end
+
+local function mission(ctrl, x, z, speed, alt, agl, tasks)
     ctrl:setTask({
         id = "Mission",
         params = {
@@ -192,7 +196,7 @@ local function mission(ctrl, x, z, speed, alt, agl)
                         action = "Turning Point",
                         speed = speed,
                         speed_locked = true,
-                        task = { id = "ComboTask", params = { tasks = {} } },
+                        task = { id = "ComboTask", params = { tasks = tasks or {} } },
                     },
                 },
             },
@@ -232,7 +236,6 @@ local function altitude(m, agl)
     return clamp(m, 0, 15000)
 end
 local previousSteer = f.steer[n]
-f.steer[n] = nil
 ]]
 
 --: Splices: grid heading deg, speed km/h, altitude m, agl 0/1. The steering
@@ -267,6 +270,31 @@ if heli then params.speed = 0 end
 ctrl:resetTask()
 ctrl:pushTask({ id = "Orbit", params = params })
 return "hold"
+]]
+
+local HOLD_POSITION_BODY = [[
+if not u:inAir() then error("unit on ground", 0) end
+local v = u:getVelocity()
+if not p or not v or not finite(p.x) or not finite(p.y) or not finite(p.z)
+    or not finite(v.x) or not finite(v.z) then
+    error("bad hold position sample", 0)
+end
+local kmh = 3.6 * math.sqrt(v.x * v.x + v.z * v.z)
+if not finite(kmh) then error("bad hold position speed", 0) end
+local speed = speedMps(kmh)
+local alt = altitude(p.y, 0)
+mission(ctrl, p.x, p.z, speed, alt, 0, {
+    {
+        id = "Orbit", enabled = true, auto = false, number = 1,
+        params = {
+            pattern = AI.Task.OrbitPattern.CIRCLE,
+            point = { x = p.x, y = p.z },
+            altitude = alt, speed = speed,
+        },
+    },
+})
+f.steer[n] = nil
+return "hold_position"
 ]]
 
 --: WB-6 attack (`plans/wb-6-attack/plan.md`). Splices: the target's unit
@@ -367,10 +395,6 @@ return "follow"
 ]]
 
 local FOLLOW_FN = [[
-local function finite(value)
-    return type(value) == "number" and value > -math.huge and value < math.huge
-end
-
 local function follow(f, u, s)
     local name = s.leader == 1 and f.playerName or f.units[s.leader]
     local lead = name and Unit.getByName(name)
@@ -462,9 +486,10 @@ f.steer[n] = nil
 return "OK|rejoin"
 ]]
 
-local function goalChunk(number, body)
+local function goalChunk(number, body, keepSteerUntilApplied)
     return "local ok, msg = pcall(function()\n"
         .. string.format(GOAL_PRELUDE, number)
+        .. (keepSteerUntilApplied and "" or "f.steer[n] = nil\n")
         .. body
         .. "\nend)\nreturn (ok and \"OK|\" or \"ERR|\") .. tostring(msg)\n"
 end
@@ -741,6 +766,9 @@ local function buildGoal(number, decoded, current)
     if kind == "rejoin" then
         return goalChunk(number, REJOIN_BODY)
     end
+    if kind == "hold_position" then
+        return goalChunk(number, HOLD_POSITION_BODY, true)
+    end
     if kind == "hold" then
         if decoded.x == nil and decoded.z == nil then
             return goalChunk(number, string.format(HOLD_BODY, 0, 0, 0))
@@ -794,8 +822,9 @@ local function applyWingman(decoded, now)
     end
     local ok, result = dostring("scripting", chunk)
     logi("wingman " .. tostring(number) .. " goal " .. tostring(goalId) .. ": " .. tostring(ok) .. " " .. tostring(result))
-    -- A follow heartbeat renews only a lease the scripting state installed.
-    if decoded.kind == "follow" and (not ok or result ~= "OK|follow") then
+    -- These goals earn a lease only after the scripting state installs them.
+    if (decoded.kind == "follow" or decoded.kind == "hold_position")
+        and (not ok or result ~= "OK|" .. decoded.kind) then
         return
     end
     -- A failed replacement leaves a pending release responsible for the old task.

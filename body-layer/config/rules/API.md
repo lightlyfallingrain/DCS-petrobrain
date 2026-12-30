@@ -923,6 +923,15 @@ Hovers or circles at the specified point or current position.
 
 **Returns** An action result.
 
+### `wingman.hold_position([wingman])`
+
+Circles a temporary steering waypoint at each addressed wingman's current
+position. Rejoin cancels the circle.
+
+- `wingman` — optional flight number.
+
+**Returns** An action result.
+
 ### `wingman.rejoin([wingman])`
 
 Returns to formation and cancels any attack.

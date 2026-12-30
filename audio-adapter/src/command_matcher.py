@@ -1316,6 +1316,11 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
             ("roger", "bingo", "fuel"),
         ):
             return miss
+        # A hover order must never be repaired into a circle order.
+        if match.token == "wingman_hold_position" and (
+            match.match_step != "exact" or match.match_ratio != 1.0
+        ):
+            return miss
         if match.token == "wingman_radio_channel" and not _literal_channel_value(text):
             return miss
         return replace(match, radio_addressee=addressee)

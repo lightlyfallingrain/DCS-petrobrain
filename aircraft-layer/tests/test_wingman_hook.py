@@ -61,6 +61,11 @@ local function controller(name)
             local pt = t.params.route.points[1]
             call("setTask", string.format(" %s x=%s z=%s alt=%s %s speed=%s",
                 t.id, fmt(pt.x), fmt(pt.y), fmt(pt.alt), pt.alt_type, fmt(pt.speed)))
+            for _, task in ipairs(pt.task.params.tasks) do
+                local pr = task.params
+                call("waypointTask", string.format(" %s %s x=%s z=%s alt=%s speed=%s",
+                    task.id, pr.pattern, fmt(pr.point.x), fmt(pr.point.y), fmt(pr.altitude), fmt(pr.speed)))
+            end
         end,
         pushTask = function(_, t)
             local pr = t.params
@@ -332,6 +337,53 @@ class TestGoals:
         assert _calls(_run(scenario)) == [
             "Four resetTask",
             "Four pushTask Orbit Circle x=10.00 z=20.00 alt=500.00 speed=nil",
+        ]
+
+    def test_circle_uses_each_units_fixed_waypoint_until_release(self) -> None:
+        scenario = (
+            _FLY
+            + """
+frame(0)
+UNITS.Two.velocity = {x = 0, z = 0}
+UNITS.Four.point.z = 2500
+UNITS.Four.velocity = {x = 350, z = 0}
+send({goal_id = 7, kind = "hold_position"})
+send({number = 4, goal_id = 8, kind = "hold_position"})
+frame(1)
+UNITS.Two.point.z = 2200
+send({goal_id = 7, kind = "hold_position"})
+send({number = 4, goal_id = 9, kind = "rejoin"})
+frame(1)
+frame(10)
+"""
+        )
+        calls = _calls(_run(scenario))
+        assert calls[0].startswith("Two setTask Mission")
+        assert sorted(calls[1:5]) == [
+            "Four setTask Mission x=1000.00 z=2500.00 alt=500.00 BARO speed=305.56",
+            "Four waypointTask Orbit Circle x=1000.00 z=2500.00 alt=500.00 speed=305.56",
+            "Two setTask Mission x=1000.00 z=2000.00 alt=500.00 BARO speed=11.11",
+            "Two waypointTask Orbit Circle x=1000.00 z=2000.00 alt=500.00 speed=11.11",
+        ]
+        assert calls[5:] == ["Four resetTask", "Two resetTask"]
+
+    def test_failed_circle_leaves_old_steering_and_release_clock(self) -> None:
+        lines = _run(
+            _FLY
+            + """
+frame(0)
+UNITS.Two.inAir = function() return false end
+send({goal_id = 7, kind = "hold_position"})
+UNITS.Two.point.z = 3400
+frame(1)
+frame(9)
+"""
+        )
+        assert any("ERR|unit on ground" in line for line in _logs(lines))
+        assert _calls(lines) == [
+            "Two setTask Mission x=1000.00 z=3500.00 alt=300.00 RADIO speed=55.56",
+            "Two setTask Mission x=1000.00 z=4900.00 alt=300.00 RADIO speed=55.56",
+            "Two resetTask",
         ]
 
     def test_rejoin_resets_and_stops_steering(self) -> None:
