@@ -24,7 +24,7 @@ import logging
 import math
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -277,12 +277,18 @@ class RuleSet:
     _now_sim: Callable[[], float | None] | None = field(
         default=None, repr=False, compare=False
     )
+    debug_log: bool = False
     _delayed: list[_DelayedTrigger] = field(
         default_factory=list, init=False, repr=False, compare=False
     )
     _delayed_lock: Lock = field(
         default_factory=Lock, init=False, repr=False, compare=False
     )
+
+    def _log_dispatch(self, event: str, name: str) -> None:
+        if self.debug_log:
+            with suppress(OSError):
+                print(f"{event}: {name!a}", flush=True)
 
     def _dispatch(
         self, role: str, aircraft_type: str | None, deliver: DelayedDelivery | None
@@ -392,6 +398,8 @@ class RuleSet:
         action_namespaces: dict[str, tuple[Action, ...]],
         ctx: ActionContext,
         known_aircraft: frozenset[str] | None = None,
+        *,
+        debug_log: bool = False,
     ) -> RuleSet:
         """`known_aircraft` is every aircraft type with a configuration
         (`belief.aircraft_config.known_aircraft_types`): an `aircraft`
@@ -441,6 +449,7 @@ class RuleSet:
             failures=tuple(failures),
             _sink_holder=sink_holder,
             _now_sim=ctx.now_sim,
+            debug_log=debug_log,
             trigger_handlers=tuple(trigger_handlers),
             _custom_triggers={
                 name: tuple(bindings) for name, bindings in custom.items()
@@ -1165,6 +1174,7 @@ def _drain_custom_triggers(
     error = False
     while events.pending and not events.exhausted:
         name = events.pending.popleft()
+        rule_set._log_dispatch("Trigger fired", name)
         for binding in events.bindings[name]:
             if not binds(binding.role, role) or not serves(
                 binding.aircraft, aircraft_type
@@ -1224,6 +1234,7 @@ def run_rule(
         rule.handler(sandbox.table_from(slots) if slots else sandbox.table())
 
     events = rule_set._dispatch(role, aircraft_type, deliver_delayed)
+    rule_set._log_dispatch("Running rule", rule.id)
     outcome = _invoke_handler(
         rule_set, sandbox, events, f"rule {rule_id!r}", rule.file, invoke
     )
@@ -1280,6 +1291,7 @@ def run_trigger_handlers(
         return TriggerOutcome(lines=[])
     if trigger == FIRING_EVENTS_TRIGGER and not firing_events:
         return TriggerOutcome(lines=[])
+    rule_set._log_dispatch("Trigger fired", trigger)
     events = rule_set._dispatch(role, aircraft_type, deliver_delayed)
     lines: list[str] = []
     error = False

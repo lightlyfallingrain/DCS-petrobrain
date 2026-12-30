@@ -5793,7 +5793,10 @@ def _check_for_new_mission(
     # (its collision check).
     if rule_runtime is not None:
         rule_runtime.rule_set = _load_rules(
-            rule_runtime.rules_dir, rule_runtime.sandbox, rule_runtime.ctx
+            rule_runtime.rules_dir,
+            rule_runtime.sandbox,
+            rule_runtime.ctx,
+            debug_log=rule_runtime.rule_set.debug_log,
         )
         if crew_console is not None:
             crew_console.action_file_error_pending = bool(
@@ -7077,13 +7080,24 @@ def _print_rule_banner(heading: str, lines: list[str]) -> None:
         logger.error("rules: %s", line)
 
 
-def _load_rules(rules_dir: Path, sandbox: RuleSandbox, ctx: ActionContext) -> RuleSet:
+def _load_rules(
+    rules_dir: Path,
+    sandbox: RuleSandbox,
+    ctx: ActionContext,
+    *,
+    debug_log: bool = False,
+) -> RuleSet:
     """Loads/reloads `rules_dir` (`RuleSet.load`), printing the same
     banner shape as every other config loader in this file for each
     `RuleLoadError` found -- a file-level failure (`rule_id is None`) or a
     duplicate-id failure alike."""
     rule_set = RuleSet.load(
-        rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
+        rules_dir,
+        sandbox,
+        ACTION_NAMESPACES,
+        ctx,
+        known_aircraft_types(),
+        debug_log=debug_log,
     )
     lines = [
         f"{failure.file}"
@@ -9917,6 +9931,11 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--debug-log",
+        action="store_true",
+        help="log fired triggers and executed rule IDs to stdout",
+    )
+    parser.add_argument(
         "--debug-api",
         action="store_true",
         help=(
@@ -10382,7 +10401,9 @@ def main() -> None:
         sandbox=rules_sandbox,
         ctx=rules_ctx,
         rules_dir=args.rules_dir,
-        rule_set=_load_rules(args.rules_dir, rules_sandbox, rules_ctx),
+        rule_set=_load_rules(
+            args.rules_dir, rules_sandbox, rules_ctx, debug_log=args.debug_log
+        ),
     )
     crew_console.action_file_error_pending = bool(rule_runtime.rule_set.failures)
     crew_console.set_enabled_rule_ids(
