@@ -84,6 +84,7 @@
 - [[BL-B127]] — `effector.write` has no coupling to the calling rule's category/seat
 - [[BL-B176]] — Give the brain's template pick the last few commands as context (only if picks still miss)
 - [[BL-B179]] — The pilot may name a target sub-class (tanks, trucks, artillery) and it filters tighter than "armor"
+- [>] [BL-B187](BL-B187.md) — Sample the player's view for rain, whiteout and light by direction
 
 ## Closed IDs
 
