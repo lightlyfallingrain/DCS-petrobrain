@@ -6,6 +6,7 @@ text, plus a stubbed Lua run)."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import socket
@@ -22,7 +23,7 @@ import pytest
 from api.server import TelemetryAPIServer
 from collector.cache import LineOfSightCache, TelemetryCache
 from collector.command_sender import LookDirectionSender
-from collector.dcs_files import DcsFileUnavailable, read_terrain_file
+from collector.dcs_files import DcsFileUnavailable, list_terrains, read_terrain_file
 from collector.line_of_sight_receiver import LineOfSightReceiver
 from schema.scenery import (
     MAX_SCENERY_OBJECTS,
@@ -318,6 +319,45 @@ def test_dcs_files_route(
     assert _request(api, "/dcs_files/Syria/../secret.lua", None)[0] == 404
     assert _request(api, "/dcs_files/Syria", None)[0] == 404
     assert _request(api, "/dcs_files/Kola/towns.lua", None)[0] == 404
+
+
+def test_installed_terrains_are_listed(tmp_path: Path) -> None:
+    install = _install(tmp_path)
+    terrains = install / "Mods" / "terrains"
+    (terrains / "MarianaIslands").mkdir()
+    (terrains / "MarianaIslands" / "beacons.lua").write_text("beacons = {\n}\n")
+    (terrains / "Empty").mkdir()  # holds no served file
+    (terrains / "bad name").mkdir()
+    (terrains / "bad name" / "beacons.lua").write_text("x")
+    assert list_terrains(install) == ["MarianaIslands", "Syria"]
+    assert list_terrains(tmp_path / "nowhere") == []
+
+
+def test_dcs_files_route_lists_terrains_and_answers_unchanged_files(
+    server: tuple[TelemetryAPIServer, LineOfSightCache, _RecordingSender],
+    tmp_path: Path,
+) -> None:
+    """WM-M17: `Last-Modified` on a file, `304` when asked with it, the file
+    again once it changed."""
+    api, _cache, _sender = server
+    status, body = _request(api, "/dcs_files/", None)
+    assert (status, json.loads(body)) == (200, {"terrains": ["Syria"]})
+
+    url = f"http://127.0.0.1:{api.port}/dcs_files/Syria/towns.lua"
+    with urllib.request.urlopen(url) as resp:
+        last_modified = resp.headers["Last-Modified"]
+    assert last_modified
+    request = urllib.request.Request(url, headers={"If-Modified-Since": last_modified})
+    with pytest.raises(urllib.error.HTTPError) as unchanged:
+        urllib.request.urlopen(request)
+    assert unchanged.value.code == 304
+
+    path = tmp_path / "Mods" / "terrains" / "Syria" / "map" / "towns.lua"
+    stat = path.stat()
+    os.utime(path, (stat.st_atime, stat.st_mtime + 3600))
+    with urllib.request.urlopen(request) as resp:
+        assert resp.status == 200
+        assert resp.headers["Last-Modified"] != last_modified
 
 
 def test_dcs_files_route_without_an_install() -> None:

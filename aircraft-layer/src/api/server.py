@@ -84,10 +84,12 @@ swallow) -- except the audio paths, below.
   `GET /roads/latest`.
 - `POST /command/airbases` `{"seq"}` -- `world.getAirbases()` once
   (WM-M15); the answer is `GET /airbases/latest`.
-- `GET /dcs_files/<theatre>/towns.lua` (named places) and `beacons.lua`
-  (navaids, WM-M15) -- read
-  from the DCS install (`collector.dcs_files`, read-only); `404` when not
-  served or missing, `503` without `--dcs-install`.
+- `GET /dcs_files/` -- `{"terrains": [...]}`, the installed terrain
+  folders (WM-M17). `GET /dcs_files/<theatre>/towns.lua` (named places) and
+  `beacons.lua` (navaids, WM-M15) -- read from the DCS install
+  (`collector.dcs_files`, read-only), with `Last-Modified`; `304` when
+  `If-Modified-Since` names the same second; `404` when not served or
+  missing, `503` without `--dcs-install`.
 - `POST /command/wingman` -- one WB-3 wingman goal (`schema.wingman_command`)
   to the mission-start Hook's listener.
 - `POST /command/message` `{"text"}` -- one DCS on-screen text message
@@ -133,6 +135,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import email.utils
 import json
 import logging
 import math
@@ -176,7 +179,12 @@ from collector.command_sender import (
     SearchMode,
     WingmanSender,
 )
-from collector.dcs_files import DcsFileUnavailable, read_terrain_file
+from collector.dcs_files import (
+    DcsFileUnavailable,
+    list_terrains,
+    read_terrain_file,
+    terrain_file_mtime,
+)
 from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import EmitterTracker
 from collector.mission_file import MissionFileCache
@@ -1304,20 +1312,38 @@ def _make_handler(
             self._respond_json(200, {"ok": True})
 
         def _handle_dcs_file(self, rest: str) -> None:
-            """`GET /dcs_files/<theatre>/<name>` -- see `collector.dcs_files`."""
+            """`GET /dcs_files/` (installed terrains) and
+            `GET /dcs_files/<theatre>/<name>` with `Last-Modified`,
+            `304` when `If-Modified-Since` names that same second -- see
+            `collector.dcs_files`."""
             if dcs_install is None:
                 self._respond_json(503, {"error": "DCS install not configured"})
+                return
+            if rest == "":
+                self._respond_json(200, {"terrains": list_terrains(dcs_install)})
                 return
             theatre, sep, name = rest.partition("/")
             if not sep:
                 self._respond_json(404, {"error": "not found"})
                 return
             try:
+                mtime = terrain_file_mtime(dcs_install, theatre, name)
+                last_modified = email.utils.formatdate(mtime, usegmt=True)
+                if self.headers.get("If-Modified-Since") == last_modified:
+                    self.send_response(304)
+                    self.send_header("Last-Modified", last_modified)
+                    self.end_headers()
+                    return
                 body = read_terrain_file(dcs_install, theatre, name)
             except DcsFileUnavailable as exc:
                 self._respond_json(404, {"error": str(exc)})
                 return
-            self._respond_bytes(200, "text/plain; charset=utf-8", body)
+            self._respond_bytes(
+                200,
+                "text/plain; charset=utf-8",
+                body,
+                {"Last-Modified": last_modified},
+            )
 
         def _handle_command_terrain_points(self) -> None:
             """`POST /command/terrain_points` -- a sibling op of
@@ -2350,13 +2376,20 @@ def _make_handler(
             self.end_headers()
             self.wfile.write(payload)
 
-        def _respond_bytes(self, status: int, content_type: str, body: bytes) -> None:
-            """`GET /mission_start/miz`'s own response shape -- the one
-            endpoint on this API that serves raw bytes rather than JSON
-            (`_respond_json` above)."""
+        def _respond_bytes(
+            self,
+            status: int,
+            content_type: str,
+            body: bytes,
+            headers: dict[str, str] | None = None,
+        ) -> None:
+            """Raw bytes rather than JSON (`_respond_json` above):
+            `GET /mission_start/miz` and `GET /dcs_files/...`."""
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
             self.end_headers()
             self.wfile.write(body)
 
