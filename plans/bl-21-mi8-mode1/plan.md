@@ -87,7 +87,7 @@ Points 4/5.
 
 | Limit | Mi-8 manual | Mi-24P keeps | Mi-8 value |
 | --- | --- | --- | --- |
-| Top speed, under 1000 m | 250 (230 max wt) | 280 | 250 |
+| Top speed, under 1000 m | 250 (230 max wt) | 280 | 220 |
 | Blade stall | ≤ top speed | 335 | 250 |
 | Best climb speed | 120 km/h | 135 | 120 |
 | Vortex ring sink | 3 m/s / 4 below 40 km/h | 2→4 m/s by IAS | 1.5→3 m/s by **horizontal** speed |

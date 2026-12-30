@@ -1,6 +1,6 @@
 # BL-21 Mode 1 for the Mi-8: implementation
 
-Stages 1-3 done. Below: Stage 3's review points, then Stage 4.
+Stage 3's review points, then Stage 4.
 
 ## Continuous law only (point 9)
 
@@ -54,4 +54,4 @@ hold, a light disturbance, with/without real trim -- all match except the 50 m d
 
 ## Checks
 
-`ruff`/`ruff format`/`mypy` clean. Full suite green (2740 collected).
+`ruff`, `mypy src` clean; test annotation errors: 67 on main, 64 new. Suite passes.

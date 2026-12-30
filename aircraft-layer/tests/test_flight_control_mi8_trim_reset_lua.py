@@ -24,7 +24,7 @@ _RUN_S = 20.0  # time to observe after the step.
 
 def _run_step(
     *, axis: str, step: float, banked: bool
-) -> tuple[str, str | None, float, float, float]:
+) -> tuple[str | None, str | None, float, float, float]:
     """Runs a steady flight (level, or settled into a commanded turn) through the real module,
     applies a one-off mechanical offset STEP on AXIS once settled, and returns `(fc_mode,
     fc_release_reason, t_end, nose_max_deg, bank_max_deg)` -- `nose_max`/`bank_max` cover the
