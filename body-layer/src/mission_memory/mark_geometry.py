@@ -16,6 +16,7 @@ both share (one helper, not two hand-rolled bbox comparisons)."""
 
 from __future__ import annotations
 
+import functools
 import math
 
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
@@ -23,42 +24,43 @@ from dcs_coords.mgrs import utm_to_wgs84, wgs84_to_mgrs, wgs84_to_utm
 from dcs_coords.snail import snail_to_dcs
 from store.models import Region
 
-#: The real UTM zones each theatre's built region spans, computed directly
-#: from each theatre's own already-published WGS84 bounding box
-#: (`world-model/research/2026-10-04-multi-theatre-afghanistan-caucasus-
-#: recon.md`, `2026-09-05-m7-syria-theatre-extent.md`,
-#: `2026-10-05-kola-caucasus-theatre-recon.md`). Deliberately **not**
-#: derived from `dcs_coords.projections.THEATRE_PROJECTIONS` -- that
-#: registry carries each theatre's own Transverse Mercator fit (what
-#: `dcs_to_wgs84`/`wgs84_to_dcs` use), a different thing from the real
-#: UTM zone(s) the theatre's geography happens to span; the offset's
-#: "origin mark's own natural UTM zone" and this table's "every zone the
-#: theatre spans" are two deliberately separate registries.
-_THEATRE_UTM_ZONES: dict[str, tuple[int, ...]] = {
-    "Syria": (36, 37),
-    "Afghanistan": (41, 42, 43),
-    "Caucasus": (37, 38),
-    "Kola": (32, 33, 34, 35, 36, 37, 38),
-}
+#: Spacing of the points walked along a region's edges to find the UTM
+#: zones and MGRS bands it spans: far below any zone's width.
+_EDGE_STEP_M = 2_000.0
 
-#: The MGRS band letter(s) each theatre's built region spans -- latitude-
-#: only (an 8-degree stripe; band is a pure function of latitude, not
-#: longitude), computed directly from each theatre's own already-
-#: published WGS84 bounding box, the same sources `_THEATRE_UTM_ZONES`
-#: above cites. Band cannot be fixed to ownship's own current position:
-#: not every theatre sits inside one band. Checked directly via
-#: `dcs_coords.mgrs.wgs84_to_mgrs` against each theatre's bound, both
-#: Afghanistan (lat 29.7358-38.4958) and Syria (lat
-#: 31.194762-37.999037) straddle the band boundary at 32 degrees N (band
-#: R, 24-32N, meets band S, 32-40N); Caucasus (lat 40.8298-45.7123) and
-#: Kola (lat 64.1203-71.0246) each sit entirely inside one band (T and W
-#: respectively).
-_THEATRE_MGRS_BANDS: dict[str, tuple[str, ...]] = {
-    "Syria": ("R", "S"),
-    "Afghanistan": ("R", "S"),
-    "Caucasus": ("T",),
-    "Kola": ("W",),
-}
+
+@functools.lru_cache(maxsize=8)
+def region_zones_and_bands(
+    theatre: str, region: Region
+) -> tuple[tuple[int, ...], tuple[str, ...]]:
+    """The UTM zones and MGRS band letters `region` spans on `theatre`'s
+    projection, derived, not tabled (WM-M17: any terrain). Zones are
+    meridian strips and bands latitude stripes, so each one meeting the
+    rectangle crosses its edges or holds its centre: the edges are walked
+    every `_EDGE_STEP_M`, plus the centre. Empty when `theatre` has no
+    projection."""
+    cx, cz = region.centre_x, region.centre_z
+    hx, hz = region.half_extent_x_m, region.half_extent_z_m
+    steps_x = max(1, math.ceil(2 * hx / _EDGE_STEP_M))
+    steps_z = max(1, math.ceil(2 * hz / _EDGE_STEP_M))
+    points = [(cx, cz)]
+    for i in range(steps_x + 1):
+        x = cx - hx + 2 * hx * i / steps_x
+        points += [(x, cz - hz), (x, cz + hz)]
+    for j in range(steps_z + 1):
+        z = cz - hz + 2 * hz * j / steps_z
+        points += [(cx - hx, z), (cx + hx, z)]
+    zones: set[int] = set()
+    bands: set[str] = set()
+    for x, z in points:
+        try:
+            lat, lon = dcs_to_wgs84(theatre, x, z)
+            zone_band = wgs84_to_mgrs(lat, lon).split()[0]
+        except ValueError:
+            continue
+        zones.add(int(zone_band[:-1]))
+        bands.add(zone_band[-1])
+    return tuple(sorted(zones)), tuple(sorted(bands))
 
 
 def point_in_built_region(x: float, z: float, region: Region) -> bool:
@@ -130,8 +132,8 @@ def resolve_snail(
     region: Region,
 ) -> tuple[float, float] | None:
     """Try the two-letter square's reference in every `(zone, band)` pair
-    `_THEATRE_UTM_ZONES[theatre]` x `_THEATRE_MGRS_BANDS[theatre]` covers
-    -- band cannot be fixed to ownship's own current band: Afghanistan and
+    the region spans (`region_zones_and_bands`) -- band cannot be fixed
+    to ownship's own current band: Afghanistan and
     Syria genuinely span two MGRS bands
     (R/S, split around 32 degrees N), so a pilot naming a square on the
     far side of that boundary from ownship would otherwise never see it
@@ -150,24 +152,21 @@ def resolve_snail(
     the dash-joined snail depth string exactly as `rule_patterns.
     _consume_snail_digits` returns it (e.g. `"5-1-6"`).
 
-    `None` also when `theatre` has no entry in `_THEATRE_UTM_ZONES`, or
-    ownship's own position does not resolve on `theatre`'s projection
-    (both defensive -- every real caller already has a registered
-    theatre and a live ownship sample)."""
-    zones = _THEATRE_UTM_ZONES.get(theatre)
-    if zones is None:
+    `None` also when the region spans no zone, or ownship's own position
+    does not resolve on `theatre`'s projection (both defensive -- every
+    real caller already has a convertible theatre and a live ownship
+    sample)."""
+    zones, region_bands = region_zones_and_bands(theatre, region)
+    if not zones:
         return None
     try:
         ownship_lat, ownship_lon = dcs_to_wgs84(theatre, ownship_x, ownship_z)
     except ValueError:
         return None
     ownship_band = wgs84_to_mgrs(ownship_lat, ownship_lon).split()[0][-1]
-    # Ownship's own current band is always tried (it covers every theatre
-    # that sits inside one band, and any test/synthetic geometry whose
-    # band does not match this table), unioned with every band this
-    # theatre's built region is actually known to span -- the fix for the
-    # band-crossing case this function used to miss.
-    bands = {ownship_band} | set(_THEATRE_MGRS_BANDS.get(theatre, ()))
+    # Ownship's own current band is always tried, unioned with every band
+    # the built region spans -- the band-crossing case.
+    bands = {ownship_band} | set(region_bands)
 
     candidates: list[tuple[float, float]] = []
     for zone in zones:

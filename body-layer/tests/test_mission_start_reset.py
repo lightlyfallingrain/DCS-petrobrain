@@ -986,6 +986,73 @@ def test_maybe_switch_theatre_enters_refusal_mode_for_unknown_theatre(
     assert crew_console.refused is True
 
 
+def test_maybe_switch_theatre_refuses_a_path_shaped_theatre(tmp_path: Path) -> None:
+    """Checked to be a plain name before any store path is built."""
+    db_path = tmp_path / "syria-full.sqlite"
+    _build_region_store(db_path, "Syria")
+    runner = _runner_on(db_path, "Syria")
+    crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
+    before = set(tmp_path.iterdir())
+
+    _maybe_switch_theatre(
+        runner,
+        crew_console,
+        "../Syria",
+        tmp_path,
+        trace_sink=None,
+        forest_occlusion=False,
+    )
+
+    assert crew_console.refused is True
+    assert set(tmp_path.iterdir()) == before
+
+
+def test_maybe_switch_theatre_takes_an_unregistered_terrain_with_its_projection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WM-M17: a terrain absent from the registry works from the fitted
+    projection its store carries; without one it is refused."""
+    import dcs_coords
+    from dcs_coords.projections import THEATRE_PROJECTIONS
+    from store.theatre import write_projection
+
+    monkeypatch.setattr(dcs_coords, "_REGISTERED", {})
+    syria_path = tmp_path / "syria-full.sqlite"
+    _build_region_store(syria_path, "Syria")
+    _build_region_store(tmp_path / "bare-full.sqlite", "Bare")
+    elsewhere_path = tmp_path / "elsewhere-full.sqlite"
+    _build_region_store(elsewhere_path, "Elsewhere")
+    conn = sqlite3.connect(elsewhere_path)
+    write_projection(
+        conn,
+        dataclasses.replace(
+            THEATRE_PROJECTIONS["Syria"], confidence="fitted", source="test"
+        ),
+    )
+    conn.close()
+    runner = _runner_on(syria_path, "Syria")
+    crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
+
+    _maybe_switch_theatre(
+        runner, crew_console, "Bare", tmp_path, trace_sink=None, forest_occlusion=False
+    )
+    assert crew_console.refused is True
+
+    _maybe_switch_theatre(
+        runner,
+        crew_console,
+        "Elsewhere",
+        tmp_path,
+        trace_sink=None,
+        forest_occlusion=False,
+    )
+    assert crew_console.refused is False
+    assert runner.theatre == "Elsewhere"
+    assert dcs_coords.has_projection("Elsewhere")
+    dcs_coords._dcs_to_wgs84_transformer.cache_clear()
+    dcs_coords._wgs84_to_dcs_transformer.cache_clear()
+
+
 def test_maybe_switch_theatre_enters_refusal_mode_when_store_not_built(
     tmp_path: Path,
 ) -> None:

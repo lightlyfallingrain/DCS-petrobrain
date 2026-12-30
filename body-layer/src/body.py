@@ -307,8 +307,7 @@ from belief.tool_api import (
 from belief.waypoints import WaypointList, waypoints_from_route
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
-from dcs_coords import dcs_to_wgs84
-from dcs_coords.projections import THEATRE_PROJECTIONS
+from dcs_coords import dcs_to_wgs84, has_projection
 from dcs_coords.snail import dcs_to_snail
 from debug_api import DEFAULT_PORT as DEBUG_API_DEFAULT_PORT
 from debug_api import DebugStateServer, SaidLog
@@ -412,6 +411,7 @@ from run_log_paths import per_run_log_path
 from sight_trace_writer import SightTraceWriter
 from speech_log import SpeechLogWriter
 from store.reader import load_only_region
+from store.theatre import is_theatre_name
 from tuning import render_print_tuning, render_startup_block, validate_against_defaults
 from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
@@ -4487,7 +4487,7 @@ def _maybe_switch_theatre(
     `--world-model-dir` was not given.
 
     **Security ordering, same as `main()`'s own startup guard**: the
-    `THEATRE_PROJECTIONS` membership check runs *before* `world_model_dir /
+    theatre-name check (`store.theatre.is_theatre_name`) runs *before* `world_model_dir /
     f"{theatre.lower()}-full.sqlite"` is ever built, and before
     `open_world_model` is ever called on it -- an externally-sourced
     `theatre` string (from a DCS Hook read of the live mission, exactly as
@@ -4526,12 +4526,11 @@ def _maybe_switch_theatre(
         return
     # Security (carried over from main()'s own startup guard, see this
     # function's docstring): membership check before any path is built.
-    if event_theatre not in THEATRE_PROJECTIONS:
+    if not is_theatre_name(event_theatre):
         logger.error(
-            "mission theatre %r is not a known theatre -- no entry in "
-            "dcs_coords.projections.THEATRE_PROJECTIONS; refusing player "
+            "mission theatre %r is not a theatre name; refusing player "
             "commands until the next mission (re)start",
-            event_theatre,
+            event_theatre[:64],
         )
         _enter_refusal_mode(runner, crew_console)
         return
@@ -4581,6 +4580,16 @@ def _maybe_switch_theatre(
             candidate_db,
             built_region.theatre,
             event_theatre,
+        )
+        _enter_refusal_mode(runner, crew_console)
+        return
+    if not has_projection(event_theatre):
+        new_conn.close()
+        logger.error(
+            "theatre %r has no projection: not registered and none in %s; "
+            "refusing player commands until the next mission (re)start",
+            event_theatre,
+            candidate_db,
         )
         _enter_refusal_mode(runner, crew_console)
         return
@@ -10056,6 +10065,11 @@ def main() -> None:
                 f"--world-model-db {world_model_db} was built for theatre "
                 f"{built_region.theatre!r}, but the resolved theatre is "
                 f"{theatre!r}"
+            )
+        if theatre is None or not has_projection(theatre):
+            parser.error(
+                f"theatre {theatre!r} has no projection: not registered and "
+                f"none in {world_model_db}"
             )
 
     args.speech_log = _resolve_speech_log_path(

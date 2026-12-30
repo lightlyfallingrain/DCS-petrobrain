@@ -30,8 +30,9 @@ from typing import Final
 
 from query.describe import describe_position
 from query.line_of_sight import line_of_sight_clear as _wm_line_of_sight_clear
-from store.reader import sample_grid
+from store.reader import load_only_region, sample_grid
 from store.schema import open_store_read_only
+from store.theatre import register_store_projection
 
 #: Default number of interior points sampled along the observer->target
 #: ground track for `line_of_sight_clear`. Interior only (excludes both
@@ -62,10 +63,24 @@ def open_world_model(db_path: Path) -> sqlite3.Connection:
     `dcs_data.*`, ...), none of which this read-only query path needs;
     `store.*` is already imported here (`store.reader.sample_grid`).
 
+    An unregistered terrain's store carries its fitted projection
+    (WM-M17); it is registered in this process here, so every conversion on
+    the store's theatre works once the store is open
+    (`dcs_coords.has_projection` tells whether it does).
+
     Raises `sqlite3.Error` if the file cannot be opened, `ValueError` on a
-    schema-version mismatch; the connection is closed before either.
+    schema-version mismatch or a malformed stored projection; the
+    connection is closed before either.
     """
-    return open_store_read_only(db_path)
+    conn = open_store_read_only(db_path)
+    try:
+        region = load_only_region(conn)
+        if region is not None:
+            register_store_projection(conn, region.theatre)
+    except (sqlite3.Error, ValueError):
+        conn.close()
+        raise
+    return conn
 
 
 def bearing_deg(observer: GeoPosition, target: GeoPosition) -> float:
