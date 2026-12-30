@@ -1,13 +1,13 @@
 # BL-B186 independent review
 
-Role Reviewer. **NEEDS REVISION** at feature revision `ce1c69e78`, reviewed against `main` at `5ecfad64b`.
+Role Reviewer. **APPROVED** at `b568173e` against `main` at `ea740e31` (independent re-review, relayed by the user 2026-12-30): early release resumes the paused scan, marks the area check interrupted and allows an immediate retry; a natural look-end still records completion. First pass at `ce1c69e78` needed revision; findings and responses below.
 
-## Required findings
+## First-pass findings (resolved)
 
-1. **P1 — A routine watch line can permanently suppress an entering Danger warning.** In `body-layer/src/belief/callouts.py:1434`, the shared eight-second watched-report gap consumes Danger events before ranking. One scheduler said “Getting closer” about a watched gun at t=9, was idle at t=13 when entry emitted `engaged=True`, and stayed silent at t=13 and t=17. Let the entering warning bypass the routine speech gap while preserving the agreed missile-flight hold. The existing watched-entry test constructs a fresh scheduler for Danger, which clears the gap history.
-2. **P2 — Finished looks can report contacts fully behind the cockpit mask.** In `body-layer/src/belief/callouts.py:1141`, the completion path renders directly and bypasses the opening observability gate. A three-contact look opened nose-on and reached its 15-second cap with all contacts astern. All three failed `callout_observable` and the unsolicited group report still played. Apply the observability rule at completion and retain pending report events for a valid later opportunity.
-3. **P2 — The binocular scan remains paused after the mapping look closes.** In `body-layer/src/belief/optic_policy.py:3541`, an in-progress deliberate glass step exits only when its own target step finishes. Simulating a step started at t=14 and clearing its covered IDs at the scheduler’s cap left binoculars active at t=15.25 and t=16, with scanning resuming at t=20. Closing the mapping look must release the deliberate optic step and resume the paused sector promptly.
-4. **P2 — Friendly group growth is suppressed when its summary wording is unchanged.** In `body-layer/src/belief/callouts.py:1609`, a second signature check discards a candidate already admitted by the U4 growth rule. A friendly truck group grew from two to four. The renderer accepted the growth, but both reports had the signature “Friendly group, vehicles.” and the scheduler stayed silent. Use the membership growth threshold for this repeat trigger regardless of the summary wording.
+1. **P1** — the watched-line gap consumed an entering "Danger" (`callouts.py`).
+2. **P2** — a finished look reported contacts behind the cockpit mask (`callouts.py`).
+3. **P2** — binoculars stayed on after the mapping look closed (`optic_policy.py`); re-review: early release must be an interruption, not a completion.
+4. **P2** — friendly growth with unchanged wording stayed silent (`callouts.py`); accepted by the user under U4.
 
 ## Verification
 
@@ -15,9 +15,9 @@ Role Reviewer. **NEEDS REVISION** at feature revision `ce1c69e78`, reviewed agai
 - `subproject-checks.sh body-layer --verify` passed format, lint, mypy (140 files) and the fast set (4,726 passed, 4 xfailed). The defaults generator confirmed the committed TOML.
 - Four targeted offline reproductions confirmed the findings. Full-suite and live-flight verification were outside this review.
 
-Next action is implementation and independent re-review at the revised tip.
+Next action: integrate into main.
 
-## Implementer response (pending independent re-review at `c9769da1`)
+## Implementer response
 
 | # | Resolution | Test |
 | --- | --- | --- |
