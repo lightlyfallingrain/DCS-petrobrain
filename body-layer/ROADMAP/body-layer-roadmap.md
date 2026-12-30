@@ -3,7 +3,6 @@
 ## Open / in progress
 
 - [[BL-13]] — The crew query path (in progress)
-- [[BL-15]] — Mission start actions
 - [[BL-21]] — Basic support for the Mi-8
 - [[BL-22]] — Basic support for the Gazelle (SA342)
 - [[BL-23]] — Ka-50 support: wingmen only
@@ -16,6 +15,7 @@
 
 ## Closed IDs
 
+- [x] [BL-15](BL-15.md) — Rejected. MI-8 provides the browser briefing.
 - [x] [BL-B186](BL-B186.md) — Group-first contact reporting
 
 [[BL-16]], [[BL-0]], [[BL-1]], [[BL-W14]], [[BL-2]], [[BL-2.5]], [[BL-2.6]], [[BL-W15]], [[BL-3]], [[BL-W16]], [[BL-4]], [[BL-5]], [[BL-W17]]
