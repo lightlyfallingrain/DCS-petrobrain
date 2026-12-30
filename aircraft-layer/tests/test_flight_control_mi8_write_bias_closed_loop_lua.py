@@ -20,7 +20,12 @@ bias, and a real one present from the take must still be found close to it."""
 
 from __future__ import annotations
 
-from test_flight_control_lua import _FLIGHT_PROFILE_LUA, _MI8MT_PROFILE_LUA, _run
+from test_flight_control_lua import (
+    _FLIGHT_PROFILE_LUA,
+    _MI8MT_PROFILE_LUA,
+    _field,
+    _run,
+)
 
 _CONFIGURE_MI8 = (
     f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
@@ -181,3 +186,109 @@ def test_a_real_trim_is_found_without_a_false_one_from_the_bare_cockpit() -> Non
     assert abs(rows_trim[-1][6] - (-0.272)) <= _BIAS_TOL
     # Steady and level throughout, both cases -- no runaway from a trim present at the take.
     assert max(abs(r[3]) for r in rows_trim) <= 5.0, rows_trim
+
+
+#: BL-21 stage 3 review (point 3, the third mission's own take): the stick was RATE-LIMITED, not
+#: exponential, over a long real mechanical distance -- `_PLANT`'s own geometric decay (its tau
+#: already matches `fast_write_bias`'s assumption near enough to resolve cleanly, see
+#: `TestFastWriteBiasTrim`) cannot reproduce the defect at all. This plant reuses `_PLANT`'s
+#: attitude dynamics (`plant_step`) verbatim but replaces `arg_step`'s argument model with a
+#: constant-rate creep toward `written - mech_offset[axis]`, same shape as `test_flight_control_
+#: lua.py`'s own one-axis reproduction, extended to both axes with the real third-mission
+#: magnitudes (pitch 0.80, roll 0.48) so the law's own attitude response can be read off too.
+_RATE_LIMITED_PLANT = (
+    _PLANT.split("-- The stick ARGUMENT")[0]
+    + """
+local STEP_S = 0.037
+local RATE_PITCH = __RATE_PITCH__
+local RATE_ROLL = __RATE_ROLL__
+local plant_arg_t = nil
+local function arg_step(t)
+    if plant_arg_t == nil then
+        plant_arg_t = t
+        return
+    end
+    while t - plant_arg_t >= STEP_S do
+        plant_arg_t = plant_arg_t + STEP_S
+        for _, spec in ipairs({ { "pitch", 2001, RATE_PITCH }, { "roll", 2002, RATE_ROLL } }) do
+            local axis, cmd_id, rate = spec[1], spec[2], spec[3]
+            local cmd = written[cmd_id]
+            if cmd ~= nil then
+                local target_arg = cmd - mech_offset[axis]
+                local diff = target_arg - pilot_args[axis]
+                local step = math.min(math.abs(diff), rate * STEP_S)
+                pilot_args[axis] = pilot_args[axis] + step * (diff >= 0.0 and 1.0 or -1.0)
+            end
+        end
+    end
+end
+local function set_measured()
+    pitch_rad = theta * math.pi / 180.0
+    bank_rad = phi * math.pi / 180.0
+    ang_z = q * math.pi / 180.0
+    ang_x = p * math.pi / 180.0
+    ias_mps = V_KMH / 3.6
+    heading_rad = psi * math.pi / 180.0
+end
+pilot_args.pitch = 0.0
+pilot_args.roll = 0.0
+pilot_args.collective = 0.3
+pilot_args.pedals = 0.0
+set_measured()
+"""
+)
+
+
+def test_the_third_missions_own_take_hands_back_with_a_small_nose_and_bank_move() -> (
+    None
+):
+    """BL-21 stage 3 review (point A, the third mission): a rate-limited stick crossing 0.80
+    (pitch) / 0.48 (roll) -- real mechanical distances, not synthetic -- must hand back
+    (`handback_trim`) rather than commit `fast_write_bias`'s own untrustworthy give-up reading.
+    Reports how far the nose and bank move before that hand-back (the real mission's own nose
+    reached 26 deg, 3 s after the take, because nothing caught it until the law's own abnormal-
+    attitude hand-back; this guard catches it inside the fast fit's own hold window instead,
+    measured here at t=0.31 s with the nose at 4.4 deg and the bank at 3.6 deg -- an order of
+    magnitude earlier and smaller)."""
+    driver = (
+        _CONFIGURE_MI8
+        + _RATE_LIMITED_PLANT.replace("__RESPONSE__", "1.0")
+        .replace("__TRIM_PITCH__", "-0.80")
+        .replace("__TRIM_ROLL__", "-0.48")
+        .replace("__RATE_PITCH__", "2.6")
+        .replace("__RATE_ROLL__", "1.6")
+        + """
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+set_desired(2, { heading_deg = 0.0, ias_kmh = 150.0, alt_m = 1000.0, alt_ref = "agl" })
+local dt = 1.0 / 140.0
+local t = 0.0
+local nose_max, bank_max = 0.0, 0.0
+local n = math.floor(3.0 / dt)
+for i = 1, n do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(dt)
+    arg_step(t)
+    set_measured()
+    nose_max = math.max(nose_max, math.abs(theta))
+    bank_max = math.max(bank_max, math.abs(phi))
+    if flight_control.mode_info().mode == "off" then break end
+end
+flight_control.push_flight_control_state(t + 0.01)
+print(sent_lines[#sent_lines])
+print(string.format("%.5f %.4f %.4f", t, nose_max, bank_max))
+"""
+    )
+    lines = _run(driver)
+    assert _field(lines[0], "fc_mode") == "off", lines[0]
+    assert _field(lines[0], "fc_release_reason") == "handback_trim", lines[0]
+    t_handback, nose_max, bank_max = (float(x) for x in lines[1].split())
+    # The real mission's own hand-back (the law's abnormal-attitude one, not this guard) came 3 s
+    # after the take with the nose already at 26 deg; this guard's own hand-back comes inside the
+    # fast fit's own hold window (measured: t=0.314 s, nose 4.4 deg, bank 3.6 deg) -- an order of
+    # magnitude earlier and smaller than the uncaught real mission.
+    assert t_handback <= 0.5, lines[1]
+    assert nose_max <= 6.0, lines[1]
+    assert bank_max <= 6.0, lines[1]

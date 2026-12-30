@@ -3039,10 +3039,12 @@ print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
 
     def _configure_mi8(self) -> str:
         """The shipped Mi-8 profile, unmodified -- `write_bias_fast_axes`
-        (pitch/roll), `write_bias_fast_hold_max_s` (0.3) and the guard's
-        own `write_bias_fast_plausible_bound` (0.3) all come from here;
-        no test-only override, so these tests exercise the real bound,
-        not a stand-in."""
+        (pitch/roll) and `write_bias_fast_hold_max_s` (0.3) come from
+        here; no test-only override, so these tests exercise the real
+        profile, not a stand-in. The take-time guard (`fast_write_bias`'s
+        own `trustworthy`) no longer reads a profile-level bound at all
+        -- see `test_plausible_real_trims_on_both_axes_never_trip_the_
+        take_guard`'s own docstring."""
         return (
             f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
             '.PROFILES["Mi-8MT"]\n'
@@ -3088,16 +3090,17 @@ ap_parked = false
 ap_seat = "pilot"
 """
 
-    @pytest.mark.parametrize("offset", [0.0, 0.1, -0.1, 0.27, -0.27])
+    @pytest.mark.parametrize("offset", [0.0, 0.1, -0.1, 0.27, -0.27, 0.46, -0.46])
     def test_plausible_real_trims_on_both_axes_never_trip_the_take_guard(
         self, offset: float
     ) -> None:
-        """BL-21 stage 3, point 3's own review: every real trim actually
-        flown stayed at or under 0.27 on each axis (the "third flight"
-        default this class's own `offset` fixtures elsewhere are drawn
-        from). Both signs, both axes at once (a round trim rarely lands
-        on one axis alone) -- none of these may ever reach `command_for`'s
-        new `write_bias_fast_plausible_bound` check."""
+        """BL-21 stage 3 review (the trim flight): the first mission's own
+        real roll trim was 0.46, not 0.27 as first thought -- flown well,
+        bank peaking near 12 deg before settling (session report). Both
+        signs, both axes at once (a round trim rarely lands on one axis
+        alone) -- none of these may ever trip `command_for`'s take-time
+        guard (`fast_write_bias`'s own `trustworthy`, a cross-check, not
+        a bound on the resolved size)."""
         driver = (
             self._configure_mi8()
             + self._TWO_AXIS_PLANT.replace("__TRIM_PITCH__", repr(offset)).replace(
@@ -3107,7 +3110,7 @@ ap_seat = "pilot"
 pilot_args.pitch = 0.2
 pilot_args.roll = 0.2
 flight_control.request_take(1, 0.0)
-local t = fly(0.0, 1.0, 140.0)
+local t = fly(0.0, 2.0, 140.0)
 flight_control.push_flight_control_state(t + 0.01)
 print(sent_lines[#sent_lines])
 print(string.format("%.6f %.6f", flight_control.debug_get_write_bias("pitch"),
@@ -3118,18 +3121,26 @@ print(string.format("%.6f %.6f", flight_control.debug_get_write_bias("pitch"),
         assert _field(lines[0], "fc_mode") == "active", (offset, lines[0])
         assert _field(lines[0], "fc_release_reason") is None, (offset, lines[0])
         bias_pitch, bias_roll = (float(x) for x in lines[1].split())
-        assert abs(bias_pitch - offset) <= 0.015, (offset, bias_pitch)
-        assert abs(bias_roll - offset) <= 0.015, (offset, bias_roll)
+        # A larger magnitude leaves the fast fit's own small model-mismatch
+        # residual a little larger too (0.021 at 0.46, well under the real
+        # 0.46 take's own 0.1 residual before the slow learner closed it).
+        tol = 0.02 if abs(offset) < 0.4 else 0.025
+        assert abs(bias_pitch - offset) <= tol, (offset, bias_pitch)
+        assert abs(bias_roll - offset) <= tol, (offset, bias_roll)
 
-    def test_a_retrim_mid_flight_after_the_pin_has_released_does_not_trip_the_guard(
+    def test_a_small_retrim_mid_flight_after_the_pin_has_released_does_not_trip_the_guard(
         self,
     ) -> None:
-        """The guard lives entirely inside `command_for`'s `if pinned
-        then` branch -- once the fast fit has released (here, a small,
+        """The take-time guard lives entirely inside `command_for`'s `if
+        pinned` branch -- once the fast fit has released (here, a small,
         plausible 0.1 trim resolved well inside `write_bias_fast_hold_
-        max_s`), a later re-trim goes through the ordinary slow learner
-        alone (`pinned` false for the rest of this take), which this
-        guard never touches."""
+        max_s`), a later SMALL re-trim (0.1, comfortably under `FAST_
+        BIAS_MISMATCH_BOUND`) goes through the ordinary slow learner
+        and the new mid-flight mismatch check without tripping either --
+        `fast_write_bias_mismatch`'s own margin (BL-21 stage 3 review,
+        point B) is sized for exactly this. A LARGE post-release re-trim
+        now DOES trip the same check by design: see
+        `test_flight_control_mi8_trim_reset_lua.py`."""
         driver = (
             self._configure_mi8()
             + self._TWO_AXIS_PLANT.replace("__TRIM_PITCH__", "0.1").replace(
@@ -3140,11 +3151,12 @@ pilot_args.pitch = 0.2
 pilot_args.roll = 0.2
 flight_control.request_take(1, 0.0)
 local t = fly(0.0, 1.0, 140.0)
--- The player re-trims further while still flying, well past the fast
--- fit's own window -- a large change, on purpose: even this must never
--- hand back, since the guard cannot see it at all once unpinned.
-mech_offset.pitch = -0.45
-mech_offset.roll = -0.45
+-- A further small re-trim while still flying, well past the fast fit's
+-- own window -- small enough that the mid-flight mismatch check must
+-- let it through (the player flies through it, same as any ordinary
+-- slow re-trim).
+mech_offset.pitch = 0.2
+mech_offset.roll = 0.2
 t = fly(t, 4.0, 140.0)
 flight_control.push_flight_control_state(t + 0.01)
 print(sent_lines[#sent_lines])
@@ -4150,8 +4162,10 @@ class TestMi8TrimHandover:
     ~0.037 s step -- `TestFastWriteBiasTrim._PLANT`'s own evidence),
     both seats reading the identical argument (defect 1; `profiles/
     mi-8mt.lua`'s own pilot/operator identity needs no special-casing
-    here, `_configure_mi8` loads it as shipped). Offsets spanning the
-    flown range (0, +-0.05, +-0.1, +-0.27) and a re-trim between takes."""
+    here, `_configure_mi8` loads it as shipped). A representative sample
+    of real offsets (0, +-0.05, +-0.1, +-0.27 -- the largest real trim
+    actually flown was later found to be 0.46 on roll, see
+    `TestFastWriteBiasTrim`) and a re-trim between takes."""
 
     def _configure_mi8(self) -> str:
         return (

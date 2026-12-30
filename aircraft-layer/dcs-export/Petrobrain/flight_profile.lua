@@ -1139,12 +1139,6 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
     -- gets a (small) movement of its own rather than waiting
     -- indefinitely for one that may not come.
     write_bias_fast_commit_eps = 0.01,
-    -- The third mission's take with the stick far off (2026-12-30): a
-    -- rate-limited stick over a long distance breaks `fast_write_bias`'s
-    -- exponential-settle assumption -- real trims flown stayed <= 0.27,
-    -- the bad fit answered -0.356. A resolved fast-axis bias past this is
-    -- distrusted outright: hand back at once, before the pin unlocks.
-    write_bias_fast_plausible_bound = 0.3,
     -- BL-21 stage 3: the TOP-LEVEL cap (the hover-side blend in `speed_
     -- row`), raised with its one-law namesake below for the user's own
     -- pace (8 s nominal for a +-50 km/h change); only the one-law one is
