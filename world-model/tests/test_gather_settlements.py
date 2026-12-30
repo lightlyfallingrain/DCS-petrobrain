@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from fake_terrain import TerrainFilesMixin, count_kind, make_theatre_store
 
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
 from dcs_coords.arrays import in_snail_cell_array
@@ -17,7 +18,7 @@ from gather.client import GatherAnswer, Ownship, SceneryAnswer
 from gather.ingest import IngestOutcome, ingest_cell
 from gather.lattice import Run, cell_runs, run_points
 from gather.planner import PlannerSettings, leaf_parts
-from gather.processing import ensure_theatre_store, theatre_store_path
+from gather.processing import theatre_store_path
 from gather.runner import Gatherer, GatherSettings, theatre_probe_path
 from gather.settlements import (
     Outline,
@@ -29,7 +30,7 @@ from gather.settlements import (
     name_outlines,
     outline_rings,
 )
-from gather.towns import has_named_places, store_towns
+from gather.towns import store_towns
 from geometry import point_in_polygon
 from probe_store.reader import queried_cells
 from probe_store.writer import open_probe_store
@@ -47,7 +48,7 @@ def _leaf(x: float, z: float, depth: int = 4) -> str:
 
 
 def _probe(tmp_path: Path) -> sqlite3.Connection:
-    ensure_theatre_store(tmp_path, THEATRE)
+    make_theatre_store(tmp_path, THEATRE)
     return open_probe_store(
         theatre_probe_path(tmp_path, THEATRE), THEATRE, BASE_SCHEMA_VERSION
     )
@@ -353,13 +354,9 @@ def test_pass_replaces_its_rows_and_ignores_clutter_and_few_houses(
 
 
 def _towns_text(named: list[tuple[str, float, float]]) -> str:
-    """A Syria-sized `towns.lua` (the parser checks the count), `named`
-    first, the rest far in the south-east."""
+    """A `towns.lua` holding `named`."""
     lines = ["towns = {"]
-    entries = list(named) + [
-        (f"Filler {k}", 32.0 + k * 0.001, 38.0) for k in range(1182 - len(named))
-    ]
-    for name, lat, lon in entries:
+    for name, lat, lon in named:
         lines.append(
             f'["{name}"] = {{ latitude = {lat:.6f}, longitude = {lon:.6f}, '
             f'display_name = _("{name}")}},'
@@ -369,12 +366,12 @@ def _towns_text(named: list[tuple[str, float, float]]) -> str:
 
 
 def test_towns_are_stored_once_as_named_places(tmp_path: Path) -> None:
-    ensure_theatre_store(tmp_path, THEATRE)
+    make_theatre_store(tmp_path, THEATRE)
     path = theatre_store_path(tmp_path, THEATRE)
-    assert not has_named_places(path)
+    assert count_kind(path, "named_place") == 0
     count = store_towns(path, THEATRE, _towns_text([("Aleppo", 36.2195, 37.1421)]))
-    assert count > 1
-    assert has_named_places(path)
+    assert count == 1
+    assert count_kind(path, "named_place") == count
     assert (
         store_towns(path, THEATRE, _towns_text([("Aleppo", 36.2195, 37.1421)])) == count
     )
@@ -385,7 +382,7 @@ def test_towns_are_stored_once_as_named_places(tmp_path: Path) -> None:
 def test_a_place_without_an_outline_is_the_nearest_settlement(
     tmp_path: Path,
 ) -> None:
-    ensure_theatre_store(tmp_path, THEATRE)
+    make_theatre_store(tmp_path, THEATRE)
     path = theatre_store_path(tmp_path, THEATRE)
     store_towns(path, THEATRE, _towns_text([("Aleppo", 36.2195, 37.1421)]))
     base = sqlite3.connect(path)
@@ -398,17 +395,17 @@ def test_a_place_without_an_outline_is_the_nearest_settlement(
 
 
 def test_a_foreign_towns_file_is_refused(tmp_path: Path) -> None:
-    ensure_theatre_store(tmp_path, THEATRE)
+    make_theatre_store(tmp_path, THEATRE)
     path = theatre_store_path(tmp_path, THEATRE)
     with pytest.raises(ValueError):
         store_towns(path, THEATRE, "towns = {\n}\n")
-    assert not has_named_places(path)
+    assert count_kind(path, "named_place") == 0
 
 
 # --- the loop ------------------------------------------------------------------------
 
 
-class _FakeCollector:
+class _FakeCollector(TerrainFilesMixin):
     """Heights on a gentle slope; scenery: one house every 40 m around a
     fixed centre, answered as the Hook would, truncated over `cap`."""
 
@@ -483,6 +480,7 @@ class _Clock:
 
 def _gatherer(tmp_path: Path, collector: _FakeCollector) -> tuple[Gatherer, _Clock]:
     clock = _Clock()
+    make_theatre_store(tmp_path, THEATRE)
     gatherer = Gatherer(
         collector,  # type: ignore[arg-type]
         tmp_path,
@@ -569,7 +567,7 @@ def test_loop_fetches_towns_once_and_retries_while_unavailable(tmp_path: Path) -
     gatherer.step()
     assert collector.towns_asked == 2
     gatherer.close()
-    assert has_named_places(theatre_store_path(tmp_path, THEATRE))
+    assert count_kind(theatre_store_path(tmp_path, THEATRE), "named_place") > 0
 
 
 def test_loop_builds_the_settlement_around_the_player(tmp_path: Path) -> None:

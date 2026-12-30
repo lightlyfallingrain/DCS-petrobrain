@@ -41,7 +41,7 @@ from store.schema import check_schema_version
 from store.writer import insert_source, replace_features_by_ref_prefix
 
 from . import roads
-from .processing import ensure_theatre_store, theatre_store_path
+from .processing import theatre_store_path
 from .trace import GatherTrace
 
 logger = logging.getLogger(__name__)
@@ -181,7 +181,6 @@ class RoadNetworkProcessor:
         ]
         path = theatre_store_path(self._dir, self._theatre)
         try:
-            ensure_theatre_store(self._dir, self._theatre)
             store = sqlite3.connect(f"file:{path}?mode=rw", uri=True)
         except (sqlite3.Error, OSError) as exc:
             logger.warning("roads: store %s unavailable: %s", path, exc)

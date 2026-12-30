@@ -8,6 +8,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from fake_terrain import TerrainFilesMixin, count_kind, make_theatre_store
 
 from dcs_coords import wgs84_to_dcs
 from gather import airfields
@@ -16,10 +17,11 @@ from gather.client import AirbasesAnswer, GatherAnswer, Ownship
 from gather.ingest import IngestOutcome
 from gather.lattice import Run, run_points
 from gather.planner import PlannerSettings
-from gather.processing import ensure_theatre_store, theatre_store_path
+from gather.processing import theatre_store_path
 from gather.runner import Gatherer, GatherSettings
 from query.describe import describe_position
 from query.search import find_place_by_name
+from store.theatre import file_version
 
 THEATRE = "Syria"
 X0, Z0 = wgs84_to_dcs(THEATRE, 34.6, 36.9)
@@ -35,7 +37,7 @@ _RUNWAYS = [Runway(0, "27", 1.5036579, 2660.8, 60.0, X0, Z0)]
 
 
 def _store(tmp_path: Path) -> Path:
-    ensure_theatre_store(tmp_path, THEATRE)
+    make_theatre_store(tmp_path, THEATRE)
     return theatre_store_path(tmp_path, THEATRE)
 
 
@@ -108,28 +110,27 @@ def _beacons_text(n: int) -> str:
     )
 
 
-def test_navaids_only_from_beacons_lua(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import dcs_data.beacons as beacons_module
-
-    monkeypatch.setitem(beacons_module.EXPECTED_BEACON_COUNT, THEATRE, 2)
+def test_navaids_only_from_beacons_lua(tmp_path: Path) -> None:
     path = _store(tmp_path)
-    assert not airfields.has_navaids(path)
-    assert airfields.store_navaids(path, THEATRE, _beacons_text(2)) == 2
-    assert airfields.has_navaids(path)
+    assert count_kind(path, "navaid") == 0
+    assert airfields.store_navaids(path, THEATRE, _beacons_text(2), "v1") == 2
     base = sqlite3.connect(path)
     kinds = {r[0] for r in base.execute("SELECT kind FROM feature")}
     assert kinds == {"navaid"}
+    assert file_version(base, "beacons.lua") == "v1"
     base.close()
+    # An updated file with another entry count replaces the navaids (WM-M17).
+    assert airfields.store_navaids(path, THEATRE, _beacons_text(3), "v2") == 3
+    assert count_kind(path, "navaid") == 3
     with pytest.raises(ValueError):
-        airfields.store_navaids(path, THEATRE, _beacons_text(3))
+        airfields.store_navaids(path, THEATRE, "beacons = {\n}\n")
+    assert count_kind(path, "navaid") == 3
 
 
 # --- the loop -----------------------------------------------------------------------
 
 
-class _FakeCollector:
+class _FakeCollector(TerrainFilesMixin):
     def __init__(self, answers: bool = True) -> None:
         self.position = Ownship(X0, Z0, 0.0)
         self.answers = answers
@@ -189,6 +190,7 @@ class _Clock:
 
 def _gatherer(tmp_path: Path, collector: _FakeCollector) -> tuple[Gatherer, _Clock]:
     clock = _Clock()
+    make_theatre_store(tmp_path, THEATRE)
     gatherer = Gatherer(
         collector,  # type: ignore[arg-type]
         tmp_path,

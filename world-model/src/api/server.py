@@ -30,13 +30,15 @@ the request's own `theatre` query param -- `_TheatreConnectionCache.
 resolve` opens `<world_model_dir>/<theatre.lower()>-full.sqlite` lazily,
 read-only (`file:...?mode=ro`, the same URI form `body-layer/src/
 perception/geometry.py`'s `open_world_model` uses), caches it by theatre
-name, and applies the identical two guards body-layer's own
+name, and applies the identical guards body-layer's own
 `_maybe_switch_theatre` runs before trusting a store: `theatre` must be a
-known key of `dcs_coords.projections.THEATRE_PROJECTIONS` (`theatre` here
-is as untrusted as the LAN caller sending it, so it is checked against this
-closed registry *before* it ever reaches a path or a SQLite URI string --
-no path or URI injection), and the opened store's own built region (if any) must agree
-with the requested `theatre`. **In this mode, `/find_place_by_name` also
+plain name (`store.theatre.THEATRE_NAME_RE`; `theatre` here is as untrusted
+as the LAN caller sending it, so it is checked *before* it ever reaches a
+path or a SQLite URI string -- no path or URI injection), the opened
+store's own built region (if any) must agree with the requested `theatre`,
+and the theatre must be convertible: registered, or the store carries its
+fitted projection, which is then registered in this process (WM-M17). Only
+this mode serves `/projection` (mission-interpreter, WM-M17). **In this mode, `/find_place_by_name` also
 requires `theatre`** (the single-theatre mode has only one theatre to
 query) -- `world_enrich.world_model_client.WorldModelClient.
 get_find_place_by_name` sends it on every call (harmless, ignored, in
@@ -97,15 +99,15 @@ from types import TracebackType
 from typing import Any, Self
 from urllib.parse import parse_qs, urlparse
 
-from dcs_coords import wgs84_to_dcs
+from dcs_coords import projection_for, wgs84_to_dcs
 from dcs_coords.mgrs import mgrs_to_wgs84
-from dcs_coords.projections import THEATRE_PROJECTIONS
 from probe_store.paths import probe_store_path
 from query.describe import describe_position
 from query.line_of_sight import line_of_sight_clear
 from query.search import find_place_by_name
 from store.reader import feature_layer_bbox, load_only_region
 from store.schema import open_store_read_only
+from store.theatre import is_theatre_name, register_store_projection
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +120,7 @@ _DESCRIBE_POSITION_PATH = "/describe_position"
 _FIND_PLACE_BY_NAME_PATH = "/find_place_by_name"
 _LINE_OF_SIGHT_PATH = "/line_of_sight"
 _MGRS_TO_POSITION_PATH = "/mgrs_to_position"
+_PROJECTION_PATH = "/projection"
 
 #: Out-of-theatre refusal margin for `/mgrs_to_position` -- a first cut,
 #: not independently measured: the pilot broadcasts an MGRS from inside the
@@ -338,11 +341,8 @@ class _TheatreConnectionCache:
         if cached is not None:
             return cached
 
-        if theatre not in THEATRE_PROJECTIONS:
-            return (
-                f"theatre {theatre!r} is not a known theatre -- no entry in "
-                "dcs_coords.projections.THEATRE_PROJECTIONS"
-            )
+        if not is_theatre_name(theatre):
+            return f"theatre {theatre[:64]!r} is not a theatre name"
 
         db_path = self._world_model_dir / f"{theatre.lower()}-full.sqlite"
         try:
@@ -368,6 +368,14 @@ class _TheatreConnectionCache:
                 f"{built_region.theatre!r}, but the requested theatre is "
                 f"{theatre!r}"
             )
+        try:
+            convertible = register_store_projection(conn, theatre)
+        except (sqlite3.Error, ValueError) as exc:
+            conn.close()
+            return f"world-model store {db_path} has an unusable projection: {exc}"
+        if not convertible:
+            conn.close()
+            return f"theatre {theatre!r} has no projection: not registered, none in {db_path}"
 
         self._connections[theatre] = conn
         return conn
@@ -488,7 +496,21 @@ def _make_multi_theatre_handler(
             if path == _MGRS_TO_POSITION_PATH:
                 self._handle_mgrs_to_position(params)
                 return
+            if path == _PROJECTION_PATH:
+                self._handle_projection(params)
+                return
             self._respond_json(404, {"error": f"not found: {path}"})
+
+        def _handle_projection(self, params: dict[str, str]) -> None:
+            """The theatre's projection parameters, for a consumer that
+            converts in-process (`dcs_coords.register_projection`)."""
+            resolved = self._resolve(params)
+            if resolved is None:
+                return
+            _conn, theatre = resolved
+            params_ = projection_for(theatre)
+            assert params_ is not None  # `resolve` checked it is convertible
+            self._respond_json(200, {"theatre": theatre, **asdict(params_)})
 
         def _resolve(
             self, params: dict[str, str]

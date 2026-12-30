@@ -8,12 +8,13 @@ from typing import Any
 import osmium
 import osmium.osm.mutable as osmium_mutable
 import pytest
+from fake_terrain import count_kind, make_theatre_store
 from test_gather_settlements import _towns_text
 
 from gather import osm_import
 from gather.osm_import import SOURCE_NAME, import_osm
-from gather.processing import ensure_theatre_store, theatre_store_path
-from gather.towns import has_named_places, store_towns
+from gather.processing import theatre_store_path
+from gather.towns import store_towns
 from osm_cache.paths import osm_cache_store_path
 from query.describe import describe_position
 from query.search import find_place_by_name
@@ -132,7 +133,7 @@ def _add_gathered_row(path: Path) -> None:
 
 
 def test_a_fresh_store_answers_without_gathered_data(tmp_path: Path) -> None:
-    assert ensure_theatre_store(tmp_path, THEATRE)
+    assert make_theatre_store(tmp_path, THEATRE)
     store = sqlite3.connect(theatre_store_path(tmp_path, THEATRE))
     try:
         description = describe_position(store, THEATRE, 0.0, 0.0)
@@ -147,7 +148,7 @@ def test_import_writes_four_kinds_keeps_gathered_rows_and_replaces(
 ) -> None:
     pbf = tmp_path / "theatre.osm.pbf"
     _write_pbf(pbf, "FirstName")
-    ensure_theatre_store(tmp_path, THEATRE)
+    make_theatre_store(tmp_path, THEATRE)
     path = theatre_store_path(tmp_path, THEATRE)
     _add_gathered_row(path)
 
@@ -186,6 +187,7 @@ def test_import_writes_four_kinds_keeps_gathered_rows_and_replaces(
 def test_a_failed_import_keeps_the_previous_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    make_theatre_store(tmp_path, THEATRE)
     pbf = tmp_path / "theatre.osm.pbf"
     _write_pbf(pbf, "FirstName")
     import_osm(tmp_path, THEATRE, pbf)
@@ -216,29 +218,25 @@ def test_a_failed_import_keeps_the_previous_one(
         store.close()
 
 
-def test_import_creates_a_missing_store(tmp_path: Path) -> None:
+def test_import_needs_the_gathered_store_and_its_file(tmp_path: Path) -> None:
+    """The gatherer creates stores from DCS's files (WM-M17); the import
+    does not."""
     pbf = tmp_path / "theatre.osm.pbf"
     _write_pbf(pbf, "Somewhere")
-    import_osm(tmp_path, THEATRE, pbf)
-    assert theatre_store_path(tmp_path, THEATRE).exists()
-
-
-def test_import_refuses_an_unregistered_theatre_or_missing_file(
-    tmp_path: Path,
-) -> None:
-    pbf = tmp_path / "theatre.osm.pbf"
-    _write_pbf(pbf, "Somewhere")
-    with pytest.raises(ValueError):
-        import_osm(tmp_path, "Nowhere", pbf)
+    with pytest.raises(FileNotFoundError):
+        import_osm(tmp_path, THEATRE, pbf)
+    assert not theatre_store_path(tmp_path, THEATRE).exists()
+    make_theatre_store(tmp_path, THEATRE)
     with pytest.raises(FileNotFoundError):
         import_osm(tmp_path, THEATRE, tmp_path / "missing.osm.pbf")
 
 
 def test_osm_names_do_not_stop_towns_lua_names(tmp_path: Path) -> None:
+    make_theatre_store(tmp_path, THEATRE)
     pbf = tmp_path / "theatre.osm.pbf"
     _write_pbf(pbf, "Somewhere")
     import_osm(tmp_path, THEATRE, pbf)
     path = theatre_store_path(tmp_path, THEATRE)
-    assert not has_named_places(path)
-    store_towns(path, THEATRE, _towns_text([("Aleppo", *ALEPPO)]))
-    assert has_named_places(path)
+    osm_names = count_kind(path, "named_place")
+    assert store_towns(path, THEATRE, _towns_text([("Aleppo", *ALEPPO)])) == 1
+    assert count_kind(path, "named_place") == osm_names + 1

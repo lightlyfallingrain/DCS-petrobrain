@@ -19,34 +19,47 @@ from collections import Counter
 from pathlib import Path
 
 from build.pipeline import ingest_osm_pbf
-from build.region import REGIONS
+from build.region import RegionDefinition
 from store.models import Source, StoredFeature
+from store.reader import load_only_region
 from store.schema import check_schema_version
+from store.theatre import register_store_projection
 from store.writer import insert_features, insert_source
 
-from .processing import ensure_theatre_store, theatre_store_path
+from .processing import theatre_store_path
 
 KINDS = frozenset({"landcover", "water", "coastline", "named_place"})
 SOURCE_NAME = "OpenStreetMap (Geofabrik .osm.pbf, imported)"
 
 
 def import_osm(world_model_dir: Path, theatre: str, osm_pbf_path: Path) -> Counter[str]:
-    """Import `osm_pbf_path` into `theatre`'s store, created when missing;
-    the rows written by kind. `ValueError` when the theatre has no
-    registered full region, `FileNotFoundError` when the file is missing."""
-    region = REGIONS.get(f"{theatre.lower()}-full")
-    if region is None or region.theatre != theatre:
-        raise ValueError(f"no full region registered for {theatre!r}")
+    """Import `osm_pbf_path` into `theatre`'s store, clipped to the store's
+    region; the rows written by kind. The store must exist: the gatherer
+    creates it from DCS's files (WM-M17). `ValueError` when it has no
+    region or projection, `FileNotFoundError` when the file or the store is
+    missing."""
     if not osm_pbf_path.is_file():
         raise FileNotFoundError(osm_pbf_path)
-    ensure_theatre_store(world_model_dir, theatre)
     store_path = theatre_store_path(world_model_dir, theatre)
+    if not store_path.is_file():
+        raise FileNotFoundError(f"{store_path} (run the gatherer once first)")
     imported_at = datetime.datetime.now(datetime.UTC).isoformat()
     counts: Counter[str] = Counter()
 
     store = sqlite3.connect(f"file:{store_path}?mode=rw", uri=True)
     try:
         check_schema_version(store)
+        stored = load_only_region(store)
+        if stored is None or not register_store_projection(store, theatre):
+            raise ValueError(f"{store_path} has no region or projection")
+        region = RegionDefinition(
+            theatre=theatre,
+            name=stored.name,
+            centre_x=stored.centre_x,
+            centre_z=stored.centre_z,
+            half_extent_x_m=stored.half_extent_x_m,
+            half_extent_z_m=stored.half_extent_z_m,
+        )
         previous = _import_source_ids(store)
         source_id = insert_source(
             store,

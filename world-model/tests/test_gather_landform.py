@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from fake_terrain import make_theatre_store
 
 from dcs_coords import wgs84_to_dcs
 from dcs_coords.snail import canonical_snail_ref, dcs_to_snail
@@ -18,7 +19,6 @@ from gather.landform import LandformSettings, window_extent, window_lines
 from gather.lattice import cell_index_bounds
 from gather.processing import (
     LandformProcessor,
-    ensure_theatre_store,
     parent_cell,
     theatre_store_path,
 )
@@ -30,7 +30,7 @@ from probe_store.writer import (
     upsert_grid_samples,
 )
 from store.models import Source, StoredFeature
-from store.reader import all_features, load_only_region, nearest_feature
+from store.reader import all_features, nearest_feature
 from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
 from store.schema import open_store_read_only
 from store.writer import insert_source, replace_features_by_ref_prefix
@@ -103,26 +103,6 @@ def test_a_cell_without_points_is_final_and_empty() -> None:
     assert result is not None and result.final and result.features == []
 
 
-# --- theatre store ---------------------------------------------------------------
-
-
-def test_a_missing_theatre_store_is_created_with_its_region(tmp_path: Path) -> None:
-    assert ensure_theatre_store(tmp_path, THEATRE)
-    assert not ensure_theatre_store(tmp_path, THEATRE)
-    conn = open_store_read_only(theatre_store_path(tmp_path, THEATRE))
-    region = load_only_region(conn)
-    assert region is not None
-    assert (region.name, region.theatre) == ("syria-full", THEATRE)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["syria-full.sqlite"]
-
-
-def test_an_existing_store_is_left_alone(tmp_path: Path) -> None:
-    path = theatre_store_path(tmp_path, THEATRE)
-    path.write_bytes(b"kept")
-    assert not ensure_theatre_store(tmp_path, THEATRE)
-    assert path.read_bytes() == b"kept"
-
-
 def _line(ref: str, z: float) -> StoredFeature:
     return StoredFeature(
         kind="ridge",
@@ -140,7 +120,7 @@ def _line(ref: str, z: float) -> StoredFeature:
 
 
 def test_replacing_a_cells_rows_leaves_other_cells_and_sources(tmp_path: Path) -> None:
-    ensure_theatre_store(tmp_path, THEATRE)
+    make_theatre_store(tmp_path, THEATRE)
     conn = sqlite3.connect(theatre_store_path(tmp_path, THEATRE))
     ours = _source(conn, "ours")
     other = _source(conn, "other")
@@ -202,6 +182,7 @@ def _gather(conn: sqlite3.Connection, skip_rows: range = range(0)) -> None:
 
 
 def _processor(tmp_path: Path) -> tuple[LandformProcessor, sqlite3.Connection]:
+    make_theatre_store(tmp_path, THEATRE)
     probe = open_probe_store(
         tmp_path / "syria-full-probe.sqlite", THEATRE, BASE_SCHEMA_VERSION
     )
@@ -309,6 +290,7 @@ def test_one_pass_per_interval_nearest_cell_first(tmp_path: Path) -> None:
 
 def test_a_pass_skips_final_cells_without_spending_its_turn(tmp_path: Path) -> None:
     now = [0.0]
+    make_theatre_store(tmp_path, THEATRE)
     probe = open_probe_store(
         tmp_path / "syria-full-probe.sqlite", THEATRE, BASE_SCHEMA_VERSION
     )

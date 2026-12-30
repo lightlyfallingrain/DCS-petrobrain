@@ -14,24 +14,14 @@ real, distinct places), so a dict keyed by name would silently discard 31
 real places. This is a deliberate scope guard, not an oversight -- see
 `test_towns_lua.py`'s duplicate-name test.
 
-`EXPECTED_TOWN_COUNT` is keyed per theatre; see
-`world-model/research/2026-10-04-multi-theatre-afghanistan-caucasus-recon.md`
-Q3 for the counts. `parse_towns_lua` takes an explicit `theatre` argument
-and raises `ValueError` (not `KeyError`) naming the theatre if it has no
-entry yet -- the project's "fail loudly on a count change" intent, scoped
-per theatre.
+No per-theatre entry count (WM-M17): any terrain module's file parses,
+and a DCS update that adds or removes places is taken as it is. A line of
+another shape, or a file with no entry, still fails loudly.
 """
 
 import re
 from dataclasses import dataclass
 from pathlib import Path
-
-EXPECTED_TOWN_COUNT: dict[str, int] = {
-    "Syria": 1182,
-    "Afghanistan": 1225,
-    "Caucasus": 1759,
-    "Kola": 787,
-}
 
 _TABLE_START = "towns = {"
 _TABLE_END = "}"
@@ -56,29 +46,20 @@ class TownEntry:
     lon: float
 
 
-def parse_towns_lua(path: Path, theatre: str) -> list[TownEntry]:
+def parse_towns_lua(path: Path) -> list[TownEntry]:
     """Parse a `towns.lua` file at `path` into a list of `TownEntry`.
 
     Strict and fully-anchored: any non-blank line inside the `towns = {
     ... }` table that does not match the expected entry shape raises
-    `ValueError` rather than being skipped. Raises `ValueError` if the
-    parsed entry count does not exactly equal `EXPECTED_TOWN_COUNT[theatre]`
-    -- a DCS patch that adds, removes, or reformats entries must fail
-    loudly here, not be silently absorbed. Raises `ValueError` (not
-    `KeyError`) naming `theatre` if it has no entry in
-    `EXPECTED_TOWN_COUNT` yet.
+    `ValueError` rather than being skipped, and so does a file with no
+    entry.
     """
-    return parse_towns_text(path.read_text(encoding="utf-8"), theatre)
+    return parse_towns_text(path.read_text(encoding="utf-8"))
 
 
-def parse_towns_text(text: str, theatre: str) -> list[TownEntry]:
+def parse_towns_text(text: str) -> list[TownEntry]:
     """`parse_towns_lua` on the file's text, for a caller that received it
     rather than reading it (the gatherer, from the collector; WM-M14)."""
-    if theatre not in EXPECTED_TOWN_COUNT:
-        raise ValueError(
-            f"No EXPECTED_TOWN_COUNT entry for theatre {theatre!r} -- add one "
-            "before parsing this theatre's towns.lua"
-        )
     entries: list[TownEntry] = []
     in_table = False
     for raw_line in text.splitlines():
@@ -103,10 +84,6 @@ def parse_towns_text(text: str, theatre: str) -> list[TownEntry]:
             )
         )
 
-    expected = EXPECTED_TOWN_COUNT[theatre]
-    if len(entries) != expected:
-        raise ValueError(
-            f"Expected {expected} towns.lua entries, found "
-            f"{len(entries)} -- format or content may have changed"
-        )
+    if not entries:
+        raise ValueError("towns.lua holds no entry -- format may have changed")
     return entries

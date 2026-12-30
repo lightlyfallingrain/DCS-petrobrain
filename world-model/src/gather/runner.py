@@ -23,8 +23,15 @@ are in: each lattice point snapped to the nearest road. Snapping costs more
 per point than a height, so road requests have their own throttle
 (decision D1). All kinds with work take turns, one request per step.
 Airfields and runways are asked once per theatre session
-(`world.getAirbases()`), navaids read once from `beacons.lua`
+(`world.getAirbases()`), navaids read from `beacons.lua`
 (`gather.airfields`).
+
+Any terrain (WM-M17): at startup every installed terrain the collector
+lists gets its store (`gather.theatre_store`), so body-layer finds it at
+the first mission; a theatre first seen in a mission gets one then. At each
+mission start `towns.lua` and `beacons.lua` are asked once with the stored
+version as `If-Modified-Since`: unchanged, nothing is read; changed, they
+are stored again whatever their entry count.
 """
 
 import datetime
@@ -37,15 +44,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dcs_coords.projections import THEATRE_PROJECTIONS
 from probe_store.paths import probe_store_path
 from probe_store.reader import queried_cells
 from probe_store.writer import insert_source, open_probe_store
 from store.models import Source
 from store.schema import SCHEMA_VERSION as BASE_SCHEMA_VERSION
+from store.theatre import file_version, is_theatre_name, register_store_projection
 
 from . import airfields, roads, scenery, towns
-from .client import CollectorClient, CollectorUnavailable, Ownship
+from .client import UNCHANGED, CollectorClient, CollectorUnavailable, DcsFile, Ownship
 from .ingest import IngestOutcome, ingest_cell, mark_empty_cell
 from .landform import LandformSettings
 from .lattice import Run, cell_runs
@@ -57,9 +64,10 @@ from .planner import (
     leaf_parts,
     plan_queue,
 )
-from .processing import LandformProcessor, ensure_theatre_store, theatre_store_path
+from .processing import LandformProcessor, theatre_store_path
 from .road_network import RoadNetworkProcessor, RoadSettings
 from .settlements import SettlementProcessor, SettlementSettings
+from .theatre_store import create_theatre_store
 from .throttle import Throttle, ThrottleSettings
 from .trace import GatherTrace
 
@@ -94,8 +102,9 @@ class GatherSettings:
     #: Road requests' own size control: snapping costs about five heights
     #: a point (decision D1).
     road_throttle: ThrottleSettings = field(default_factory=ThrottleSettings)
-    #: Until the collector serves the theatre's `towns.lua` or
-    #: `beacons.lua`, or DCS answers the airbases, ask again this often.
+    #: Until the collector lists the installed terrains, serves the
+    #: theatre's `towns.lua` or `beacons.lua`, or DCS answers the
+    #: airbases, ask again this often.
     towns_retry_s: float = 60.0
     #: Airfields, runways (getAirbases) and navaids (beacons.lua), WM-M15.
     airfields: bool = True
@@ -153,17 +162,84 @@ class Gatherer:
         self._airbases_next_try = -math.inf
         self._beacons_done = False
         self._beacons_next_try = -math.inf
+        #: The collector's mission-start sequence last seen; a new one is a
+        #: new mission, so the terrain files are checked again.
+        self._mission_sequence: int | None = None
+        self._installed_done = False
+        self._installed_next_try = -math.inf
+        #: Theatres whose store could not be made usable, with the mission
+        #: sequence it failed in: tried again at the next mission only.
+        self._unusable: dict[str, int | None] = {}
 
     def close(self) -> None:
         if self._conn is not None:
             self._conn.close()
             self._conn = None
 
-    def _use_theatre(self, theatre: str) -> None:
-        if theatre == self._theatre:
+    def _prepare_installed(self) -> None:
+        """Once, as soon as the collector lists them: a store for every
+        installed terrain."""
+        now = self._clock()
+        if self._installed_done or now < self._installed_next_try:
             return
+        self._installed_next_try = now + self._settings.towns_retry_s
+        names = self._client.terrains()
+        if names is None:
+            self._trace.write("terrains", outcome="unavailable")
+            return
+        self._installed_done = True
+        self._trace.write("terrains", outcome="listed", terrains=len(names))
+        for name in names:
+            if is_theatre_name(name):
+                self._ensure_store(name)
+
+    def _ensure_store(self, theatre: str) -> bool:
+        """`theatre`'s store exists and its projection is usable in this
+        process; created from the terrain's files when missing."""
+        if theatre in self._unusable and (
+            self._unusable[theatre] == self._mission_sequence
+        ):
+            return False
+        path = theatre_store_path(self._dir, theatre)
+        try:
+            if not path.exists():
+                towns_file = self._client.dcs_file(theatre, towns.FILE_NAME)
+                beacons_file = self._client.dcs_file(
+                    theatre, airfields.BEACONS_FILE_NAME
+                )
+                created = create_theatre_store(
+                    self._dir,
+                    theatre,
+                    towns_file.text if isinstance(towns_file, DcsFile) else None,
+                    beacons_file.text if isinstance(beacons_file, DcsFile) else None,
+                )
+                if created:
+                    logger.info("created world-model store for %s", theatre)
+                    self._trace.write("store", outcome="created", theatre=theatre)
+            store = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                usable = register_store_projection(store, theatre)
+            finally:
+                store.close()
+            if not usable:
+                raise ValueError(f"store {path} has no projection")
+        except (ValueError, sqlite3.Error, OSError) as exc:
+            # Fail loud, once per mission: the theatre stays unknown.
+            logger.error("store for %s unusable: %s", theatre, exc)
+            self._trace.write(
+                "store", outcome="unusable", theatre=theatre, error=str(exc)[:200]
+            )
+            self._unusable[theatre] = self._mission_sequence
+            return False
+        self._unusable.pop(theatre, None)
+        return True
+
+    def _use_theatre(self, theatre: str) -> bool:
+        if theatre == self._theatre:
+            return True
+        if not self._ensure_store(theatre):
+            return False
         self.close()
-        ensure_theatre_store(self._dir, theatre)
         path = theatre_probe_path(self._dir, theatre)
         conn = open_probe_store(path, theatre, BASE_SCHEMA_VERSION)
         self._source_id = insert_source(
@@ -259,17 +335,28 @@ class Gatherer:
             budget_ms=self._settings.throttle.budget_ms,
             deep=self._throttle.deep,
         )
+        return True
 
     def step(self) -> IngestOutcome | None:
         """One cell at most. `None` when nothing was stored or marked."""
-        theatre = self._client.theatre()
-        if theatre is None:
+        self._prepare_installed()
+        mission = self._client.mission()
+        if mission is None:
             self._trace.write("idle", reason="no_theatre")
             return None
-        if theatre not in THEATRE_PROJECTIONS:
+        theatre = mission.theatre
+        if not is_theatre_name(theatre):
             self._trace.write("idle", reason="unknown_theatre", theatre=theatre[:64])
             return None
-        self._use_theatre(theatre)
+        if mission.sequence != self._mission_sequence:
+            self._mission_sequence = mission.sequence
+            self._towns_done = False
+            self._towns_next_try = -math.inf
+            self._beacons_done = False
+            self._beacons_next_try = -math.inf
+        if not self._use_theatre(theatre):
+            self._trace.write("idle", reason="unknown_theatre", theatre=theatre)
+            return None
         conn, index = self._conn, self._index
         assert conn is not None and index is not None
         ownship = self._client.ownship()
@@ -660,29 +747,23 @@ class Gatherer:
         return None
 
     def _ensure_towns(self, theatre: str) -> None:
-        """Fetch and store the theatre's `towns.lua` places once, unless
-        the store has them already (`towns.has_named_places`)."""
+        """Once per mission: store the theatre's `towns.lua` places unless
+        the collector says the stored version is current."""
         now = self._clock()
         if self._towns_done or now < self._towns_next_try:
             return
         self._towns_next_try = now + self._settings.towns_retry_s
         path = theatre_store_path(self._dir, theatre)
-        try:
-            if towns.has_named_places(path):
-                self._towns_done = True
-                return
-        except sqlite3.Error as exc:
-            logger.warning("towns: store %s unreadable: %s", path, exc)
-            return
-        text = self._client.towns_lua(theatre)
-        if text is None:
-            self._trace.write("towns", outcome="unavailable", theatre=theatre)
+        answer = self._fetch_changed(path, theatre, towns.FILE_NAME)
+        if answer is None:
             return
         self._towns_done = True
+        if not isinstance(answer, DcsFile):
+            return
         try:
-            count = towns.store_towns(path, theatre, text)
+            count = towns.store_towns(path, theatre, answer.text, answer.last_modified)
         except (ValueError, sqlite3.Error) as exc:
-            # A changed or foreign file: say so once, gather on without it.
+            # A foreign or malformed file: say so once, gather on without it.
             logger.error("towns: %s towns.lua not stored: %s", theatre, exc)
             self._trace.write(
                 "towns", outcome="not_stored", theatre=theatre, error=str(exc)[:200]
@@ -692,6 +773,29 @@ class Gatherer:
         self._trace.write("towns", outcome="stored", theatre=theatre, places=count)
         if self._settlements is not None:
             self._settlements.mark_stored()
+
+    def _fetch_changed(
+        self, path: Path, theatre: str, name: str
+    ) -> DcsFile | str | None:
+        """The terrain file `name` if it changed since the version the store
+        holds, `UNCHANGED` if not; `None` (traced) when the store is
+        unreadable or the collector does not serve the file."""
+        kind = name.removesuffix(".lua")
+        try:
+            store = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                version = file_version(store, name)
+            finally:
+                store.close()
+        except sqlite3.Error as exc:
+            logger.warning("%s: store %s unreadable: %s", kind, path, exc)
+            return None
+        answer = self._client.dcs_file(theatre, name, version)
+        if answer is None:
+            self._trace.write(kind, outcome="unavailable", theatre=theatre)
+        elif answer == UNCHANGED:
+            self._trace.write(kind, outcome="unchanged", theatre=theatre)
+        return answer
 
     def _ensure_airbases(self, theatre: str) -> tuple[bool, IngestOutcome | None]:
         """Ask DCS for its airbases once per theatre session and store the
@@ -770,29 +874,25 @@ class Gatherer:
         return True, None
 
     def _ensure_beacons(self, theatre: str) -> None:
-        """Fetch and store the theatre's `beacons.lua` navaids once, unless
-        the store has navaids already (a theatre build)."""
+        """Once per mission: store the theatre's `beacons.lua` navaids
+        unless the collector says the stored version is current."""
         now = self._clock()
         if self._beacons_done or now < self._beacons_next_try:
             return
         self._beacons_next_try = now + self._settings.towns_retry_s
         path = theatre_store_path(self._dir, theatre)
-        try:
-            if airfields.has_navaids(path):
-                self._beacons_done = True
-                return
-        except sqlite3.Error as exc:
-            logger.warning("beacons: store %s unreadable: %s", path, exc)
-            return
-        text = self._client.beacons_lua(theatre)
-        if text is None:
-            self._trace.write("beacons", outcome="unavailable", theatre=theatre)
+        answer = self._fetch_changed(path, theatre, airfields.BEACONS_FILE_NAME)
+        if answer is None:
             return
         self._beacons_done = True
+        if not isinstance(answer, DcsFile):
+            return
         try:
-            count = airfields.store_navaids(path, theatre, text)
+            count = airfields.store_navaids(
+                path, theatre, answer.text, answer.last_modified
+            )
         except (ValueError, sqlite3.Error) as exc:
-            # A changed or foreign file: say so once, gather on without it.
+            # A foreign or malformed file: say so once, gather on without it.
             logger.error("beacons: %s beacons.lua not stored: %s", theatre, exc)
             self._trace.write(
                 "beacons", outcome="not_stored", theatre=theatre, error=str(exc)[:200]

@@ -1,7 +1,8 @@
 """`python -m gather --collector http://<host>:<port> --world-model-dir <dir>`:
 gathers terrain height and surface type from the running DCS mission into
 `<dir>/<theatre>-full-probe.sqlite` (WM-M12), and derives ridge/valley lines
-from them into `<dir>/<theatre>-full.sqlite`, created when missing (WM-M13);
+from them into `<dir>/<theatre>-full.sqlite`, created from the terrain's
+DCS files for every installed terrain (WM-M17);
 searches scenery and derives settlements, named from `towns.lua` (WM-M14);
 snaps lattice points to roads and chains them into lines, and stores
 airfields, runways and navaids from DCS (WM-M15)."""
@@ -10,11 +11,8 @@ import argparse
 import logging
 from pathlib import Path
 
-from dcs_coords.projections import THEATRE_PROJECTIONS
-
 from .client import CollectorClient
 from .planner import PlannerSettings
-from .processing import ensure_theatre_store
 from .runner import Gatherer, GatherSettings
 from .throttle import ThrottleSettings
 from .trace import GatherTrace
@@ -80,10 +78,6 @@ def main() -> None:
         trace = GatherTrace(args.gather_log)
     except OSError as exc:
         parser.error(f"--gather-log: {exc}")
-    # body-layer refuses commands when the theatre's store is missing at
-    # mission start, so every theatre's store exists before any mission.
-    for theatre in THEATRE_PROJECTIONS:
-        ensure_theatre_store(args.world_model_dir, theatre)
     gatherer = Gatherer(
         CollectorClient(args.collector), args.world_model_dir, settings, trace=trace
     )

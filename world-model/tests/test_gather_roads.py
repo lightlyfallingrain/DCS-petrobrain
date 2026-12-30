@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 
 import numpy as np
+from fake_terrain import TerrainFilesMixin, make_theatre_store
 
 from dcs_coords import wgs84_to_dcs
 from dcs_coords.snail import canonical_snail_ref, dcs_to_snail
@@ -14,7 +15,7 @@ from gather.client import GatherAnswer, Ownship, RoadsAnswer
 from gather.ingest import IngestOutcome
 from gather.lattice import Run, cell_runs, run_points
 from gather.planner import PlannerSettings, leaf_parts
-from gather.processing import ensure_theatre_store, theatre_store_path
+from gather.processing import theatre_store_path
 from gather.road_network import RoadNetworkProcessor, RoadSettings, road_lines
 from gather.runner import Gatherer, GatherSettings, theatre_probe_path
 from gather.throttle import ThrottleSettings
@@ -33,7 +34,7 @@ def _leaf(x: float, z: float, depth: int = 4) -> str:
 
 
 def _probe(tmp_path: Path) -> sqlite3.Connection:
-    ensure_theatre_store(tmp_path, THEATRE)
+    make_theatre_store(tmp_path, THEATRE)
     return open_probe_store(
         theatre_probe_path(tmp_path, THEATRE), THEATRE, BASE_SCHEMA_VERSION
     )
@@ -162,7 +163,7 @@ def test_pass_writes_lines_provisional_until_their_ends_are_gathered(
 # --- the loop -----------------------------------------------------------------------------
 
 
-class _FakeCollector:
+class _FakeCollector(TerrainFilesMixin):
     """Heights on a gentle slope; one north-south road through the player's
     position, snapped as the Hook would."""
 
@@ -223,6 +224,7 @@ class _Clock:
 
 def _gatherer(tmp_path: Path, collector: _FakeCollector) -> tuple[Gatherer, _Clock]:
     clock = _Clock()
+    make_theatre_store(tmp_path, THEATRE)
     gatherer = Gatherer(
         collector,  # type: ignore[arg-type]
         tmp_path,
