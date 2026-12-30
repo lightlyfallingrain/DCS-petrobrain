@@ -107,7 +107,7 @@ POLYLINE_POINTS_MIN = 2
 POLYLINE_POINTS_MAX = 1000
 
 #: Every mark's points counted together (a circle/text's `at` counts as
-#: one) -- the redraw-cost bound (open: RC-B4).
+#: one) bounds the cost of drawing the sheet.
 POINTS_PER_SHEET_MAX = 5000
 
 RADIUS_M_MIN = 10.0
