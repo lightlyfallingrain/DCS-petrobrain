@@ -100,12 +100,16 @@ import urllib.parse
 import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass
+from time import monotonic
 from typing import Any, Literal
 
 _DEFAULT_TIMEOUT_S = 2.0
 
 #: The crew poll may read LOS and send a new batch in the same tick.
 _WINGMAN_SIGHTLINES_TIMEOUT_S = 0.2
+
+#: The observational read and ACK share a tenth of the one-second crew tick.
+_FIRING_RECORDS_BUDGET_S = 0.1
 
 #: `get_mission_file`'s own size cap -- the collector's response is a
 #: trust boundary independent of its own 100 MB cap (a first cut, 6x the
@@ -333,7 +337,9 @@ class AircraftLayerClient:
     def read_firing_records(self) -> dict[str, list[dict[str, Any]]]:
         """Read the raw firing records and acknowledge the final records received."""
         path = "/firing/records"
-        result = self._get_json(path)
+        budget = min(self.timeout_s, _FIRING_RECORDS_BUDGET_S)
+        deadline = monotonic() + budget
+        result = self._get_json(path, timeout_s=budget)
         if not isinstance(result, dict):
             raise AircraftLayerError("expected firing records keyed by initiator")
         tokens: list[str] = []
@@ -346,7 +352,10 @@ class AircraftLayerClient:
                 if record["ack"] is not None:
                     tokens.append(record["ack"])
         if tokens:
-            self._post_json(path, {"ack": tokens})
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise AircraftLayerError("firing record read exhausted its ACK budget")
+            self._post_json(path, {"ack": tokens}, timeout_s=remaining)
         return result
 
     def get_watched_args_latest(self) -> dict[str, Any] | None:
