@@ -1,6 +1,6 @@
 # Lua formation controls
 
-Implementer verdict **IMPLEMENTED**, code revision `fb258e4cc2e83f6ac67d26517f052469a1467e2f`. Ready for independent re-review.
+Implementer verdict **IMPLEMENTED**, code revision `7cf79bb5637dab0d4a2803bfa6e1ce37e23937b2`. Ready for independent re-review.
 
 - E1 shares the flight preset between Lua and radio, with readback of the requested preset.
 - E2 supplies bounded forward, right and up slot goals and immediate readback. Setters opt the addressed member into Wingbrain guidance in any configured mode.
@@ -9,4 +9,6 @@ Implementer verdict **IMPLEMENTED**, code revision `fb258e4cc2e83f6ac67d26517f05
 
 Custom follow now refreshes a cached waypoint when its altitude falls below the updated terrain floor. The static terrain-step test reproduced the missed 15 m correction before the fix and verifies that the deadband still suppresses the subsequent 15 m descent.
 
-Aircraft-layer changed-file verification passed all 161 selected tests, including the 74 Lua hook tests. Lua 5.1 syntax passed. The unchanged body-layer passed changed-file verification on `de7f69cf03d257da998e0c24d436231ca5bbe10f` (3,906 passed and four expected failures), including all 100 focused formation, radio and lifecycle tests. The shipped checker passed all 14 rule files. The command map and roadmap consistency checks passed. Live DCS was outside this verification.
+Lua native preset writes update requested settings immediately and queue the latest flight-scoped preset for one send per crew poll. Unavailable links and changed mission or roster scope discard pending delivery. Radio keeps synchronous transport and replies. A newer Lua request made during a radio POST retains its pending setting.
+
+Body-layer changed-file verification passed (3,914 passed and four expected failures), including the eight preset delivery cases. Focused formation, radio and lifecycle tests passed all 108 cases. The shipped checker passed all 14 rule files, and the command map is current. The unchanged aircraft-layer passed 161 selected tests on `fb258e4cc2e83f6ac67d26517f052469a1467e2f`, including all 74 Lua hook tests and Lua 5.1 syntax. Live DCS was outside this verification.
