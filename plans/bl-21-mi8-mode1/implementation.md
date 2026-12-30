@@ -5,10 +5,7 @@ estimate.
 
 ## Continuous law only (point 9)
 
-Removed: `M.cyclic_goal`/`M.cyclic_hold_step`, the `use_hold` branches, the Mi-8's `cyc_*`/
-`band_*`/`still_*`/`settle_*`/`cyclic_big_band_mult` keys, their `ONE_LAW_KEYS` entries and
-trace fields. Bit-identical to code at `158027108` with `one_law.cyclic_hold=0` (diffed
-bit-for-bit, retrim and 30/90 deg turn bench cases). Turn bank lowered 30 -> 22
+Move-and-hold and its keys removed; output bit-identical to `cyclic_hold=0`. Turn bank lowered 30 -> 22
 (`MAX_TURN_BANK_DEG_BY_TYPE`).
 
 ## Take guard: a direct trim estimate (point 10, third correction)
@@ -40,10 +37,15 @@ at `b90c1d883` and HEAD.
 
 ## Decisions U1-U7 (plan.md)
 
-U1 weight: mission loadout, no code; 13 t deferred Stage 4. U2 SAU pitch/roll on: existing law.
-U3 forward flight first; slow/hover deferred Stage 4. U4 sink by horizontal speed: point 5/VRS,
-Stage 2c. U5 RPM floor 88%, no collective cap: point 4, `rpm_zero_pct=90`, Stage 2f. U6 slow
-flight/hover, no refusal: deferred Stage 4. U7 SAU loss hands back, callout: point 6, Stage 2d.
+U1 mission loadout; 13 t deferred. U2 existing law. U3, U6 forward, slow flight and hover flown.
+U4 point 5/VRS, Stage 2c. U5 point 4, `rpm_zero_pct=90`, Stage 2f. U7 point 6, Stage 2d.
+
+## Faster start out of the hover (Stage 4)
+
+`one_law.hover_out_accel_mps2` (Mi-8 2.2, about 10 deg nose down) raises the forward bound,
+jerk and snap in `speed_row`, fading by lambda to the routine pace at 80 km/h. Absent (Mi-24P): unchanged,
+commands identical to main. Bench 0-120 km/h: 20.6 s, was 30.9; height within 0.2 m.
+Barometric/radar height into the hover: already as decided, now tested.
 
 ## Bench rewrite (`test_mi8_bench_lua.py`)
 
@@ -53,5 +55,4 @@ not tuned (overshoots ~1.6 m vs flown 0.4 m).
 
 ## Checks
 
-`ruff`/`ruff format`/`mypy` clean. Full suite, 10 parallel chunks: green (2603 passed, 6 skipped,
-12 xfailed). body-layer untouched.
+`ruff`/`ruff format`/`mypy` clean. Full aircraft-layer suite green (2737 collected).

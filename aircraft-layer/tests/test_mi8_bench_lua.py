@@ -966,3 +966,111 @@ print(tostring(hb), show(bank_max), show(nose_max), show(last_outside))
     assert handback == "nil", (v_kmh, bank_max, nose_max)
     assert bank_max is not None and bank_max <= 3.5, (v_kmh, bank_max)
     assert last_outside is not None and last_outside <= 15.0, (v_kmh, last_outside)
+
+
+def _speed_up(v0_kmh: float, v1_kmh: float, *, hover_out: bool) -> dict[str, float]:
+    """A level speed-up on the slow-flight plant, with the Mi-8's faster start or without it."""
+    off = "" if hover_out else "CFG.hover_out_accel_mps2 = nil"
+    out = _run(
+        f"""
+{off}
+local nose, dev, h0, near, last = 99.0, 0.0, nil, 99.0, 0.0
+local r = T.run_case(L, S, P,
+    mi8_opts({v0_kmh}, 1.0, {{ slow = {{}}, c = 0.5, rpm_by_c = T.RPM_BY_C_MI8_FLIGHT2 }}),
+    goal_of({{ ias_kmh = {v1_kmh} }}), 45.0,
+    function(p)
+        h0 = h0 or p.h
+        nose, dev = math.min(nose, p.theta), math.max(dev, math.abs(p.h - h0))
+        near = math.min(near, p.rpm)
+        if math.abs({v1_kmh} - p.V * 3.6) > 3.0 then last = p.t end
+    end)
+print(tostring(r.handback), show(nose), show(dev), show(near), show(last))
+"""
+    )
+    assert out[0] == "nil", out
+    nose, dev, rpm, settled = (float(x) for x in out[1:])
+    return {"nose": nose, "dev": dev, "rpm": rpm, "settled": settled}
+
+
+def test_start_out_of_the_hover_puts_the_nose_about_10_deg_down() -> None:
+    """The user's own figure for the start out of the hover ("-10 degrees or so"): the nose goes
+    there, the height holds, and 120 km/h comes at least 8 s sooner than at the routine pace."""
+    fast = _speed_up(0.0, 120.0, hover_out=True)
+    routine = _speed_up(0.0, 120.0, hover_out=False)
+    assert -13.0 <= fast["nose"] <= -9.0, fast
+    assert routine["nose"] > -7.0, routine
+    assert fast["settled"] <= routine["settled"] - 8.0, (fast, routine)
+    assert fast["dev"] <= 1.0, fast
+    assert fast["rpm"] >= 88.0, fast
+
+
+def test_the_faster_start_fades_out_with_speed() -> None:
+    """A short change at low speed stays gentle, and from 80 km/h nothing changes."""
+    assert _speed_up(25.0, 40.0, hover_out=True)["nose"] >= -7.0
+    assert _speed_up(80.0, 120.0, hover_out=True) == pytest.approx(
+        _speed_up(80.0, 120.0, hover_out=False), abs=1e-3
+    )
+
+
+@pytest.mark.parametrize(("v0_kmh", "v1_kmh"), [(60.0, 0.0), (40.0, 25.0)])
+def test_slowing_down_is_untouched_by_the_faster_start(
+    v0_kmh: float, v1_kmh: float
+) -> None:
+    fast = _speed_up(v0_kmh, v1_kmh, hover_out=True)
+    routine = _speed_up(v0_kmh, v1_kmh, hover_out=False)
+    assert fast["nose"] == pytest.approx(routine["nose"], abs=0.3)
+    assert fast["settled"] == pytest.approx(routine["settled"], abs=1.0)
+
+
+def test_a_small_hover_move_stays_gentle() -> None:
+    """ "Move forward" at 5 km/h out of the hover: no dive of the nose for a crawl."""
+    out = _run(
+        """
+local nose, vmax = 99.0, 0.0
+local r = T.run_case(L, S, P, mi8_opts(0.0, 1.0, { slow = {}, c = 0.5 }),
+    function(st, _p)
+        st = flight_control.law_apply_goal(st, { ias_kmh = 0.0 }, MI8_LIMITS, P)
+        return flight_control.law_apply_goal(st, { hover_h = "forward", hover_kmh = 5.0 }, MI8_LIMITS, P)
+    end, 20.0,
+    function(p)
+        nose = math.min(nose, p.theta)
+        local _, k = vrs_key_kmh(p)
+        vmax = math.max(vmax, k)
+    end)
+print(tostring(r.handback), show(nose), show(vmax))
+"""
+    )
+    assert out[0] == "nil", out
+    assert float(out[2]) > 1.0, out
+    assert float(out[1]) >= -6.0, out
+
+
+@pytest.mark.parametrize(
+    ("alt_ref", "climb_m"), [("baro", 0.0), ("agl", 60.0)], ids=["baro", "radar"]
+)
+def test_entering_the_hover_keeps_the_commanded_height_reference(
+    alt_ref: str, climb_m: float
+) -> None:
+    """The owner's rule: over ground that has risen 60 m, a barometric height is kept in the
+    hover; a radar height goes to the commanded height above the ground below."""
+    out = _run(
+        f"""
+local function ground(x, _z) return 60.0 * math.max(0.0, math.min(1.0, (x - 100.0) / 200.0)) end
+local h0, asl0, ground_kmh = nil, nil, 0.0
+local r = T.run_case(L, S, P,
+    mi8_opts(100.0, 1.0, {{ slow = {{}}, c = 0.5, h_m = 800.0, ground = ground }}),
+    function(st, p)
+        asl0 = p.h
+        local alt = "{alt_ref}" == "baro" and p.h or 800.0
+        st = flight_control.law_apply_goal(st, {{ alt_m = alt, alt_ref = "{alt_ref}" }}, MI8_LIMITS, P)
+        return flight_control.law_apply_goal(st, {{ ias_kmh = 0.0 }}, MI8_LIMITS, P)
+    end, 120.0)
+local _, k = vrs_key_kmh(r.plant)
+print(tostring(r.handback), show(r.plant.h - asl0), show(ground(r.plant.x, 0.0)), show(k))
+"""
+    )
+    assert out[0] == "nil", out
+    climbed, ground_rise, speed_kmh = (float(x) for x in out[1:])
+    assert ground_rise == pytest.approx(60.0), "the case never reached the high ground"
+    assert speed_kmh < 3.0
+    assert climbed == pytest.approx(climb_m, abs=2.0)

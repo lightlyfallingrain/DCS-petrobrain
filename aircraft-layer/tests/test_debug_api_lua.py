@@ -588,8 +588,8 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # `break_clear_agl_m`, `break_loss_max_m`, `break_arrest_mps2`, `break_spare`,
     # `lift_short_test`). BL-B162 took out the six stage switches. BL-21 stage 3 added 15
     # move-and-hold cyclic keys (Mi-8-only) and later removed them again, the owner having
-    # chosen the continuous law for the Mi-8.
-    assert len(keys) == 43
+    # chosen the continuous law for the Mi-8, and added `hover_out_accel_mps2` (Mi-8-only).
+    assert len(keys) == 44
     script = f"""
 local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-8MT"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do

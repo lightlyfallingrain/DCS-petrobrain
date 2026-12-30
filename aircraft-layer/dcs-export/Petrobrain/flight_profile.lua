@@ -1229,6 +1229,11 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
         -- `routine` once `perf < routine`).
         speed_accel_cap_mps2 = 2.4,
         perf_slow_accel_mps2 = 3.0,
+        -- Forward acceleration at the start out of the hover, m/s^2: about
+        -- 10 deg nose down from the 2.7 deg up of the flown hover (the
+        -- user's own figure). Higher drops the nose further. Fades to the
+        -- routine pace at 80 km/h.
+        hover_out_accel_mps2 = 2.2,
     },
 })
 
