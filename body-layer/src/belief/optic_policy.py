@@ -3498,6 +3498,12 @@ def _decide_without_guidance(
             # where `SEARCHING` has the identical gap) makes this a true
             # no-op there.
             return _back_to_home(_mark_area_look_interrupted(state, now_sim), now_sim)
+        if state.deliberate_look and state.look_contact_id not in deliberate_look_ids:
+            # Released (`[[BL-B186]]`: the callouts' mapping look closed,
+            # e.g. at its cap): an interruption like the one above, not a
+            # natural end -- nothing is marked attempted, and the paused
+            # sector resumes.
+            return _back_to_home(_mark_area_look_interrupted(state, now_sim), now_sim)
         # `glassing_state` rather than reassigning `state` itself: mypy's
         # narrowing of `state.phase_started_sim` (from the function's own
         # top-of-body `is None` check) does not survive a reassignment of
@@ -3538,14 +3544,7 @@ def _decide_without_guidance(
                             else None
                         ),
                     )
-        # A deliberate look whose contact the callouts no longer cover
-        # (`[[BL-B186]]`: the mapping look closed, e.g. at its cap) ends
-        # now, not at its own step's end.
-        released = (
-            glassing_state.deliberate_look
-            and glassing_state.look_contact_id not in deliberate_look_ids
-        )
-        if released or look_is_finished(
+        if look_is_finished(
             glassing_state,
             now_sim,
             targets,

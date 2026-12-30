@@ -4930,8 +4930,37 @@ def test_deliberate_look_releases_the_binoculars_when_the_look_closes() -> None:
     )
     assert state.phase is OpticPhase.GLASSING
 
+    # An area check that happens to share the looked-at contact.
+    state = replace(
+        state,
+        area_look_reports={
+            "CONTACT_1": AreaLookReport(
+                contact_id="CONTACT_1",
+                natural_end=False,
+                envelope_azimuth_deg=0.0,
+                envelope_elevation_deg=0.0,
+                envelope_half_width_deg=5.0,
+                steady=True,
+                look_started_sim=1.0,
+            )
+        },
+    )
+
     state, decision = decide(state, now_sim=1.25, **kwargs)  # type: ignore[arg-type]
     assert state.phase is OpticPhase.SCANNING
     assert state.scan_sector_index == 2
     assert not state.deliberate_look
     assert decision.optic is UNAIDED_OPTIC
+    # Released, not finished: an interruption -- nothing marked attempted,
+    # and the area check gets no completion evidence.
+    assert "CONTACT_1" not in state.attempted_at_range_m
+    assert state.pending_attempted_at_range_m == {}
+    assert state.area_look_reports["CONTACT_1"].natural_end is False
+
+    state, _ = decide(
+        state,
+        now_sim=1.5,
+        deliberate_look_ids=ids,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    assert state.phase is OpticPhase.GLASSING  # an immediate retry is allowed
