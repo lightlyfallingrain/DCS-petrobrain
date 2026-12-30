@@ -1,11 +1,11 @@
 # Firing record review
 
-Reviewer · 93987bfd577b80f6ed296e70be10e72d006a8a47 · **NEEDS REVISION**
+Reviewer · dcdcc2930cc73c5288dfa95e83a69e588b576a06 · **APPROVED**
 
-1. **High — An excluded burst can produce a false hit on an older record.** The Hook finishes the previous burst before the bubble check and keeps its record in the recent candidates. It drops the new burst entirely at the bubble check. The hit fallback then sees only the old burst as compatible. A Lua 5.1 reproduction starts a burst from a unit 12 km away at a target 10 km away, ends it, moves the player so both units are outside the bubble, then starts and hits the same target from the same unit. The emitted `H:1:3` sets the older record's `hit` to true. Preserve enough correlation state for otherwise excluded bursts to prevent false positives. Exercise this sequence in the Hook test. See `petrobrain-firing-events-hook.lua` lines 178–189 and 220–237.
-2. **Medium — A delayed packet can erase the current mission's records.** `FiringRecords.ingest` clears state on any changed mission ID, so after a valid record for mission B arrives, a delayed update from mission A clears B. The collector reproduction sent `S` from A, `S` from B and `H` from A. The final snapshot was empty. Reject stale generations and continue to reset on a genuine transition. Include a regression for the late update. See `firing_records.py` lines 115–122.
-3. **Medium — The fixed pending prefix can permanently hide other firing events.** With 129 pending records, consecutive snapshots expose the same 128. Pending records cannot be acknowledged and the valid case of an unavailable end can keep that prefix present until reset. Expose all pending records across bounded reads while preserving final delivery and acknowledgement semantics. See `firing_records.py` lines 149–156.
+- The Hook retains excluded bursts for correlation and omits their wire updates. The boundary regression confirms an excluded successor no longer marks the earlier admitted burst as a hit. Unambiguous hits and the inclusive endpoint filter still pass.
+- A mission transition retires the previous identifier. Replayed updates and acknowledgement tokens from that mission leave the replacement snapshot intact.
+- Bounded reads rotate pending records and maintain FIFO final delivery with explicit acknowledgement. A saturated final queue leaves a slot for pending records. The regression and an independent sustained-backlog check both passed.
 
-The top-level Hook and both embedded chunks passed Lua 5.1 syntax checks. The aircraft firing tests passed 72 cases and the body aircraft-client tests passed 48. The existing read path runs through the normal crew poll and the body does not feed the new records into crew behaviour. Both endpoint classes and inclusive bubble boundary have mock coverage. The legacy emitter, own-weapon, and clock fields remain available. DCS live field availability and event timing remain unverified.
+The aircraft firing tests passed 73 cases and the body aircraft-client tests passed 48. Lua 5.1 parsed the top-level Hook and both mission chunks. The correction leaves the normal body poll, class extraction, and legacy emitter, own-weapon, and clock paths intact. Live DCS timing and field availability remain unverified.
 
-Next action is to correct the findings and independently review the revised commit.
+Next action is performance and security review.
