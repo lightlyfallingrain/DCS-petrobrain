@@ -58,7 +58,6 @@
 - [[BL-B138]] — Weather (fog, precipitation, cloud, visibility) changes what Petrovich can perceive
 - [[BL-B139]] — Mode 2 recovery must change the set altitude/speed so DCS AI reacts
 - [[BL-B140]] — Mode 2 "speed 250" resolves to MAX instead of the 250 step
-- [[BL-B149]] — Terrain descent bound reacts to a small ground step far ahead (BL-16 sub-item)
 - [[BL-B151]] — Group mode 1's module-level `fc_*` state before the Lua 5.1 local limit
 - [[BL-B152]] — Mode 1: finite-but-implausible values that can still reach a stick
 - [[BL-B155]] — Say a location aloud as a snail reference, Petrovich and the player both
@@ -83,11 +82,13 @@
 - [[BL-B113]] — Same-optic re-sighting splits one group ~10% of the time
 - [[BL-B114]] — Merge-echo rule silences real second groups on a remembered bearing
 - [[BL-B127]] — `effector.write` has no coupling to the calling rule's category/seat
-- [[BL-B150]] — Mode 1 breaks at fast speed fail: pitch-up to ~45° on roll-out, then a dive
 - [[BL-B176]] — Give the brain's template pick the last few commands as context (only if picks still miss)
 - [[BL-B179]] — The pilot may name a target sub-class (tanks, trucks, artillery) and it filters tighter than "armor"
 
 ## Closed IDs
+
+- [x] [BL-B149](BL-B149.md) — Rejected
+- [x] [BL-B150](BL-B150.md) — Rejected
 
 [[BL-B169]], [[BL-B6]], [[BL-B7]], [[BL-B8]], [[BL-B9]], [[BL-B10]], [[BL-B12]], [[BL-B15]], [[BL-B18]], [[BL-B19]], [[BL-B23]], [[BL-B26]], [[BL-B27]]
 [[BL-B28]], [[BL-B30]], [[BL-B31]], [[BL-B32]], [[BL-B34]], [[BL-B36]], [[BL-B40]], [[BL-B47]], [[BL-B48]], [[BL-B51]], [[BL-B52]], [[BL-B55]]
