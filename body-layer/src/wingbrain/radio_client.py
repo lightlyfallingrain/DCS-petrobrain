@@ -19,6 +19,7 @@ from wingbrain.radio_mark import MarkReport
 logger = logging.getLogger(__name__)
 
 _REGISTER_INTERVAL_S = 5
+_COMMAND_RECEIPT_LIMIT = 128
 RADIO_CHECK_IN = "radio_check_in"
 RADIO_SAY_AGAIN = "radio_say_again"
 RADIO_MATCH_HZ = 1_000  # The radio service's same-frequency tolerance.
@@ -81,6 +82,19 @@ class RadioTransmission:
     playback_queued: bool
 
 
+@dataclass(frozen=True)
+class _CommandReceipt:
+    mission: tuple[int | None, float | None]
+    sender: str
+    frequency_hz: int
+    speech: str
+    payload: str
+
+
+def _command_payload(data: dict[str, object]) -> str:
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
 class RadioClient:
     def __init__(self, base_url: str) -> None:
         self._url = base_url.rstrip("/")
@@ -93,6 +107,7 @@ class RadioClient:
         self._recall_floor: int | None = None
         self._mission: tuple[int | None, float | None] = (None, None)
         self._skip_pending = False
+        self._command_receipts: dict[tuple[str, int], _CommandReceipt] = {}
 
     @property
     def epoch(self) -> str | None:
@@ -152,11 +167,22 @@ class RadioClient:
         correlation_id: str | None = None,
         expected_frequency_hz: int | None = None,
         require_epoch: bool = False,
+        record_command: bool = False,
     ) -> RadioTransmission | None:
         """Return accepted transmission details for a later acknowledgement."""
         epoch = self._epoch
-        if require_epoch and epoch is None:
+        mission = self._mission
+        if (require_epoch or record_command) and epoch is None:
             return None
+        command_payload = None
+        if record_command:
+            if mission[0] is None or self._skip_pending:
+                return None
+            try:
+                command_payload = _command_payload(data)
+            except (TypeError, ValueError):
+                return None
+            data = json.loads(command_payload)
         payload: dict[str, object] = {
             "host": self._host,
             "from": sender,
@@ -185,6 +211,26 @@ class RadioClient:
         if type(frequency) is not int:
             return None
         sequence = result.get("seq")
+        if command_payload is not None:
+            if (
+                epoch is None
+                or result.get("epoch") != epoch
+                or self._epoch != epoch
+                or self._mission != mission
+                or type(sequence) is not int
+                or sequence <= self._after
+                or frequency <= 0
+                or (
+                    expected_frequency_hz is not None
+                    and abs(frequency - expected_frequency_hz) > RADIO_MATCH_HZ
+                )
+            ):
+                return None
+            if len(self._command_receipts) >= _COMMAND_RECEIPT_LIMIT:
+                self._command_receipts.pop(next(iter(self._command_receipts)))
+            self._command_receipts[epoch, sequence] = _CommandReceipt(
+                mission, sender, frequency, speech, command_payload
+            )
         return RadioTransmission(
             epoch if epoch == self._epoch else None,
             sequence if type(sequence) is int else None,
@@ -205,6 +251,7 @@ class RadioClient:
         self._skip_pending |= mission_changed
         if mission_changed:
             self._recall_floor = None
+            self._command_receipts.clear()
         now = monotonic()
         registration = (members, startup_hz)
         if (
@@ -255,6 +302,7 @@ class RadioClient:
             # The next poll re-registers even if the regular refresh is not due.
             self._registered = None
             self._recall_floor = 0
+            self._command_receipts.clear()
         self._epoch, self._after = epoch, seq
         if self._skip_pending:
             self._recall_floor = seq
@@ -287,9 +335,9 @@ class RadioClient:
             ):
                 continue
             if sender != "player" and "command" not in data:
-                correlation = (
-                    row.get("correlation_id") if sender == "petrovich" else None
-                )
+                if sender != "petrovich":
+                    continue
+                correlation = row.get("correlation_id")
                 addressed = frozenset(
                     n for n, _ in members if n != peer and member_id(n) in recipients
                 )
@@ -327,16 +375,20 @@ class RadioClient:
                         )
                     )
                 continue
+            typed_order = sender == "player" and data.get("kind") == "wingman_command"
+            if (typed_order or sender != "player") and (
+                row_seq > seq
+                or not self._consume_command(
+                    epoch, row_seq, sender, frequency_hz, speech, data
+                )
+            ):
+                continue
             heard = frozenset(
                 number
                 for number, _ in members
                 if number != peer and member_id(number) in recipients
             )
-            if (
-                sender == "player"
-                and data.keys() == {"kind", "order"}
-                and data["kind"] == "wingman_command"
-            ):
+            if typed_order and data.keys() == {"kind", "order"}:
                 order = data["order"]
                 if not isinstance(order, dict):
                     continue
@@ -393,7 +445,40 @@ class RadioClient:
                         sender=sender,
                     )
                 )
+        self._command_receipts = {
+            key: receipt
+            for key, receipt in self._command_receipts.items()
+            if key[0] == epoch and key[1] > seq
+        }
         return commands
 
+    def _consume_command(
+        self,
+        epoch: str,
+        sequence: int,
+        sender: str,
+        frequency_hz: int,
+        speech: str,
+        data: dict[str, object],
+    ) -> bool:
+        key = (epoch, sequence)
+        receipt = self._command_receipts.get(key)
+        if (
+            receipt is None
+            or receipt.mission != self._mission
+            or receipt.sender != sender
+            or receipt.frequency_hz != frequency_hz
+            or receipt.speech != speech
+        ):
+            return False
+        try:
+            if _command_payload(data) != receipt.payload:
+                return False
+        except (TypeError, ValueError, RecursionError):
+            return False
+        del self._command_receipts[key]
+        return True
+
     def close(self) -> None:
+        self._command_receipts.clear()
         self._request("PUT", "/members", {"host": self._host, "members": []})

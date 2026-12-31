@@ -228,6 +228,7 @@ class Radio:
                     if matches:
                         audiences[owner] = matches
 
+            epoch = self._epoch
             self._seq += 1
             row: Transmission = {
                 "seq": self._seq,
@@ -288,6 +289,7 @@ class Radio:
             and speak(speech, frequency_hz, correlation_id)
         )
         return {
+            "epoch": epoch,
             "seq": row["seq"],
             "frequency_hz": frequency_hz,
             "recipients": recipients,

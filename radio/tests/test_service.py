@@ -174,6 +174,7 @@ def test_petrovich_speaks_on_the_cockpit_frequency() -> None:
     radio.register("body", {"wingman-2": 125_000_000, "wingman-3": 126_000_000})
     data = {"kind": "target_report", "x": 4000, "z": 2000}
     assert radio.transmit("petrovich", "Target data.", data, "body", "report-a") == {
+        "epoch": radio.state()["epoch"],
         "seq": 1,
         "frequency_hz": 126_000_000,
         "recipients": ["wingman-3"],

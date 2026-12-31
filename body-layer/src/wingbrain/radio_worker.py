@@ -395,9 +395,16 @@ class RadioWorker:
                         data = {"command": call.token, "slots": call.slots}
                         if call.addressee is not None:
                             data["addressee"] = call.addressee
-                    self._client.transmit(
-                        call.sender, call.speech, data, expected_frequency_hz=source_hz
-                    )
+                    if call.typed_order is not None or call.sender != "player":
+                        self._client.send(
+                            call.sender,
+                            call.speech,
+                            data,
+                            expected_frequency_hz=source_hz,
+                            record_command=True,
+                        )
+                    else:
+                        self._client.transmit(call.sender, call.speech, data)
                 if self._still_current(roster):
                     self._poll(roster)
                     last_polled_roster = roster
