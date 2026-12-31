@@ -126,10 +126,7 @@ def _run_shipped(
         target=unused,
         target_referent=unused,
         exists=unused,
-        from_mark=unused,
-        from_waypoint=unused,
         snail=unused,
-        fly_to=unused,
         from_here=from_here,
     )
     console = CrewConsole(store=ContactStore())

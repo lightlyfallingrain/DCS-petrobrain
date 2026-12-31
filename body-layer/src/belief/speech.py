@@ -428,14 +428,10 @@ _UNABLE_TEMPLATES: dict[str, str] = {
     # understood, not doable -- the "unable" half of the project's "say
     # again" vs "unable" distinction.
     "NO_SUCH_CONTACT": "Unable, no target selected.",
-    # An offset mark (`mark.from_mark`) that computes a point outside the
-    # loaded theatre's built region, and a snail reference with no
-    # in-bounds `(zone, band)` candidate, both collapse onto this one
-    # wording.
+    # An offset outside the built region and a snail reference with no
+    # in-bounds square share this wording.
     "OFF_MAP": "Unable, not on this map.",
     "NOT_ON_MAP": "Unable, not on this map.",
-    # A waypoint number not in the list.
-    "NO_SUCH_WAYPOINT": "Unable, no such waypoint.",
     # A `wingman.*` action with no AI wingman flying (WB-3), or naming a
     # flight number that is not one.
     "NO_WINGMAN": "Unable, no wingman.",

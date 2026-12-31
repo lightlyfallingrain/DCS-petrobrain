@@ -156,7 +156,7 @@ def test_offset_from_mark_at_voice_ceiling_stays_finite() -> None:
 
 
 def test_offset_from_mark_far_over_the_ceiling_returns_none_not_raise() -> None:
-    """Far past any value the voice grammar or `mark.from_mark`'s own
+    """Far past any value the voice grammar or `mark.from_here`'s
     `ActionParam` ceiling can ever hand this function -- confirms the
     `math.isfinite` guards are what reject it (`utm_to_wgs84` degrades to
     `(inf, inf)` here rather than raising)."""

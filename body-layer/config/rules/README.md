@@ -116,8 +116,8 @@ end)
 ```
 
 `tools.get_point(kind, index)` returns a mark or waypoint, or speaks the numbered
-refusal and returns `nil`. `tools.mark_exists(index)` performs the mark existence
-check with the same refusal and returns a boolean.
+refusal and returns `nil`. Use `mark.exists(index).found` to check for a mark
+record when its coordinate is unnecessary.
 
 Each importing file gets its own module table and local state. Helpers can use
 rule actions and readbacks. Keep speech and trigger registrations in rule files.

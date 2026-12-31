@@ -83,7 +83,6 @@ def _waypoint_ops(
     return WaypointActionOps(
         get=lambda index: waypoints.get(index, {"ok": True, "found": False}),
         count=lambda: {"ok": True, "count": len(waypoints)},
-        fly_to=lambda _index: {"ok": False, "reason": "NOT_READY"},
     )
 
 
@@ -103,11 +102,8 @@ def _mark_ops(
         target=unused,
         target_referent=unused,
         exists=unused,
-        from_mark=unused,
-        from_waypoint=unused,
         add_offset=add_offset,
         snail=unused,
-        fly_to=unused,
         get=lambda index: (marks or {}).get(index, {"ok": True, "found": False}),
     )
 

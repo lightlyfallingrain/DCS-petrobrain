@@ -46,7 +46,6 @@ def _fake_waypoint_ops() -> WaypointActionOps:
     return WaypointActionOps(
         get=lambda index: waypoints.get(index, {"ok": True, "found": False}),
         count=lambda: {"ok": True, "count": len(waypoints)},
-        fly_to=lambda index: {"ok": True, "heading_deg": 90, "already_there": False},
     )
 
 
@@ -120,4 +119,4 @@ def test_waypoint_without_ops_is_not_ready(tmp_path: Path) -> None:
 
 
 def test_no_waypoint_write_actions() -> None:
-    assert {a.name for a in WAYPOINT_ACTIONS} == {"get", "count", "fly_to"}
+    assert {a.name for a in WAYPOINT_ACTIONS} == {"get", "count"}

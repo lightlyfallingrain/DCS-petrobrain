@@ -257,7 +257,6 @@ class WingmanSpeech:
 class _RuleRadioReply:
     # Radio actions can speak without superseding a pending flight order.
     recipients: set[int] = field(default_factory=set)
-    on_sent: Callable[[int], None] | None = None
     after_readback: ReadbackContinuation | None = None
 
 
@@ -411,11 +410,7 @@ class WingmanRadio:
         finally:
             numbers = self._scope.end()
         if outcome.error or (
-            outcome.trigger_error
-            and (
-                radio_reply.on_sent is not None
-                or radio_reply.after_readback is not None
-            )
+            outcome.trigger_error and radio_reply.after_readback is not None
         ):
             self._respond([], [], received)
             return True
@@ -429,7 +424,6 @@ class WingmanRadio:
             sorted(replies),
             outcome.lines,
             received,
-            on_sent=radio_reply.on_sent,
             after_readback=radio_reply.after_readback,
         )
         return False
@@ -539,32 +533,6 @@ class WingmanRadio:
                 return "FORMATION_UNAVAILABLE"
             return None
 
-        def set_radio_channel(radio: str, channel: int) -> bool:
-            origin = call.frequency_hz
-            retune = self._retune
-            if (
-                not call.recipients
-                or radio not in ("R-863", "R-828")
-                or origin is None
-                or self._replies is None
-                or self._preset_frequency is None
-                or retune is None
-                or reply.on_sent is not None
-                or reply.after_readback is not None
-            ):
-                return False
-            destination = self._preset_frequency(radio, channel)
-            if destination is None:
-                return False
-
-            def on_sent(number: int) -> None:
-                if number in call.recipients:
-                    retune(number, origin, destination)
-
-            reply.recipients.update(call.recipients)
-            reply.on_sent = on_sent
-            return True
-
         def after_readback(handler: Callable[[int, str | None], None]) -> bool:
             origin = call.frequency_hz
             retune = self._retune
@@ -574,7 +542,6 @@ class WingmanRadio:
                 or self._replies is None
                 or retune is None
                 or reply.after_readback is not None
-                or reply.on_sent is not None
             ):
                 return False
 
@@ -620,7 +587,6 @@ class WingmanRadio:
             return True
 
         return RadioRuleActions(
-            set_channel=set_radio_channel,
             request_formation=request_formation,
             addressee=call.addressee,
             recipients=call.recipients,
@@ -635,7 +601,6 @@ class WingmanRadio:
         received: RadioCommand | None,
         *,
         check_in: bool = False,
-        on_sent: Callable[[int], None] | None = None,
         after_readback: ReadbackContinuation | None = None,
     ) -> None:
         if self._replies is not None and received is not None:
@@ -644,7 +609,6 @@ class WingmanRadio:
                 frozenset(numbers),
                 lambda reply: readback([reply.number], lines if reply.full else [])[0],
                 check_in=check_in,
-                on_sent=on_sent,
                 after_readback=after_readback,
             )
             return

@@ -26,7 +26,7 @@ def _ownship(x: float, z: float, heading_true_deg: float = 0.0) -> OwnshipState:
 class TestDecideMarkFlight:
     def test_turns_toward_the_mark_on_first_poll(self) -> None:
         """Mark due east of ownship -- the issued heading is 90 deg."""
-        goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 1000.0))
+        goal = MarkFlightGoal(arrival_label="mark 6", world_center=(0.0, 1000.0))
         ownship = _ownship(0.0, 0.0)
         new_goal, heading, says = decide_mark_flight(ownship, goal, 0.0)
         assert says is None
@@ -36,7 +36,9 @@ class TestDecideMarkFlight:
 
     def test_reissues_only_past_the_deadband(self) -> None:
         goal = MarkFlightGoal(
-            mark_index=6, world_center=(0.0, 1000.0), last_issued_heading_deg=90.0
+            arrival_label="mark 6",
+            world_center=(0.0, 1000.0),
+            last_issued_heading_deg=90.0,
         )
         # Ownship has drifted a little north -- bearing to the mark is
         # now slightly less than 90, but well inside the deadband.
@@ -50,7 +52,9 @@ class TestDecideMarkFlight:
         """A synthetic crosswind drift large enough to clear the
         deadband re-issues a corrected heading."""
         goal = MarkFlightGoal(
-            mark_index=6, world_center=(0.0, 1000.0), last_issued_heading_deg=90.0
+            arrival_label="mark 6",
+            world_center=(0.0, 1000.0),
+            last_issued_heading_deg=90.0,
         )
         # Drifted well north of the direct line -- bearing to the mark
         # is now noticeably less than 90 degrees.
@@ -62,7 +66,9 @@ class TestDecideMarkFlight:
         assert new_goal.last_issued_heading_deg == pytest.approx(heading)
 
     def test_says_over_mark_once_at_cpa(self) -> None:
-        goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0), min_range_m=200.0)
+        goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0), min_range_m=200.0
+        )
         ownship = _ownship(0.0, MARK_FLIGHT_CPA_THRESHOLD_M - 1.0)
         new_goal, heading, says = decide_mark_flight(ownship, goal, 10.0)
         assert new_goal is None
@@ -72,7 +78,9 @@ class TestDecideMarkFlight:
     def test_says_over_mark_once_range_starts_increasing(self) -> None:
         """Passed abeam at a range above the CPA threshold -- declared
         once range stops decreasing."""
-        goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0), min_range_m=500.0)
+        goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0), min_range_m=500.0
+        )
         ownship = _ownship(0.0, 600.0)
         new_goal, heading, says = decide_mark_flight(ownship, goal, 10.0)
         assert new_goal is None
@@ -84,7 +92,7 @@ class TestDecideMarkFlight:
         caller stops calling this function for that goal at all -- E9's
         "holds whatever heading was last commanded" is enforced by that
         absence, not by this function issuing a hold command."""
-        goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        goal = MarkFlightGoal(arrival_label="mark 6", world_center=(0.0, 0.0))
         ownship = _ownship(0.0, 50.0)
         new_goal, heading, says = decide_mark_flight(ownship, goal, 0.0)
         assert new_goal is None
@@ -92,7 +100,7 @@ class TestDecideMarkFlight:
         assert says is not None
 
     def test_min_range_tracks_the_closest_approach_so_far(self) -> None:
-        goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 2000.0))
+        goal = MarkFlightGoal(arrival_label="mark 6", world_center=(0.0, 2000.0))
         ownship = _ownship(0.0, 0.0)
         new_goal, _heading, _says = decide_mark_flight(ownship, goal, 0.0)
         assert new_goal is not None

@@ -125,7 +125,7 @@ when.speech("wingman_formation",
       if applied then say("Requested " .. shape .. " formation" .. suffix .. ".") end
       return
     end
-    local result = wingman.request_formation(shape or "", spacing)
+    local result = wingman.set_formation(shape or "", spacing, "immediate")
     if result.requested then
       say("Requested " .. shape .. " formation" .. suffix .. ".")
     elseif result.reason == "WHOLE_FLIGHT_REQUIRED" then

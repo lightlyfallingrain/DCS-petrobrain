@@ -850,8 +850,8 @@ def _digits_readback(n: object) -> str:
 #: `{index, coord, altitude, label, anchor}`; `mark.count()` -> a number.
 #: Likewise rewraps `waypoint.get` -> `nil` or `{index, coord, altitude,
 #: label, planned_altitude_m, planned_altitude_ref, speed_mps, tot,
-#: notes, action}` and `waypoint.count` -> a number (`waypoint.fly_to`
-#: is unwrapped). `flight.fly_to` accepts a coordinate and forwards the
+#: notes, action}` and `waypoint.count` -> a number. `flight.fly_to` accepts
+#: a coordinate and forwards the
 #: horizontal position and optional arrival label to its action wrapper.
 #: Runs in the trusted runtime (`RuleSandbox.trusted_function`) because it
 #: needs `setmetatable`, which rule files do not get.
