@@ -23,4 +23,9 @@ Architect reviewed `a3b5e42cf2877037a4da98b0f71c22410c73c2ac`. **READY FOR IMPLE
 
 ## Decisions Requiring User Input
 
-**Answered.** [U1–U4](../../docs/acceptance/2026-12-31-sortie-feedback.md) cover readbacks, missing data, lead references and Mode 1 reception. Next action is implementation.
+**Answered.** See the [confirmed flight feedback](../../docs/acceptance/2026-12-31-sortie-feedback.md#confirmed-decisions).
+
+- **U1** Flight readback order.
+- **U2** Missing radio channel data.
+- **U3** Formation lead references.
+- **U4** Mode 1 Flight addressing and reception.
