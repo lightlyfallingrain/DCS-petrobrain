@@ -18,11 +18,12 @@ The user chose Wingbrain-controlled formation first, including explicit Wingbrai
 
 ## Plan check
 
-Goal Aligner · `d7f3542dfefd8528ea0c525f87f5805696336004` · **CONCERNS**
+Goal Aligner · `dff3d015906cb63f5c48784b4d479d8bfca26984` · **ALIGNED** for user review
 
-- E1, E4, E5. Sections 1–2 cover initial acquisition, stale evidence, the player as lead, same-actor Lua dispatch and continued enforcement across task changes. Verify the shared scan rules with a blocked sightline and a sight-only detection through an excluded optic.
-- E2–E3. Section 3 respects [radio authority](../lua-radio-marks/command-alignment.md) but leaves the recall destination implicit. A heard “rejoin here” needs a fresh reported position at transmission. It guides search without live tracking or permission to follow. Test a moving lead, split frequencies and a missed recall after retuning.
-- E2–E3. U5 could send a returning wingman straight to orbit after an unsuccessful search. Lack of evidence alone cannot establish distance. Preserve the location request and Four’s fallback before choosing the point on that path. Restoring Three after fallback remains open.
-- U6 remains proposed. The plan explicitly bounds enforcement to Wingbrain control and identifies release to DCS on bridge expiry or shutdown.
+- E1, E5. Section 1 explains how the assignment identifies whom to seek. Only after a successful ordinary scan with eyes or binoculars and valid line of sight can a private identity match confirm the assigned lead. The verification cases cover lookalikes, reused identities and stale observations.
+- E4. Sections 1–2 give Lua the affected wingman’s response and enforce visual admission independently across task changes and handler failures.
+- E2–E3. Section 3 respects [radio authority](../lua-radio-marks/command-alignment.md). A heard “rejoin here” carries the lead’s fresh position at transmission. A moving lead can leave that location. The follower must acquire visual before joining.
+- E2–E3. U5 proposes using the point after task completion when a usable estimate puts the lead beyond acquisition range. Unknown range preserves search, request and Four’s fallback. Restoring Three on a later explicit order remains proposed.
+- U6 proposes release to DCS on bridge expiry or shutdown, ending Wingbrain’s visual enforcement.
 
-Next action is to clarify both cases in the plan, then review proposed U5–U6 with the user.
+Next action is user review of U5–U6 before implementation.
