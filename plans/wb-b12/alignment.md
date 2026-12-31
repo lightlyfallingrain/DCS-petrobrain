@@ -19,11 +19,10 @@ The user chose Wingbrain-controlled formation first, including explicit Wingbrai
 
 ## Plan check
 
-Goal Aligner · `63ebdebb7189882a3fa712f237e30f81391dc277` · **CONCERNS** pending revision
+Goal Aligner · `f96ca1dfae6ba67f613ac2b240d0ab7d77d83a69` · **ALIGNED** for user review
 
-- E3. Replace U5’s automatic diversion with the player’s command. Test a missed order followed by retuning under the [radio rules](../lua-radio-marks/command-alignment.md).
-- E1, E5–E6. Section 1 focuses on the current lead. Four must also be able to recognize Three during fallback. Test sightings before and after Four settles into formation. Seeing Three approach or hearing a rejoin order alone cannot establish that Three has joined. Require evidence available to Four.
-- E2, E6. Interpret “1/2” as Four’s temporary lead, One or Two. One remains the automatic fallback after an unanswered request to Three.
+- E2–E3. Section 3 preserves One as automatic fallback and requires addressed [radio reception](../lua-radio-marks/command-alignment.md) of the player’s rendezvous order. Tests cover a stored point, a missed order and retuning.
+- E1, E4–E6. Sections 1 and 4 let Four see Three while following temporary lead One or Two. Lua switches immediately while closing. Stable slot position and matched motion distinguish established formation. Four then waits for its own visual evidence of Three settling into formation before switching. This works across split frequencies without access to Three’s private orders.
 - U6 proposes release to DCS on bridge expiry or shutdown, ending Wingbrain’s visual enforcement.
 
-Next action is to revise U5 and the recovery design, then recheck alignment.
+Next action is user review of U6 before implementation.
