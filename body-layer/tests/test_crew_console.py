@@ -5285,6 +5285,102 @@ def test_bearing_scan_scopes_automatic_sight_looks_through_a_turn(
     assert decision.look_azimuth_deg == pytest.approx(-20.0)
 
 
+@pytest.mark.parametrize("sight", [False, True])
+def test_bearing_scan_clips_automatic_uncertainty_aims(
+    monkeypatch: pytest.MonkeyPatch, sight: bool
+) -> None:
+    from belief.optic_policy import (
+        MAX_LOOK_S,
+        SIGHT_MAX_DWELL_S,
+        OpticPhase,
+        OpticState,
+        decide,
+        look_target_for,
+    )
+    from body import _active_gaze, _scan_aim_filter, _sight_scan_goal
+    from perception.geometry import world_direction_from_body
+    from perception.source import OwnshipState
+
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    install_rules(console)
+    console.on_ground = False
+    assert console.handle_command(
+        "scan_bearing_deg", 0.0, slots={"bearing_degrees": 320}
+    ) == ["Scanning bearing 3 2 0."]
+
+    home = OpticPhase.SIGHTING if sight else OpticPhase.SCANNING
+    state = OpticState(phase=home, home_phase=home, phase_started_sim=0.0)
+    dwell = SIGHT_MAX_DWELL_S if sight else MAX_LOOK_S
+    bearing = math.radians(334.0)
+    observer = GeoPosition(x=0.0, z=0.0, alt_m=100.0)
+    contact = GeoPosition(
+        x=1200 * math.cos(bearing), z=1200 * math.sin(bearing), alt_m=0.0
+    )
+    for fraction, heading, pitch, bank in (
+        (0.0, 320.0, 0.0, 0.0),
+        (0.45, 326.0, -7.0, 20.0),
+        (0.85, 324.0, 5.0, -15.0),
+    ):
+        now = 1.0 + fraction * (dwell - 1.0)
+        ownship = OwnshipState(
+            t_sim=now,
+            x=observer.x,
+            z=observer.z,
+            alt_m=observer.alt_m,
+            heading_true_deg=heading,
+            pitch_deg=pitch,
+            bank_deg=bank,
+        )
+        plan = _active_gaze(tasks, heading, ownship=ownship)
+        goal = _sight_scan_goal(plan)
+        filt = _scan_aim_filter(goal, ownship)
+        assert filt is not None
+        target = look_target_for(
+            "edge",
+            observer=observer,
+            target_position=contact,
+            heading_true_deg=heading,
+            pitch_deg=pitch,
+            bank_deg=bank,
+            object_type="BTR-80",
+            current_level="presence",
+        )
+        assert target.bearing_uncertainty_deg == 15.0
+        state, decision = decide(
+            state,
+            now_sim=now,
+            scan_cycle_period_s=1.0,
+            targets=(target,),
+            steady=True,
+            sight_scan_goal=goal,
+            sight_aim_allowed=filt,
+            glass_aim_allowed=filt,
+            sector_wedge_world=True,
+            sector_wedge_deg=(305.0, 335.0),
+        )
+        assert state.look_contact_id == "edge"
+        assert state.search_pattern_steps and all(
+            filt(*step) for step in state.search_pattern_steps
+        )
+        if fraction == 0:
+            assert len(state.search_pattern_steps) > 1
+        assert (
+            decision.look_azimuth_deg is not None
+            and decision.look_elevation_deg is not None
+        )
+        aim_bearing, _ = world_direction_from_body(
+            decision.look_azimuth_deg,
+            decision.look_elevation_deg,
+            heading_true_deg=heading,
+            pitch_deg=pitch,
+            bank_deg=bank,
+        )
+        assert 305.0 <= aim_bearing <= 335.0
+
+
 def test_nearest_sector_quantises_to_the_nearest_compass_bucket() -> None:
     assert _nearest_sector(0) == "N"
     assert _nearest_sector(5) == "N"

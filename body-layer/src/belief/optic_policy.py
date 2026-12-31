@@ -2818,14 +2818,25 @@ def _decide_sighting_locked(
     )
 
 
-def _sight_contact_sweep(target: LookTarget, optic: Optic) -> list[tuple[float, float]]:
-    return look_sweep(
+def _contact_sweep(
+    target: LookTarget,
+    optic: Optic,
+    aim_allowed: Callable[[float, float], bool] | None = None,
+) -> list[tuple[float, float]]:
+    sweep = look_sweep(
         centre_azimuth_deg=target.azimuth_deg,
         centre_elevation_deg=target.elevation_deg,
         bearing_uncertainty_deg=target.bearing_uncertainty_deg,
         fov_full_width_deg=(optic.fov_half_angle_deg or 0.0) * 2.0,
-        regard_optic=SIGHT_WIDE_OPTIC,
+        regard_optic=SIGHT_WIDE_OPTIC if optic is not BINOCULAR_OPTIC else None,
     )
+    if aim_allowed is None:
+        return sweep
+    # Some uncertainty rasters have no central cell. The qualifying
+    # contact remains a valid aim even if every offset cell is clipped.
+    return [step for step in sweep if aim_allowed(*step)] or [
+        (target.azimuth_deg, target.elevation_deg)
+    ]
 
 
 def _inside_sight_scan(target: LookTarget, goal: ScanAzimuth | ScanBox) -> bool:
@@ -2847,6 +2858,7 @@ def _decide_sighting(
     targets: Sequence[LookTarget],
     sight_steady: bool,
     *,
+    sight_aim_allowed: Callable[[float, float], bool] | None = None,
     sight_scan_goal: ScanAzimuth | ScanBox | None = None,
     sight_wide_near_search: Sequence[tuple[float, float]] = (),
     sight_wide_far_search: Sequence[tuple[float, float]] = (),
@@ -2932,6 +2944,8 @@ def _decide_sighting(
     if now_sim - dwell_started_sim >= SIGHT_MAX_DWELL_S:
         return _start_glance_away(state, now_sim, targets)
 
+    if state.bounded_look is not None:
+        sight_aim_allowed = None
     if sight_scan_goal is not None and state.bounded_look is None:
         # A scan may redirect automatic close-up looks. A tracked contact
         # can also leave its scope between polls. Drop unearned attempt
@@ -2940,6 +2954,10 @@ def _decide_sighting(
             target
             for target in targets
             if _inside_sight_scan(target, sight_scan_goal)
+            and (
+                sight_aim_allowed is None
+                or sight_aim_allowed(target.azimuth_deg, target.elevation_deg)
+            )
             and within_field_of_regard(
                 SIGHT_WIDE_OPTIC, target.azimuth_deg, target.elevation_deg
             )
@@ -2956,12 +2974,13 @@ def _decide_sighting(
             if current is None:
                 state = lower_binoculars(state, now_sim)
             elif (
-                current.azimuth_deg != state.look_envelope_azimuth_deg
+                sight_aim_allowed is not None
+                or current.azimuth_deg != state.look_envelope_azimuth_deg
                 or current.elevation_deg != state.look_elevation_deg
             ):
                 # Keep the look's clock, but use the current body angles
                 # as the aircraft turns around a world-fixed contact.
-                sweep = _sight_contact_sweep(current, state.look_optic)
+                sweep = _contact_sweep(current, state.look_optic, sight_aim_allowed)
                 state = replace(
                     state,
                     search_pattern_steps=tuple(sweep),
@@ -3127,7 +3146,7 @@ def _decide_sighting(
     # optic has to be named and the two sight optics' `regard_*` fields are
     # identical.
     look_optic = sight_look_optic(chosen, sun_elevation_deg=sun_elevation_deg)
-    sweep = _sight_contact_sweep(chosen, look_optic)
+    sweep = _contact_sweep(chosen, look_optic, sight_aim_allowed)
     envelope_half_width = max(chosen.bearing_uncertainty_deg, 0.0)
 
     pending = dict(state.pending_attempted_at_range_m)
@@ -3268,6 +3287,7 @@ def _start_glass_look(
     worth_looking: Sequence[LookTarget],
     *,
     reset_step_clock: bool,
+    aim_allowed: Callable[[float, float], bool] | None = None,
     deliberate: bool = False,
 ) -> tuple[OpticState, OpticDecision]:
     """Start one binocular look at `chosen`, covering every target in
@@ -3277,13 +3297,7 @@ def _start_glass_look(
     build the look identically. `reset_step_clock` is `True` only for the
     first look of a fresh step (`glass_step_started_sim := now_sim`); a
     continuation leaves the step clock unchanged."""
-    fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
-    sweep = look_sweep(
-        centre_azimuth_deg=chosen.azimuth_deg,
-        centre_elevation_deg=chosen.elevation_deg,
-        bearing_uncertainty_deg=chosen.bearing_uncertainty_deg,
-        fov_full_width_deg=fov_full_width_deg,
-    )
+    sweep = _contact_sweep(chosen, BINOCULAR_OPTIC, aim_allowed)
     envelope_half_width = max(chosen.bearing_uncertainty_deg, 0.0)
 
     # Every contact this look covers goes into the *pending* map, not the
@@ -3427,6 +3441,8 @@ def _decide_without_guidance(
     n_sectors: int = 1,
     glass_budget_per_cycle_s: float | None = None,
     sight_steady: bool = True,
+    sight_aim_allowed: Callable[[float, float], bool] | None = None,
+    glass_aim_allowed: Callable[[float, float], bool] | None = None,
     sight_scan_goal: ScanAzimuth | ScanBox | None = None,
     sight_wide_near_search: Sequence[tuple[float, float]] = (),
     sight_wide_far_search: Sequence[tuple[float, float]] = (),
@@ -3600,7 +3616,23 @@ def _decide_without_guidance(
                 (t for t in targets if t.contact_id == glassing_state.look_contact_id),
                 None,
             )
-            if followed is not None:
+            if glass_aim_allowed is not None and not state.deliberate_look:
+                if followed is None or not glass_aim_allowed(
+                    followed.azimuth_deg, followed.elevation_deg
+                ):
+                    return _back_to_home(
+                        _mark_area_look_interrupted(state, now_sim), now_sim
+                    )
+                glassing_state = replace(
+                    state,
+                    search_pattern_steps=tuple(
+                        _contact_sweep(followed, BINOCULAR_OPTIC, glass_aim_allowed)
+                    ),
+                    look_envelope_azimuth_deg=followed.azimuth_deg,
+                    look_elevation_deg=followed.elevation_deg,
+                )
+            elif followed is not None:
+                assert glassing_state.look_envelope_azimuth_deg is not None
                 delta_az = (
                     followed.azimuth_deg - glassing_state.look_envelope_azimuth_deg
                 )
@@ -3716,6 +3748,10 @@ def _decide_without_guidance(
                 target
                 for target in targets
                 if _within_sector(target, sector_wedge_deg, sector_wedge_world)
+                and (
+                    glass_aim_allowed is None
+                    or glass_aim_allowed(target.azimuth_deg, target.elevation_deg)
+                )
                 and is_worth_a_look(
                     target,
                     committed_state,
@@ -3736,6 +3772,7 @@ def _decide_without_guidance(
                     next_chosen,
                     next_worth_looking,
                     reset_step_clock=False,
+                    aim_allowed=glass_aim_allowed,
                 )
             # Step ends: nothing left in this sector, or the budget will
             # not admit another look. Anchored at `now_sim` (glassing
@@ -3799,6 +3836,7 @@ def _decide_without_guidance(
             targets,
             sight_steady,
             sight_scan_goal=sight_scan_goal,
+            sight_aim_allowed=sight_aim_allowed,
             sight_wide_near_search=sight_wide_near_search,
             sight_wide_far_search=sight_wide_far_search,
             sight_narrow_far_sweep_search=sight_narrow_far_sweep_search,
@@ -3865,6 +3903,10 @@ def _decide_without_guidance(
         target
         for target in targets
         if _within_sector(target, sector_wedge_deg, sector_wedge_world)
+        and (
+            glass_aim_allowed is None
+            or glass_aim_allowed(target.azimuth_deg, target.elevation_deg)
+        )
         and is_worth_a_look(
             target,
             state,
@@ -3955,7 +3997,12 @@ def _decide_without_guidance(
         )
 
     return _start_glass_look(
-        state, now_sim, chosen, worth_looking, reset_step_clock=True
+        state,
+        now_sim,
+        chosen,
+        worth_looking,
+        reset_step_clock=True,
+        aim_allowed=glass_aim_allowed,
     )
 
 
@@ -4078,6 +4125,8 @@ def decide(
     n_sectors: int = 1,
     glass_budget_per_cycle_s: float | None = None,
     sight_steady: bool = True,
+    sight_aim_allowed: Callable[[float, float], bool] | None = None,
+    glass_aim_allowed: Callable[[float, float], bool] | None = None,
     sight_scan_goal: ScanAzimuth | ScanBox | None = None,
     sight_wide_near_search: Sequence[tuple[float, float]] = (),
     sight_wide_far_search: Sequence[tuple[float, float]] = (),
@@ -4174,6 +4223,8 @@ def decide(
         glass_budget_per_cycle_s=glass_budget_per_cycle_s,
         sight_steady=sight_steady,
         sight_scan_goal=sight_scan_goal,
+        sight_aim_allowed=sight_aim_allowed,
+        glass_aim_allowed=glass_aim_allowed,
         sight_wide_near_search=sight_wide_near_search,
         sight_wide_far_search=sight_wide_far_search,
         sight_narrow_far_sweep_search=sight_narrow_far_sweep_search,

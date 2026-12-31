@@ -375,10 +375,12 @@ from perception.gaze import (
 from perception.geometry import (
     GeoPosition,
     alignment_direction,
+    angular_delta_deg,
     heading_relative_to_body_relative,
     open_world_model,
     range_m,
     sector_runs_for_legs,
+    world_direction_from_body,
 )
 from perception.hybrid_source import HybridPerceptionSource
 from perception.light_level import MISSION_CLOCK_MAX_AGE_S, SIGHT_FULL_DARK_SUN_ELEV_DEG
@@ -1674,6 +1676,11 @@ class ConsolePerceptionRunner:
             ownship,
             self.enrichment.iff_facts if self.enrichment is not None else None,
         )
+        sight_scan_goal = _sight_scan_goal(self.scan_plan)
+        sweep = self.scan_plan.azimuth_sweep
+        glass_scan_goal = (
+            sweep.goal if sweep is not None else self.scan_plan.angular_box
+        )
         self.optic_state, optic_decision = decide_optic(
             self.optic_state,
             now_sim=ownship.t_sim,
@@ -1714,7 +1721,9 @@ class ConsolePerceptionRunner:
             # fourth leg here -- a binocular excursion for whatever a
             # commanded sector left outside the sight's own field of
             # regard.
-            sight_scan_goal=_sight_scan_goal(self.scan_plan),
+            sight_scan_goal=sight_scan_goal,
+            sight_aim_allowed=_scan_aim_filter(sight_scan_goal, ownship),
+            glass_aim_allowed=_scan_aim_filter(glass_scan_goal, ownship),
             sight_wide_near_search=sight_wide_near,
             sight_wide_far_search=sight_wide_far,
             sight_narrow_far_sweep_search=sight_narrow_far,
@@ -2966,6 +2975,31 @@ def _split_sector_by_regard(
         lo, hi = max(span_low, regard_half_deg), span_high
         out_spans.append(((lo + hi) / 2.0, (hi - lo) / 2.0))
     return in_span, out_spans
+
+
+def _scan_aim_filter(
+    goal: ScanAzimuth | ScanBox | None, ownship: OwnshipState
+) -> Callable[[float, float], bool] | None:
+    if goal is None:
+        return None
+
+    def inside(azimuth: float, elevation: float) -> bool:
+        if isinstance(goal, ScanBox):
+            return (
+                goal.left_deg <= azimuth <= goal.right_deg
+                and goal.down_deg <= elevation <= goal.up_deg
+            )
+        if goal.world_relative:
+            azimuth, _ = world_direction_from_body(
+                azimuth,
+                elevation,
+                heading_true_deg=ownship.heading_true_deg,
+                pitch_deg=ownship.pitch_deg,
+                bank_deg=ownship.bank_deg,
+            )
+        return angular_delta_deg(azimuth, goal.center_deg) <= goal.half_width_deg
+
+    return inside
 
 
 def _sight_scan_goal(scan_plan: ScanPlan) -> ScanAzimuth | ScanBox | None:

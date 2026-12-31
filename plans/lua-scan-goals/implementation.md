@@ -20,3 +20,14 @@ Based on review of `e3028342645bd3cb077271163b7a8512b6a41d13`. **READY FOR RE-RE
 Body-layer affected verification passed with 3,741 tests passed, one skipped and four expected failures. The 122 focused cases, 14 shipped Lua dry-runs, command map and diff checks passed.
 
 Next action is independent re-review.
+
+## Automatic uncertainty sweep correction
+
+Implementer worked from `0236c88984a9b0590f80d5f775aca018147622b6`. **READY FOR RE-REVIEW**.
+
+- **U1.** Automatic 9K113 and binocular contact looks filter their uncertainty raster against the active sight or binocular scan window. The filter projects world aim through live heading, pitch and bank and checks both axes for HUD boxes. A qualifying contact center still provides an aim if every offset is outside. A live look retains its elapsed dwell when the valid steps change. Deliberate pointing, locks and guidance take their existing priority paths.
+- The near-edge regression uses a believed contact at 334° with 15° uncertainty and exercises both automatic optics through changes in heading, bank and pitch. Each commanded aim remains inside the requested 305°–335° sector.
+
+Body-layer affected verification passed with 3,743 tests passed, one skipped and four expected failures. The 118 focused cases, 14 shipped Lua dry-runs, command map, ledger and diff checks passed.
+
+Next action is independent re-review.
