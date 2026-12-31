@@ -1073,7 +1073,10 @@ Resolves a contact in the addressed wingman’s belief. Targeting requires a sin
 
 Engages the addressed wingman’s selected contact. Targeting requires a single recipient.
 
-- `weapon` — optional weapon name (string).
+- `weapon` — optional string. Accepted values are `"missiles"` (anti-tank guided missiles),
+  `"guns"` (cannon), and `"rockets"`. An explicit choice requests only that weapon type.
+  Omit `weapon` or pass `nil` to use the first carried type in that order. If none are carried,
+  the simulator receives a missile request.
 - `wingman` — optional flight number.
 
 **Returns** An action result with `queued` (boolean) and `reason` (string code) when targeting is refused.
