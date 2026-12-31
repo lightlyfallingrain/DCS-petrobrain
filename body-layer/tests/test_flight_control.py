@@ -24,6 +24,11 @@ from aircraft_client import AircraftLayerClient
 from belief.flight_control import (
     FLOOR_AGL_M,
     MAX_IAS_KMH,
+    MAX_IAS_KMH_BY_TYPE,
+    MAX_TURN_BANK_DEG,
+    RETREATING_BLADE_STALL_IAS_KMH,
+    VRS_MAX_DESCENT_MPS,
+    VRS_TIGHT_MAX_DESCENT_MPS,
     FlightControlGoalRequest,
     FlightControlState,
     advance_flight_control_state,
@@ -31,6 +36,7 @@ from belief.flight_control import (
     clamp_speed,
     flight_control_limits,
     goal_request_fields,
+    max_ias_kmh_for,
     release_controls,
     take_controls,
 )
@@ -334,11 +340,29 @@ class TestClampHelpers:
         assert clamp_altitude(-50.0, "baro") == -50.0
 
     def test_clamp_speed_has_no_floor_only_a_ceiling(self) -> None:
-        """No lower bound -- `clamp_speed` only ever ceils."""
+        """No lower bound -- `clamp_speed` only ever ceils. No aircraft
+        type given -- the Mi-24P's own bound, `MAX_IAS_KMH` unchanged."""
         assert clamp_speed(-10.0) == 0.0
         assert clamp_speed(0.0) == 0.0
         assert clamp_speed(MAX_IAS_KMH + 10.0) == MAX_IAS_KMH
         assert clamp_speed(150.0) == 150.0
+
+    def test_clamp_speed_ceils_to_the_given_aircraft_types_own_bound(self) -> None:
+        """Review, BL-21 stage 3: `clamp_speed` must ceil to the LATCHED
+        aircraft's own `MAX_IAS_KMH_BY_TYPE` entry, not the type-agnostic
+        `MAX_IAS_KMH` -- a Mi-8 goal of 235 must clamp to 220, not 280."""
+        assert clamp_speed(235.0, "Mi-8MT") == MAX_IAS_KMH_BY_TYPE["Mi-8MT"]
+        assert clamp_speed(235.0, "Mi-8MT") == 220.0
+        assert clamp_speed(150.0, "Mi-8MT") == 150.0
+        # Mi-24P and an unrecognised/unlatched type keep the old bound.
+        assert clamp_speed(MAX_IAS_KMH + 10.0, "Mi-24P") == MAX_IAS_KMH
+        assert clamp_speed(MAX_IAS_KMH + 10.0, "Some-Other-Type") == MAX_IAS_KMH
+        assert clamp_speed(MAX_IAS_KMH + 10.0, None) == MAX_IAS_KMH
+
+    def test_max_ias_kmh_for_resolves_the_same_table_clamp_speed_uses(self) -> None:
+        assert max_ias_kmh_for("Mi-8MT") == 220.0
+        assert max_ias_kmh_for("Mi-24P") == MAX_IAS_KMH
+        assert max_ias_kmh_for(None) == MAX_IAS_KMH
 
 
 class TestWireHelpers:
@@ -420,3 +444,64 @@ class TestWireHelpers:
         ):
             assert key in limits
             assert isinstance(limits[key], float)
+
+
+class TestPerAircraftLimits:
+    """BL-21 stage 3, point 5/6: the limits a type can override (top
+    speed, blade stall, VRS sink, tight-sink, and the turn bank limit)
+    are `tuning.table`-keyed by `aircraft_type`; any type outside the
+    table -- including a type this build has never heard of, or `None`,
+    not yet latched -- gets the Mi-24P's own values, never a guessed-at
+    number. Stage 2f review added the Mi-8MT's own entry (plan.md's
+    Limits table); a synthetic, never-real type now exercises the
+    "still unrecognised" fallback."""
+
+    def test_no_type_given_is_the_mi24p_s_values_unchanged(self) -> None:
+        limits = flight_control_limits(12.5)
+        assert limits["max_ias_kmh"] == MAX_IAS_KMH
+        assert (
+            limits["retreating_blade_stall_ias_kmh"] == RETREATING_BLADE_STALL_IAS_KMH
+        )
+        assert limits["vrs_max_descent_mps"] == VRS_MAX_DESCENT_MPS
+        assert limits["vrs_tight_max_descent_mps"] == VRS_TIGHT_MAX_DESCENT_MPS
+        assert limits["max_turn_bank_deg"] == MAX_TURN_BANK_DEG
+
+    def test_the_mi24p_s_own_type_name_is_the_same_as_no_type(self) -> None:
+        assert flight_control_limits(12.5, "Mi-24P") == flight_control_limits(
+            12.5, None
+        )
+
+    def test_an_unrecognised_type_falls_back_to_the_mi24p_s_values(self) -> None:
+        """A type nobody has ever given this table an entry for is never a
+        guessed-at number, only the Mi-24P's own."""
+        assert flight_control_limits(12.5, "nonexistent-type") == flight_control_limits(
+            12.5, None
+        )
+
+    def test_mi8mt_gets_its_own_measured_limits(self) -> None:
+        """Stage 2f review point 5: plan.md's own Limits table -- 250 km/h
+        blade stall, 3.0/1.5 m/s VRS sink -- not the Mi-24P's wider
+        numbers. Stage 3 point 6: a 22 deg turn bank (lowered from the
+        first flown 30 once the owner flew it and chose 20-25 deg for
+        normal turns), not the Mi-24P's 20. Stage 3 review point 2: the
+        *flown* ceiling (`max_ias_kmh`) is 220, not the manual's own 250
+        top speed -- a goal at or above the blade-stall line (230)
+        pulled the collective down without end on the bench."""
+        limits = flight_control_limits(12.5, "Mi-8MT")
+        assert limits["max_ias_kmh"] == 220.0
+        assert limits["retreating_blade_stall_ias_kmh"] == 250.0
+        assert limits["vrs_max_descent_mps"] == 3.0
+        assert limits["vrs_tight_max_descent_mps"] == 1.5
+        assert limits["max_turn_bank_deg"] == 22.0
+
+    def test_by_type_resolves_a_real_entry_once_one_exists(self) -> None:
+        """`_by_type` itself, isolated from any real table -- the
+        mechanism `flight_control_limits` leans on differentiates a
+        type that does have its own entry, not only the fallback."""
+        from belief.flight_control import _by_type
+
+        table = {"Mi-24P": 280.0, "Mi-8MT": 250.0}
+        assert _by_type(table, "Mi-8MT") == 250.0
+        assert _by_type(table, "Mi-24P") == 280.0
+        assert _by_type(table, None) == 280.0
+        assert _by_type(table, "unknown") == 280.0

@@ -234,7 +234,7 @@ sox.
 | `--ptt` | talk control | use |
 |---|---|---|
 | `dcs` | the Mi-24P's own intercom trigger, read from the collector | **flying** |
-| `joystick` | a joystick button via `winmm` (`--joystick-device`, `--joystick-button`) | Windows without DCS |
+| `joystick` | a joystick button via `winmm` (`--joystick-device`, an id or `all`; `--joystick-button`) | Windows without DCS |
 | `key` (default) | SPACE starts, SPACE stops — a terminal gets no key-release event | dev, on the Mac |
 
 For `joystick`, find the numbers first:

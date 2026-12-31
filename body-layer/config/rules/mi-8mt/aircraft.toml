@@ -1,0 +1,14 @@
+# Mi-8MT body-layer aircraft facts (BL-21 stage 3,
+# plans/bl-21-mi8-mode1/plan.md), loaded by
+# body-layer/src/belief/aircraft_config.py when the ownship line's DCS type
+# name is "Mi-8MT" (the module folder is "Mi-8MTV2", the DCS type -- and so
+# this directory and the Lua profile key -- is "Mi-8MT",
+# body-layer/ROADMAP/BL-21.md).
+#
+# `equipment` must equal the Lua profile's list in
+# aircraft-layer/dcs-export/Petrobrain/profiles/mi-8mt.lua (parity test:
+# body-layer/tests/test_aircraft_config.py).
+#   flight_mode1   -- Petrovich may take the controls (Mode 1)
+
+type = "Mi-8MT"
+equipment = ["flight_mode1"]

@@ -471,8 +471,9 @@ def test_amendment_10s_values_go_off_and_back_and_nothing_past_their_range(
     tmp_path: Path,
 ) -> None:
     """BL-B154 amendment 10 (plan 1.20 (3), card 9 rows 1 and 2): the two sideslip gains 0 (the
-    ball loop) are accepted; each value is refused outside its range (pace 0.8 to 2.5 m/s^2,
-    time 5 to 20 s, gains 0 to 0.03) and when not finite; the sane-values ceiling
+    ball loop) are accepted; each value is refused outside its range (pace 0.8 to 3.5 m/s^2,
+    widened by BL-21 stage 3 for the Mi-8MT's own shipped 3.0; time 5 to 20 s, gains 0 to 0.03)
+    and when not finite; the sane-values ceiling
     `climb_sane_max_mps` is not settable (U95), nor the removed switches `ground_perf` and
     `slip_pedals` (BL-B162)."""
     lines = _run(
@@ -505,7 +506,7 @@ out(flight_profile.ACTIVE.one_law.climb_sane_max_mps)
     assert lines[2] in ("0", "0.0")
     assert "one_law__slip_pedals is not a settable one-law setting" in lines[3]
     assert "one_law__ground_perf is not a settable one-law setting" in lines[4]
-    assert "one_law__perf_slow_accel_mps2 must be from 0.8 to 2.5" in lines[5]
+    assert "one_law__perf_slow_accel_mps2 must be from 0.8 to 3.5" in lines[5]
     assert "one_law__ground_slow_time_s must be from 5 to 20" in lines[6]
     assert "one_law__k_slip_pedal must be from 0 to 0.03" in lines[7]
     assert "one_law__k_slip_pedal_p must be from 0 to 0.03" in lines[8]
@@ -560,7 +561,10 @@ out(flight_profile.ACTIVE.one_law.lift_span_mps)
 
 def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     """Each in-flight one-law key exists in the shipped profile as a number, and the shipped
-    value sits inside the key's bounds (so `reset` returns to a value the aid would accept)."""
+    value sits inside the key's bounds (so `reset` returns to a value the aid would accept).
+
+    Checked against the Mi-8MT's own profile, not the Mi-24P's -- it carries every pre-existing
+    key too, so this still covers both aircraft."""
     lua = _lua_executable()
     if lua is None:
         pytest.skip("no Lua interpreter on PATH")
@@ -582,10 +586,12 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # top-level values, `ONE_LAW_SHARED_KEYS`), and 2 of amendment 15 (1.26 D15-7:
     # `yaw_out_fast_s`, `ped_margin_floor`), and 5 of amendment 16 (1.27 D16-6/D16-7:
     # `break_clear_agl_m`, `break_loss_max_m`, `break_arrest_mps2`, `break_spare`,
-    # `lift_short_test`). BL-B162 took out the six stage switches.
-    assert len(keys) == 43
+    # `lift_short_test`). BL-B162 took out the six stage switches. BL-21 stage 3 added 15
+    # move-and-hold cyclic keys (Mi-8-only) and later removed them again, the owner having
+    # chosen the continuous law for the Mi-8, and added `hover_out_accel_mps2` (Mi-8-only).
+    assert len(keys) == 44
     script = f"""
-local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-24P"].one_law
+local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-8MT"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do
     io.write(name, " ", tostring(P[name]), "\\n")
 end

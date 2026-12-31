@@ -345,7 +345,9 @@ local ONE_LAW_KEYS = {
     turn_ped_lead_s = { 0.0, 1.5 },
     bank_lead_share = { 0.0, 1.5 },
     beta_rest_ball = { 0.005, 0.05 },
-    speed_accel_cap_mps2 = { 0.5, 1.4 },
+    -- BL-21 stage 3: raised from 1.4 to 2.4 for the Mi-8's own pace (the
+    -- Mi-24P's carried default, 1.4, is still inside the range).
+    speed_accel_cap_mps2 = { 0.5, 2.4 },
     lead_height_m = { 2.0, 10.0 },
     lift_per_vs_scale = { 0.0, 2.0 },
     lift_ahead_s = { 0.0, 0.8 },
@@ -359,8 +361,13 @@ local ONE_LAW_KEYS = {
     -- pedals' two gains (both 0 is the ball loop).
     -- `climb_sane_max_mps` is a sane-values ceiling, not a value to fly
     -- with, so it is not here.
-    perf_slow_accel_mps2 = { 0.8, 2.5 },
+    -- Widened to 3.5 by BL-21 stage 3: the Mi-8MT's own shipped 3.0 (the
+    -- user's ~8 s per 50 km/h pace, point 4/9) is above the Mi-24P-fitted
+    -- 2.5 ceiling.
+    perf_slow_accel_mps2 = { 0.8, 3.5 },
     ground_slow_time_s = { 5.0, 20.0 },
+    -- The start out of the hover; a profile without the value refuses it.
+    hover_out_accel_mps2 = { 0.8, 3.0 },
     k_slip_pedal = { 0.0, 0.03 },
     k_slip_pedal_p = { 0.0, 0.03 },
     -- The best-climb speed and the lift's span, each in its in-flight range.

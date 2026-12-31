@@ -21,6 +21,7 @@ from ptt_source import (
     JOYERR_NOERROR,
     JOYERR_UNPLUGGED,
     MAX_BUTTONS,
+    AnyJoystickPTT,
     JoystickPTT,
     KeyTogglePTT,
     PTTError,
@@ -141,3 +142,63 @@ def test_key_toggle_starts_up() -> None:
     """Press-to-start/press-to-stop, so the initial state is 'not
     talking' -- the opposite would record from launch."""
     assert not KeyTogglePTT()._down
+
+
+class FakeSticks:
+    """Several devices: id -> [button count, mask], or None once unplugged."""
+
+    def __init__(self, sticks: dict[int, list[int] | None]) -> None:
+        self.sticks = sticks
+
+    def joyGetNumDevs(self) -> int:
+        return 16
+
+    def joyGetDevCapsW(self, device_id: int, caps_ref: object, _size: int) -> int:
+        stick = self.sticks.get(device_id)
+        if stick is None:
+            return JOYERR_UNPLUGGED
+        caps_ref._obj.wNumButtons = stick[0]  # type: ignore[attr-defined]
+        return JOYERR_NOERROR
+
+    def joyGetPosEx(self, device_id: int, info_ref: object) -> int:
+        stick = self.sticks.get(device_id)
+        if stick is None:
+            return JOYERR_UNPLUGGED
+        info_ref._obj.dwButtons = stick[1]  # type: ignore[attr-defined]
+        return JOYERR_NOERROR
+
+
+def test_any_joystick_hears_the_button_on_each_device() -> None:
+    winmm = FakeSticks({0: [0, 0], 1: [23, 0], 2: [18, 0]})
+    ptt = AnyJoystickPTT(button=0, winmm=winmm)  # type: ignore[arg-type]
+    assert [d.device_id for d in ptt.devices] == [1, 2]
+    assert ptt.is_down() is False
+    for device_id in (1, 2):
+        winmm.sticks[device_id] = [18, 0b1]
+        assert ptt.is_down() is True
+        winmm.sticks[device_id] = [18, 0b10]
+        assert ptt.is_down() is False
+
+
+def test_any_joystick_ignores_a_button_already_down_at_start() -> None:
+    winmm = FakeSticks({1: [23, 0b1], 2: [18, 0]})
+    ptt = AnyJoystickPTT(button=0, winmm=winmm)  # type: ignore[arg-type]
+    assert [d.device_id for d in ptt.ignored] == [1]
+    assert ptt.is_down() is False
+
+
+def test_any_joystick_survives_one_device_unplugged_but_not_all() -> None:
+    winmm = FakeSticks({1: [23, 0], 2: [18, 0]})
+    ptt = AnyJoystickPTT(button=0, winmm=winmm)  # type: ignore[arg-type]
+    winmm.sticks[1] = None
+    assert ptt.is_down() is False
+    winmm.sticks[2] = [18, 0b1]
+    assert ptt.is_down() is True
+    winmm.sticks[2] = None
+    with pytest.raises(PTTError):
+        ptt.is_down()
+
+
+def test_any_joystick_needs_at_least_one_device() -> None:
+    with pytest.raises(PTTError):
+        AnyJoystickPTT(button=0, winmm=FakeSticks({}))  # type: ignore[arg-type]

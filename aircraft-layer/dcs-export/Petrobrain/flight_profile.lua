@@ -31,6 +31,45 @@ local M = {}
 
 M.PROFILES = {}
 
+-- A plain-data copy of `t` (tables only; everything else is returned as
+-- given) -- no table in the copy is `t` or a table reachable from it, so
+-- changing one never changes the other.
+local function deep_copy(t)
+    if type(t) ~= "table" then
+        return t
+    end
+    local copy = {}
+    for k, v in pairs(t) do
+        copy[k] = deep_copy(v)
+    end
+    return copy
+end
+M.deep_copy = deep_copy
+
+-- A new profile from `base` (left untouched) with `overrides`'s own
+-- fields replacing the same-named ones, `overrides.one_law`'s own
+-- fields replacing the same-named ones inside `base.one_law` (one level,
+-- not a further recursive merge -- a table-valued override, such as a
+-- whole lookup table, replaces the base's field outright rather than
+-- merging key by key). Every other field is a deep copy of `base`'s, so
+-- no table is shared between `base` and the result (BL-21 stage 2f,
+-- point 6: a later aircraft's profile is built this way, never by
+-- pasting the Mi-24P's own ~1000 lines and editing the copy in place).
+local function profile_with(base, overrides)
+    local p = deep_copy(base)
+    for k, v in pairs(overrides) do
+        if k == "one_law" and type(v) == "table" then
+            for ok, ov in pairs(v) do
+                p.one_law[ok] = deep_copy(ov)
+            end
+        else
+            p[k] = deep_copy(v)
+        end
+    end
+    return p
+end
+M.profile_with = profile_with
+
 M.PROFILES["Mi-24P"] = {
     -- ---- Shaper bandwidths and accel caps.
 
@@ -1063,6 +1102,140 @@ M.PROFILES["Mi-24P"] = {
         lift_short_test = 0.0,
     },
 }
+
+-- BL-21 stage 2f/2f-fix: the Mi-8's profile is the Mi-24P's, deep-
+-- copied (`profile_with`, above -- no table is shared between the two;
+-- proved by `test_mi8_profile_lua.py`), with only the fields below
+-- replaced. Every field named here is the Mi-8's own, sourced as its
+-- own comment says; every field NOT named here is the Mi-24P's,
+-- unmeasured on the Mi-8, carried unconditionally (comments and all --
+-- a flight/sortie/stage citation on an uncalled-out field is the
+-- MI-24P's own history, not the Mi-8's).
+M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
+    -- The player's trim is fitted fresh every take on pitch/roll
+    -- instead of seeded: writes land off the command by the trim
+    -- (0.046/0.008, third flight), which differs flight to flight and
+    -- cannot be read from the argument before a write.
+    write_bias_seed = {},
+    write_bias_fast_axes = { pitch = true, roll = true },
+    -- This gauge reads 0 with the ball centred; the Mi-24P's 0.03 is its
+    -- own gauge's offset.
+    ball_centre = 0.0,
+    -- The take's write is held at the captured stick position this long,
+    -- so the trim estimate (lag about 0.1 s) has something to read. The
+    -- trim displaces the stick meanwhile, so longer means a larger bank
+    -- swing at a take with a large trim; shorter has no further effect.
+    -- The estimate keeps running after release.
+    write_bias_fast_hold_s = 0.2,
+    -- A learnt trim change on pitch/roll is folded into the write only
+    -- together with a real stick movement, UNLESS it has drifted from
+    -- what is already written by more than this on its own -- then it
+    -- gets a (small) movement of its own rather than waiting
+    -- indefinitely for one that may not come.
+    write_bias_fast_commit_eps = 0.01,
+    -- BL-21 stage 3: the TOP-LEVEL cap (the hover-side blend in `speed_
+    -- row`), raised with its one-law namesake below for the user's own
+    -- pace (8 s nominal for a +-50 km/h change); only the one-law one is
+    -- live-tunable (`ONE_LAW_KEYS`).
+    speed_accel_cap_mps2 = 2.4,
+
+    one_law = {
+        -- `rate' = a_p*stick + d*rate + h*attitude` (third flight, SAU
+        -- on), the TOTAL at 1 g: 2.6/2.6/2.2 rad/s^2 at 100/150/200
+        -- km/h -> 149.0/149.0/126.1 deg/s^2. The law computes k_v(V) *
+        -- (a_p + b_p*load) (point 1-fix): `b_p` stays the Mi-24P's
+        -- carried 30.0 (no bank/load nudges flown), so it must not be
+        -- added again on top of an already-total a_p (the double-
+        -- count the 2f review caught) -- a_p is the total LESS b_p at
+        -- 1 g, pinned at 150 km/h (k_v=1.0 there): a_p = 149.0 - 30.0
+        -- = 119.0. `k_v_table` carries the measured speed shape for
+        -- pitch alone (the law never scales `a_r` by k_v): 1.0 at 100
+        -- and 150 (equal measured values), 126.1/149.0 = 0.846 at
+        -- 200; held flat outside 100-200 (untuned there, U3/U6).
+        -- Max error against the 3 points: 0.03 deg/s^2.
+        a_p = 119.0,
+        k_v_table = { { 100.0, 1.0 }, { 150.0, 1.0 }, { 200.0, 0.846 } },
+        -- Roll has no speed-scaling cell in the law (`a_r + b_r*load`
+        -- only) -- unlike pitch, its measured total at 1 g genuinely
+        -- varies by speed (2.6/4.7/4.9 rad/s^2 -> 149.0/269.3/280.8
+        -- deg/s^2) and the law has nowhere to put that. `a_r` is the
+        -- mean of the three LESS the carried `b_r` (92.0, same double-
+        -- count fix as pitch): (149.0+269.3+280.8)/3 - 92.0 = 141.0.
+        -- Flat-model error against the points: +84 (100 km/h, the
+        -- model overstates roll authority there by about 56 %), -36
+        -- (150), -48 (200 km/h) deg/s^2 -- a genuine first-version
+        -- gap, not a transcription slip; a Stage-4 live-tuning
+        -- candidate if 100 km/h turns feel too eager or 150-200 km/h
+        -- ones feel sluggish.
+        a_r = 141.0,
+        -- Collective to upward acceleration, m/s^2 per 1.0 COMMAND
+        -- (point 2: half the per-argument finding, both flights' own
+        -- values averaged -- 15.0/16.8/14.0 (first flight) and
+        -- 14.7/15.4 (third): mean 15.38, halved 7.7).
+        lift_cell = 7.7,
+        -- The level nose by speed, deg (`alpha_level_table`):
+        -- measured, SAU on (U2 -- Mode 1 always flies with it on), the
+        -- second flight's own "Nose" column. Not monotonic (it is the
+        -- aircraft's own trim, not a model); held flat below 0 and
+        -- above 233 km/h.
+        alpha_level_table = { { 0.0, 1.4 }, { 63.0, 3.5 }, { 103.0, 4.5 },
+            { 153.0, 1.5 }, { 202.0, -2.8 }, { 233.0, -4.6 } },
+        -- The rest sideslip with the ball centred, deg, `beta_rest_a`
+        -- / V^2 + `beta_rest_b` (second flight, SAU on, "Sideslip with
+        -- the ball centred": -8/-5/-5/-3.5 at 100/150/200/230 km/h --
+        -- the SAME sign `LoGetAngleOfSideSlip` gives `flight_control.
+        -- lua`'s own `sideslip_deg`, since the probe read the same
+        -- function; a real, measured, opposite-signed trim from the
+        -- Mi-24P's, not a convention mismatch). Least-squares fit on
+        -- 1/V^2: 0.45 deg rms, 0.68 at most. Held at 100 below it (the
+        -- lowest flown point) and 230 above (the highest).
+        beta_rest_a = -49000.0,
+        beta_rest_b = -3.1,
+        beta_rest_v_lo_kmh = 100.0,
+        beta_rest_v_hi_kmh = 230.0,
+        -- The hard hand-back sink, m/s (point 5/U4's emergency edge,
+        -- distinct from the wire's own planned sink ceiling, `tuning.
+        -- table`-keyed in `flight_control.py`): the vortex-ring
+        -- finding's own measured onset -- "to about 6 m/s the build-up
+        -- was gradual", then a runaway to 36 m/s in about 6 s. 4.5
+        -- sits between the wire's own planned 3 m/s ceiling and that
+        -- 6 m/s onset -- a margin before the build-up starts, not a
+        -- hand-back already inside it; 6.0 would hand the player the
+        -- aircraft only as the runaway itself begins.
+        handback_vrs_sink_mps = 4.5,
+        -- This aircraft's VRS bound (the sink schedule and the hand-
+        -- back above) keys on the lower of horizontal ground speed
+        -- and horizontal airspeed, never plain IAS (`vrs_speed_kmh`,
+        -- `flight_law_one.lua`) -- the measured runaway (116 km/h
+        -- indicated at 36 m/s sink, about 10 km/h horizontal) must
+        -- read near zero, not 116.
+        vrs_speed_source = "horizontal",
+        -- Raised from the Mi-24P's 88 to 90 -- never a position cap on
+        -- the collective itself (U5). `test_mi8_bench_lua.py` drives a
+        -- hardest-climb pull on the real collective -> RPM curve, 1 s
+        -- rotor lag and the line's own look-ahead in the loop, and
+        -- reports the transient minimum actually reached.
+        -- `k_rpm`/`t_rpm_s`/the engine factor stay at the Mi-24P's
+        -- values (unmeasured on the Mi-8).
+        rpm_zero_pct = 90.0,
+        -- The Mi-8's own manual figure and the probe's climb ("Climb
+        -- at about 120 km/h", findings "Power").
+        best_climb_kmh = 120.0,
+
+        -- The one-law namesake of the top-level cap above (the user's own
+        -- pace, ~8 s per 50 km/h, normal flying), and the ground-slowing
+        -- performance end raised to stay above it (`M.slow_pace`'s
+        -- `clamp(x, routine, max(perf, routine))` degenerates to a flat
+        -- `routine` once `perf < routine`).
+        speed_accel_cap_mps2 = 2.4,
+        perf_slow_accel_mps2 = 3.0,
+        -- Forward acceleration at the start out of the hover, m/s^2: about
+        -- 10 deg nose down from the 2.7 deg up of the flown hover (the
+        -- user's own figure). Higher drops the nose further. Fades to the
+        -- routine pace at 80 km/h.
+        hover_out_accel_mps2 = 2.2,
+    },
+})
 
 M.ACTIVE = nil
 

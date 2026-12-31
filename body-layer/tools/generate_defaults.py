@@ -220,6 +220,15 @@ def _toml_value(value: Any) -> str:
         return f'"{escaped}"'
     if isinstance(value, list):
         return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    if isinstance(value, dict):
+        # `tuning.table`'s own default: an inline table, one entry per
+        # key -- never written across multiple lines (TOML forbids a
+        # newline inside an inline table), so this stays one `key = {
+        # ... }` line regardless of entry count.
+        entries = ", ".join(
+            f"{_toml_value(str(k))} = {_toml_value(v)}" for k, v in value.items()
+        )
+        return "{ " + entries + " }"
     raise ValueError(f"unsupported TOML value: {value!r}")
 
 

@@ -17,6 +17,7 @@ from dataclasses import replace
 
 from aircraft_client import AircraftLayerError
 from belief.ai_pilot_wheel import ParkedFlightState
+from belief.aircraft_config import AircraftConfig
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from belief.flight_control import FlightControlState
@@ -99,6 +100,31 @@ class TestResolveCommandReset:
 
         assert runner.command_reset_confirmed is False
         assert client.reset_calls == [42]
+
+    def test_without_the_ai_pilot_wheel_mode_1_alone_confirms(self) -> None:
+        """The Mi-8 has no wheel feed, so its epoch never arrives."""
+        for equipment, confirmed in (
+            ({"flight_mode1"}, True),
+            ({"flight_mode1", "ai_pilot_wheel"}, False),
+        ):
+            runner, client = _runner()
+            runner.aircraft_config = AircraftConfig(
+                type_name="Mi-8MT", equipment=frozenset(equipment)
+            )
+
+            _resolve_command_reset(runner, _console(42), client)  # type: ignore[arg-type]
+
+            assert runner.command_reset_confirmed is confirmed
+
+    def test_without_the_wheel_a_missing_mode_1_echo_still_holds(self) -> None:
+        runner, client = _runner()
+        runner.aircraft_config = AircraftConfig(
+            type_name="Mi-8MT", equipment=frozenset({"flight_mode1"})
+        )
+
+        _resolve_command_reset(runner, _console(None), client)  # type: ignore[arg-type]
+
+        assert runner.command_reset_confirmed is False
 
     def test_a_different_epoch_does_not_confirm(self) -> None:
         """A stale echo from a previous process's own epoch (persisted

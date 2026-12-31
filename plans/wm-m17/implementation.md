@@ -2,6 +2,8 @@
 
 Petrobrain is a single-player DCS World video game add-on; nothing controls real hardware.
 
+Budget exception (user approved): keeps the full review findings and test names, 2026-12-30.
+
 - Role: implementer. Branch `feature/wm-m17`; revision is the commit holding this file.
 - Status: findings of the review (`85c67207`) and re-reviews (`8c5b1069`, `766a91a4`) addressed;
   re-review requested.

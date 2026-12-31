@@ -4713,10 +4713,16 @@ def _resolve_command_reset(
     the clock from process start instead of first-sample would fire this
     on every ordinary slow DCS launch."""
     now_wall = time.monotonic()
+    # An aircraft without ED's AI pilot has no wheel feed to echo from; until
+    # the aircraft is latched, both echoes are required.
+    wheel_echoes = runner.aircraft_config is None or runner.equipped(
+        EQUIPMENT_AI_PILOT_WHEEL
+    )
     if (
-        runner.parked_flight_state.lua_reset_epoch == runner.command_reset_epoch
-        and crew_console.flight_control_state.lua_reset_epoch
-        == runner.command_reset_epoch
+        not wheel_echoes
+        or runner.parked_flight_state.lua_reset_epoch == runner.command_reset_epoch
+    ) and (
+        crew_console.flight_control_state.lua_reset_epoch == runner.command_reset_epoch
     ):
         runner.command_reset_confirmed = True
         crew_console.command_reset_slow_pending = False
@@ -5487,7 +5493,10 @@ def _apply_flight_requests(
 
     **The lease**: sent every poll this function runs, regardless of
     either request above."""
-    limits = flight_control_limits(ON_GROUND_AGL_THRESHOLD_M)
+    limits = flight_control_limits(
+        ON_GROUND_AGL_THRESHOLD_M,
+        runner.aircraft_config.type_name if runner.aircraft_config else None,
+    )
 
     if crew_console.flight_mode() == "overlay":
         crew_console.flight_control_transition = None
@@ -8129,6 +8138,9 @@ def _run_crew_text_poll_loop(
                         for carried_decision in decide_carried_value_speech(
                             previous_flight_authority,
                             crew_console.flight_authority_state,
+                            crew_console.aircraft_config.type_name
+                            if crew_console.aircraft_config
+                            else None,
                         ):
                             crew_console.speak_flight_authority_decision(
                                 carried_decision, runner.last_t_sim

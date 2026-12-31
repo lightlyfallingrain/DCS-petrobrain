@@ -256,6 +256,77 @@ def test_the_one_law_replays_a_trace_one_step_ahead() -> None:
     assert report[0].startswith("one law, one step ahead:")
 
 
+def test_the_aircraft_option_runs_the_mi8_profile_end_to_end() -> None:
+    """BL-21 stage 2f: `--aircraft`/`aircraft=` selects the replayed profile (default
+    "Mi-24P" unchanged); "Mi-8MT" steps the law against its own shipped profile without
+    erroring, and the driver it builds names the right `PROFILES` key."""
+    assert 'PROFILES["Mi-8MT"]' in tool._law_driver("Mi-8MT")
+    assert 'PROFILES["Mi-24P"]' in tool._law_driver("Mi-24P")
+    if tool._lua_executable() is None:
+        pytest.skip("no Lua interpreter on PATH")
+    rows: list[tool.Record] = []
+    for i in range(50):
+        rows.append(
+            {
+                "t": i / 26.0,
+                "pitch": -2.3,
+                "bank": 0.0,
+                "psi": 10.0,
+                "m_ias": 150.0 / 3.6,
+                "m_tas": 150.0 / 3.6,
+                "vec_u": 0.0,
+                "m_agl": 500.0,
+                "m_alt": 600.0,
+                "qb": 0.0,
+                "pb": 0.0,
+                "rb": 0.0,
+                "thetadot": 0.0,
+                "phidot": 0.0,
+                "psidot": 0.0,
+                "a_f": 0.0,
+                "a_r": 0.0,
+                "a_u": 0.0,
+                "ball": 0.0,
+                "au_y": 1.0,
+                "aoa": -2.3,
+                "rot42": 95.0 / 110.0,
+                "eng40": 92.0 / 110.0,
+                "eng41": 93.0 / 110.0,
+                "ck_p": 0.05,
+                "ck_r": -0.02,
+                "ck_c": -0.4,
+                "ck_y": 0.1,
+            }
+        )
+    steps = tool.run_law(rows, "Mi-8MT")
+    assert len(steps) > 30
+    assert all(s.handback is None for s in steps)
+
+
+def test_flown_seat_uses_the_aircrafts_own_affine_not_a_bare_sign() -> None:
+    """The Mi-8's collective is `command = 1 - 2 * argument` (point 2), not a bare sign: the
+    seat match and the law row it builds must use the full affine, or the collective read is
+    wrong even though pitch/roll/pedals (a bare sign there) still match by chance."""
+    out_c = -0.5  # command domain, written
+    arg_c = (1.0 - out_c) / 2.0  # argument that affine-maps to out_c
+    records: list[tool.Record] = [
+        {
+            "a180": 0.0,
+            "a181": 0.0,
+            "a191": arg_c,
+            "a266": 0.0,
+            "out_pitch": 0.0,
+            "out_roll": 0.0,
+            "out_collective": out_c,
+            "out_pedals": 0.0,
+        }
+    ]
+    assert tool._flown_seat(records, "Mi-8MT") == "pilot"
+    rows = tool._law_rows(records, "Mi-8MT")
+    k = tool._LAW_FIELDS.index("seat_c")
+    assert float(rows[0].split()[k]) == pytest.approx(out_c)
+
+
 def test_movements_follow_the_stickpace_run_definition() -> None:
     """Two movements: 0.1 up over 0.5 s, then 0.02 down over 0.1 s; a still stretch between."""
     xs = [0.0] * 10
@@ -312,7 +383,9 @@ def test_the_references_are_read_from_the_laws_own_trace() -> None:
 def test_the_law_replay_hands_the_sideslip_over() -> None:
     """The `--law` driver passes the trace's `aoss` to the law as its sideslip."""
     assert "aoss" in tool._LAW_FIELDS
-    assert "sideslip_deg = r.aoss, sideslip_valid = r.aoss ~= nil" in tool._LAW_DRIVER
+    assert "sideslip_deg = r.aoss, sideslip_valid = r.aoss ~= nil" in tool._law_driver(
+        "Mi-24P"
+    )
 
 
 _DT = 0.038

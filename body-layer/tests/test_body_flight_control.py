@@ -37,6 +37,7 @@ class _FakeRunner:
     def __init__(self, command_seq: int = 0) -> None:
         self.command_seq = command_seq
         self.last_ownship_state = None
+        self.aircraft_config = None
         self._terrain_sent: dict[int, Any] = {}
         self._terrain_seq = 0
 

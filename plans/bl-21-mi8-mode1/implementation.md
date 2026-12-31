@@ -1,0 +1,57 @@
+# BL-21 Mode 1 for the Mi-8: implementation
+
+Stage 3's review points, then Stage 4.
+
+## Continuous law only (point 9)
+
+Move-and-hold and its keys removed; output bit-identical to `cyclic_hold=0`. Turn bank lowered 30 -> 22
+(`MAX_TURN_BANK_DEG_BY_TYPE`).
+
+## Take guard: a direct trim estimate (point 10, third correction)
+
+Deleted: the two-point fit, `trustworthy`, the mismatch guard, the release allowance and their
+constants/profile keys, `learn_write_bias`'s fast branches -- one continuous estimator replaces
+all of it. `fast_write_bias` keeps `samples.lag`, a lag (`FAST_BIAS_TAU_S=0.1s`, both flights'
+fit) of `fc_last_command`, seeded at the take from the pin. Since the real argument answers to
+the identical `written` history, `lag - measured = trim * (1 - exp(-elapsed/tau))` always,
+whatever bias this fed back into `written` earlier -- dividing the (smoothed) gap by that factor
+recovers the trim without self-corruption (bench: `test_a_live_committed_bias_does_not_corrupt_
+its_own_estimate`). The factor runs `FAST_BIAS_FACTOR_LEAD_S=0.02s` ahead and floors at
+`FAST_BIAS_FACTOR_FLOOR=0.15` -- both traces' first reading is already part-settled, so an
+underestimated elapsed is not inverted into a wild one. The pin (`write_bias_fast_hold_s=0.2s`,
+a fixed hold) holds the write regardless of estimate quality; `command_for` hands back
+(`handback_trim`) the first frame the estimate exceeds `write_bias_bound` (0.5) -- the only
+condition now -- else commits it: a later re-trim is absorbed, not caught separately.
+
+Verified against both real traces (private, adapted `guard_replay.py`, uncommitted): within 0.05
+of settled at release, 0.03 from 1 s on, for every good take but trim-flight 1's roll (-0.461,
+largest flown: 0.04-0.065 off at release under take-time uncertainty, 0.006 by 1 s); bad take refused within 0.37 s; no good take hands back. A stick rate-limited over a
+long, non-trim distance now commits briefly before handing back (0.5 s, jolt up to 0.227 --
+accepted for dropping the settle-rate guard; closed-loop bench confirms the excursion stays
+bounded). Robustness (synthetic): plant lag 0.07/0.15 s, irregular 5-50 ms frames, a reading
+stale 2-8 frames -- all resolve. Tests: `TestFastWriteBiasTrim`, `..._closed_loop_lua.py`,
+`..._trim_reset_lua.py` (steps absorbed over 20 s, except one past the bound). Identical output
+at `b90c1d883` and HEAD.
+
+## Decisions U1-U7 (plan.md)
+
+U1 mission loadout; 13 t deferred. U2 existing law. U3, U6 forward, slow flight and hover flown.
+U4 point 5/VRS, Stage 2c. U5 point 4, `rpm_zero_pct=90`, Stage 2f. U7 point 6, Stage 2d.
+
+## Faster start out of the hover (Stage 4)
+
+`one_law.hover_out_accel_mps2` (Mi-8 2.2, about 10 deg nose down) raises the forward bound,
+jerk and snap in `speed_row` until the speed-up has ended, also after a stop command, fading
+by lambda to the routine pace at 80 km/h. Absent (Mi-24P): unchanged,
+commands identical to main. Bench 0-120 km/h: 20.6 s, was 30.9; height within 0.2 m.
+Barometric/radar height into the hover: as decided, now tested.
+
+## Bench rewrite (`test_mi8_bench_lua.py`)
+
+Bounds against the acceptance document: turns, a roll-response fit, ±50 km/h, ±50 m, a drift
+hold, a light disturbance, with/without real trim -- all match except the 50 m descent
+(overshoots ~1.6 m vs flown 0.4 m), accepted.
+
+## Checks
+
+`ruff`, `mypy src` clean; test annotation errors: 67 on main, 64 new. Suite passes.

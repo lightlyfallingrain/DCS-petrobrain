@@ -723,6 +723,84 @@ print(show(cmd.s), show(-20.0 * cmd.s + 152.0 * cmd.l))
     assert abs(roll_bound) < 0.1
 
 
+def test_a_pinned_cyclic_control_does_not_mislead_a_collective_bound_in_the_same_pass() -> (
+    None
+):
+    """Review finding 1: cyclic-hold pins a control by giving it `lo==hi` (planned exactly, not a
+    range); if the collective's own window *also* binds in the pass that first discovers the
+    pin, the old code checked the collective's bound against the pin's uninformed, free-roaming
+    joint-fit value, not its true pinned one -- a full-bound-width error (0.28 instead of the
+    correct 0.32, the realistic `lift_cell`/`lift_from_stick_per_kmh` weights from the Mi-8's own
+    profile, `w=1e-4`). Fixed by pre-fixing any `lo[u]==hi[u]` control before the first pass."""
+    out = _run(
+        """
+local rows = {
+    { g = { s = 10.0, l = 0.0, c = 0.0 }, e = 50.0, w = 1.0 },
+    { g = { s = 0.0, l = 10.0, c = 0.0 }, e = 1.0, w = 1.0 },
+    { g = { s = 1.8, l = 0.0, c = 7.7 }, e = 0.3, w = 1e-4 },
+}
+local controls = { "s", "l", "c" }
+local base = { s = 0.0, l = 0.0, c = 0.3 }
+local lo = { s = 0.01, l = 0.0, c = 0.28 }
+local hi = { s = 0.01, l = 0.0, c = 0.32 }
+local cmd = L.solve(rows, controls, base, lo, hi)
+print(show(cmd.s), show(cmd.l), show(cmd.c))
+"""
+    )
+    s, l, c = _nums(out)
+    assert (s, l) == pytest.approx((0.01, 0.0), abs=1e-9)
+    assert c == pytest.approx(0.32, abs=1e-9)
+
+
+def test_a_pinned_cyclic_control_leaves_the_collective_free_within_its_own_pace() -> (
+    None
+):
+    """The same pin, but the collective's own pace window does not bind (wide open): the
+    collective settles inside it, not pulled to either end by the cyclic's own pin."""
+    out = _run(
+        """
+local rows = {
+    { g = { s = 10.0, l = 0.0, c = 0.0 }, e = 50.0, w = 1.0 },
+    { g = { s = 0.0, l = 10.0, c = 0.0 }, e = 1.0, w = 1.0 },
+    { g = { s = 1.8, l = 0.0, c = 7.7 }, e = 0.3, w = 1e-4 },
+}
+local controls = { "s", "l", "c" }
+local base = { s = 0.0, l = 0.0, c = 0.3 }
+local lo = { s = 0.01, l = 0.0, c = -1.0 }
+local hi = { s = 0.01, l = 0.0, c = 1.0 }
+local cmd = L.solve(rows, controls, base, lo, hi)
+print(show(cmd.s), show(cmd.l), show(cmd.c > lo.c and cmd.c < hi.c))
+"""
+    )
+    s, l = _nums(out[:2])
+    assert (s, l) == pytest.approx((0.01, 0.0), abs=1e-9)
+    assert out[2] == "true"
+
+
+def test_a_pinned_cyclic_control_leaves_the_collective_at_its_own_ceiling() -> None:
+    """The same pin, with the collective's own window narrowed to sit entirely below what the
+    lift row alone would ask for: the collective settles at its own ceiling, not above it, and
+    the pin still reads back exactly."""
+    out = _run(
+        """
+local rows = {
+    { g = { s = 10.0, l = 0.0, c = 0.0 }, e = 50.0, w = 1.0 },
+    { g = { s = 0.0, l = 10.0, c = 0.0 }, e = 1.0, w = 1.0 },
+    { g = { s = 1.8, l = 0.0, c = 7.7 }, e = 50.0, w = 1e-4 },
+}
+local controls = { "s", "l", "c" }
+local base = { s = 0.0, l = 0.0, c = 0.3 }
+local lo = { s = 0.01, l = 0.0, c = -1.0 }
+local hi = { s = 0.01, l = 0.0, c = 0.31 }
+local cmd = L.solve(rows, controls, base, lo, hi)
+print(show(cmd.s), show(cmd.l), show(cmd.c))
+"""
+    )
+    s, l, c = _nums(out)
+    assert (s, l) == pytest.approx((0.01, 0.0), abs=1e-9)
+    assert c == pytest.approx(0.31, abs=1e-9)
+
+
 def test_a_control_on_its_stop_does_not_wind_up() -> None:
     """Section 2 ("gone": anti-windup, P17, H19, V46): the control position is measured, so a
     stick on its stop reads as on its stop. Asked for more aft at the stop for 2 s, then the
@@ -919,6 +997,114 @@ end
 """
     )
     assert out == ["nil", "nil", "nil", "nil"]
+
+
+# ---------------------------------------------------------------------------------------------
+# BL-21 stage 3, point 5: the Mi-8's VRS speed key -- the lower of
+# horizontal ground speed and horizontal airspeed, never plain IAS, "at
+# every place that decides on it" (the hand-back above and the height
+# plan's sink bound below).
+# ---------------------------------------------------------------------------------------------
+
+
+def test_without_horizontal_opt_in_the_measured_runaway_does_not_hand_back() -> None:
+    """No `cfg.vrs_speed_source` (every profile but the Mi-8's, the
+    Mi-24P's own `CFG` here): the measured runaway (116 km/h indicated,
+    36 m/s sink, about 10 km/h horizontal) does not hand back on this
+    aircraft -- 116 km/h is above the 40 km/h threshold, and the fix
+    below must not touch an aircraft that never opts in."""
+    out = _run(
+        """
+local inp = { ias_kmh = 116.0, w = -36.0, v_g_f = 10.0 / 3.6, v_g_r = 0.0, v_t = 116.0 / 3.6 }
+local reason = L.handback_check(0.0, 0.038, inp, CFG)
+print(tostring(reason))
+"""
+    )
+    assert out == ["nil"]
+
+
+def test_the_horizontal_opt_in_catches_the_measured_runaway_case() -> None:
+    """With `cfg.vrs_speed_source == "horizontal"`, the same case hands
+    back: horizontal airspeed reads near zero (the sink alone, 36 m/s,
+    exceeds the 116 km/h/3.6 true-airspeed magnitude, so `v_t^2 - w^2`
+    clamps to 0), well under the 40 km/h threshold regardless of what
+    plain IAS says."""
+    out = _run(
+        """
+local cfg_h = with_cfg({ vrs_speed_source = "horizontal" }).one_law
+local inp = { ias_kmh = 116.0, w = -36.0, v_g_f = 10.0 / 3.6, v_g_r = 0.0, v_t = 116.0 / 3.6 }
+local reason = L.handback_check(0.0, 0.038, inp, cfg_h)
+print(tostring(reason))
+"""
+    )
+    assert out == ["handback_vrs"]
+
+
+def test_a_tailwind_does_not_loosen_the_horizontal_bound() -> None:
+    """Fast over the ground, slow through the air (a tailwind): the
+    bound keys on the LOWER of the two, so the fast ground speed alone
+    (150 km/h, well above the 40 km/h threshold) must not excuse a sink
+    that the slow airspeed (20 km/h, well under it) would catch."""
+    out = _run(
+        """
+local cfg_h = with_cfg({ vrs_speed_source = "horizontal" }).one_law
+local inp = { ias_kmh = 150.0, w = -8.0, v_g_f = 150.0 / 3.6, v_g_r = 0.0, v_t = 20.0 / 3.6 }
+local reason = L.handback_check(0.0, 0.038, inp, cfg_h)
+print(tostring(reason))
+"""
+    )
+    assert out == ["handback_vrs"]
+
+
+def test_a_headwind_offering_the_same_protection_does_not_hand_back() -> None:
+    """The mirror of the tailwind case: slower over the ground than
+    through the air (a headwind) -- the lower of the two (45 km/h) is
+    still what protects, and here it clears the 40 km/h threshold, so
+    no hand-back, even with the sink itself well past its own
+    threshold."""
+    out = _run(
+        """
+local cfg_h = with_cfg({ vrs_speed_source = "horizontal" }).one_law
+local inp = { ias_kmh = 150.0, w = -8.0, v_g_f = 45.0 / 3.6, v_g_r = 0.0, v_t = 150.0 / 3.6 }
+local reason = L.handback_check(0.0, 0.038, inp, cfg_h)
+print(tostring(reason))
+"""
+    )
+    assert out == ["nil"]
+
+
+def test_missing_horizontal_data_is_the_strict_bound_not_a_looser_fallback() -> None:
+    """Neither horizontal ground speed nor horizontal airspeed is
+    available (an estimator not yet primed): the strict bound, 0.0 --
+    never a fallback to IAS, which would be looser."""
+    out = _run(
+        """
+local cfg_h = with_cfg({ vrs_speed_source = "horizontal" }).one_law
+local inp = { ias_kmh = 150.0, w = -8.0 }
+local reason = L.handback_check(0.0, 0.038, inp, cfg_h)
+print(tostring(reason))
+"""
+    )
+    assert out == ["handback_vrs"]
+
+
+def test_height_plan_row_opted_in_always_plans_the_tightest_sink_line() -> None:
+    """`M.height_plan_row`'s own synthetic, `ias_kmh`-only `inp` never
+    carries horizontal ground/air speed, so an opted-in profile's
+    planned row is always the strict bound's sink line (`vrs_tight_
+    max_descent_mps` at `LIMITS.vrs_ias_threshold_kmh`'s own 0 km/h
+    end) regardless of the IAS argument -- documented, not a bug: a
+    snapshot at just a speed can never know direction."""
+    out = _run(
+        """
+local cfg_h = with_cfg({ vrs_speed_source = "horizontal" })
+local row_fast = L.height_plan_row(200.0, LIMITS, cfg_h)
+local row_slow = L.height_plan_row(10.0, LIMITS, cfg_h)
+print(show(row_fast.v_lo), show(row_slow.v_lo))
+"""
+    )
+    fast_v_lo, slow_v_lo = _nums(out)
+    assert fast_v_lo == slow_v_lo == -2.0
 
 
 def _yaw_driver(segments: str, dt: float) -> str:
@@ -5768,7 +5954,9 @@ def test_the_trace_carries_the_lift_and_the_open_end() -> None:
     out = _run(_BX_STEP + "print(L.trace_fields(step(100, P)))\n")
     n = len(out)
     on = dict(t.split("=", 1) for t in out)
-    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
+    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields
+    # trail. BL-21 stage 3 review removed the move-and-hold cyclic's 8 trace fields, since
+    # placed between here and `ol_lam` -- every offset here shrinks by 8.
     assert [t.split("=", 1)[0] for t in out[n - 17 : n - 14]] == [
         "ol_lift_w",
         "ol_lift",
@@ -6184,7 +6372,9 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
 """
     )
     n = len(out) // 2
-    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
+    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields
+    # trail. BL-21 stage 3 review removed the move-and-hold cyclic's 8 trace fields, since
+    # placed right after `ol_goal_spd` -- the offset here shrinks by 8.
     assert out[n - 14] == "ol_goal_spd=nil"
     assert out[2 * n - 14].split("=", 1)[0] == "ol_goal_spd"
     assert float(out[2 * n - 14].split("=", 1)[1]) == pytest.approx(
@@ -6972,7 +7162,9 @@ print(L.trace_fields(L.update(st, 0.038, m, LIMITS, P)))
 """
     )
     n = len(out)
-    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
+    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields
+    # trail. BL-21 stage 3 review removed the move-and-hold cyclic's 8 trace fields, since
+    # placed between `ol_goal_spd` and `ol_lam` -- every offset here shrinks by 8.
     names = [t.split("=", 1)[0] for t in out[n - 13 : n - 6]]
     assert names == [
         "ol_lam",
@@ -7478,7 +7670,9 @@ print(L.trace_fields(nx), show(nx.beta_rest))
 """
     )
     n = (len(out) - 1) // 2
-    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields trail.
+    # Offsets count from the end; `ol_spare`, `ol_floor_f` and the three `ol_hover_*` fields
+    # trail. BL-21 stage 3 review removed the move-and-hold cyclic's 8 trace fields, since
+    # placed before `ol_beta_use` -- the offset here shrinks by 8.
     assert out[n - 6].split("=", 1)[0] == "ol_beta_use"
     assert float(out[n - 6].split("=", 1)[1]) == 0.0
     assert out[2 * n - 6].split("=", 1)[0] == "ol_beta_use"

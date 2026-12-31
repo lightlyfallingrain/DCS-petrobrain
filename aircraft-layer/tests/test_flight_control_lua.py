@@ -36,6 +36,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -45,6 +46,8 @@ _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petro
 _CORE_LUA = _PETROBRAIN_DIR / "core.lua"
 _FLIGHT_CONTROL_LUA = _PETROBRAIN_DIR / "flight_control.lua"
 _MI24P_PROFILE_LUA = _PETROBRAIN_DIR / "profiles" / "mi-24p.lua"
+_MI8MT_PROFILE_LUA = _PETROBRAIN_DIR / "profiles" / "mi-8mt.lua"
+_FLIGHT_PROFILE_LUA = _PETROBRAIN_DIR / "flight_profile.lua"
 
 _EXEC_TOOLS: tuple[str, ...] = ("luajit", "lua5.5", "lua5.1", "lua")
 
@@ -138,18 +141,41 @@ local SEAT_ARG_NUM = {
     [1102] = "pilot.collective", [1103] = "pilot.pedals",
     [1110] = "operator.pitch", [1111] = "operator.roll",
     [1112] = "operator.collective", [1113] = "operator.pedals",
+    -- BL-21 stage 2f: the Mi-8's own single measured set (180/181/191/
+    -- 266, `profiles/mi-8mt.lua`) -- one real sensor per control, reused
+    -- for both seats there, so routed to `pilot_args` only (every Mi-8
+    -- driver in this file takes as the pilot).
+    [180] = "pilot.pitch", [181] = "pilot.roll",
+    [191] = "pilot.collective", [266] = "pilot.pedals",
 }
 
 -- The rotor (42) and engine (40, 41) gauge args the one law's lines read
 -- (BL-B154 Stage 8): a spooled rotor and engines by default, set per-test.
 local rotor_arg, engine_arg_l, engine_arg_r = 0.86, 0.85, 0.87
 
+-- BL-21 stage 3, point 6: the SAU pitch/roll ON lamp's own draw
+-- argument (783 on the Mi-8) -- `nil` by default (a missing reading,
+-- not "dark"), set per-test. Only read at all once a test's profile
+-- sets `mode1_axes.sau_loss_arg`; the shipped Mi-24P profile does not,
+-- so `arg_value(783)` is never consulted by its own tests.
+local sau_lamp_raw = nil
+-- BL-21 stage 2f review, point 7: the lamp's own brightness knob (870
+-- on the Mi-8), the trace field's own mock; `nil` by default, same
+-- posture as `sau_lamp_raw`.
+local sau_bright_raw = nil
+
 local function arg_value(n)
     if n == 943 then return slip_ball_pilot_raw end
     if n == 784 then return slip_ball_operator_raw end
+    -- BL-21 stage 2f: the Mi-8's own slip-ball args (15 left/pilot, 94
+    -- right/operator, `profiles/mi-8mt.lua`).
+    if n == 15 then return slip_ball_pilot_raw end
+    if n == 94 then return slip_ball_operator_raw end
     if n == 42 then return rotor_arg end
     if n == 40 then return engine_arg_l end
     if n == 41 then return engine_arg_r end
+    if n == 783 then return sau_lamp_raw end
+    if n == 870 then return sau_bright_raw end
     local key = SEAT_ARG_NUM[n]
     if key == nil then return nil end
     local seat, axis = key:match("(%a+)%.(%a+)")
@@ -630,6 +656,367 @@ print(string.format("%.6f", written[2001]))
         # Captured the pilot set (0.42), never the operator set (-0.9)
         # the camera happened to be in.
         assert abs(float(pitch_written) - 0.42) <= 0.0011
+
+
+class TestAffineAxisMapping:
+    """BL-21 stage 2a (point 2): `sign` alone cannot express the Mi-8
+    collective's `argument = -0.5 * command + 0.5`. `AXIS_SCALE`/
+    `AXIS_OFFSET` (configured from an optional `mode1_axes.scale`/
+    `.offset` table, defaulting per axis to `SIGN[axis]`/`0.0`) replace
+    every `SIGN[axis] * arg` read. `TestCaptureIsBitExact` above already
+    proves the Mi-24P's own (scale=sign, offset=0) axes are bit-exact at
+    take; these tests drive the same take-frame bit-exact design (module
+    header: "the output is continuous at take") with a synthetic non-
+    trivial affine mapping on every axis in turn, to check the whole
+    chain argument -> command (`axis_command`, at capture/take) -> law
+    (seeded bit-exact) -> command (`law_domain`/`law_outputs`) ->
+    `LoSetCommand` never drops or mis-signs the offset."""
+
+    _CMD: ClassVar[dict[str, int]] = {
+        "pitch": 2001,
+        "roll": 2002,
+        "pedals": 2003,
+        "collective": 2087,
+    }
+
+    def _configure_with_affine(self, axis: str, scale: float, offset: float) -> str:
+        return (
+            f'local base = dofile("{_MI24P_PROFILE_LUA.as_posix()}")\n'
+            f"base.mode1_axes.scale = {{ {axis} = {scale} }}\n"
+            f"base.mode1_axes.offset = {{ {axis} = {offset} }}\n"
+            "flight_control.configure(base)\n"
+        )
+
+    def test_each_axis_honours_its_own_scale_and_offset_at_take(self) -> None:
+        # Deliberately not the Mi-24P's own (sign, 0) or the Mi-8's real
+        # collective (-2, 1) -- an arbitrary affine pair per axis, so a
+        # mechanism bug (e.g. offset applied with the wrong sign, or
+        # scale/offset swapped) cannot hide behind a value that happens
+        # to coincide with either real profile.
+        cases = {
+            "pitch": (3.0, 0.2, 0.10),
+            "roll": (-2.0, -0.3, 0.15),
+            "pedals": (0.5, 0.4, -0.20),
+            "collective": (-2.0, 1.0, 0.30),
+        }
+        for axis, (scale, offset, arg) in cases.items():
+            driver = (
+                self._configure_with_affine(axis, scale, offset)
+                + f"pilot_args.{axis} = {arg}\n"
+                + "ap_parked = false\n"
+                + 'ap_seat = "pilot"\n'
+                + "flight_control.request_take(1, 0.0)\n"
+                + "flight_control.run_flight_control(0.1)\n"
+                + f'print(string.format("%.6f", written[{self._CMD[axis]}]))\n'
+            )
+            lines = _run(driver)
+            expected = scale * arg + offset
+            # Pedals alone carries a non-zero `write_bias_seed` on the
+            # Mi-24P's own shipped profile (0.32) -- since debug-
+            # 2026-11-24c the take frame writes `captured + seed` for
+            # exactly that axis (`test_pedal_capture_writes_with_the_
+            # measured_sign` above); every other axis has no seed, so
+            # its take-frame write is the bare affine-mapped command.
+            if axis == "pedals":
+                expected += _PEDAL_BIAS_SEED
+            assert abs(float(lines[0]) - expected) <= 0.0011, (
+                f"axis={axis} scale={scale} offset={offset} arg={arg}: "
+                f"expected {expected}, wrote {lines[0]}"
+            )
+
+    def test_an_unset_scale_and_offset_fall_back_to_sign_unchanged(self) -> None:
+        """No `mode1_axes.scale`/`.offset` table at all (the Mi-24P's own
+        shipped profile) must behave exactly as `SIGN[axis] * arg` did --
+        the regression `TestCaptureIsBitExact` already covers per-axis;
+        this just confirms `configure` tolerates the fields' total
+        absence (not merely present-but-empty) without error."""
+        driver = """
+pilot_args.collective = 0.3
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.1)
+print(string.format("%.6f", written[2087]))
+"""
+        lines = _run(driver)
+        assert abs(float(lines[0]) - (-0.3)) <= 0.0011
+
+    def test_the_write_bias_learner_observes_through_the_affine_map(self) -> None:
+        """`learn_write_bias`'s `observed = written - (AXIS_SCALE*arg +
+        AXIS_OFFSET)` must use the affine map, not the bare sign. Same
+        toy plant and `fly` driver as `TestPedalWriteBias.test_a_wrong_
+        seed_kicks_then_the_bias_is_learnt` (a first-order relaxation
+        toward the arg that makes `written - (scale*arg+offset)` settle
+        at a fixed mechanical offset), but with pedals given a
+        non-trivial affine pair (2.0, 0.1) instead of its real (-1.0,
+        0.0) and a different mechanical offset (0.2) -- if the learner
+        still used the bare-sign relation (`written - (-1.0)*arg`) it
+        would chase a wrong, never-settling target instead of recovering
+        this one."""
+        driver = (
+            self._configure_with_affine("pedals", 2.0, 0.1)
+            + """
+local AXIS_OFFSET_TEST, MECH_BIAS = 0.1, 0.2
+local PLANT_TAU = 0.25
+local function plant_step(dt)
+    local cmd = written[2003]
+    if cmd == nil then return end
+    local target = (cmd - AXIS_OFFSET_TEST - MECH_BIAS) / 2.0
+    pilot_args.pedals = pilot_args.pedals
+        + (target - pilot_args.pedals) * (1.0 - math.exp(-dt / PLANT_TAU))
+end
+local function fly(seconds, hz)
+    local dt = 1.0 / hz
+    local t = 0.0
+    while t < seconds do
+        t = t + dt
+        flight_control.run_flight_control(t)
+        plant_step(dt)
+    end
+end
+flight_profile.ACTIVE.write_bias_seed = { pedals = 0.0 }
+pilot_args.pedals = 0.15
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+fly(25.0, 60.0)
+print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
+"""
+        )
+        lines = _run(driver)
+        assert abs(float(lines[0]) - 0.2) <= 0.03
+
+
+class TestSauLossLamp:
+    """BL-21 stage 3, point 6: argument 783 (`lamp_AP_pitch_roll_on`,
+    ED's `Devices_specs/MainPanel/lamps.lua`), lit exactly when the SAU
+    pitch and bank channels are on -- settled from the cockpit, not a
+    probe. Optional (`mode1_axes.sau_loss_arg`); the Mi-24P's shipped
+    profile never sets it, so every test here configures a synthetic
+    profile that does, through the same pattern `TestAffineAxisMapping`
+    uses."""
+
+    def _configure_with_sau_loss_arg(self) -> str:
+        return (
+            f'local base = dofile("{_MI24P_PROFILE_LUA.as_posix()}")\n'
+            "base.mode1_axes.sau_loss_arg = 783\n"
+            "flight_control.configure(base)\n"
+        )
+
+    def _fly_dark_for(self, seconds: float, *, step: float = 0.1) -> str:
+        steps = round(seconds / step)
+        return (
+            f"for i = 1, {steps} do\n"
+            f"    flight_control.run_flight_control(0.1 + i * {step})\n"
+            "end\n"
+        )
+
+    def test_a_lit_lamp_never_hands_back(self) -> None:
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 1.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + self._fly_dark_for(2.0)
+            + "flight_control.push_flight_control_state(2.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
+
+    def test_a_sustained_dark_lamp_hands_back_after_the_debounce(self) -> None:
+        """0.5 s continuously dark, not instant -- the debounce."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 1.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + "sau_lamp_raw = 0.0\n"
+            + self._fly_dark_for(1.0)
+            + "flight_control.push_flight_control_state(1.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "off"
+        assert _field(line, "fc_release_reason") == "sau_lost"
+
+    def test_dark_under_the_debounce_does_not_yet_hand_back(self) -> None:
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 1.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + "sau_lamp_raw = 0.0\n"
+            + self._fly_dark_for(0.3)
+            + "flight_control.push_flight_control_state(0.4)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
+
+    def test_a_brief_flicker_does_not_hand_back(self) -> None:
+        """Dark for less than the debounce, then lit again -- the timer
+        starts over, it does not carry across the lit frame."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 1.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + "sau_lamp_raw = 0.0\n"
+            + self._fly_dark_for(0.3)
+            + "sau_lamp_raw = 1.0\n"
+            + self._fly_dark_for(0.5)
+            + "flight_control.push_flight_control_state(0.9)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
+
+    def test_a_missing_reading_throughout_is_not_a_loss(self) -> None:
+        """`sau_lamp_raw` stays `nil` (never set) -- a missing reading,
+        not dark -- the whole flight through, well past the debounce."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + self._fly_dark_for(2.0)
+            + "flight_control.push_flight_control_state(2.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
+
+    def test_a_dimmed_lamp_still_reads_lit(self) -> None:
+        """0.02 to 0.1 -- a float brightness scale, dimmed but
+        above the floating-point epsilon -- still lit."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 0.05\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + self._fly_dark_for(2.0)
+            + "flight_control.push_flight_control_state(2.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
+
+    def test_floating_point_noise_around_zero_still_reads_dark(self) -> None:
+        """0.000001 -- within the epsilon of exactly 0 -- reads dark,
+        same as a true 0.0, and hands back once sustained."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 1.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + "sau_lamp_raw = 0.000001\n"
+            + self._fly_dark_for(1.0)
+            + "flight_control.push_flight_control_state(1.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "off"
+        assert _field(line, "fc_release_reason") == "sau_lost"
+
+    def test_a_take_already_off_is_refused_p6(self) -> None:
+        """The SAU already off (lamp dark) at the moment of a take
+        attempt: refused through the existing path, stays off -- never
+        takes then immediately hands back."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 0.0\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.push_flight_control_state(0.0)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "off"
+        assert _field(line, "fc_refuse_cause") == "sau_off"
+
+    def test_a_take_already_off_returns_the_refusal_the_ack_speaks(self) -> None:
+        """BL-21 stage 2f review, item 8: `request_take`'s own return value
+        (`{refused = "precondition"}`), not just the status-line fields above --
+        `flight_desired.lua`'s `handle_flight_command` turns this straight into
+        `push_ack(seq, "r", "precondition")` (no `taking` edge at all, since
+        `fc_mode` never leaves "off"), which `body-layer`'s `resolve_pending_take`
+        speaks as "Unable, not ready." for any refusal detail
+        (`test_flight_authority.TestResolvePendingTake.
+        test_refused_speaks_unable_not_ready_non_urgently_and_clears` already
+        uses this exact "precondition" detail) -- a voice take or a debug-flight
+        one alike, both reaching `request_take` through the same wire `take`
+        request."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "sau_lamp_raw = 0.0\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "local result = flight_control.request_take(1, 0.0)\n"
+            + 'print(type(result) == "table" and tostring(result.refused) or tostring(result))\n'
+        )
+        assert _run(driver)[0] == "precondition"
+
+    def test_a_take_with_a_missing_reading_is_not_refused(self) -> None:
+        """A missing reading at the moment of take is never a loss --
+        it must not refuse the take either."""
+        driver = (
+            self._configure_with_sau_loss_arg()
+            + "ias_mps = 150.0 / 3.6\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.push_flight_control_state(0.0)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "taking"
+        assert _field(line, "fc_refuse_cause") is None
+
+    def test_the_mi24p_profile_has_no_lamp_to_monitor(self) -> None:
+        """No `sau_loss_arg` at all (the real, shipped Mi-24P profile,
+        never reconfigured here): a dark reading changes nothing --
+        there is no off switch for its SAU to lose."""
+        driver = (
+            "sau_lamp_raw = 0.0\n"
+            + "pilot_args.pitch = 0.5\n"
+            + "ap_parked = false\n"
+            + 'ap_seat = "pilot"\n'
+            + "flight_control.request_take(1, 0.0)\n"
+            + "flight_control.run_flight_control(0.1)\n"
+            + self._fly_dark_for(2.0)
+            + "flight_control.push_flight_control_state(2.1)\n"
+            + "print(sent_lines[#sent_lines])\n"
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active"
+        assert _field(line, "fc_release_reason") is None
 
 
 class TestReleaseClearsHeldGoalsAcrossRetake:
@@ -2379,6 +2766,605 @@ pilot_args.collective = 0.3
 """
 
 
+class TestFastWriteBiasTrim:
+    """A `write_bias_fast_axes` member (the Mi-8's pitch/roll) has its
+    write held at the captured take position while `fast_write_bias`
+    estimates the trim directly from how the argument tracks the write
+    through a known lag, rather than the ordinary slow learner's
+    `write_bias_tau_s`/`write_bias_settle_s` fit -- and is re-estimated
+    from the seed (never carried over) at every take, since the player
+    may have re-trimmed in between. The Mi-24P's profile has no `write_
+    bias_fast_axes` table, so this is a no-op for it; these tests
+    configure the fields directly on the harness's own `flight_profile.
+    ACTIVE` (same technique `TestPedalWriteBias` already uses for
+    `write_bias_seed`), on the `pitch` axis (scale=1, offset=0 on the
+    Mi-24P's own axis mapping -- the mechanism under test here is `write_
+    bias_fast_axes`, not the affine mapping `TestAffineAxisMapping`
+    already covers)."""
+
+    #: A mutable mechanical-offset plant for pitch, matching the sortie's
+    #: own evidence: the argument does not track the write continuously --
+    #: it jumps toward `written - mech_offset.value` in discrete steps
+    #: (`STEP_S` apart, DCS's own update rate for the readback, slower
+    #: than the ~140 Hz export frame), each step covering a fixed `K`
+    #: share of what is left (`k approx 0.69` per ~0.037 s step, the
+    #: flight's own fit). `mech_offset.value` is a table field (not a
+    #: plain local) so a driver can change the trim between two takes,
+    #: modelling a player who re-trims while parked.
+    _PLANT = """
+local mech_offset = { value = 0.1 }
+local STEP_S = 0.037
+local K = 0.69
+local plant_t = nil
+local function plant_step(t)
+    if plant_t == nil then
+        plant_t = t
+        return
+    end
+    while t - plant_t >= STEP_S do
+        plant_t = plant_t + STEP_S
+        local cmd = written[2001]
+        if cmd == nil then break end
+        local landed = cmd - mech_offset.value
+        pilot_args.pitch = landed + K * (pilot_args.pitch - landed)
+    end
+end
+local function fly(t0, seconds, hz)
+    local dt = 1.0 / hz
+    local t = t0
+    while t < t0 + seconds do
+        t = t + dt
+        flight_control.run_flight_control(t)
+        plant_step(t)
+    end
+    return t
+end
+flight_profile.ACTIVE.write_bias_fast_axes = { pitch = true }
+flight_profile.ACTIVE.write_bias_fast_hold_s = 0.3
+ap_parked = false
+ap_seat = "pilot"
+"""
+
+    def test_converges_within_the_window_far_faster_than_the_slow_learner_could(
+        self,
+    ) -> None:
+        driver = (
+            self._PLANT
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+fly(0.0, 0.5, 140.0)
+print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
+"""
+        )
+        bias = float(_run(driver)[0])
+        # The slow learner alone needs `write_bias_settle_s` (1.0 s) of
+        # steadiness before it even starts, so at 0.5 s it would still
+        # read exactly the seed (0.0, pitch has no `write_bias_seed`
+        # entry) -- this value being near the true 0.1 offset instead
+        # proves the fast path, not the slow one, resolved it. The
+        # synthetic plant is a pure geometric decay, so the fit is exact
+        # up to floating point.
+        assert abs(bias - 0.1) <= 0.01
+
+    def test_the_write_stays_pinned_while_the_hold_is_still_running(self) -> None:
+        """The handover itself: the write must not chase the drifting
+        argument while the take's own hold (`write_bias_fast_hold_s`) is
+        still running -- it stays at the take's own capture regardless of
+        how far along the estimate is."""
+        driver = (
+            self._PLANT
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local worst = 0.0
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 12 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+    worst = math.max(worst, math.abs(written[2001] - 0.2))
+end
+print(string.format("%.6f", worst))
+"""
+        )
+        worst = float(_run(driver)[0])
+        # 12 frames (~0.086 s) is well inside the 0.2 s hold -- the write
+        # never leaves the captured position by more than the ordinary
+        # output wobble.
+        assert worst <= 0.002, worst
+
+    def test_the_jolt_once_the_fit_releases_stays_well_under_the_offset(
+        self,
+    ) -> None:
+        """Once the fit resolves, the law starts from the measured stick
+        where it then is (still mid-settle) plus the fitted bias -- a
+        bounded, smoothly-shrinking tracking error as the argument
+        finishes settling, never the full offset sustained indefinitely
+        the way an unresolved bias would drive it (`command_for`'s own
+        `base.l = inp.l`/`base.s = inp.s` feedback)."""
+        driver = (
+            self._PLANT
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local worst = 0.0
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 140 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+    worst = math.max(worst, math.abs(written[2001] - 0.2))
+end
+print(string.format("%.6f", worst))
+"""
+        )
+        worst = float(_run(driver)[0])
+        # The true offset is 0.1 -- comfortably below it, not approaching
+        # or exceeding it (an unresolved/overshooting bias could do
+        # either).
+        assert worst <= 0.07, worst
+
+    def test_a_retrim_between_takes_is_not_carried_into_the_next_one(self) -> None:
+        driver = (
+            self._PLANT
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local t = fly(0.0, 1.0, 140.0)
+local bias_after_first = flight_control.debug_get_write_bias("pitch")
+flight_control.request_release(2)
+written = {}
+-- The player re-trims the other way while parked, then holds the stick
+-- at a fresh position before the next take.
+mech_offset.value = -0.15
+pilot_args.pitch = 0.3
+t = t + 0.1
+flight_control.request_take(3, t)
+flight_control.run_flight_control(t + 0.1)
+print(string.format("%.6f", bias_after_first))
+print(string.format("%.6f", written[2001]))
+"""
+        )
+        bias_after_first, second_take_write = (float(x) for x in _run(driver))
+        # The first take's own bias really did converge away from 0 --
+        # otherwise the second check below would pass trivially.
+        assert abs(bias_after_first - 0.1) <= 0.01
+        # The second take's very first write is bit-exact to the fresh
+        # capture (0.3) -- the stale 0.1 bias from the first take was
+        # reset to the seed (0.0), never added on top and jolting the
+        # stick away from where the player just re-trimmed it.
+        assert abs(second_take_write - 0.3) <= 0.0011
+
+    #: A scheduled replay of the flight's own trace shape: `-0.0159,
+    #: -0.1027, -0.1615, -0.2021, -0.2289, ... landed`, but with the
+    #: argument's own ~1e-4 flicker superimposed on every reading (at
+    #: rest and mid-settle alike) and one update missed (the value at
+    #: t=0.148 reflects two real steps' decay at once, not one) -- real
+    #: readings, not the clean, evenly spaced ones the other tests here
+    #: use. `pilot_args.roll`, CMD 2002.
+    _LANDED = -0.287
+    _X0 = -0.0159
+    _K = 0.69
+    #: (elapsed_s, cumulative real steps since the take) -- the jump from
+    #: 0.074 to 0.148 (two step periods) skips what would have been step
+    #: 3.
+    _SCHEDULE = (
+        (0.0, 0),
+        (0.037, 1),
+        (0.074, 2),
+        (0.148, 4),
+        (0.185, 5),
+        (0.222, 6),
+        (0.259, 7),
+    )
+
+    @classmethod
+    def _noisy_replay_driver(cls, offset: float) -> str:
+        landed = cls._X0 - offset
+        schedule = ", ".join(f"{{{t!r}, {n}}}" for t, n in cls._SCHEDULE)
+        return f"""
+local LANDED = {landed!r}
+local X0 = {cls._X0!r}
+local K = {cls._K!r}
+local SCHEDULE = {{ {schedule} }}
+local function real_value_at(elapsed)
+    local n = 0
+    for _, pair in ipairs(SCHEDULE) do
+        if elapsed >= pair[1] - 1e-9 then n = pair[2] end
+    end
+    return LANDED + (X0 - LANDED) * (K ^ n)
+end
+local flicker = 1
+local function noisy_value_at(elapsed)
+    flicker = -flicker
+    return real_value_at(elapsed) + flicker * 1e-4
+end
+flight_profile.ACTIVE.write_bias_fast_axes = {{ pitch = true }}
+flight_profile.ACTIVE.write_bias_fast_hold_s = 0.3
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = X0
+flight_control.request_take(1, 0.0)
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 60 do
+    t = t + dt
+    pilot_args.pitch = noisy_value_at(t)
+    flight_control.run_flight_control(t)
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
+"""
+
+    def test_the_flicker_and_a_skipped_update_still_resolve_the_real_offset(
+        self,
+    ) -> None:
+        offset = self._X0 - self._LANDED
+        driver = self._noisy_replay_driver(offset)
+        bias = float(_run(driver)[0])
+        # Neither the flicker (mistaken for real movement) nor the
+        # skipped update (an uneven gap) throws off the continuous
+        # estimate.
+        assert abs(bias - offset) <= 0.01, (offset, bias)
+
+    @pytest.mark.parametrize("offset", [0.05, -0.05, 0.1, -0.1, 0.27, -0.27])
+    def test_offsets_with_flicker_and_a_skipped_update(self, offset: float) -> None:
+        driver = self._noisy_replay_driver(offset)
+        bias = float(_run(driver)[0])
+        assert abs(bias - offset) <= 0.01, (offset, bias)
+
+    def test_the_mi24p_profile_has_no_fast_axes_so_the_slow_learner_alone_applies(
+        self,
+    ) -> None:
+        """No `_PLANT`'s profile overrides here -- the Mi-24P's own
+        shipped `flight_profile.lua` entry, unmodified. Within the fast
+        window's own 0.5 s a pedal offset (its one seeded axis) must
+        still read exactly its seed, the same as before this mechanism
+        existed -- `write_bias_fast_axes` being absent is a true no-op,
+        not merely untested."""
+        driver = """
+pilot_args.pedals = 0.15
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+for i = 1, 70 do
+    flight_control.run_flight_control(i * (1.0 / 140.0))
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias_pedals()))
+"""
+        lines = _run(driver)
+        assert abs(float(lines[0]) - _PEDAL_BIAS_SEED) <= 1e-6
+
+    def _configure_mi8(self) -> str:
+        """The shipped Mi-8 profile, unmodified -- `write_bias_fast_axes`
+        (pitch/roll) and `write_bias_fast_hold_s` (0.2) come from here;
+        no test-only override, so these tests exercise the real profile,
+        not a stand-in."""
+        return (
+            f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
+            '.PROFILES["Mi-8MT"]\n'
+            f'flight_control.configure(dofile("{_MI8MT_PROFILE_LUA.as_posix()}"))\n'
+        )
+
+    #: A two-axis extension of `_PLANT`'s own geometric decay, `K`/`STEP_S`
+    #: unchanged, for the real Mi-8 profile's own two fast axes (`_PLANT`
+    #: itself only ever modelled pitch -- left alone, every other test
+    #: here depends on that shape exactly).
+    _TWO_AXIS_PLANT = """
+local mech_offset = { pitch = __TRIM_PITCH__, roll = __TRIM_ROLL__ }
+local STEP_S = 0.037
+local K = 0.69
+local plant_t = nil
+local function plant_step(t)
+    if plant_t == nil then
+        plant_t = t
+        return
+    end
+    while t - plant_t >= STEP_S do
+        plant_t = plant_t + STEP_S
+        for _, axis in ipairs({ "pitch", "roll" }) do
+            local cmd = written[axis == "pitch" and 2001 or 2002]
+            if cmd ~= nil then
+                local landed = cmd - mech_offset[axis]
+                pilot_args[axis] = landed + K * (pilot_args[axis] - landed)
+            end
+        end
+    end
+end
+local function fly(t0, seconds, hz)
+    local dt = 1.0 / hz
+    local t = t0
+    while t < t0 + seconds do
+        t = t + dt
+        flight_control.run_flight_control(t)
+        plant_step(t)
+    end
+    return t
+end
+ap_parked = false
+ap_seat = "pilot"
+"""
+
+    @pytest.mark.parametrize("offset", [0.0, 0.1, -0.1, 0.27, -0.27, 0.46, -0.46])
+    def test_plausible_real_trims_on_both_axes_never_trip_the_take_guard(
+        self, offset: float
+    ) -> None:
+        """Plausible real trims, both signs, both axes at once (a round
+        trim rarely lands on one axis alone), up to 0.46 (a real flight's
+        own roll trim) -- none of these may ever exceed `write_bias_
+        bound` and trip `command_for`'s hand-back."""
+        driver = (
+            self._configure_mi8()
+            + self._TWO_AXIS_PLANT.replace("__TRIM_PITCH__", repr(offset)).replace(
+                "__TRIM_ROLL__", repr(offset)
+            )
+            + """
+pilot_args.pitch = 0.2
+pilot_args.roll = 0.2
+flight_control.request_take(1, 0.0)
+local t = fly(0.0, 2.0, 140.0)
+flight_control.push_flight_control_state(t + 0.01)
+print(sent_lines[#sent_lines])
+print(string.format("%.6f %.6f", flight_control.debug_get_write_bias("pitch"),
+    flight_control.debug_get_write_bias("roll")))
+"""
+        )
+        lines = _run(driver)
+        assert _field(lines[0], "fc_mode") == "active", (offset, lines[0])
+        assert _field(lines[0], "fc_release_reason") is None, (offset, lines[0])
+        bias_pitch, bias_roll = (float(x) for x in lines[1].split())
+        # A larger magnitude leaves a little more of the estimate's own
+        # small model-mismatch residual outstanding at 2 s too.
+        tol = 0.02 if abs(offset) < 0.4 else 0.025
+        assert abs(bias_pitch - offset) <= tol, (offset, bias_pitch)
+        assert abs(bias_roll - offset) <= tol, (offset, bias_roll)
+
+    def test_a_small_retrim_mid_flight_after_the_hold_has_released_is_absorbed(
+        self,
+    ) -> None:
+        """A trim change in flight is absorbed into the continuous
+        estimate, not handed back -- design item 4: here, a further
+        small re-trim (0.1 to 0.2, still comfortably under `write_bias_
+        bound`) well after the take's own hold has released. A re-trim
+        large enough to exceed the bound DOES hand back by the same
+        single check: see `test_flight_control_mi8_trim_reset_lua.py`."""
+        driver = (
+            self._configure_mi8()
+            + self._TWO_AXIS_PLANT.replace("__TRIM_PITCH__", "0.1").replace(
+                "__TRIM_ROLL__", "0.1"
+            )
+            + """
+pilot_args.pitch = 0.2
+pilot_args.roll = 0.2
+flight_control.request_take(1, 0.0)
+local t = fly(0.0, 1.0, 140.0)
+-- A further small re-trim while still flying, well past the take's own
+-- hold -- the continuous estimate just tracks it, same as any ordinary
+-- slow re-trim.
+mech_offset.pitch = 0.2
+mech_offset.roll = 0.2
+t = fly(t, 4.0, 140.0)
+flight_control.push_flight_control_state(t + 0.01)
+print(sent_lines[#sent_lines])
+"""
+        )
+        line = _run(driver)[0]
+        assert _field(line, "fc_mode") == "active", line
+        assert _field(line, "fc_release_reason") is None, line
+
+    def test_a_rate_limited_stick_over_a_long_distance_hands_back_within_a_bounded_jolt(
+        self,
+    ) -> None:
+        """A rate-limited stick moving a long, genuinely mechanical
+        distance -- never settling near any real trim -- is not the
+        lag-plus-constant-trim model `fast_write_bias` assumes. The take's
+        own hold (0.2 s) releases before the estimate has grown past
+        `write_bias_bound`, so the write briefly follows it; hand-back
+        (`handback_trim`) still arrives soon after and the write-side
+        jolt in between stays well under the bound itself -- the real
+        trade of simplicity for the two-point fit this replaced, which
+        never committed at all here."""
+        driver = (
+            self._configure_mi8()
+            + """
+local TARGET = -5.0
+local RATE = 1.4
+local STEP_S = 0.037
+local plant_t = nil
+local function plant_step(t)
+    if plant_t == nil then
+        plant_t = t
+        return
+    end
+    while t - plant_t >= STEP_S do
+        plant_t = plant_t + STEP_S
+        local cmd = written[2001]
+        if cmd == nil then break end
+        local target_arg = cmd - TARGET
+        local diff = target_arg - pilot_args.pitch
+        local step = math.min(math.abs(diff), RATE * STEP_S)
+        pilot_args.pitch = pilot_args.pitch + step * (diff >= 0.0 and 1.0 or -1.0)
+    end
+end
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = 0.0
+pilot_args.roll = 0.0
+flight_control.request_take(1, 0.0)
+local worst_pin_break, pin = 0.0, nil
+local handback_t = nil
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 100 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+    if pin == nil then
+        pin = written[2001]
+    else
+        worst_pin_break = math.max(worst_pin_break, math.abs(written[2001] - pin))
+    end
+    flight_control.push_flight_control_state(t + 0.001)
+    if handback_t == nil and sent_lines[#sent_lines]:find('"fc_mode":"off"') then
+        handback_t = t
+    end
+end
+print(string.format("%s %.6f", tostring(handback_t), worst_pin_break))
+"""
+        )
+        handback_t_text, worst_pin_break_text = _run(driver)[0].split()
+        assert handback_t_text != "nil", "never handed back"
+        # The old design's own ceiling (`write_bias_fast_hold_s`, 0.3 s)
+        # plus a little margin for the estimate to cross the bound once
+        # the write is briefly following the stick.
+        assert float(handback_t_text) <= 0.5, handback_t_text
+        assert float(worst_pin_break_text) <= 0.3, worst_pin_break_text
+
+    def test_a_live_committed_bias_does_not_corrupt_its_own_estimate(self) -> None:
+        """Design item 2's own bench: `fast_write_bias` reads `fc_last_
+        command`, what was actually written -- once the estimate starts
+        committing (`write_bias_fast_commit_eps`), that write itself
+        changes, several times before this converges (checked here, not
+        assumed). The estimate still lands on the true offset: `samples.
+        lag` and the real argument answer to the identical written
+        history, whatever this function chose to make of it, so their
+        difference stays the trim regardless (the module-level comment's
+        own derivation)."""
+        driver = (
+            self._PLANT.replace("value = 0.1", "value = 0.46")
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local seen, writes = {}, 0
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 140 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+    local w = written[2001]
+    if w ~= nil and seen[w] == nil then
+        seen[w] = true
+        writes = writes + 1
+    end
+end
+print(string.format("%d %.6f", writes, flight_control.debug_get_write_bias("pitch")))
+"""
+        )
+        writes_text, bias_text = _run(driver)[0].split()
+        # More than one write value proves the estimate really did feed
+        # back into what `fast_write_bias` itself reads next frame.
+        assert int(writes_text) > 1, writes_text
+        assert abs(float(bias_text) - 0.46) <= 0.02, bias_text
+
+    #: A continuous first-order-lag plant, `plant_tau` set independently
+    #: of the estimator's own `FAST_BIAS_TAU_S` (0.1 s) -- for the
+    #: robustness checks below, not the flight-fitted geometric-decay
+    #: `_PLANT` the rest of this class uses.
+    @staticmethod
+    def _lag_plant(plant_tau: float, offset: float, x0: float) -> str:
+        return f"""
+local plant_tau = {plant_tau!r}
+local plant_arg = {x0!r}
+local function plant_step(dt)
+    local cmd = written[2001]
+    if cmd == nil then return end
+    local target = cmd - {offset!r}
+    local k = math.min(1.0, dt / plant_tau)
+    plant_arg = plant_arg + k * (target - plant_arg)
+    pilot_args.pitch = plant_arg
+end
+flight_profile.ACTIVE.write_bias_fast_axes = {{ pitch = true }}
+ap_parked = false
+ap_seat = "pilot"
+"""
+
+    @pytest.mark.parametrize("plant_tau", [0.07, 0.15])
+    def test_a_plant_lag_away_from_the_estimators_own_tau_still_resolves(
+        self, plant_tau: float
+    ) -> None:
+        """Robustness (design's own "consider"): the estimator always
+        assumes `FAST_BIAS_TAU_S` (0.1 s); a plant that actually settles
+        faster (0.07 s) or slower (0.15 s) is still within the acceptance
+        window's own tolerance by 2 s."""
+        driver = (
+            self._lag_plant(plant_tau, 0.27, 0.2)
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 280 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(dt)
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
+"""
+        )
+        bias = float(_run(driver)[0])
+        assert abs(bias - 0.27) <= 0.03, bias
+
+    def test_irregular_frame_spacing_still_resolves(self) -> None:
+        """Robustness: real export frames are not evenly spaced (5 to
+        50 ms here, cycling), not the fixed 140 Hz every other test in
+        this class uses."""
+        driver = (
+            self._lag_plant(0.1, 0.27, 0.2)
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local dts = { 0.005, 0.05, 0.012, 0.03, 0.008, 0.02, 0.05, 0.015 }
+local t = 0.0
+for i = 1, 200 do
+    local dt = dts[((i - 1) % #dts) + 1]
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(dt)
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
+"""
+        )
+        bias = float(_run(driver)[0])
+        assert abs(bias - 0.27) <= 0.03, bias
+
+    def test_a_stick_reading_updated_only_every_few_frames_still_resolves(
+        self,
+    ) -> None:
+        """Robustness: the real traces' own argument readback updates
+        only every 2 to 8 export frames, not every one -- held stale in
+        between (cycling through that range here) rather than read
+        fresh."""
+        driver = (
+            self._lag_plant(0.1, 0.27, 0.2)
+            + """
+pilot_args.pitch = 0.2
+flight_control.request_take(1, 0.0)
+local holds = { 2, 3, 4, 5, 6, 7, 8 }
+local hi, remaining, stale = 1, 0, 0.2
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, 280 do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(dt)
+    if remaining <= 0 then
+        stale = pilot_args.pitch
+        hi = (hi % #holds) + 1
+        remaining = holds[hi]
+    end
+    remaining = remaining - 1
+    pilot_args.pitch = stale
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias("pitch")))
+"""
+        )
+        bias = float(_run(driver)[0])
+        assert abs(bias - 0.27) <= 0.03, bias
+
+
 class TestPedalWriteBias:
     """Debug-2026-11-24c, finding 1: the in-flight pedal write lands 0.32
     left of the command. The output stage writes `intended + bias`,
@@ -2652,6 +3638,135 @@ print(string.format("%.6f", written[2001]))
 """
         written_pitch = float(_run(driver)[0])
         assert abs(written_pitch - 0.23) <= 0.0011
+
+
+class TestMi8DirectionChain:
+    """BL-21 stage 2f: the whole chain argument -> command (the affine
+    map, point 2) -> law -> command -> `LoSetCommand`, for the Mi-8's
+    own shipped files (`profiles/mi-8mt.lua`, `flight_profile.lua`'s
+    `PROFILES["Mi-8MT"]`) -- "a wrong sign here is the worst failure of
+    this feature." The capture/write mapping for all four axes (the
+    collective's affine scale/offset is the one place the Mi-8 truly
+    differs from a bare sign); the closed loop for collective and pitch
+    (same assertions `TestCollectiveLawDirection`/`TestPitchLawDirection`
+    make for the Mi-24P -- `LAW_DIR`/`SIGN` are carried unchanged,
+    "signs match the Mi-24P's")."""
+
+    _CMD: ClassVar[dict[str, int]] = {
+        "pitch": 2001,
+        "roll": 2002,
+        "pedals": 2003,
+        "collective": 2087,
+    }
+
+    def _configure_mi8(self) -> str:
+        return (
+            f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
+            '.PROFILES["Mi-8MT"]\n'
+            f'flight_control.configure(dofile("{_MI8MT_PROFILE_LUA.as_posix()}"))\n'
+        )
+
+    def test_capture_is_bit_exact_on_every_axis_with_the_real_profile(self) -> None:
+        """The shipped `mode1_axes` numbers themselves (not a synthetic
+        affine pair): pitch/roll/pedals a bare sign (argument ==
+        +-command), collective the affine `command = 1 - 2*argument`."""
+        cases = {
+            "pitch": (0.23, 0.23),
+            "roll": (-0.31, -0.31),
+            "pedals": (0.18, -0.18),
+            "collective": (0.4, 1.0 - 2.0 * 0.4),
+        }
+        for axis, (arg, expected) in cases.items():
+            driver = (
+                self._configure_mi8()
+                + f"pilot_args.{axis} = {arg}\n"
+                + "ap_parked = false\n"
+                + 'ap_seat = "pilot"\n'
+                + "flight_control.request_take(1, 0.0)\n"
+                + "flight_control.run_flight_control(0.1)\n"
+                + f'print(string.format("%.6f", written[{self._CMD[axis]}]))\n'
+            )
+            lines = _run(driver)
+            assert abs(float(lines[0]) - expected) <= 0.0011, (
+                f"axis={axis} arg={arg}: expected {expected}, wrote {lines[0]}"
+            )
+
+    def test_a_climb_raises_the_collective(self) -> None:
+        """Mirrors `TestCollectiveLawDirection` for the Mi-24P: the
+        law's collective is positive = up (`LAW_DIR`), command 2087
+        positive = down (the affine map's own sign, `scale.collective
+        = -2.0`). A height goal above him raises the collective, so the
+        written command falls."""
+        driver = (
+            self._configure_mi8()
+            + """
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = 0.1
+pilot_args.collective = 0.3
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.0)
+local c0 = written[2087]
+set_desired(2, { alt_m = 300.0, alt_ref = "agl" })
+local t = 0.0
+for _ = 1, 5 * 60 do
+    t = t + 1.0 / 60.0
+    flight_control.run_flight_control(t)
+end
+print(string.format("%.6f %.6f", c0, written[2087]))
+"""
+        )
+        c0, c1 = (float(x) for x in _run(driver)[0].split())
+        assert c1 < c0 - 0.05, (c0, c1)
+
+    def test_a_descent_lowers_the_collective(self) -> None:
+        driver = (
+            self._configure_mi8()
+            + """
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = 0.1
+pilot_args.collective = 0.3
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.0)
+local c0 = written[2087]
+set_desired(2, { alt_m = 100.0, alt_ref = "agl" })
+local t = 0.0
+for _ = 1, 5 * 60 do
+    t = t + 1.0 / 60.0
+    flight_control.run_flight_control(t)
+end
+print(string.format("%.6f %.6f", c0, written[2087]))
+"""
+        )
+        c0, c1 = (float(x) for x in _run(driver)[0].split())
+        assert c1 > c0 + 0.05, (c0, c1)
+
+    def test_slowing_down_raises_the_written_pitch(self) -> None:
+        """Mirrors `TestPitchLawDirection` for the Mi-24P: command 2001
+        positive is nose up. Slowing down raises the nose, so the
+        written command rises."""
+        driver = (
+            self._configure_mi8()
+            + """
+ap_parked = false
+ap_seat = "pilot"
+pilot_args.pitch = 0.1
+pilot_args.collective = 0.3
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.0)
+local p0 = written[2001]
+set_desired(2, { ias_kmh = 100.0 })
+local t = 0.0
+for _ = 1, 5 * 60 do
+    t = t + 1.0 / 60.0
+    flight_control.run_flight_control(t)
+end
+print(string.format("%.6f %.6f", p0, written[2001]))
+"""
+        )
+        p0, p1 = (float(x) for x in _run(driver)[0].split())
+        assert p1 > p0 + 0.05, (p0, p1)
 
 
 class TestLawHzScheduling:
@@ -2958,6 +4073,63 @@ end
         assert values["alt_ref"] == "agl" and values["tf_mode"] in ("follow", "hold")
 
 
+class TestSauLampTraceFields:
+    """BL-21 stage 2f review, point 7: `sau_lamp`/`sau_bright` are
+    appended to the trace line only for an aircraft whose profile names
+    `sau_loss_arg` (the Mi-8); the Mi-24P's own line, no such field,
+    must stay exactly as it was."""
+
+    _TRACE_PATCHES: ClassVar[dict[str, str]] = {
+        "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+            "local FLIGHT_TRACE_ENABLED = true"
+        ),
+        "flight_trace_log(format_trace_line(": "print(format_trace_line(",
+    }
+
+    def _configure_mi8(self) -> str:
+        return (
+            f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
+            '.PROFILES["Mi-8MT"]\n'
+            f'flight_control.configure(dofile("{_MI8MT_PROFILE_LUA.as_posix()}"))\n'
+        )
+
+    @staticmethod
+    def _trace_lines(lines: list[str]) -> list[str]:
+        trace = [line for line in lines if line.startswith("t=")]
+        assert trace, f"no trace lines printed: {lines[:5]!r}"
+        return trace
+
+    def test_mi8_line_carries_the_lamp_and_its_brightness(self) -> None:
+        driver = (
+            self._configure_mi8()
+            + """
+sau_lamp_raw = 1.0
+sau_bright_raw = 0.8
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.1)
+"""
+        )
+        lines = _run(driver, patches=self._TRACE_PATCHES)
+        line = self._trace_lines(lines)[-1]
+        assert " sau_lamp=1.0000 sau_bright=0.8000" in line, line
+
+    def test_mi24p_line_has_no_lamp_fields_at_all(self) -> None:
+        """The default harness preamble already configures the Mi-24P's
+        profile (no `sau_loss_arg`); its trace line must not gain
+        `sau_lamp`/`sau_bright` tokens from this change."""
+        driver = """
+ap_parked = false
+ap_seat = "pilot"
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.1)
+"""
+        lines = _run(driver, patches=self._TRACE_PATCHES)
+        line = self._trace_lines(lines)[-1]
+        assert "sau_lamp" not in line and "sau_bright" not in line, line
+
+
 def test_file_parses_without_a_lua_interpreter_too() -> None:
     """`luac5.1 -p` sanity, independent of whether a runtime interpreter
     is on `PATH` -- mirrors `test_dcs_export_lua_syntax.py`'s own check,
@@ -3053,3 +4225,230 @@ print(string.format("%.9f", flight_control.debug_get_write_bias_pedals()))
         )
         before, after = (float(x) for x in _run(driver))
         assert abs(after - before) < 1e-9, (before, after)
+
+
+class TestMi8IdenticalSeatArgsAreAlwaysReadable:
+    """BL-21 stage 3 defect 1 (2026-12-29 sortie feedback, "Found before
+    the take"/"Defects found"): the Mi-8's two seats read the identical
+    cockpit args (`profiles/mi-8mt.lua`'s own "one measured control-
+    position set ... reused for both seats"), so `axis_magnitude("pilot")`
+    and `axis_magnitude("operator")` are always equal -- "both live" can
+    never be a real cross-fade there, only the same read sampled twice.
+    Before the fix, `update_live_seat_tracking`/`active_read_seat` read
+    this as a permanent cross-fade (`fc_live_state == "both"`): the
+    per-frame measured control fell back to the law's own last write
+    instead of the real argument, and the write-bias learner (gated on
+    `active_read_seat() ~= nil`) never ran at all."""
+
+    def _configure_mi8(self) -> str:
+        return (
+            f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
+            '.PROFILES["Mi-8MT"]\n'
+            f'flight_control.configure(dofile("{_MI8MT_PROFILE_LUA.as_posix()}"))\n'
+        )
+
+    _TRACE_PATCHES: ClassVar[dict[str, str]] = {
+        "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+            "local FLIGHT_TRACE_ENABLED = true"
+        ),
+        "flight_trace_log(format_trace_line(": "print(format_trace_line(",
+    }
+
+    def test_the_measured_control_tracks_the_real_argument_not_the_last_write(
+        self,
+    ) -> None:
+        driver = (
+            self._configure_mi8()
+            + """
+pilot_args.roll = 0.2
+flight_control.request_take(1, 0.0)
+flight_control.run_flight_control(0.1)
+-- DCS adds the player's own trim to the write (sortie 2026-12-29): the
+-- argument settles somewhere else entirely, never touched by this
+-- driver again -- a stand-in for the trim, not a movement Petrovich's
+-- own law commanded.
+pilot_args.roll = -0.07
+for i = 1, 20 do
+    flight_control.run_flight_control(0.1 + i * (1.0 / 140.0))
+end
+"""
+        )
+        lines = _run(driver, patches=self._TRACE_PATCHES)
+        trace = [line for line in lines if line.startswith("t=")]
+        assert trace, lines[:5]
+        match = re.search(r" ck_r=(\S+)", trace[-1])
+        assert match is not None, trace[-1]
+        ck_r = float(match.group(1))
+        # The live argument (-0.07) once the estimator has re-sampled it,
+        # never the frozen take-frame write (0.2) the defect reads
+        # forever once both "live" states look identical.
+        assert abs(ck_r - (-0.07)) <= 1e-3, trace[-1]
+
+
+class TestMi8TrimHandover:
+    """BL-21 stage 3 defect 2 (2026-12-29 sortie feedback), end to end on
+    the real Mi-8 profile (both defects together, as flown): a stand-in
+    cockpit that adds a constant trim to every write, settling first
+    order the way the flight's own data fit it (k approx 0.69 per
+    ~0.037 s step -- `TestFastWriteBiasTrim._PLANT`'s own evidence),
+    both seats reading the identical argument (defect 1; `profiles/
+    mi-8mt.lua`'s own pilot/operator identity needs no special-casing
+    here, `_configure_mi8` loads it as shipped). A representative sample
+    of real offsets (0, +-0.05, +-0.1, +-0.27 -- the largest real trim
+    actually flown was later found to be 0.46 on roll, see
+    `TestFastWriteBiasTrim`) and a re-trim between takes."""
+
+    def _configure_mi8(self) -> str:
+        return (
+            f'flight_profile.ACTIVE = dofile("{_FLIGHT_PROFILE_LUA.as_posix()}")'
+            '.PROFILES["Mi-8MT"]\n'
+            f'flight_control.configure(dofile("{_MI8MT_PROFILE_LUA.as_posix()}"))\n'
+        )
+
+    _TRACE_PATCHES: ClassVar[dict[str, str]] = {
+        "local FLIGHT_TRACE_ENABLED = flight_trace_ok and flight_trace_check == true": (
+            "local FLIGHT_TRACE_ENABLED = true"
+        ),
+        "flight_trace_log(format_trace_line(": "print(format_trace_line(",
+    }
+
+    #: The roll plant (CMD 2002, SIGN.roll/scale/offset all identity on
+    #: the Mi-8), parametrized by `offset` (a mutable table field,
+    #: `mech_offset.value`, so a driver can re-trim between takes) and
+    #: `start` (the take's own captured stick position).
+    @staticmethod
+    def _plant(offset: float, start: float) -> str:
+        return f"""
+local mech_offset = {{ value = {offset!r} }}
+local STEP_S = 0.037
+local K = 0.69
+local plant_t = nil
+local function plant_step(t)
+    if plant_t == nil then
+        plant_t = t
+        return
+    end
+    while t - plant_t >= STEP_S do
+        plant_t = plant_t + STEP_S
+        local cmd = written[2002]
+        if cmd == nil then break end
+        local landed = cmd - mech_offset.value
+        pilot_args.roll = landed + K * (pilot_args.roll - landed)
+    end
+end
+local function fly(t0, seconds, hz)
+    local dt = 1.0 / hz
+    local t = t0
+    while t < t0 + seconds do
+        t = t + dt
+        flight_control.run_flight_control(t)
+        plant_step(t)
+    end
+    return t
+end
+pilot_args.roll = {start!r}
+"""
+
+    #: The handover window this class checks against: 0.3 s at 140 Hz,
+    #: longer than the Mi-8 profile's `write_bias_fast_hold_s`. Past this, the real one_law's own bank/heading hold
+    #: (not this mechanism) is free to move the roll command for reasons
+    #: that have nothing to do with the trim jolt -- out of scope here.
+    _HANDOVER_FRAMES = 42
+
+    @pytest.mark.parametrize("offset", [0.0, 0.05, -0.05, 0.1, -0.1, 0.27, -0.27])
+    def test_offsets(self, offset: float) -> None:
+        driver = (
+            self._configure_mi8()
+            + self._plant(offset, 0.2)
+            + f"""
+flight_control.request_take(1, 0.0)
+local worst = 0.0
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, {self._HANDOVER_FRAMES} do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+    worst = math.max(worst, math.abs(written[2002] - 0.2))
+end
+print(string.format("%.6f", flight_control.debug_get_write_bias("roll")))
+print(string.format("%.6f", worst))
+"""
+        )
+        bias, worst = (float(x) for x in _run(driver))
+        # The estimate lands close to the real offset within the
+        # handover window -- a little further off at the larger
+        # magnitudes (measured: 0.0225 at 0.27), the estimator's own
+        # take-time safety margin trading a little accuracy this early
+        # for never mistaking an early reading for the whole trim (see
+        # `fast_write_bias`'s own comment).
+        assert abs(bias - offset) <= 0.03, (offset, bias)
+        # The largest departure from the captured take position, inside
+        # that same window, never reaches the offset itself -- bounded,
+        # not sustained or amplified by the handover (an unresolved
+        # bias, by contrast, drives the write to chase the argument
+        # without limit -- `command_for`'s own `base.l = inp.l`
+        # feedback).
+        assert worst <= abs(offset) + 0.03, (offset, worst, bias)
+
+    def test_measured_control_matches_the_real_argument_through_the_handover(
+        self,
+    ) -> None:
+        driver = (
+            self._configure_mi8()
+            + self._plant(0.27, 0.2)
+            + f"""
+flight_control.request_take(1, 0.0)
+local dt = 1.0 / 140.0
+local t = 0.0
+for i = 1, {self._HANDOVER_FRAMES} do
+    t = t + dt
+    flight_control.run_flight_control(t)
+    plant_step(t)
+end
+"""
+        )
+        lines = _run(driver, patches=self._TRACE_PATCHES)
+        trace = [line for line in lines if line.startswith("t=")]
+        assert trace, lines[:5]
+        match = re.search(r" ck_r=(\S+)", trace[-1])
+        assert match is not None, trace[-1]
+        ck_r = float(match.group(1))
+        # Re-derive the argument the trace line itself was generated
+        # from, the same way (a180/a181/.../.-named raw-arg fields are
+        # trace-only diagnostics, not a stable read for a test, so the
+        # bare roll arg is re-read via `debug_get_write_bias`'s sibling
+        # accessor instead): `ck_r` is the measured control, `AXIS_SCALE.
+        # roll`/`AXIS_OFFSET.roll` are identity on the Mi-8, so `ck_r`
+        # must equal the real argument, never a frozen write.
+        match_a181 = re.search(r" a181=(\S+)", trace[-1])
+        assert match_a181 is not None, trace[-1]
+        assert abs(ck_r - float(match_a181.group(1))) <= 1e-3, trace[-1]
+
+    def test_a_retrim_between_takes_is_not_carried_into_the_next_one(self) -> None:
+        driver = (
+            self._configure_mi8()
+            + self._plant(0.1, 0.2)
+            + """
+flight_control.request_take(1, 0.0)
+local t = fly(0.0, 1.0, 140.0)
+local bias_after_first = flight_control.debug_get_write_bias("roll")
+flight_control.request_release(2)
+written = {}
+-- The player re-trims the other way while parked, then holds the stick
+-- at a fresh position before the next take.
+mech_offset.value = -0.15
+pilot_args.roll = 0.3
+t = t + 0.1
+flight_control.request_take(3, t)
+flight_control.run_flight_control(t + 0.1)
+print(string.format("%.6f", bias_after_first))
+print(string.format("%.6f", written[2002]))
+"""
+        )
+        bias_after_first, second_take_write = (float(x) for x in _run(driver))
+        assert abs(bias_after_first - 0.1) <= 0.02
+        # The second take's very first write is bit-exact to the fresh
+        # capture (0.3) -- the stale bias from the first take, and the
+        # samples it was fitted from, do not survive the retake.
+        assert abs(second_take_write - 0.3) <= 0.0011

@@ -78,10 +78,13 @@ local SEAT_ARGS = nil
 -- Slip-ball ADI draw args per seat (read-only, same class as `SEAT_ARGS`
 -- above -- a gauge, never written). Sourced from `DCS-Skunkworks/dcs-bios`
 -- (`aircraft-layer/research/2026-11-20-slip-ball-recon.md` finding (b)),
--- not cross-checked against this project's own installed tree. A
--- calibration readout: the values below feed only the status line, never
--- `law_*`; sign/scale is unmeasured.
+-- not cross-checked against this project's own installed tree. The pilot's
+-- feeds the estimator and the status line, the operator's the latter only.
 local SLIP_BALL_ARGS = nil
+-- The gauge's direction in the law's terms: + with + sideslip (`mode1_axes.
+-- slip_ball_sign`, 1 when absent). The law teaches its rest sideslip from
+-- the ball, so a reversed gauge runs the pedals away.
+local SLIP_BALL_SIGN = 1.0
 
 -- DCS control functions (`Scripts/Export.lua`, `iCommandPlane*`) -- the
 -- actual write channel, confirmed against the user's own DCS binding
@@ -95,6 +98,26 @@ local CMD = nil
 -- (module header); pitch = 1.0 is stick aft/nose up (see `LAW_DIR`); roll
 -- is unmeasured.
 local SIGN = nil
+
+-- command = AXIS_SCALE[axis] * captured-arg + AXIS_OFFSET[axis] -- the
+-- affine form every `SIGN`-mapped arg->command conversion actually uses
+-- (BL-21 stage 3, point 2): `SIGN` alone is a ±1 multiplier with no
+-- offset, which cannot express the Mi-8 collective's `argument = -0.5 *
+-- command + 0.5` (so `command = -2 * argument + 1`). `configure` below
+-- defaults `AXIS_SCALE[axis]` to `SIGN[axis]` and `AXIS_OFFSET[axis]` to
+-- `0.0` per axis when a profile has no `mode1_axes.scale`/`.offset`
+-- entry for it -- the Mi-24P's profile has neither, so every axis here
+-- reduces to the old `SIGN[axis] * arg` exactly, bit-for-bit. Every site
+-- that used to read `SIGN[axis] * arg` (capture, the estimator's
+-- measured-control read, the write-bias learner, the pedal-ceiling
+-- gate) reads `AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis]` instead.
+local AXIS_SCALE = nil
+local AXIS_OFFSET = nil
+
+-- True once every enabled axis's pilot/operator seat args are the same
+-- number (`configure`); `nil` until a complete `mode1_axes` is
+-- configured, same lifecycle as `AXIS_SCALE`/`AXIS_OFFSET`.
+local SAME_SEAT_ARGS = nil
 
 -- The law's own axis directions, against the command domain above:
 -- `law value = LAW_DIR[axis] * command`, and back again on output
@@ -282,6 +305,44 @@ local ENGINE_RPM_ARG_PILOT_R = nil
 local ENGINE_RPM_DUMMY_PCT = 100.0
 local ENGINE_RPM_ARG_SCALE_MAX_PCT = nil -- calibrated, same scale as rotor's
 
+-- BL-21 stage 3, point 6: the SAU pitch/roll ON lamp's own draw
+-- argument (`lamp_AP_pitch_roll_on`, ED's `Devices_specs/MainPanel/
+-- lamps.lua`; 783 on the Mi-8, confirmed from the cockpit -- lit
+-- exactly when the SAU pitch and bank channels are on). Optional:
+-- `nil` for every aircraft that does not set `mode1_axes.sau_loss_arg`
+-- (the Mi-24P -- SAU pitch and bank there have no off switch to lose,
+-- so there is nothing to monitor), in which case `check_sau_loss`
+-- below is always a no-op and `check_unpark_preconditions` never
+-- refuses on it.
+local SAU_LOSS_ARG = nil
+-- The lamp's own brightness knob, logged alongside it (BL-21 stage 2f
+-- review, point 7) when the profile names one; `nil` on an aircraft
+-- without the lamp, same posture as `SAU_LOSS_ARG`.
+local SAU_BRIGHTNESS_ARG = nil
+-- The lamp's brightness knob (argument 870) is probably a float scale,
+-- so above-zero (allowing for floating-point noise) counts as lit, not
+-- only a full reading.
+local SAU_LAMP_LIT_EPSILON = 0.01
+-- How long the lamp must read continuously dark before it is trusted as
+-- a genuine SAU power loss rather than a flicker.
+local SAU_LAMP_DARK_HANDBACK_S = 0.5
+
+-- The lamp's raw reading, or `nil` for "no lamp on this aircraft" and
+-- for a failed/NaN `get_argument_value` alike -- the one read both
+-- `check_unpark_preconditions` (the take-time refusal, P6) and
+-- `check_sau_loss` (the live debounce) share, defined this early so
+-- the take-time check below can call it.
+local function read_sau_lamp_raw()
+    if SAU_LOSS_ARG == nil then
+        return nil
+    end
+    local raw = safe_call(function() return GetDevice(0):get_argument_value(SAU_LOSS_ARG) end)
+    if type(raw) ~= "number" or raw ~= raw then
+        return nil
+    end
+    return raw
+end
+
 -- Binds this aircraft's Mode 1 axis mapping from its profile
 -- (`profiles/<type>.lua` `mode1_axes`), called by `aircraft.lua` on
 -- resolve and reset (BL-18). Without one every axis-mapping local is
@@ -295,6 +356,7 @@ local function configure(profile)
     local engine = ax.engine_rpm_args or {}
     SEAT_ARGS = ax.seat_args
     SLIP_BALL_ARGS = ax.slip_ball_args
+    SLIP_BALL_SIGN = ax.slip_ball_sign or 1.0
     CMD = ax.cmd
     SIGN = ax.sign
     LAW_DIR = ax.law_dir
@@ -313,9 +375,44 @@ local function configure(profile)
                 .. tostring(profile.type) .. " profile; Mode 1 off")
         end
         SEAT_ARGS, SLIP_BALL_ARGS, CMD, SIGN, LAW_DIR, FC_AXES_ENABLED = nil, nil, nil, nil, nil, nil
+        AXIS_SCALE, AXIS_OFFSET = nil, nil
+        SAME_SEAT_ARGS = nil
         ROTOR_RPM_ARG_PILOT, ROTOR_RPM_ARG_SCALE_MAX_PCT = nil, nil
         ENGINE_RPM_ARG_PILOT_L, ENGINE_RPM_ARG_PILOT_R, ENGINE_RPM_ARG_SCALE_MAX_PCT = nil, nil, nil
+        SAU_LOSS_ARG = nil
+        SAU_BRIGHTNESS_ARG = nil
+        return
     end
+    -- `AXIS_SCALE`/`AXIS_OFFSET` (point 2): per axis, the profile's own
+    -- `mode1_axes.scale`/`.offset` entry when present, else `SIGN[axis]`/
+    -- `0.0` -- the Mi-24P's profile has neither table, so every axis here
+    -- is exactly `SIGN[axis]`/`0.0`, unchanged.
+    local scale_tbl = type(ax.scale) == "table" and ax.scale or {}
+    local offset_tbl = type(ax.offset) == "table" and ax.offset or {}
+    AXIS_SCALE, AXIS_OFFSET = {}, {}
+    for axis, s in pairs(SIGN) do
+        AXIS_SCALE[axis] = scale_tbl[axis] or s
+        AXIS_OFFSET[axis] = offset_tbl[axis] or 0.0
+    end
+    -- True when every enabled axis's pilot/operator cockpit args are the
+    -- literal same read (the Mi-8: one physical control set) -- "both
+    -- seats read live" is then the same read sampled twice, never a real
+    -- cross-fade. The Mi-24P's distinct per-seat args keep this `false`.
+    SAME_SEAT_ARGS = true
+    for axis, enabled in pairs(FC_AXES_ENABLED) do
+        if enabled and SEAT_ARGS.pilot[axis] ~= SEAT_ARGS.operator[axis] then
+            SAME_SEAT_ARGS = false
+            break
+        end
+    end
+    -- BL-21 stage 3, point 6: optional, so unset (the Mi-24P's profile)
+    -- is simply `nil` -- never required alongside the axis-mapping
+    -- fields above.
+    SAU_LOSS_ARG = ax.sau_loss_arg
+    -- BL-21 stage 2f review, point 7: optional, logged alongside the
+    -- lamp itself when present; `nil` on the Mi-24P's profile (no
+    -- `sau_loss_brightness_arg` field there).
+    SAU_BRIGHTNESS_ARG = ax.sau_loss_brightness_arg
 end
 
 local function read_engine_rpm_pct()
@@ -779,9 +876,9 @@ local function law_due(t, last_t, profile)
 end
 
 
--- `SIGN`-mapped command value for one axis of a raw captured-arg table
--- (`fc_captured`-shaped); `0.0` when that axis was never captured (any
--- axis with its `FC_AXES_ENABLED` flag off) -- internal law state
+-- The affine-mapped command value for one axis of a raw captured-arg
+-- table (`fc_captured`-shaped); `0.0` when that axis was never captured
+-- (any axis with its `FC_AXES_ENABLED` flag off) -- internal law state
 -- still needs a number for every axis even when nothing will ever be
 -- written for it.
 local function axis_command(values, axis)
@@ -789,7 +886,7 @@ local function axis_command(values, axis)
     if v == nil then
         return 0.0
     end
-    return SIGN[axis] * v
+    return AXIS_SCALE[axis] * v + AXIS_OFFSET[axis]
 end
 
 -- Command domain <-> law domain (`LAW_DIR`, its own comment). The same
@@ -872,17 +969,61 @@ local fc_capture_source = nil
 local fc_capture_seat = nil
 
 -- Per-axis write bias, command domain: `written = intended + bias`, so the
--- actual axis lands where the law means it to. Only axes listed in
--- `flight_profile`'s `write_bias_seed` take part -- the pedals, whose
--- write lands a near-constant 0.32 left of the command in flight (cause
--- in DCS unknown). Seeded from that table on first use, learnt online
--- while active, kept across takes; cleared only by `on_stop` (mission
--- stop/restart, and `reset(epoch)`, which reuses it).
+-- actual axis lands where the law means it to. An axis takes part once it
+-- is listed in `flight_profile`'s `write_bias_seed` OR `write_bias_fast_
+-- axes` -- the pedals, whose write lands a near-constant 0.32 left of the
+-- command in flight (cause in DCS unknown), take part on the Mi-24P via
+-- the former; the Mi-8's pitch/roll take part via the latter (a
+-- per-flight trim, fast-fitted at every take -- see `write_bias_fast_
+-- axes` below). Seeded from `write_bias_seed` on first use (`0.0` for an
+-- axis with no seed entry), learnt online while active; kept across
+-- takes **except** for a `write_bias_fast_axes` member, reset to its
+-- seed at every take (the player may have re-trimmed between takes, so
+-- last take's learnt value is not assumed to still be right). Cleared
+-- entirely only by `on_stop` (mission stop/restart, and `reset(epoch)`,
+-- which reuses it).
 local fc_write_bias = {}
--- Per-axis "written value steady since" anchor for the learner:
--- `{value, t}`, re-anchored whenever the written value leaves
--- `write_bias_settle_band` of it. Cleared at every take.
+-- Per-axis "written value steady since" anchor for the ordinary slow
+-- learner and `pedal_ceiling_gate`: `{value, t}`, re-anchored whenever
+-- the written value leaves `write_bias_settle_band` of it. Cleared at
+-- every take. Not read for a `write_bias_fast_axes` member, which never
+-- goes through this learner at all.
 local fc_write_bias_anchor = {}
+-- `write_bias_fast_axes` members only: the bias value actually baked
+-- into the write (`command_for` below adds this, not the latest `fc_
+-- write_bias[axis]`, to its output) -- committed only together with a
+-- real stick movement, or on its own once the learnt value has drifted
+-- from it by more than `write_bias_fast_commit_eps`. Between
+-- movements the write is therefore exactly as still as the law's own
+-- output, the estimator's continuous small updates notwithstanding.
+-- Seeded together with `fc_write_bias` at every take; cleared entirely
+-- only where that is.
+local fc_write_bias_fast_committed = {}
+-- `write_bias_fast_axes` members only: the law's own raw (pre-bias)
+-- output last frame, to detect a real movement (`command_for` below) --
+-- the law's intent changing, not the bias commit itself moving the
+-- write.
+local fc_write_bias_fast_last_raw = {}
+
+-- `write_bias_fast_axes` members only: the DCS model time of the current
+-- take, and which of those axes still have their write pinned at the
+-- take's own capture (`true` while pinned, cleared once the hold
+-- duration passes -- `fast_write_bias` below keeps estimating either
+-- way). Reset at every take; nothing here for an axis outside `write_
+-- bias_fast_axes` (the Mi-24P's empty/absent table, so this stays an
+-- empty no-op there).
+local fc_write_bias_fast_take_t = nil
+local fc_write_bias_fast_pending = {}
+-- The write held at the take's own capture while an axis is pending,
+-- command domain (`command_for` below writes this verbatim). Set once
+-- at the take, from `fc_captured` via `axis_command`.
+local fc_write_bias_fast_pin = {}
+-- Per-axis estimator state for `fast_write_bias`, command domain: `lag`
+-- (a running first-order-lag filter of the actually-written command,
+-- seeded from the take's own pin -- the captured argument's command-
+-- domain equivalent) and `diff` (a lightly smoothed `lag - measured
+-- argument`, `nil` until the first usable reading).
+local fc_write_bias_fast_samples = {}
 
 -- The live-corrected pedal ceiling, `{ positive, negative }`,
 -- physical/post-bias command domain (the same domain `p_meas = SIGN.pedals
@@ -1001,6 +1142,19 @@ end
 -- read.
 local function update_live_seat_tracking()
     local mag_pilot = axis_magnitude("pilot")
+    -- With `SAME_SEAT_ARGS`, `axis_magnitude("operator")` would read the
+    -- same cockpit args a second time -- treat the single set as
+    -- "pilot" whenever live, never the "both"/ambiguous branches below.
+    if SAME_SEAT_ARGS then
+        if mag_pilot > LIVE_SEAT_ZERO_EPS then
+            fc_last_steady_values = capture_from_seat("pilot")
+            fc_last_steady_seat = "pilot"
+            fc_live_state = "pilot"
+        else
+            fc_live_state = "none"
+        end
+        return
+    end
     local mag_operator = axis_magnitude("operator")
     local pilot_live = mag_pilot > LIVE_SEAT_ZERO_EPS
     local operator_live = mag_operator > LIVE_SEAT_ZERO_EPS
@@ -1051,6 +1205,11 @@ end
 -- account. Returns `values, source, seat`; `source` names the branch
 -- taken, for the take's own debug line; `seat` is the set the values came
 -- from (the write-bias learner reads it back).
+--
+-- `SAME_SEAT_ARGS` needs no special case here: `mag_pilot`/`mag_operator`
+-- are then always equal, so the chain falls through to `fc_last_steady_
+-- values` or the magnitude tie-break -- never the stale/zero result a
+-- real cross-fade would need guarding against.
 local function resolve_capture_values()
     local seat = nil
     if ai_pilot_wheel ~= nil and ai_pilot_wheel.player_seat ~= nil then
@@ -1121,6 +1280,15 @@ local function check_unpark_preconditions()
     then
         return false, "no_law"
     end
+    -- BL-21 stage 3, point 6 (P6): if the SAU is already off (the lamp
+    -- reads dark) at the moment of a take attempt, refuse through this
+    -- same path rather than take and immediately hand back. A missing
+    -- reading is not a loss -- it never refuses a take, same posture as
+    -- the live debounce below.
+    local sau_raw = read_sau_lamp_raw()
+    if sau_raw ~= nil and sau_raw <= SAU_LAMP_LIT_EPSILON then
+        return false, "sau_off"
+    end
     return true, nil
 end
 
@@ -1152,6 +1320,33 @@ local function check_envelope(t, measured)
         return false, "nan"
     end
     return true, nil
+end
+
+-- BL-21 stage 3, point 6: `nil` while the SAU pitch/roll lamp reads lit
+-- or has not yet been seen dark; the model time it was first seen dark,
+-- continuously, otherwise. A missing reading (no lamp to monitor on
+-- this aircraft, or a failed/NaN `get_argument_value`) leaves this
+-- unchanged either way -- "a missing reading is not a loss", never
+-- counted as evidence for or against.
+local fc_sau_dark_since_t = nil
+
+-- `true` once the lamp has read continuously dark for
+-- `SAU_LAMP_DARK_HANDBACK_S`; `false` otherwise, including "no lamp to
+-- monitor on this aircraft" and "the reading is missing this frame" (a
+-- brief flicker never reaches the debounce and so never hands back).
+local function check_sau_loss(t)
+    local raw = read_sau_lamp_raw()
+    if raw == nil then
+        return false
+    end
+    if raw > SAU_LAMP_LIT_EPSILON then
+        fc_sau_dark_since_t = nil
+        return false
+    end
+    if fc_sau_dark_since_t == nil then
+        fc_sau_dark_since_t = t
+    end
+    return (t - fc_sau_dark_since_t) >= SAU_LAMP_DARK_HANDBACK_S
 end
 
 -- Per-axis value-change (always on, from the first write), clamped to the
@@ -1721,7 +1916,9 @@ local function read_estimator_raw(t, velocity_source)
         if law_is_finite(ang.y) then r_deg_s = -math.deg(ang.y) end
     end
     local ball_raw = safe_call(function() return GetDevice(0):get_argument_value(SLIP_BALL_ARGS.pilot) end)
-    if not law_is_finite(ball_raw) then
+    if law_is_finite(ball_raw) then
+        ball_raw = SLIP_BALL_SIGN * ball_raw
+    else
         ball_raw = nil
     end
 
@@ -1752,7 +1949,9 @@ local function read_estimator_raw(t, velocity_source)
     -- wrong guess shows up as a missing signal, never a crash. The RPM
     -- reads carry their validity, so a stand-in value is never a sample.
     -- The control positions are the live set (`active_read_seat`), in
-    -- the command domain (`SIGN * arg`), comparable with what is written.
+    -- the command domain (`AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis]`,
+    -- `SIGN[axis]`/`0.0` on every axis with no affine override),
+    -- comparable with what is written.
     raw.ang_ok = type(ang) == "table"
     local accel_units = safe_call(LoGetAccelerationUnits)
     if type(accel_units) == "table" then
@@ -1765,7 +1964,8 @@ local function read_estimator_raw(t, velocity_source)
     raw.engine_rpm_pct, raw.engine_rpm_valid = read_engine_rpm_pct()
     -- While active the seat follows the live set; during a cross-fade
     -- the axis is where it was last written (pre-wobble, minus the write
-    -- bias: the same `SIGN * arg` domain), since neither set shows it.
+    -- bias: the same command domain as the affine read above), since
+    -- neither set shows it.
     local ctl_seat = fc_last_steady_seat or "pilot"
     if fc_mode == "active" then
         ctl_seat = active_read_seat()
@@ -1774,7 +1974,7 @@ local function read_estimator_raw(t, velocity_source)
         if ctl_seat ~= nil then
             local arg = read_axis(ctl_seat, axis)
             if law_is_finite(arg) then
-                raw["ctl_" .. axis] = SIGN[axis] * arg
+                raw["ctl_" .. axis] = AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis]
             end
         else
             local written = fc_last_command and fc_last_command[axis]
@@ -1908,6 +2108,17 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
         if ok and type(fields) == "string" then
             line = line .. " " .. fields
         end
+    end
+    -- BL-21 stage 2f review, point 7: the SAU lamp's own raw reading and
+    -- its brightness knob, appended ONLY for an aircraft whose profile
+    -- names `sau_loss_arg` (the Mi-8) -- the Mi-24P's line (no such
+    -- field) is unchanged, byte for byte, from before this.
+    if SAU_LOSS_ARG ~= nil then
+        local bright = SAU_BRIGHTNESS_ARG ~= nil
+            and safe_call(function() return GetDevice(0):get_argument_value(SAU_BRIGHTNESS_ARG) end)
+            or nil
+        line = line .. " " .. string.format(
+            "sau_lamp=%s sau_bright=%s", num(read_sau_lamp_raw()), num(bright))
     end
     return line
 end
@@ -2461,14 +2672,16 @@ end
 
 -- One learning step of the write bias for `axis` (`fc_write_bias`'s own
 -- comment). Observes `written - p_meas`, where `written` is last frame's
--- pre-wobble command (`fc_last_command`) and `p_meas = SIGN * arg` is
--- where the axis actually is, in the command domain, on the live set
--- (`active_read_seat`; never during a cross-fade). Learns only once the
--- written value has stayed within `write_bias_settle_band` for
--- `write_bias_settle_s` (longer than the pedal's own ~0.25 s lag), so a
--- moving command's lag is never mistaken for an offset; never at a saturated write or arg, where the offset
+-- pre-wobble command (`fc_last_command`) and `p_meas = AXIS_SCALE[axis]
+-- * arg + AXIS_OFFSET[axis]` is where the axis actually is, in the
+-- command domain, on the live set (`active_read_seat`; never during a
+-- cross-fade). Learns only once the written value has stayed within
+-- `write_bias_settle_band` for `write_bias_settle_s` (longer than the
+-- pedal's own ~0.25 s lag), so a moving command's lag is never mistaken
+-- for an offset; never at a saturated write or arg, where the offset
 -- relation cannot show. Slow (`write_bias_tau_s`, seconds) and bounded
--- (`write_bias_bound`).
+-- (`write_bias_bound`). Never called for a `write_bias_fast_axes` member
+-- (`fast_write_bias` below is that axis's whole estimator, pin and all).
 local function learn_write_bias(axis, b, t, dt, profile)
     local written = fc_last_command and fc_last_command[axis]
     if written == nil then
@@ -2490,9 +2703,83 @@ local function learn_write_bias(axis, b, t, dt, profile)
     if type(arg) ~= "number" or arg ~= arg or math.abs(arg) >= 0.999 then
         return b
     end
-    local observed = written - SIGN[axis] * arg
+    local observed = written - (AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis])
     local k = math.min(1.0, dt / profile.write_bias_tau_s)
     return law_clamp(b + k * (observed - b), -profile.write_bias_bound, profile.write_bias_bound)
+end
+
+-- A `write_bias_fast_axes` member's own trim estimator (BL-21 stage 3):
+-- the measured argument tracks `written` (`fc_last_command`, what is
+-- actually sent, after rate limit, clamp and commit) through a first-
+-- order lag of time constant `FAST_BIAS_TAU_S` (both real flights' own
+-- fit), offset from it by the trim, a constant for the whole take:
+--   p_arg(t) = lag(written)(t) - trim
+-- where `lag` starts from the take's own captured argument
+-- (`fc_write_bias_fast_pin`, the same value `p_arg` itself starts at, by
+-- construction). `samples.lag` runs that identical filter on `written`
+-- alone, from the same start, every frame of the take, pinned or not --
+-- so `samples.lag - p_arg = trim * (1 - exp(-elapsed/tau))` exactly,
+-- for ANY `written` history, including one this very estimator fed
+-- back into (a later bias this function itself chose does not corrupt
+-- an earlier or later estimate: `lag` and the real argument answer to
+-- the identical signal, and their difference stays the trim regardless
+-- -- bench, `test_a_live_committed_bias_does_not_corrupt_its_own_
+-- estimate`). Dividing by that factor recovers the trim directly; the
+-- numerator is lightly smoothed first (`FAST_BIAS_SMOOTH_TAU_S`), since
+-- dividing amplifies whatever noise is left in it, and the factor
+-- itself is computed `FAST_BIAS_FACTOR_LEAD_S` ahead of the take and
+-- floored (`FAST_BIAS_FACTOR_FLOOR`) -- the take's own real instant is
+-- never exactly the frame this estimator first learns of it (both real
+-- flights read already part-settled on the very first active-stretch
+-- sample), so treating `elapsed_take` as an underestimate, not an exact
+-- value, keeps that early uncertainty from being inverted into a wild
+-- one-sample estimate. A missing/saturated/cross-fade reading simply
+-- skips this frame's update; `lag` still runs (it needs no argument
+-- reading).
+--
+-- Returns the current estimate, or `nil` before a single usable reading
+-- has arrived this take. `command_for` below hands back
+-- (`handback_trim`) once the magnitude really exceeds `write_bias_bound`
+-- -- covers a stick rate-limited over a long, genuinely mechanical
+-- distance (never settling near the take's own small, real trims) --
+-- and otherwise commits the estimate, pinned or not: a real mid-flight
+-- trim change is absorbed by the same continuous tracking, not caught
+-- by a separate check.
+local FAST_BIAS_TAU_S = 0.1
+local FAST_BIAS_SMOOTH_TAU_S = 0.05
+local FAST_BIAS_FACTOR_LEAD_S = 0.02
+local FAST_BIAS_FACTOR_FLOOR = 0.15
+local function fast_write_bias(axis, t, dt, profile)
+    if fc_write_bias_fast_take_t == nil then
+        return nil
+    end
+    local samples = fc_write_bias_fast_samples[axis]
+    if samples == nil then
+        return nil
+    end
+    local written = fc_last_command and fc_last_command[axis]
+    if written ~= nil then
+        local k = math.min(1.0, dt / FAST_BIAS_TAU_S)
+        samples.lag = samples.lag + k * (written - samples.lag)
+    end
+    local seat = active_read_seat()
+    local arg = seat and read_axis(seat, axis)
+    if type(arg) == "number" and arg == arg and math.abs(arg) < 0.999 then
+        local p_arg = AXIS_SCALE[axis] * arg + AXIS_OFFSET[axis]
+        local diff = samples.lag - p_arg
+        if samples.diff == nil then
+            samples.diff = diff
+        else
+            local ks = math.min(1.0, dt / FAST_BIAS_SMOOTH_TAU_S)
+            samples.diff = samples.diff + ks * (diff - samples.diff)
+        end
+    end
+    if samples.diff == nil then
+        return nil
+    end
+    local elapsed_take = t - fc_write_bias_fast_take_t
+    local factor = 1.0 - math.exp(-(elapsed_take + FAST_BIAS_FACTOR_LEAD_S) / FAST_BIAS_TAU_S)
+    return samples.diff / math.max(factor, FAST_BIAS_FACTOR_FLOOR)
 end
 
 -- The "at the real stop?" gate that decides whether this frame's pedal
@@ -2575,26 +2862,68 @@ end
 -- `pedal_ceiling_gate` above updates the live ceiling instead of the
 -- ordinary bias -- a non-saturated pin short of the physical stop must
 -- never be misread as a write-bias drift.
+--
+-- A `write_bias_fast_axes` member still pending writes its take-time pin
+-- (`fc_write_bias_fast_pin`) instead of `law output + bias`, decided
+-- from `pending` as it stood at the *start* of this call -- so the frame
+-- the hold duration (`write_bias_fast_hold_s`) passes still writes the
+-- pin; the next frame is the first to write `law output + bias` with
+-- it. `fast_write_bias` itself keeps estimating every frame regardless
+-- of `pinned` -- the pin only ever controls what gets WRITTEN, never
+-- whether the estimate runs.
+--
+-- An axis takes part when it has a `write_bias_seed` entry (the Mi-24P's
+-- pedals) OR is a `write_bias_fast_axes` member (the Mi-8's pitch/roll)
+-- -- the union, over the fixed four-axis list, rather than `pairs(seeds)`
+-- alone, so a fast-only axis (no seed entry at all) is still visited.
+-- For the Mi-24P (no `write_bias_fast_axes` table) this is exactly the
+-- old `pairs(seeds)` iteration.
+--
+-- A `write_bias_fast_axes` member does NOT add the latest estimate to
+-- the write every frame -- `fc_write_bias_fast_committed` holds the
+-- value actually baked in, updated only when the law's own raw output
+-- (pre-bias) actually moves this frame, or the estimate has drifted
+-- from what is committed by more than `write_bias_fast_commit_eps` (a
+-- trim change worth a movement of its own even with nothing else to
+-- carry it). Between movements the write is therefore exactly as still
+-- as the law's own held output. Any other axis (the Mi-24P's pedals) is
+-- untouched: `fast_axes[axis]` is false, so it falls straight to the
+-- original `command[axis] + b` every frame.
+--
+-- A fast axis hands back (`handback_trim`) the frame its estimate's
+-- magnitude exceeds `write_bias_bound` -- a stick rate-limited over a
+-- long, genuinely mechanical distance, never settling near the take's
+-- own real trims -- without committing that estimate; the write stays
+-- whatever it already was (the pin, if still pinned; otherwise the last
+-- good commit), jolt-free.
 local function command_for(law_out, t, dt, learn)
     local profile = flight_profile.ACTIVE
     local command = law_domain(law_out)
     local seeds = profile.write_bias_seed
     if type(seeds) ~= "table" then
-        return command
+        seeds = {}
     end
-    for axis, seed in pairs(seeds) do
-        if command[axis] ~= nil then
+    local fast_axes = profile.write_bias_fast_axes
+    if type(fast_axes) ~= "table" then
+        fast_axes = {}
+    end
+    local commit_eps = profile.write_bias_fast_commit_eps or 0.01
+    local hold_s = law_profile_num(profile.write_bias_fast_hold_s, 0.3)
+    local trim_handback = nil
+    for _, axis in ipairs({ "pitch", "roll", "pedals", "collective" }) do
+        if command[axis] ~= nil and (seeds[axis] ~= nil or fast_axes[axis]) then
             local b = fc_write_bias[axis]
             if b == nil then
-                b = seed
+                b = seeds[axis] or 0.0
             end
+            local pinned = fast_axes[axis] and fc_write_bias_fast_pending[axis]
             if learn and dt ~= nil and dt > 0.0 then
                 local claimed_by_ceiling = false
                 if axis == "pedals" then
                     local seat = active_read_seat()
                     local arg = seat and read_axis(seat, "pedals")
                     if type(arg) == "number" and arg == arg and math.abs(arg) < 0.999 then
-                        local p_meas = SIGN.pedals * arg
+                        local p_meas = AXIS_SCALE.pedals * arg + AXIS_OFFSET.pedals
                         if pedal_ceiling_gate(p_meas, command.pedals, t, profile) then
                             learn_pedal_ceiling(p_meas, dt, profile)
                             claimed_by_ceiling = true
@@ -2602,14 +2931,53 @@ local function command_for(law_out, t, dt, learn)
                     end
                 end
                 if not claimed_by_ceiling then
-                    b = learn_write_bias(axis, b, t, dt, profile)
+                    if fast_axes[axis] then
+                        local estimate = fast_write_bias(axis, t, dt, profile)
+                        if estimate ~= nil then
+                            if math.abs(estimate) > profile.write_bias_bound then
+                                trim_handback = "handback_trim"
+                            else
+                                b = estimate
+                            end
+                        end
+                        if pinned and (t - fc_write_bias_fast_take_t) >= hold_s then
+                            fc_write_bias_fast_pending[axis] = nil
+                        end
+                    else
+                        b = learn_write_bias(axis, b, t, dt, profile)
+                    end
                 end
             end
             fc_write_bias[axis] = b
-            command[axis] = command[axis] + b
+            if pinned then
+                command[axis] = fc_write_bias_fast_pin[axis]
+                -- The pin's own written value already carries whatever
+                -- `fast_write_bias` has estimated so far (`fc_write_
+                -- bias_fast_pin` is fixed at the take, never this `b`)
+                -- -- hold `committed` at `b` and drop `last_raw` so the
+                -- first frame after unpinning always counts as a
+                -- "movement" (releasing the pin IS the first real write
+                -- of `law output + bias`, same posture as the comment
+                -- above).
+                fc_write_bias_fast_committed[axis] = b
+                fc_write_bias_fast_last_raw[axis] = nil
+            elseif fast_axes[axis] then
+                local raw = command[axis]
+                local last_raw = fc_write_bias_fast_last_raw[axis]
+                local committed = fc_write_bias_fast_committed[axis]
+                local moved = last_raw == nil or math.abs(raw - last_raw) > 1e-9
+                if committed == nil or moved or math.abs(b - committed) > commit_eps then
+                    committed = b
+                end
+                fc_write_bias_fast_committed[axis] = committed
+                fc_write_bias_fast_last_raw[axis] = raw
+                command[axis] = raw + committed
+            else
+                command[axis] = command[axis] + b
+            end
         end
     end
-    return command
+    return command, trim_handback
 end
 
 -- Testing aid: the current write bias per axis, as trace text (same
@@ -2743,6 +3111,17 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         release_take(reason)
         return
     end
+    -- BL-21 stage 3, point 6: a no-op for every aircraft without
+    -- `SAU_LOSS_ARG` (the Mi-24P). `flight_desired.lua`'s own
+    -- `HANDBACK_REASONS` must list `sau_lost` (stage 2f review, item 8
+    -- fixed a miss here: it fell through to the silent `release` until
+    -- then) for the existing callout path to speak it; no Python
+    -- change either way, since `decide_flight_speech` is cause-name
+    -- agnostic.
+    if check_sau_loss(t) then
+        release_take("sau_lost")
+        return
+    end
     if just_took then
         fc_output_hold_s = {}
         local command = {
@@ -2775,6 +3154,31 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             safe_call(flight_step_aid.on_take)
         end
         fc_write_bias_anchor = {}
+        fc_write_bias_fast_committed = {}
+        fc_write_bias_fast_last_raw = {}
+        -- A `write_bias_fast_axes` member is re-estimated afresh at
+        -- every take, never carried from the last one -- the player may
+        -- have re-trimmed in between. Resetting its bias to the seed
+        -- keeps this take's write bit-exact-at-capture until the
+        -- estimator below has something real to replace it with; the
+        -- pin is the same write (`command[axis]`, already `axis_
+        -- command(fc_captured, axis)`), and `samples.lag` starts there
+        -- too -- the real argument's own command-domain equivalent at
+        -- the take, by construction (`axis_command`'s own comment).
+        local fast_axes = flight_profile.ACTIVE.write_bias_fast_axes
+        fc_write_bias_fast_take_t = t
+        fc_write_bias_fast_pending = {}
+        fc_write_bias_fast_pin = {}
+        fc_write_bias_fast_samples = {}
+        if type(fast_axes) == "table" then
+            local fast_seeds = flight_profile.ACTIVE.write_bias_seed
+            for axis in pairs(fast_axes) do
+                fc_write_bias[axis] = (type(fast_seeds) == "table" and fast_seeds[axis]) or 0.0
+                fc_write_bias_fast_pending[axis] = true
+                fc_write_bias_fast_pin[axis] = command[axis]
+                fc_write_bias_fast_samples[axis] = { lag = command[axis] }
+            end
+        end
         -- Testing aid: one line per take -- which seat the player is in,
         -- which capture branch ran, what it captured, the command written,
         -- and both seats' raw args on this frame. Same flag as the flight
@@ -2847,8 +3251,13 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     -- warm long before an ordinary take) -- the shapers/integrators stay
     -- frozen this frame; the law's outputs are still written.
     if not fc_est.primed then
-        write_outputs(command_for(flight_law_one.outputs(
-            fc_law, measured, flight_profile.ACTIVE), t, dt, true), dt)
+        local pre_command, pre_trim_handback = command_for(flight_law_one.outputs(
+            fc_law, measured, flight_profile.ACTIVE), t, dt, true)
+        if pre_trim_handback ~= nil then
+            release_take(pre_trim_handback)
+            return
+        end
+        write_outputs(pre_command, dt)
         if output_hold_axis(flight_profile.ACTIVE) ~= nil then
             release_take("output_hold")
         end
@@ -2987,8 +3396,16 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
             end
         end
     end
-    local command = command_for(flight_law_one.outputs(
+    local command, trim_handback = command_for(flight_law_one.outputs(
         fc_law, measured, flight_profile.ACTIVE), t, dt, true)
+    if trim_handback ~= nil then
+        -- Hand back now, before the pin ever unlocks: the write this
+        -- frame (and every frame since the take) is still exactly the
+        -- unchanged take-time pin, so there is nothing to un-write --
+        -- the existing release is jolt-free here by construction.
+        release_take(trim_handback)
+        return
+    end
     -- Testing aid (`flight_step_aid.lua`): while armed, the written step
     -- goes on top of the law's command, outside the law.
     if flight_step_aid ~= nil and flight_step_aid.ARMED then
@@ -3317,8 +3734,11 @@ local function push_flight_control_state(t)
     -- Slip-ball calibration readout (`aircraft-layer/research/
     -- 2026-11-20-slip-ball-recon.md`) -- read every status push, in every
     -- `fc_mode`, so a pilot-flown calibration flight (Petrovich never
-    -- holding the controls) can still read these. Read-only: not
-    -- consulted by `law_*` (sign/scale unmeasured).
+    -- holding the controls) can still read these. Read-only and raw
+    -- (never scaled by `SLIP_BALL_SIGN`): feeds only the status line,
+    -- never `law_*` directly -- the estimator reads its OWN signed copy
+    -- in `read_estimator_raw`, the sign measured per aircraft (the
+    -- Mi-8MT's is reversed from the Mi-24P's).
     local slip_ball_pilot_raw = safe_call(
         function() return GetDevice(0):get_argument_value(SLIP_BALL_ARGS.pilot) end)
     local slip_ball_operator_raw = safe_call(
@@ -3448,6 +3868,12 @@ local function on_stop()
     -- this -- starts again from `write_bias_seed`.
     fc_write_bias = {}
     fc_write_bias_anchor = {}
+    fc_write_bias_fast_committed = {}
+    fc_write_bias_fast_last_raw = {}
+    fc_write_bias_fast_take_t = nil
+    fc_write_bias_fast_pending = {}
+    fc_write_bias_fast_pin = {}
+    fc_write_bias_fast_samples = {}
     -- `fc_pedal_ceiling` is module state like `fc_write_bias` above, same
     -- reset edges.
     fc_pedal_ceiling = {}
@@ -3461,6 +3887,9 @@ local function on_stop()
     fc_applied_stamp_spd = nil
     fc_applied_stamp_hover = { h = nil, v = nil }
     fc_break_stamp_alt = nil
+    -- BL-21 stage 3, point 6: live detector state only, same reset
+    -- edge as every other per-session local above.
+    fc_sau_dark_since_t = nil
     -- The estimator lives outside `fc_law` and is never reset by an
     -- ordinary mode change (it runs in every mode), but a mission
     -- stop/restart is a genuine discontinuity the same way a model-time
@@ -3613,6 +4042,12 @@ M.est_sample = est_sample
 -- `lfs.writedir()` -- a real DCS-only global no test harness mocks.
 M.debug_get_write_bias_pedals = function()
     return fc_write_bias.pedals
+end
+
+-- Same posture, generalised to any axis -- `write_bias_fast_axes` test
+-- coverage needs pitch/roll, not only pedals.
+M.debug_get_write_bias = function(axis)
+    return fc_write_bias[axis]
 end
 
 return M

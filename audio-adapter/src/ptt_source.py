@@ -265,6 +265,45 @@ class JoystickPTT:
         return bool(mask & (1 << self._button))
 
 
+class AnyJoystickPTT:
+    """`PTTSource` over the same button on every connected joystick, for
+    controls that register as separate devices (cyclic and collective).
+
+    A device whose button is already down at construction is left out: a
+    latching switch there would otherwise hold the talk control for good.
+    One device failing leaves the others working; all failing raises.
+    """
+
+    def __init__(self, button: int, winmm: ctypes.CDLL | None = None) -> None:
+        library = winmm if winmm is not None else load_winmm()
+        self.devices: list[JoystickDevice] = []
+        self.ignored: list[JoystickDevice] = []
+        self._sources: list[JoystickPTT] = []
+        for device in enumerate_devices(library):
+            if device.button_count <= button:
+                continue
+            source = JoystickPTT(device.device_id, button, library)
+            if source.is_down():
+                self.ignored.append(device)
+                continue
+            self.devices.append(device)
+            self._sources.append(source)
+        if not self._sources:
+            raise PTTError("no connected joystick with that button released")
+
+    def is_down(self) -> bool:
+        failures: list[PTTError] = []
+        for source in self._sources:
+            try:
+                if source.is_down():
+                    return True
+            except PTTError as exc:
+                failures.append(exc)
+        if len(failures) == len(self._sources):
+            raise failures[0]
+        return False
+
+
 class KeyTogglePTT:
     """`PTTSource` driven by a keypress, for development without a stick.
 
