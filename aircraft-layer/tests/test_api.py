@@ -9,8 +9,17 @@ from collections.abc import Iterator
 import pytest
 
 from api.server import TelemetryAPIServer
-from collector.cache import TelemetryCache
+from collector.cache import (
+    MissionStartCache,
+    PetrovichIndicationCache,
+    PetrovichWheelCache,
+    TelemetryCache,
+    WorldObjectsCache,
+)
+from collector.radio_cache import RadioCache
+from collector.server import EXPECTED_EXPORT_VERSION, CollectorServer
 from schema import TelemetrySample
+from schema.mission_start import MissionStartEvent
 
 
 def _sample(t: float, wall: float) -> TelemetrySample:
@@ -84,3 +93,73 @@ def test_unknown_path_returns_404(
     server, _cache = running_server
     status, _body = _get(server, "/nope")
     assert status == 404
+
+
+def test_radio_state_bootstraps_only_a_current_mission_before_cockpit_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("collector.radio_cache.time", lambda: 10.0)
+    telemetry = TelemetryCache()
+    missions, radio = MissionStartCache(), RadioCache()
+    collector = CollectorServer(
+        telemetry,
+        WorldObjectsCache(),
+        PetrovichIndicationCache(),
+        PetrovichWheelCache(),
+        radio_cache=radio,
+    )
+    server = TelemetryAPIServer(
+        telemetry,
+        host="127.0.0.1",
+        port=0,
+        mission_start_cache=missions,
+        radio_cache=radio,
+    )
+    server.open()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        version = json.dumps({"export_version": EXPECTED_EXPORT_VERSION})
+
+        def expect_awaiting(sequence: int | None) -> None:
+            code, state = _get(server, "/radio/state")
+            assert code == 200
+            assert state == {
+                "transmit": None,
+                "receive": None,
+                "awaiting_mission": sequence,
+            }
+
+        missions.push(MissionStartEvent(1, "Caucasus", 1.0))
+        expect_awaiting(None)
+        collector._handle_line(version)
+        expect_awaiting(1)
+        no_seat = json.dumps({"radio_aircraft": "Mi-24P", "seat": None})
+        collector._handle_line(no_seat)
+        expect_awaiting(1)
+
+        collector._handle_line(
+            json.dumps(
+                {
+                    "radio_aircraft": "Mi-24P",
+                    "seat": "pilot",
+                    "pilot_source": 0.0,
+                    "pilot_ics": 1.0,
+                    "r863_hz": 125_000_000,
+                    "r863_power": 1.0,
+                }
+            )
+        )
+        expect_awaiting(None)
+        collector._handle_line(no_seat)
+        expect_awaiting(None)
+
+        radio.clear()
+        expect_awaiting(None)
+        collector._handle_line(version)
+        expect_awaiting(None)
+        missions.push(MissionStartEvent(2, "Caucasus", 11.0))
+        expect_awaiting(2)
+    finally:
+        server.close()
+        thread.join(timeout=5)

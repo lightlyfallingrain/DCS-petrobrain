@@ -82,7 +82,7 @@ class RadioClient:
     def __init__(self, base_url: str) -> None:
         self._url = base_url.rstrip("/")
         self._host = uuid4().hex
-        self._registered: tuple[tuple[int, int], ...] | None = None
+        self._registered: tuple[tuple[tuple[int, int], ...], int | None] | None = None
         self._register_at = 0.0
         self._epoch: str | None = None
         self._after = 0
@@ -189,6 +189,8 @@ class RadioClient:
         self,
         mission: int | None,
         members: tuple[tuple[int, int], ...],
+        *,
+        startup_hz: int | None = None,
     ) -> list[RadioReception]:
         mission_changed = mission != self._mission
         self._mission = mission
@@ -196,22 +198,26 @@ class RadioClient:
         if mission_changed:
             self._recall_floor = None
         now = monotonic()
-        if members != self._registered or now >= self._register_at or mission_changed:
-            response = self._request(
-                "PUT",
-                "/members",
-                {
-                    "host": self._host,
-                    "members": [
-                        {"id": member_id(number), "frequency_hz": hz}
-                        for number, hz in members
-                    ],
-                },
-            )
+        registration = (members, startup_hz)
+        if (
+            registration != self._registered
+            or now >= self._register_at
+            or mission_changed
+        ):
+            payload: dict[str, object] = {
+                "host": self._host,
+                "members": [
+                    {"id": member_id(number), "frequency_hz": hz}
+                    for number, hz in members
+                ],
+            }
+            if mission is not None and startup_hz is not None:
+                payload["startup"] = {"mission": mission, "frequency_hz": startup_hz}
+            response = self._request("PUT", "/members", payload)
             if response is None:
                 self._registered = None
                 return []
-            self._registered = members
+            self._registered = registration
             self._register_at = now + _REGISTER_INTERVAL_S
         if not members:
             return []

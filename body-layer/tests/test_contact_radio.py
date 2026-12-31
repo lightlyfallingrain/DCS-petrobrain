@@ -62,7 +62,7 @@ def test_report_round_trip_and_original_order(
         str(Path(__file__).resolve().parents[2] / "radio" / "src")
     )
     from flight_radio.__main__ import make_handler
-    from flight_radio.service import Radio
+    from flight_radio.service import PlayerRadio, Radio
 
     store, _, console, armor, _truck = _store_with_armor_and_truck(monkeypatch)
     assert console.enrichment is not None
@@ -90,7 +90,9 @@ def test_report_round_trip_and_original_order(
         spoken.append((text, frequency, correlation))
         return True
 
-    radio = Radio(lambda: _HZ, lambda *_: False, speak_petrovich=speak)
+    radio = Radio(
+        lambda: PlayerRadio(_HZ, _HZ), lambda *_: False, speak_petrovich=speak
+    )
     with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()

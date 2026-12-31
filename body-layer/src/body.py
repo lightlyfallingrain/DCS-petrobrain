@@ -312,7 +312,6 @@ from belief.waypoints import WaypointList, waypoints_from_route
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
 from dcs_coords import dcs_to_wgs84, has_projection
-from dcs_coords.snail import dcs_to_snail
 from debug_api import DEFAULT_PORT as DEBUG_API_DEFAULT_PORT
 from debug_api import DebugStateServer, SaidLog
 from detection_trace_writer import DetectionTraceWriter
@@ -437,7 +436,6 @@ from wingbrain.radio_client import (
     RadioClient,
     valid_radio_addressee,
 )
-from wingbrain.radio_mark import SNAIL_DEPTH
 from wingbrain.radio_replies import WingmanReplies
 from wingbrain.radio_worker import RadioWorker
 
@@ -6228,7 +6226,6 @@ def _mark_ops_fn(
     memory: MissionMemory,
     runner: ConsolePerceptionRunner,
     console: CrewConsole,
-    mark_radio: MarkRadio | None = None,
 ) -> MarkActionOps:
     """Builds `ActionContext.mark_ops` -- the closures
     `rules.actions.MARK_ACTIONS` calls, over the live
@@ -6439,35 +6436,6 @@ def _mark_ops_fn(
         }
         return {"ok": True, "count": len(indices)}
 
-    def send_to(index: int, recipient: str) -> str:
-        theatre = runner.theatre
-        if mark_radio is None:
-            return "Unable, radio unavailable."
-        position = _mark_position_xz(memory, index)
-        if position is None:
-            return f"Unable, no mark {index}."
-        if theatre is None:
-            return "Unable, no grid reference."
-        try:
-            snail = dcs_to_snail(theatre, *position, SNAIL_DEPTH)
-        except ValueError:
-            return "Unable, no grid reference."
-        reading = runner.mission_reading
-        artifact = reading.compact_artifact if reading is not None else None
-        tagged = artifact.get("briefing_facts") if artifact is not None else None
-        facts = tagged.get("value") if isinstance(tagged, Mapping) else None
-        own_name = facts.get("own_callsign") if isinstance(facts, Mapping) else None
-        send, reply = mark_radio.prepare(
-            runner.last_mission_start_sequence,
-            index,
-            snail,
-            recipient,
-            own_name if isinstance(own_name, str) else None,
-        )
-        if send is not None and not console.stage_mark_send(send):
-            return "Unable, radio unavailable."
-        return reply
-
     return MarkActionOps(
         here=here,
         target=target,
@@ -6479,8 +6447,45 @@ def _mark_ops_fn(
         add_offset=add_offset,
         get=get,
         count=count,
-        send_to=send_to,
     )
+
+
+def _bind_mark_radio(
+    ctx: ActionContext,
+    runner: ConsolePerceptionRunner,
+    console: CrewConsole,
+    mark_radio: MarkRadio,
+) -> None:
+    def own_callsign() -> str | None:
+        reading = runner.mission_reading
+        artifact = reading.compact_artifact if reading is not None else None
+        tagged = artifact.get("briefing_facts") if artifact is not None else None
+        facts = tagged.get("value") if isinstance(tagged, Mapping) else None
+        name = facts.get("own_callsign") if isinstance(facts, Mapping) else None
+        return name if isinstance(name, str) else None
+
+    def address(recipient: str) -> dict[str, object]:
+        return mark_radio.address(
+            runner.last_mission_start_sequence, recipient, own_callsign()
+        )
+
+    def transmit(speech: str, index: int, snail: str, recipient: str) -> str | None:
+        send, error = mark_radio.prepare(
+            runner.last_mission_start_sequence,
+            index,
+            snail,
+            recipient,
+            own_callsign(),
+            speech,
+        )
+        if send is None:
+            return error
+        if not console.stage_mark_send(send):
+            return "Unable, radio unavailable."
+        return None
+
+    ctx.radio_mark_address = address
+    ctx.radio_transmit_mark = transmit
 
 
 def _fly_to_location(
@@ -7632,9 +7637,9 @@ def _run_crew_text_poll_loop(
     # "<compass> of mark N" reads mark positions directly.
     crew_console.mark_position = functools.partial(_mark_position_xz, mission_memory)
     if rule_runtime is not None:
-        rule_runtime.ctx.mark_ops = _mark_ops_fn(
-            mission_memory, runner, crew_console, mark_radio
-        )
+        rule_runtime.ctx.mark_ops = _mark_ops_fn(mission_memory, runner, crew_console)
+        if mark_radio is not None:
+            _bind_mark_radio(rule_runtime.ctx, runner, crew_console, mark_radio)
         rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner)
         rule_runtime.ctx.fly_to_location = functools.partial(
             _fly_to_location, runner, crew_console

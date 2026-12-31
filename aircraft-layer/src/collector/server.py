@@ -104,7 +104,7 @@ logger = logging.getLogger(__name__)
 #: `Scripts\Petrobrain\` deploy, so it must change whenever the deployed
 #: file set does; a mismatch warning costs one log line and makes that
 #: failure loud instead of invisible.
-EXPECTED_EXPORT_VERSION = "2026-12-27"
+EXPECTED_EXPORT_VERSION = "2026-12-31"
 #: Loopback-only by design -- Export.lua and the collector run on the same
 #: Windows box; nothing outside this machine should be able to push
 #: telemetry samples.
@@ -351,6 +351,8 @@ class CollectorServer:
             # clearing turns the cache's stale pre-restart line into `None`,
             # which is what tells body-layer to re-send its `watch_args`
             # install.
+            if self._radio_cache is not None:
+                self._radio_cache.begin_session()
             if self._watched_args_cache is not None:
                 self._watched_args_cache.clear()
             # The same applies to these three "latest of one" mode/status
@@ -434,7 +436,9 @@ class CollectorServer:
 
         if "radio_aircraft" in data:
             if self._radio_cache is not None:
-                self._radio_cache.push(resolve_radio(data))
+                self._radio_cache.push(
+                    resolve_radio(data), has_seat=data.get("seat") is not None
+                )
             return
 
         if "net1" in data:

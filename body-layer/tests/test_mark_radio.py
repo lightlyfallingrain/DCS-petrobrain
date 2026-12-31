@@ -19,7 +19,7 @@ from belief.audio_client import AudioAdapterClient
 from belief.briefing import MissionReading
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
-from body import ConsolePerceptionRunner, _mark_ops_fn
+from body import ConsolePerceptionRunner, _bind_mark_radio, _mark_ops_fn
 from dcs_coords.snail import snail_to_dcs
 from mission_memory.marks import mark_point
 from mission_memory.store import MissionMemory
@@ -59,22 +59,43 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
         str(Path(__file__).resolve().parents[2] / "radio" / "src")
     )
     from flight_radio.__main__ import make_handler
-    from flight_radio.service import Radio
+    from flight_radio.service import PlayerRadio, Radio
 
     transmissions: list[tuple[str, int, str | None]] = []
 
+    audio_available = True
+    receive_frequency: int | None = _FREQUENCY
+    selected_frequency: int | None = _FREQUENCY
+    awaiting_mission: int | None = 1
+
     def speak(text: str, frequency: int, correlation: str | None) -> bool:
         transmissions.append((text, frequency, correlation))
-        return True
+        return audio_available
 
-    selected_frequency: int | None = _FREQUENCY
-    radio = Radio(lambda: selected_frequency, lambda *_: False, speak_petrovich=speak)
+    radio = Radio(
+        lambda: (
+            PlayerRadio(awaiting_mission=awaiting_mission)
+            if awaiting_mission is not None
+            else PlayerRadio(selected_frequency, receive_frequency)
+        ),
+        lambda *_: False,
+        speak_petrovich=speak,
+    )
     with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()
-        worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}"))
+        url = f"http://127.0.0.1:{server.server_port}"
+        bootstrap = RadioClient(url)
+        worker = RadioWorker(RadioClient(url))
         worker.open()
         try:
+            assert bootstrap.poll(1, (), startup_hz=_FREQUENCY) == []
+            assert radio.state()["player"] == {
+                "frequencies_hz": [_FREQUENCY],
+                "receive_hz": None,
+            }
+            assert bootstrap.poll(None, ()) == []
+            awaiting_mission = None
             members = {number: _member(number) for number in (2, 3, 4)}
             player_number: int | None = 1
             clock = _Clock(monotonic())
@@ -114,8 +135,10 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
             ctx = ActionContext(
                 console=console,
                 now_sim=lambda: 0.0,
-                mark_ops=_mark_ops_fn(memory, runner, console, marks),
+                mark_ops=_mark_ops_fn(memory, runner, console),
+                theatre=lambda: runner.theatre,
             )
+            _bind_mark_radio(ctx, runner, console, marks)
             sandbox = RuleSandbox()
             rules = RuleSet.load(DEFAULT_RULES_DIR, sandbox, ACTION_NAMESPACES, ctx)
 
@@ -269,11 +292,19 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
             _, cut_ics = ics.lines[-1]
             play(cut_ics, "interrupted")
             wait_for_probe()
-            aborted = send(2, "2")
-            complete(aborted, "interrupted")
-            assert 2 not in members[2].marks
-            replies.poll()
-            assert speech.queued == []
+            audio_available = False
+            complete(send(2, "2"), "interrupted")
+            assert members[2].marks[2] == _GRID_B
+            assert readback() == "Two, mark 2, snail Charlie Golf 1 1 3"
+            audio_available = True
+
+            receive_frequency = None
+            before = len(transmissions)
+            complete(send(2, "3"))
+            assert len(transmissions) == before
+            assert members[3].marks[2] == _GRID_B
+            assert readback() == "Three, mark 2, snail Charlie Golf 1 1 3"
+            receive_frequency = _FREQUENCY
 
             stale = send(2, "2")
             members[2] = _member(2)
@@ -376,3 +407,32 @@ def test_mark_wire_is_closed(changes: dict[str, object]) -> None:
     report = MarkReport(3, _GRID_A, "flight")
     assert MarkReport.from_wire(report.wire()) == report
     assert MarkReport.from_wire({**report.wire(), **changes}) is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "nil",
+        '{speech = "Test", data = {kind = "contact"}}',
+        '{speech = "Test", data = {kind = "mark", index = 1, snail = "37T CG 5-3-1", addressee = "2", x = 1}}',
+    ],
+)
+def test_radio_transmit_rejects_malformed_lua_messages(
+    tmp_path: Path, message: str
+) -> None:
+    (tmp_path / "test.lua").write_text(
+        f'when.speech("test_call", "test call", "always", function() radio.transmit({message}) end)',
+        encoding="utf-8",
+    )
+
+    def unexpected_transmit(*_args: object) -> str | None:
+        pytest.fail("malformed Lua message passed validation")
+
+    ctx = ActionContext(
+        console=CrewConsole(store=ContactStore()),
+        radio_transmit_mark=unexpected_transmit,
+    )
+    sandbox = RuleSandbox()
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    assert rules.failures == ()
+    assert run_rule(rules, "test_call", None, sandbox).error

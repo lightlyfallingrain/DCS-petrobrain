@@ -873,8 +873,8 @@ function(conv, mark, waypoint, flight)
     return r.lat, r.lon
   end
   function Coord:mgrs() return conv.mgrs(round(self.x), round(self.z)).mgrs end
-  function Coord:snail(depth)
-    return conv.snail(round(self.x), round(self.z), depth).snail
+  function Coord:snail(depth, allow_missing)
+    return conv.snail(round(self.x), round(self.z), depth, allow_missing).snail
   end
   local function from(r) return new(r.x, r.z) end
   function Coord:translate(bearing, distance)
@@ -1125,6 +1125,32 @@ def _build_trigger_table(
     return trigger
 
 
+_RADIO_PRELUDE = """
+function(radio)
+  local transmit_mark = radio.transmit_mark
+  radio.transmit_mark = nil
+  radio.transmit = function(message)
+    if type(message) ~= "table" or type(message.data) ~= "table" then
+      error("radio.transmit needs a message with speech and data", 2)
+    end
+    for key in pairs(message) do
+      if key ~= "speech" and key ~= "data" then
+        error("radio.transmit: unsupported message field", 2)
+      end
+    end
+    local data = message.data
+    if data.kind ~= "mark" then error("radio.transmit: unsupported message kind", 2) end
+    for key in pairs(data) do
+      if key ~= "kind" and key ~= "index" and key ~= "snail" and key ~= "addressee" then
+        error("radio.transmit: unsupported mark field", 2)
+      end
+    end
+    return transmit_mark(message.speech, data.index, data.snail, data.addressee)
+  end
+end
+"""
+
+
 def _make_env_builder(
     sandbox: RuleSandbox,
     action_namespaces: dict[str, tuple[Action, ...]],
@@ -1139,6 +1165,9 @@ def _make_env_builder(
     }
     for namespace, actions in action_namespaces.items():
         shared[namespace] = _build_action_table(sandbox, actions, ctx)
+    radio: Any = shared.get("radio")
+    if radio is not None and radio.transmit_mark is not None:
+        sandbox.trusted_function(_RADIO_PRELUDE)(radio)
     conversions = _build_action_table(sandbox, COORD_CONVERSIONS, ctx)
     install = sandbox.trusted_function(_COORD_PRELUDE)
     shared["coord"] = install(

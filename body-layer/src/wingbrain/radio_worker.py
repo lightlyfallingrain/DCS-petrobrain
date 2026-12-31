@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 class _Roster:
     mission: int | None
     members: tuple[tuple[int, object, int], ...]
+    startup_hz: int | None = None
 
 
 @dataclass(frozen=True)
@@ -103,7 +104,7 @@ class RadioWorker:
                     "wingman radio waiting for mission R-863 channel 0 frequency"
                 )
             self._waiting_for_preset = waiting_for_preset
-            self._roster = _Roster(mission, tuple(members))
+            self._roster = _Roster(mission, tuple(members), initial_frequency_hz)
             self._poll_due = True
             results = list(self._received)
             epoch = self._epoch
@@ -219,6 +220,7 @@ class RadioWorker:
         commands = self._client.poll(
             roster.mission,
             tuple((number, hz) for number, _, hz in roster.members),
+            startup_hz=roster.startup_hz,
         )
         with self._condition:
             if not self._closed and roster.mission == self._roster.mission:

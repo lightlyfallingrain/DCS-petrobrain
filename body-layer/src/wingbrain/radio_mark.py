@@ -6,11 +6,11 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from belief.voice_repair import phonetic_letter
 from dcs_coords.snail import parse_snail
 
 MarkAddressee = int | Literal["flight"]
 
-SNAIL_DEPTH = 3
 MARK_INDEX_MAX = 9999
 _CELL = re.compile(
     r"(?:[1-9]|[1-5][0-9]|60)[C-HJ-NP-X] [A-HJ-NP-Z]{2} [1-9]-[1-9]-[1-9]"
@@ -51,6 +51,12 @@ class MarkReport:
             return cls(index, snail, recipient)
         return None
 
-    def spoken_grid(self) -> tuple[str, list[int]]:
-        _, square, digits = parse_snail(self.snail)
-        return square, digits
+
+def mark_grid_words(snail: str) -> str | None:
+    if len(snail) > 12 or _CELL.fullmatch(snail) is None:
+        return None
+    _, square, digits = parse_snail(snail)
+    return " ".join(
+        [phonetic_letter(letter).capitalize() for letter in square]
+        + [str(digit) for digit in digits]
+    )

@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
-from flight_radio.service import Radio
+from flight_radio.service import PlayerRadio, Radio
 
 logger = logging.getLogger(__name__)
 _MAX_BODY = 32_768
@@ -42,6 +42,51 @@ def _name(value: object) -> str:
             "host and member names must be nonempty and at most 128 characters"
         )
     return value
+
+
+def _member_frequencies(row: dict[str, object]) -> int | tuple[int, ...]:
+    if "frequencies_hz" not in row:
+        return _frequency(row.get("frequency_hz"))
+    values = row["frequencies_hz"]
+    if (
+        "frequency_hz" in row
+        or not isinstance(values, list)
+        or not 1 <= len(values) <= 16
+    ):
+        raise ValueError("expected one frequency or a list of 1–16 frequencies")
+    frequencies = tuple(_frequency(value) for value in values)
+    if len(set(frequencies)) != len(frequencies):
+        raise ValueError("duplicate member frequency")
+    return frequencies
+
+
+def _startup_offer(value: object) -> tuple[int, int]:
+    if not isinstance(value, dict):
+        raise TypeError("startup must be an object")
+    mission = value.get("mission")
+    if type(mission) is not int or mission < 0:
+        raise ValueError("startup mission must be a nonnegative integer")
+    return mission, _frequency(value.get("frequency_hz"))
+
+
+def _cockpit_radio(state: object) -> PlayerRadio:
+    if not isinstance(state, dict):
+        return PlayerRadio()
+    tx, rx = state.get("transmit"), state.get("receive")
+    if not isinstance(tx, dict):
+        mission = state.get("awaiting_mission")
+        return PlayerRadio(awaiting_mission=mission if type(mission) is int else None)
+    transmit_hz = _frequency(tx.get("frequency_hz"))
+    gain = rx.get("gain") if isinstance(rx, dict) else None
+    audible = (
+        isinstance(gain, (int, float)) and not isinstance(gain, bool) and 0 < gain <= 1
+    )
+    receive_hz = (
+        transmit_hz
+        if audible and isinstance(rx, dict) and rx.get("frequency_hz") == transmit_hz
+        else None
+    )
+    return PlayerRadio(transmit_hz, receive_hz)
 
 
 def make_handler(radio: Radio) -> type[BaseHTTPRequestHandler]:
@@ -107,8 +152,13 @@ def make_handler(radio: Radio) -> type[BaseHTTPRequestHandler]:
                     member = _name(row.get("id"))
                     if member in {"player", "petrovich"} or member in members:
                         raise ValueError("invalid or duplicate member ID")
-                    members[member] = _frequency(row.get("frequency_hz"))
-                radio.register(host, members)
+                    members[member] = _member_frequencies(row)
+                if "startup" in payload:
+                    radio.register(
+                        host, members, startup=_startup_offer(payload["startup"])
+                    )
+                else:
+                    radio.register(host, members)
             except (ValueError, TypeError, RecursionError) as exc:
                 self._respond(400, {"error": str(exc)})
                 return
@@ -166,16 +216,13 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
 
-    def player_frequency() -> int | None:
+    def read_cockpit() -> PlayerRadio:
         try:
             state = _request(args.aircraft_layer_url.rstrip("/") + "/radio/state")
-            path = state.get("transmit") if isinstance(state, dict) else None
-            return (
-                _frequency(path.get("frequency_hz")) if isinstance(path, dict) else None
-            )
+            return _cockpit_radio(state)
         except (OSError, HTTPException, ValueError):
             logger.warning("could not read player radio state", exc_info=True)
-            return None
+            return PlayerRadio()
 
     def speak(
         text: str,
@@ -209,7 +256,7 @@ def main() -> None:
             else None
         )
         radio = Radio(
-            player_frequency,
+            read_cockpit,
             speak,
             log,
             speak_petrovich=lambda text, hz, key: speak(text, hz, key, wingman=False),

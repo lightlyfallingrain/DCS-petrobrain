@@ -300,13 +300,14 @@ Formats the position as MGRS.
 
 **Returns** A string at 1 m precision.
 
-### `c:snail(depth)`
+### `c:snail(depth [, allow_missing])`
 
 Formats the position as a snail reference.
 
 - `depth` — integer 1–10 (3 gives a cell about 3.7 km wide).
+- `allow_missing` — pass `true` to handle unavailable conversion in the rule.
 
-**Returns** A string including zone and band.
+**Returns** A string including zone and band, or `nil` for an unavailable conversion when allowed.
 
 ## Marks and waypoints
 
@@ -381,15 +382,6 @@ Looks up a mark.
 Counts current mission marks.
 
 **Returns** An integer.
-
-### `mark.send_to(index, recipient)`
-
-Sends a mark’s snail cell on the selected radio channel.
-
-- `index` — mark number (integer 1–9999).
-- `recipient` — resolved callsign slot or `"flight"` (string).
-
-**Returns** An action result with `text` (string readback).
 
 ### `waypoint.get(index)`
 
@@ -910,6 +902,23 @@ Ends standing contact watches.
 ## Wingmen
 
 Calls queue commands for the addressed wingmen. `wingman` is an optional flight number (integer 1–16). Omit it to use the current recipients, the trigger’s wingman, or all flying AI wingmen, depending on context. For flight goals, omitted heading, speed and altitude retain existing goals or fall back to current flight values. Use `nil` for gaps.
+
+### `radio.mark_address(recipient)`
+
+Resolves a spoken mark recipient such as `"flight"`, `"2"`, or `"dragonfly12"`.
+Returns `name` and `sender` as spoken callsigns, or refusal `text`.
+
+### `radio.mark_grid(snail)`
+
+Returns `speech` for a depth-3 snail reference as phonetic square letters and
+three digits. An invalid reference has no `speech`.
+
+### `radio.transmit(message)`
+
+Stages a mark call in the send-mark speech dispatch. Pass `speech` and a data table
+with `kind = "mark"`, `index`, `snail`, and the spoken `addressee`.
+The result provides `text` if staging is refused. On success, the rule says
+“Copy.” and the call goes out on the selected radio after that intercom acknowledgment.
 
 ### `radio.reception()`
 
