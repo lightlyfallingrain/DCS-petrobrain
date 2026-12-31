@@ -17,7 +17,6 @@ from wingbrain.radio import readback
 from wingbrain.radio_client import RadioCommand, RadioContactCall
 from wingbrain.radio_replies import (
     EXCHANGE_TIMEOUT_S,
-    PLAYBACK_TIMEOUT_S,
     WingmanReplies,
 )
 from wingbrain.target import ObjectIdIndex, RadioObjectIndex
@@ -44,7 +43,6 @@ class _PendingOrder:
 class _ReceivedReport:
     call: RadioContactCall
     admitted: dict[int, tuple[Wingbrain, str]]
-    expires: float
 
 
 class ContactRadio:
@@ -77,8 +75,7 @@ class ContactRadio:
         self._authored: dict[str, TargetReport] = {}
         self._author_objects = RadioObjectIndex()
         self._sent: dict[str, str] = {}
-        self._received: dict[str, _ReceivedReport] = {}
-        self._playback: dict[str, tuple[float, bool]] = {}
+        self._received: dict[tuple[str, int], _ReceivedReport] = {}
 
     def refresh(self, mission: int | None, members: Mapping[int, Wingbrain]) -> None:
         epoch = self._worker.epoch
@@ -88,7 +85,6 @@ class ContactRadio:
             self._author_objects = RadioObjectIndex()
             self._sent.clear()
             self._received.clear()
-            self._playback.clear()
         self._mission = mission
         self._epoch = epoch
         self._members = dict(members)
@@ -207,33 +203,14 @@ class ContactRadio:
             ):
                 member.radio_objects.bind(observation_id, object_ids)
             admitted[number] = (member, contact.id)
-        if correlation is not None and admitted:
+        if admitted:
             if len(self._received) >= _HISTORY_LIMIT:
                 del self._received[next(iter(self._received))]
-            self._received[correlation] = _ReceivedReport(
-                call, admitted, self._clock() + PLAYBACK_TIMEOUT_S
-            )
-
-    def playback_ended(self, correlation: str, at: float, finished: bool) -> None:
-        if len(self._playback) >= _HISTORY_LIMIT:
-            del self._playback[next(iter(self._playback))]
-        self._playback[correlation] = (at, finished)
+            self._received[call.transmission] = _ReceivedReport(call, admitted)
 
     def poll(self) -> None:
-        now = self._clock()
-        for key, incoming in tuple(self._received.items()):
-            playback = self._playback.get(key)
-            if playback is None and now < incoming.expires:
-                continue
-            del self._received[key]
-            self._playback.pop(key, None)
-            if playback is not None and playback[1] and playback[0] < incoming.expires:
-                self._readback(incoming)
-        self._playback = {
-            key: event
-            for key, event in self._playback.items()
-            if now - event[0] < PLAYBACK_TIMEOUT_S
-        }
+        for key in tuple(self._received):
+            self._readback(self._received.pop(key))
 
     def _readback(self, incoming: _ReceivedReport) -> None:
         call = incoming.call

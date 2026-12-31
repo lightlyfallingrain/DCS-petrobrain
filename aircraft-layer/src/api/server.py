@@ -833,7 +833,7 @@ def _make_handler(
                 snapshot = radio_state.snapshot
                 mission = mission_start_cache.latest()
                 awaiting_mission = (
-                    mission.sequence
+                    [mission.sequence, mission.received_wall_clock_s]
                     if snapshot.bootstrap_after is not None
                     and mission is not None
                     and mission.received_wall_clock_s >= snapshot.bootstrap_after

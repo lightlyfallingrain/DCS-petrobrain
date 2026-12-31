@@ -920,6 +920,13 @@ with `kind = "mark"`, `index`, `snail`, and the spoken `addressee`.
 The result provides `text` if staging is refused. On success, the rule says
 “Copy.” and the call goes out on the selected radio after that intercom acknowledgment.
 
+### `radio.send_command(speech, token, slots, recipient)`
+
+Queues a loaded wingman speech rule over radio from Petrovich or the
+wingman running its own trigger. Pass `nil` or a table of string and
+integer slot values. Address a flight number or `"flight"`. The result
+reports `queued`. Actual recipients depend on radio reception.
+
 ### `radio.reception()`
 
 Returns the current radio call's `addressee` (a flight number, `"flight"`,
@@ -930,8 +937,8 @@ the array is empty.
 ### `radio.after_readback(handler)`
 
 Registers one Lua function for the live player radio call. It receives
-`(number, aircraft_type)` for each replying wingman after that wingman's own
-successful playback. Use `say(...)` in the speech rule for the readback.
+`(number, aircraft_type)` for each replying wingman after its radio transmission
+is accepted and any queued local playback settles. Use `say(...)` in the speech rule for the readback.
 A handler can also use `say(...)` for a follow-up while still tuned to the
 original frequency. Pending handlers expire with the call and are discarded
 on replacement, mission change or rule reload. Returns an action result with

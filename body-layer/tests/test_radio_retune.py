@@ -106,11 +106,11 @@ end)
     assert reply.claim()
     reply.done(sent)
     replies.poll()
-    assert tuning == []
+    assert tuning == ([(2, old_hz, new_hz)] if sent is False else [])
     clock.now = 1
     replies.playback_ended(reply.correlation_id, clock.now)
     replies.poll()
-    assert tuning == ([(2, old_hz, new_hz)] if sent is True else [])
+    assert tuning == ([(2, old_hz, new_hz)] if sent is not None else [])
 
 
 @pytest.mark.parametrize("delay", [0, 2])
@@ -373,7 +373,7 @@ def test_shipped_lua_looks_up_each_preset_after_its_own_playback(
         "expired",
     ],
 )
-def test_shipped_lua_ignores_invalid_playback_completions(failure: str) -> None:
+def test_shipped_lua_resolves_transmitted_readbacks(failure: str) -> None:
     harness = Radio(DEFAULT_RULES_DIR, _manager(FakeFeeds(), "Two"))
     replies, speech, clock, members = _session()
     lookups = []
@@ -422,7 +422,10 @@ def test_shipped_lua_ignores_invalid_playback_completions(failure: str) -> None:
         reply.correlation_id, clock.now, finished=failure != "interrupted"
     )
     replies.poll()
-    assert lookups == tuning == []
+    assert tuning == []
+    assert lookups == (
+        [("R-863", 3)] if failure in {"interrupted", "unqueued", "expired"} else []
+    )
 
 
 def test_after_readback_error_rolls_back_staged_retune(tmp_path: Path) -> None:

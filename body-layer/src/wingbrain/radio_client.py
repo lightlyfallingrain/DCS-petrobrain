@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from perception.radio_report import TargetReport
+from wingbrain.commands import WingmanCommandError, parse_command
 from wingbrain.radio_mark import MarkReport
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,8 @@ class RadioCommand:
     frequency_hz: int | None = None
     # Four may receive element steering through an order addressed to Three.
     four_heard: bool = False
+    typed_order: dict[str, object] | None = None
+    sender: str = "player"
 
 
 @dataclass(frozen=True)
@@ -88,7 +91,7 @@ class RadioClient:
         self._after = 0
         # Repeats may use only transmissions after the mission join cursor.
         self._recall_floor: int | None = None
-        self._mission: int | None = None
+        self._mission: tuple[int | None, float | None] = (None, None)
         self._skip_pending = False
 
     @property
@@ -191,9 +194,10 @@ class RadioClient:
         members: tuple[tuple[int, int], ...],
         *,
         startup_hz: int | None = None,
+        mission_receipt: float | None = None,
     ) -> list[RadioReception]:
-        mission_changed = mission != self._mission
-        self._mission = mission
+        mission_changed = (mission, mission_receipt) != self._mission
+        self._mission = (mission, mission_receipt)
         self._skip_pending |= mission_changed
         if mission_changed:
             self._recall_floor = None
@@ -211,8 +215,15 @@ class RadioClient:
                     for number, hz in members
                 ],
             }
-            if mission is not None and startup_hz is not None:
-                payload["startup"] = {"mission": mission, "frequency_hz": startup_hz}
+            if (
+                mission is not None
+                and mission_receipt is not None
+                and startup_hz is not None
+            ):
+                payload["startup"] = {
+                    "mission": [mission, mission_receipt],
+                    "frequency_hz": startup_hz,
+                }
             response = self._request("PUT", "/members", payload)
             if response is None:
                 self._registered = None
@@ -248,11 +259,16 @@ class RadioClient:
 
         commands: list[RadioReception] = []
         for row in rows:
-            if not isinstance(row, dict) or row.get("from") not in (
-                "player",
-                "petrovich",
+            if not isinstance(row, dict):
+                continue
+            sender = row.get("from")
+            peer = next((n for n, _ in members if member_id(n) == sender), None)
+            if sender != "player" and (
+                row.get("sender_host") != self._host
+                or (sender != "petrovich" and peer is None)
             ):
                 continue
+            assert isinstance(sender, str)
             speech, data, recipients, row_seq, frequency_hz = (
                 row.get(key)
                 for key in ("speech", "data", "recipients", "seq", "frequency_hz")
@@ -266,10 +282,12 @@ class RadioClient:
                 or frequency_hz <= 0
             ):
                 continue
-            if row["from"] == "petrovich":
-                correlation = row.get("correlation_id")
+            if sender != "player" and "command" not in data:
+                correlation = (
+                    row.get("correlation_id") if sender == "petrovich" else None
+                )
                 addressed = frozenset(
-                    n for n, _ in members if member_id(n) in recipients
+                    n for n, _ in members if n != peer and member_id(n) in recipients
                 )
                 if data.get("kind") == "mark":
                     mark = MarkReport.from_wire(data)
@@ -305,6 +323,41 @@ class RadioClient:
                         )
                     )
                 continue
+            heard = frozenset(
+                number
+                for number, _ in members
+                if number != peer and member_id(number) in recipients
+            )
+            if (
+                sender == "player"
+                and data.keys() == {"kind", "order"}
+                and data["kind"] == "wingman_command"
+            ):
+                order = data["order"]
+                if not isinstance(order, dict):
+                    continue
+                try:
+                    parsed = parse_command(order)
+                except WingmanCommandError:
+                    continue
+                addressed = heard if parsed.number is None else heard & {parsed.number}
+                if addressed:
+                    commands.append(
+                        RadioCommand(
+                            speech,
+                            "",
+                            None,
+                            addressed,
+                            parsed.number,
+                            (epoch, row_seq),
+                            frequency_hz,
+                            four_heard=parsed.number == 3 and 4 in heard,
+                            typed_order=order,
+                        )
+                    )
+                continue
+            if not data.keys() <= {"command", "slots", "addressee"}:
+                continue
             token, slots = data.get("command"), data.get("slots")
             addressee = data.get("addressee")
             if not isinstance(token, str) or not valid_radio_addressee(addressee):
@@ -321,9 +374,6 @@ class RadioClient:
                 )
             ):
                 continue
-            heard = frozenset(
-                number for number, _ in members if member_id(number) in recipients
-            )
             addressed = heard & {addressee} if isinstance(addressee, int) else heard
             if addressed:
                 commands.append(
@@ -336,6 +386,7 @@ class RadioClient:
                         (epoch, row_seq),
                         frequency_hz,
                         four_heard=addressee == 3 and 4 in heard,
+                        sender=sender,
                     )
                 )
         return commands

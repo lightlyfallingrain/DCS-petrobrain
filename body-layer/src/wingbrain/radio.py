@@ -283,6 +283,12 @@ class WingmanRadio:
         request_cover_me: Callable[[], None] | None = None,
         receive_mark: Callable[[RadioMarkCall], None] | None = None,
         wingman_type: Callable[[int], str | None] = lambda _: None,
+        typed_command: Callable[
+            [dict[str, object], frozenset[int], bool | None], dict[str, object]
+        ]
+        | None = None,
+        scope_guard: Callable[[frozenset[int] | None, int | None], Callable[[], bool]]
+        | None = None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -300,6 +306,8 @@ class WingmanRadio:
         self._request_cover_me = request_cover_me
         self._receive_mark = receive_mark
         self._wingman_type = wingman_type
+        self._typed_command = typed_command
+        self._scope_guard = scope_guard
 
     def receive(self, call: RadioReception) -> bool:
         if isinstance(call, RadioMarkCall):
@@ -309,6 +317,15 @@ class WingmanRadio:
         if isinstance(call, RadioContactCall):
             if self._contacts is not None:
                 self._contacts.receive(call)
+            return False
+        if call.typed_order is not None:
+            if self._typed_command is not None:
+                four_heard = call.four_heard if call.addressee == 3 else None
+                result = self._typed_command(
+                    call.typed_order, call.recipients, four_heard
+                )
+                if self._contacts is not None and result.get("ok"):
+                    self._contacts.supersede(call.recipients)
             return False
         return self.command(
             call.speech,
@@ -440,10 +457,8 @@ class WingmanRadio:
             return
 
         line = "Unable to send cover request."
-        if self._request_cover_me is not None:
+        if self._request_cover_me is not None and addressed == flight:
             try:
-                # The stock shortcut addresses the flight even when this
-                # transmission reached only one wingman.
                 self._request_cover_me()
             except AircraftLayerError as exc:
                 logger.warning("cover request not sent: %s", exc)
@@ -621,8 +636,15 @@ class WingmanRadio:
         lost = self._scope.lost
         recipients = self._scope.recipients
         four_heard = self._scope.four_heard_element_order
+        current = (
+            self._scope_guard(recipients, number if not lost else None)
+            if self._scope_guard is not None
+            else None
+        )
 
         def deliver(run: Callable[[], TriggerOutcome]) -> TriggerOutcome:
+            if current is not None and not current():
+                return TriggerOutcome([], False)
             self._scope.begin(
                 number,
                 lost=lost,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 from contextlib import ExitStack
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,13 +61,23 @@ def _member_frequencies(row: dict[str, object]) -> int | tuple[int, ...]:
     return frequencies
 
 
-def _startup_offer(value: object) -> tuple[int, int]:
+def _mission_identity(value: object) -> tuple[int, float]:
+    if not isinstance(value, list) or len(value) != 2:
+        raise ValueError("expected mission sequence and receipt time")
+    sequence, receipt = value
+    if type(sequence) is not int or sequence < 0:
+        raise ValueError("invalid mission sequence")
+    if type(receipt) not in (int, float) or not 0 < receipt < math.inf:
+        raise ValueError("invalid mission receipt time")
+    return sequence, float(receipt)
+
+
+def _startup_offer(value: object) -> tuple[tuple[int, float], int]:
     if not isinstance(value, dict):
         raise TypeError("startup must be an object")
-    mission = value.get("mission")
-    if type(mission) is not int or mission < 0:
-        raise ValueError("startup mission must be a nonnegative integer")
-    return mission, _frequency(value.get("frequency_hz"))
+    return _mission_identity(value.get("mission")), _frequency(
+        value.get("frequency_hz")
+    )
 
 
 def _cockpit_radio(state: object) -> PlayerRadio:
@@ -75,7 +86,9 @@ def _cockpit_radio(state: object) -> PlayerRadio:
     tx, rx = state.get("transmit"), state.get("receive")
     if not isinstance(tx, dict):
         mission = state.get("awaiting_mission")
-        return PlayerRadio(awaiting_mission=mission if type(mission) is int else None)
+        return PlayerRadio(
+            awaiting_mission=_mission_identity(mission) if mission is not None else None
+        )
     transmit_hz = _frequency(tx.get("frequency_hz"))
     gain = rx.get("gain") if isinstance(rx, dict) else None
     audible = (

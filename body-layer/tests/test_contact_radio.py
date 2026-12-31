@@ -44,7 +44,7 @@ _HZ = 125_000_000
         ("group", None, True),
         ("truck", None, False),
         ("armor", "abort", False),
-        ("armor", "readback", False),
+        ("armor", "readback", True),
         ("armor", "binding", False),
         ("armor", "retune", False),
         ("armor", "status-before", True),
@@ -262,8 +262,6 @@ def test_report_round_trip_and_original_order(
                 assert members[2].target_objects(contact.id, 0.0) == object_ids
                 assert contacts._orders[2].matches(members[2].belief, contact.id, 0.0)
             assert incoming.correlation_id is not None
-            contacts.poll()
-            replies.poll()
             assert not speech.queued
             if interruption == "abort":
                 assert not crew_radio.receive(
@@ -277,12 +275,9 @@ def test_report_round_trip_and_original_order(
                 worker.retune(2, _HZ, _HZ + 200_000)
             if interruption == "status-before":
                 request_status()
-            contacts.playback_ended(incoming.correlation_id, clock.now, True)
             contacts.poll()
             assert not manager._commands
-            if interruption == "status-before":
-                assert play_reply().startswith("Two, Weapons status unavailable.")
-            elif interruption == "status-queued":
+            if interruption == "status-queued":
                 wait_for_reply()
                 assert speech.queued[0].text == "Two, Target data received."
                 request_status()
@@ -312,7 +307,7 @@ def test_report_round_trip_and_original_order(
             count = len(manager._commands)
             if interruption != "retune":
                 assert play_reply() == "Three."
-            if interruption in {"status-queued", "status-during"}:
+            if interruption in {"status-before", "status-queued", "status-during"}:
                 assert play_reply().startswith("Two, Weapons status unavailable.")
             assert len(manager._commands) == count
         finally:

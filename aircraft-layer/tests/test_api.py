@@ -121,7 +121,7 @@ def test_radio_state_bootstraps_only_a_current_mission_before_cockpit_data(
     try:
         version = json.dumps({"export_version": EXPECTED_EXPORT_VERSION})
 
-        def expect_awaiting(sequence: int | None) -> None:
+        def expect_awaiting(sequence: list[int | float] | None) -> None:
             code, state = _get(server, "/radio/state")
             assert code == 200
             assert state == {
@@ -133,10 +133,10 @@ def test_radio_state_bootstraps_only_a_current_mission_before_cockpit_data(
         missions.push(MissionStartEvent(1, "Caucasus", 1.0))
         expect_awaiting(None)
         collector._handle_line(version)
-        expect_awaiting(1)
+        expect_awaiting([1, 1.0])
         no_seat = json.dumps({"radio_aircraft": "Mi-24P", "seat": None})
         collector._handle_line(no_seat)
-        expect_awaiting(1)
+        expect_awaiting([1, 1.0])
 
         collector._handle_line(
             json.dumps(
@@ -159,7 +159,7 @@ def test_radio_state_bootstraps_only_a_current_mission_before_cockpit_data(
         collector._handle_line(version)
         expect_awaiting(None)
         missions.push(MissionStartEvent(2, "Caucasus", 11.0))
-        expect_awaiting(2)
+        expect_awaiting([2, 11.0])
     finally:
         server.close()
         thread.join(timeout=5)

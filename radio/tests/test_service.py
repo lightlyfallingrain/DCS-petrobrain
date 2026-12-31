@@ -184,6 +184,7 @@ def test_petrovich_speaks_on_the_cockpit_frequency() -> None:
         {
             "seq": 1,
             "from": "petrovich",
+            "sender_host": "body",
             "speech": "Target data.",
             "data": data,
             "frequency_hz": 126_000_000,
@@ -250,6 +251,7 @@ def test_say_again_replays_radio_words_without_the_original_payload() -> None:
         {
             "seq": repeat["seq"],
             "from": "petrovich",
+            "sender_host": "a",
             "speech": "Target data.",
             "data": {"kind": "repeat"},
             "frequency_hz": other_hz,
@@ -309,7 +311,7 @@ def test_player_bootstrap_and_cockpit_routing_are_separate_from_volume(
     now = 0.0
     monkeypatch.setattr("flight_radio.service.monotonic", lambda: now)
     old_hz, new_hz = 125_000_000, 126_000_000
-    cockpit = PlayerRadio(awaiting_mission=1)
+    cockpit = PlayerRadio(awaiting_mission=(1, 1.0))
     spoken = []
 
     def speak(text: str, hz: int, correlation_id: str | None) -> bool:
@@ -317,7 +319,7 @@ def test_player_bootstrap_and_cockpit_routing_are_separate_from_volume(
         return True
 
     radio = Radio(lambda: cockpit, speak, speak_petrovich=speak)
-    radio.register("body", {}, startup=(1, old_hz))
+    radio.register("body", {}, startup=((1, 1.0), old_hz))
     assert radio.state()["player"] == {"frequencies_hz": [old_hz], "receive_hz": None}
     radio.register("other", {"wingman-2": old_hz, "wingman-3": (old_hz, new_hz)})
     assert radio.transmit("player", "Flight", {}, None)["recipients"] == [
@@ -352,9 +354,9 @@ def test_player_bootstrap_and_cockpit_routing_are_separate_from_volume(
 
     cockpit = PlayerRadio()
     assert radio.transmit("player", "Flight", {}, None)["recipients"] == []
-    cockpit = PlayerRadio(awaiting_mission=2)
+    cockpit = PlayerRadio(awaiting_mission=(1, 2.0))
     assert radio.state()["player"] == {"frequencies_hz": [], "receive_hz": None}
-    radio.register("body", {}, startup=(2, new_hz))
+    radio.register("body", {}, startup=((1, 2.0), new_hz))
     assert radio.state()["player"] == {"frequencies_hz": [new_hz], "receive_hz": None}
     radio.register("body", {})
     assert radio.state()["player"] == {"frequencies_hz": [], "receive_hz": None}
@@ -362,7 +364,7 @@ def test_player_bootstrap_and_cockpit_routing_are_separate_from_volume(
     radio.register("other", {"wingman-3": new_hz})
     cockpit = PlayerRadio(old_hz, old_hz)
     assert radio.transmit("player", "Flight", {}, None)["recipients"] == []
-    cockpit = PlayerRadio(awaiting_mission=2)
-    radio.register("body", {}, startup=(2, new_hz))
+    cockpit = PlayerRadio(awaiting_mission=(1, 2.0))
+    radio.register("body", {}, startup=((1, 2.0), new_hz))
     now = 16.0
     assert radio.state()["player"] == {"frequencies_hz": [], "receive_hz": None}

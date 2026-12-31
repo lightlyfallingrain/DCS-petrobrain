@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from threading import local
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 from belief.ai_pilot_wheel import AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M
@@ -141,15 +142,14 @@ class WaypointActionOps:
 
 
 @dataclass
-class WingmanScope:
+class WingmanScope(local):
     """Who a running rule speaks for and addresses (`[[WB-4]]`). Set by the
     caller around one rule or trigger dispatch on the poll thread, read by
     `wingman.*` and `param.wingman()`."""
 
     #: The wingman a `wingman`-role trigger runs for; `None` elsewhere.
     number: int | None = None
-    #: `wingman-lost`: `wingman.*` without a number addresses every
-    #: remaining wingman, not the lost one.
+    #: Lost-wingman handlers speak as Petrovich and have no direct wingman authority.
     lost: bool = False
     #: Flight numbers the dispatch's `wingman.*` calls reached, in order --
     #: who answers a radio command.
@@ -246,6 +246,10 @@ class ActionContext:
     mark_ops: MarkActionOps | None = None
     radio_mark_address: Callable[[str], dict[str, object]] | None = None
     radio_transmit_mark: Callable[[str, int, str, str], str | None] | None = None
+    radio_only_commands: bool = False
+    radio_send_command: (
+        Callable[[str, str, dict[str, int | str], int | str, int | None], bool] | None
+    ) = None
     #: The mission-waypoint closures behind `waypoint.*`, built in `body.py` the same way
     #: `mark_ops` is. `None` for a bare `ActionContext` -- every
     #: `waypoint.*` action then answers `"NOT_READY"`.
@@ -1570,8 +1574,8 @@ def _coord_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, objec
         try:
             ref = dcs_to_snail(
                 theatre,
-                _int_arg(args, "x"),
-                _int_arg(args, "z"),
+                cast(float, args["x"]),
+                cast(float, args["z"]),
                 _int_arg(args, "depth"),
             )
         except ValueError:
@@ -1702,7 +1706,8 @@ COORD_CONVERSIONS: tuple[Action, ...] = (
     Action(
         name="snail",
         params=(
-            *_COORD_XZ,
+            ActionParam(name="x", kind="real", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+            ActionParam(name="z", kind="real", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
             ActionParam(name="depth", lo=1, hi=SNAIL_MAX_DEPTH),
             ActionParam(name="allow_missing", kind="bool", optional=True),
         ),
@@ -1925,6 +1930,14 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                 data["number" if name == "wingman" else name] = value
         if "number" not in data and scope.number is not None and not scope.lost:
             data["number"] = scope.number
+        if (
+            ctx.radio_only_commands
+            and scope.recipients is None
+            and (
+                scope.number is None or scope.lost or data.get("number") != scope.number
+            )
+        ):
+            return {"ok": False, "reason": "NO_RADIO_CALL"}
         if "altitude_m" in data and "ref" not in data:
             data["ref"] = _wingman_ref(data["altitude_m"])
         text = None
@@ -2061,6 +2074,17 @@ def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
                 radio.formation_readback(number)
                 return {"ok": True, "applied": True}
             return {"ok": True, "applied": False}
+        if (
+            ctx.radio_only_commands
+            and scope.recipients is None
+            and name != "formation_layout"
+        ) and (
+            name != "detach"
+            or scope.lost
+            or scope.number is None
+            or args["wingman"] != scope.number
+        ):
+            return {"ok": False, "reason": "NO_RADIO_CALL"}
         result = ctx.wingman_formation(name, args, scope.recipients)
         numbers = result.pop("numbers", ())
         if result.get("ok") and isinstance(numbers, (list, tuple)):

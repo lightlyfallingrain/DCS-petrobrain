@@ -874,7 +874,7 @@ function(conv, mark, waypoint, flight)
   end
   function Coord:mgrs() return conv.mgrs(round(self.x), round(self.z)).mgrs end
   function Coord:snail(depth, allow_missing)
-    return conv.snail(round(self.x), round(self.z), depth, allow_missing).snail
+    return conv.snail(self.x, self.z, depth, allow_missing).snail
   end
   local function from(r) return new(r.x, r.z) end
   function Coord:translate(bearing, distance)
@@ -1168,6 +1168,52 @@ def _make_env_builder(
     radio: Any = shared.get("radio")
     if radio is not None and radio.transmit_mark is not None:
         sandbox.trusted_function(_RADIO_PRELUDE)(radio)
+    if radio is not None:
+
+        def send_command(
+            speech: object, token: object, slots: Any, recipient: object
+        ) -> Any:
+            if (
+                not isinstance(speech, str)
+                or not speech.strip()
+                or len(speech) > MAX_SAY_LEN
+                or not isinstance(token, str)
+                or not (
+                    recipient == "flight"
+                    or type(recipient) is int
+                    and 1 <= recipient <= 16
+                )
+                or not (slots is None or sandbox.is_table(slots))
+            ):
+                raise RuleRuntimeError("radio.send_command: invalid command")
+            assert isinstance(recipient, (int, str))
+            payload: dict[str, int | str] = {}
+            if slots is not None:
+                for key, value in slots.items():
+                    if (
+                        not isinstance(key, str)
+                        or len(key) > 64
+                        or not (
+                            type(value) is int
+                            or isinstance(value, str)
+                            and len(value) <= MAX_SAY_LEN
+                        )
+                        or len(payload) >= 24
+                    ):
+                        raise RuleRuntimeError("radio.send_command: invalid slots")
+                    payload[key] = value
+            scope = ctx.wingman_scope
+            active = sink_holder.active.get()
+            actor = scope.number if not scope.lost else None
+            queued = (
+                active is not None
+                and (scope.recipients is None or actor is not None)
+                and ctx.radio_send_command is not None
+                and ctx.radio_send_command(speech, token, payload, recipient, actor)
+            )
+            return sandbox.table_from({"ok": True, "queued": queued})
+
+        radio["send_command"] = send_command
     conversions = _build_action_table(sandbox, COORD_CONVERSIONS, ctx)
     install = sandbox.trusted_function(_COORD_PRELUDE)
     shared["coord"] = install(

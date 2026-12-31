@@ -58,9 +58,9 @@ to body-layer.
 3. Set body-layer’s `--audio-events-host` to a listener address reachable
    from audio-adapter. Its `--audio-events-port` defaults to 7806.
 
-The reply gap starts at playback completion. If the event is missing,
-replies can continue after the playback timeout. The wingman whose readback
-timed out stays on its original frequency.
+The reply gap starts at playback completion when the player can hear the
+line. A wingman can acknowledge and switch channels without local playback.
+An accepted readback with no terminal event settles at the playback timeout.
 
 Use `GET /state` to see registered wingmen and the player's current frequency.
 Set `--transmission-log` to append

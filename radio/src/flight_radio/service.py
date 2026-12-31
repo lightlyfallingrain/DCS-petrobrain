@@ -28,6 +28,7 @@ Transmission = TypedDict(
         "data": dict[str, object],
         "frequency_hz": int | None,
         "correlation_id": NotRequired[str],
+        "sender_host": NotRequired[str],
     },
 )
 
@@ -43,7 +44,7 @@ class _Recall(TypedDict):
 class PlayerRadio:
     transmit_hz: int | None = None
     receive_hz: int | None = None
-    awaiting_mission: int | None = None
+    awaiting_mission: tuple[int, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ class _Registration:
     expires: float
     members: dict[str, tuple[int, ...]]
     # The current mission sequence and its authored R-863 channel 0 frequency.
-    startup: tuple[int, int] | None
+    startup: tuple[tuple[int, float], int] | None
 
 
 def _transmit_frequency(
@@ -88,7 +89,7 @@ class Radio:
         host: str,
         members: Mapping[str, int | tuple[int, ...]],
         *,
-        startup: tuple[int, int] | None = None,
+        startup: tuple[tuple[int, float], int] | None = None,
     ) -> None:
         with self._lock:
             self._expire()
@@ -251,6 +252,8 @@ class Radio:
                 self._recall.move_to_end(key)
                 if len(self._recall) > RECALL_ENTRIES:
                     self._recall.popitem(last=False)
+            if host is not None and sender != "player" and frequency_hz is not None:
+                row["sender_host"] = host
             if sender == "petrovich" and correlation_id is not None:
                 row["correlation_id"] = correlation_id
             recipients = [

@@ -30,7 +30,12 @@ from rules.sandbox import RuleSandbox
 from wingbrain.manager import WingbrainManager
 from wingbrain.mark_radio import MarkRadio
 from wingbrain.radio import WingmanRadio, WingmanSpeech
-from wingbrain.radio_client import RadioClient, RadioMarkCall, RadioReception
+from wingbrain.radio_client import (
+    RadioClient,
+    RadioCommand,
+    RadioMarkCall,
+    RadioReception,
+)
 from wingbrain.radio_exchange import ReplyScheduler
 from wingbrain.radio_mark import MarkReport
 from wingbrain.radio_replies import WingmanReplies
@@ -66,7 +71,7 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
     audio_available = True
     receive_frequency: int | None = _FREQUENCY
     selected_frequency: int | None = _FREQUENCY
-    awaiting_mission: int | None = 1
+    awaiting_mission: tuple[int, float] | None = (1, 10.0)
 
     def speak(text: str, frequency: int, correlation: str | None) -> bool:
         transmissions.append((text, frequency, correlation))
@@ -89,7 +94,9 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
         worker = RadioWorker(RadioClient(url))
         worker.open()
         try:
-            assert bootstrap.poll(1, (), startup_hz=_FREQUENCY) == []
+            assert (
+                bootstrap.poll(1, (), startup_hz=_FREQUENCY, mission_receipt=10.0) == []
+            )
             assert radio.state()["player"] == {
                 "frequencies_hz": [_FREQUENCY],
                 "receive_hz": None,
@@ -132,6 +139,7 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
             for index in range(1, 7):
                 position = snail_to_dcs("Caucasus", _GRID_A if index == 3 else _GRID_B)
                 mark_point(memory, *position, 0.0)
+            mark_point(memory, -5239.783201155922, 115298.26840071048, 0.0)
             ctx = ActionContext(
                 console=console,
                 now_sim=lambda: 0.0,
@@ -265,6 +273,11 @@ def test_mark_exchange_and_mission_scope(monkeypatch: pytest.MonkeyPatch) -> Non
                 assert readback().startswith(f"Two, mark {index},")
             assert members[2].marks == {1: _GRID_B, 3: _GRID_A, 5: _GRID_B, 6: _GRID_B}
             assert members[3].marks == {3: _GRID_A}
+
+            exact = send(7, "2")
+            assert exact.report.snail == "36T YQ 1-2-9"
+            complete(exact)
+            assert readback() == "Two, mark 7, snail Yankee Quebec 1 2 9"
 
             worker.retune(4, _FREQUENCY, _FREQUENCY + 100_000)
             partial_flight = send(4)
@@ -436,3 +449,141 @@ def test_radio_transmit_rejects_malformed_lua_messages(
     rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
     assert rules.failures == ()
     assert run_rule(rules, "test_call", None, sandbox).error
+
+
+def test_peer_and_debug_orders_require_radio_reception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "radio" / "src")
+    )
+    from flight_radio.__main__ import make_handler
+    from flight_radio.service import PlayerRadio, Radio
+
+    other_hz = _FREQUENCY + 200_000
+    player_hz = _FREQUENCY
+    awaiting = True
+    heard = []
+
+    def speak(text: str, frequency: int, correlation: str | None) -> bool:
+        heard.append(text)
+        return True
+
+    radio = Radio(
+        lambda: (
+            PlayerRadio(awaiting_mission=(1, 10.0))
+            if awaiting
+            else PlayerRadio(player_hz, player_hz)
+        ),
+        speak,
+        speak_petrovich=speak,
+    )
+    with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}"))
+        members = {n: _member(n) for n in (2, 3, 4)}
+        worker.open()
+        try:
+
+            def poll():
+                return worker.poll(
+                    1,
+                    tuple(members),
+                    initial_frequency_hz=_FREQUENCY,
+                    identities=members,
+                    mission_receipt=10.0,
+                )
+
+            def wait_for_call():
+                deadline = monotonic() + 2.0
+                while monotonic() < deadline:
+                    if batch := poll():
+                        assert len(batch) == 1
+                        return batch[0]
+                    sleep(0.01)
+                pytest.fail("command did not reach the radio listeners")
+
+            deadline = monotonic() + 2.0
+            while worker.epoch is None and monotonic() < deadline:
+                poll()
+                sleep(0.01)
+            assert worker.epoch is not None
+            assert radio.state()["player"] == {"frequencies_hz": [], "receive_hz": None}
+            awaiting = False
+            worker.retune(2, _FREQUENCY, other_hz)
+            worker.retune(3, _FREQUENCY, other_hz)
+            assert worker.transmit(
+                "Fly peer course",
+                "wingman_heading",
+                {"heading_deg": 110},
+                "flight",
+                actor=2,
+            )
+            peer = wait_for_call()
+            assert isinstance(peer, RadioCommand)
+            assert peer.sender == "wingman-2"
+            assert peer.recipients == {3}
+            assert heard == []
+
+            assert worker.transmit_order({"kind": "fly", "heading_deg": 90})
+            debug = wait_for_call()
+            assert isinstance(debug, RadioCommand)
+            assert debug.typed_order == {"kind": "fly", "heading_deg": 90}
+            assert debug.recipients == {4}
+            assert heard == []
+
+            player_hz = other_hz
+            assert worker.transmit(
+                "Fly crew course",
+                "wingman_heading",
+                {"heading_deg": 60},
+                3,
+                petrovich=True,
+            )
+            crew = wait_for_call()
+            assert isinstance(crew, RadioCommand)
+            assert crew.sender == "petrovich"
+            assert crew.recipients == {3}
+            assert heard == ["Fly crew course"]
+        finally:
+            worker.close()
+            server.shutdown()
+            thread.join()
+
+
+def test_local_wingman_authority_cannot_leak_to_another_dispatch(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "test.lua").write_text(
+        'when.speech("test_local", "test local", "always", function(s) wingman.fly(120, nil, nil, nil, s.number) end)',
+        encoding="utf-8",
+    )
+    accepted: list[dict[str, object]] = []
+
+    def submit(data: dict[str, object]) -> dict[str, object]:
+        accepted.append(data)
+        return {"ok": True, "numbers": [data["number"]]}
+
+    ctx = ActionContext(
+        console=CrewConsole(store=ContactStore()),
+        radio_only_commands=True,
+        wingman_command=submit,
+    )
+    sandbox = RuleSandbox()
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    assert rules.failures == ()
+    ctx.wingman_scope.begin(recipients=frozenset({2}))
+    thread = Thread(
+        target=lambda: run_rule(rules, "test_local", {"number": 2}, sandbox)
+    )
+    thread.start()
+    thread.join(timeout=2)
+    assert not thread.is_alive()
+    assert accepted == []
+    ctx.wingman_scope.begin(2)
+    run_rule(rules, "test_local", {"number": 3}, sandbox)
+    assert accepted == []
+    run_rule(rules, "test_local", {"number": 2}, sandbox)
+    assert accepted == [{"kind": "fly", "heading_deg": 120, "number": 2}]
+    ctx.wingman_scope.end()
