@@ -1995,7 +1995,7 @@ def test_non_look_command_on_ground_dispatches_normally() -> None:
     console.on_ground = True
     console.sight_ready = True
 
-    install_rules(console, aircraft_type="Mi-24P")
+    install_rules(console, aircraft_type="Mi-24P", guidance_ready=True)
     assert console.handle_command("observ_on", now_sim=0.0) == []
 
 
@@ -4294,7 +4294,7 @@ def test_say_again_reopens_observ_off_confirm() -> None:
     `last_message.confirm` through `handle_command`'s shared tail call,
     not `_act_on_voice_decision`'s confirm branch."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
-    install_rules(console, aircraft_type="Mi-24P")
+    install_rules(console, aircraft_type="Mi-24P", guidance_ready=True)
     console.on_ground = False
     console.sight_ready = True
 
@@ -7276,19 +7276,22 @@ def test_observ_on_signals_the_poll_loop() -> None:
     completes, not by this handler."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_ready = True
-    install_rules(console, aircraft_type="Mi-24P")
+    install_rules(console, aircraft_type="Mi-24P", guidance_ready=True)
     lines = console.handle_command("observ_on", now_sim=0.0)
     assert lines == []
     assert console.observ_transition == "on"
 
 
-def test_observ_on_refused_when_guidance_unit_not_ready() -> None:
+@pytest.mark.parametrize("guidance_ready", [None, False])
+def test_observ_on_refused_when_guidance_unit_not_ready(
+    guidance_ready: bool | None,
+) -> None:
     """Gated synchronously, before `observ_transition` is ever set, so a
     request that arrives before power-up completes is refused outright."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     assert console.sight_ready is False  # the safe default
 
-    install_rules(console, aircraft_type="Mi-24P")
+    install_rules(console, aircraft_type="Mi-24P", guidance_ready=guidance_ready)
     lines = console.handle_command("observ_on", now_sim=0.0)
 
     assert lines == ["Unable, guidance unit not ready."]
@@ -7315,7 +7318,7 @@ def test_observ_on_refused_from_the_pilot_seat() -> None:
     console.sight_ready = True
     console.parked_flight_state = ParkedFlightState(player_seat="operator")
 
-    install_rules(console, aircraft_type="Mi-24P")
+    install_rules(console, aircraft_type="Mi-24P", guidance_ready=True)
     lines = console.handle_command("observ_on", now_sim=0.0)
 
     assert lines == ["Unable."]
@@ -7350,7 +7353,7 @@ def test_observ_transition_is_reset_at_the_top_of_every_dispatch() -> None:
     evaluation."""
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.sight_ready = True
-    install_rules(console, aircraft_type="Mi-24P")
+    install_rules(console, aircraft_type="Mi-24P", guidance_ready=True)
     console.handle_command("observ_on", now_sim=0.0)
     assert console.observ_transition == "on"
 
@@ -7491,7 +7494,7 @@ def test_point_observ_off_asks_then_yes_queues_the_deferred_look() -> None:
     console.sight_ready = True
     assert console.sight_phase_is_sighting is False
 
-    install_rules(console, aircraft_type="Mi-24P")
+    install_rules(console, aircraft_type="Mi-24P", guidance_ready=True)
     lines = console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert lines == ["Need observ, confirm?"]
     assert console._pending_confirmation is not None
@@ -7543,7 +7546,7 @@ def test_point_observ_off_saying_observ_on_also_counts_as_yes() -> None:
     console = CrewConsole(store=ContactStore(), tasks=TaskStore())
     console.on_ground = False
     console.sight_ready = True
-    install_rules(console, aircraft_type="Mi-24P")
+    install_rules(console, aircraft_type="Mi-24P", guidance_ready=True)
     console.handle_command("point", now_sim=0.0, slots={"clock": 2})
     assert console._pending_confirmation is not None
 

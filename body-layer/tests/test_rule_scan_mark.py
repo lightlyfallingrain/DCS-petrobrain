@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from belief.ai_pilot_wheel import ParkedFlightState
+from belief.aircraft_config import AircraftConfig, load_aircraft_config
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from belief.flight_authority import FlightAuthorityState
@@ -71,8 +72,11 @@ def _run(
     marks: dict[int, dict[str, object]],
     slots: dict[str, Any],
     setup: Callable[[CrewConsole], None] = _observ_ready,
+    aircraft_type: str | None = "Mi-24P",
 ) -> tuple[list[str], _Console]:
     console = _Console()
+    if aircraft_type is not None:
+        console.aircraft_config = load_aircraft_config(aircraft_type)
     setup(console)
     ctx = ActionContext(
         console=console,
@@ -152,6 +156,22 @@ def test_scan_mark_observ_off_recommends_observ_on() -> None:
     assert len(console.scans) == 1
     # A recommendation, not a question: nothing waits for yes/no.
     assert console._pending_confirmation is None
+
+
+@pytest.mark.parametrize("aircraft_type", [None, "Mi-8MT"])
+def test_scan_mark_without_observ_still_scans(aircraft_type: str | None) -> None:
+    lines, console = _run({3: _mark(312.6)}, {"index": 3}, _observ_off, aircraft_type)
+    assert lines == ["scanning mark 3."]
+    assert len(console.scans) == 1
+
+
+def test_scan_mark_with_mi_24p_profile_missing_the_sight() -> None:
+    def no_equipment(console: CrewConsole) -> None:
+        console.aircraft_config = AircraftConfig("Mi-24P")
+
+    lines, console = _run({3: _mark(312.6)}, {"index": 3}, no_equipment)
+    assert lines == ["scanning mark 3."]
+    assert len(console.scans) == 1
 
 
 def test_scan_mark_observ_aligning_no_recommendation() -> None:

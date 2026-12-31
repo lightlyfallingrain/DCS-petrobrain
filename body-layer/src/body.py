@@ -7425,6 +7425,32 @@ _effector_trigger_origin: ContextVar[EffectorTrigger | None] = ContextVar(
 )
 
 
+def _bind_rule_cockpit_reads(
+    ctx: ActionContext,
+    effector_registries: Mapping[str, Mapping[str, EffectorDef]],
+    polled_by_aircraft: Mapping[str, PolledSet],
+) -> None:
+    """Bind the rule readers to the current aircraft and its observed state."""
+
+    def _read_rule_effector(name: str) -> str | None:
+        aircraft = ctx.console.aircraft_config
+        key = aircraft_dir_name(aircraft.type_name) if aircraft is not None else ""
+        return ctx.console.cockpit_readback.read_switch(
+            aircraft, effector_registries.get(key, {}), name
+        )
+
+    def _read_rule_indicator(name: str) -> bool | float | None:
+        aircraft = ctx.console.aircraft_config
+        key = aircraft_dir_name(aircraft.type_name) if aircraft is not None else ""
+        polled = polled_by_aircraft.get(key)
+        return ctx.console.cockpit_readback.read_indicator(
+            aircraft, polled.indicators if polled is not None else {}, name
+        )
+
+    ctx.read_effector = _read_rule_effector
+    ctx.read_indicator = _read_rule_indicator
+
+
 def _make_rule_effector_table(
     specs: list[TableRowSpec],
     step_delay_s: float | None,
@@ -8019,6 +8045,10 @@ def _run_crew_text_poll_loop(
                             and watched_args_latest is not None
                             else None
                         )
+                        if readback_args is not None and not isinstance(
+                            readback_args, Mapping
+                        ):
+                            readback_args = None
                         if watch_args_due(
                             watched_args_latest,
                             desired_watch_id,
@@ -8048,6 +8078,13 @@ def _run_crew_text_poll_loop(
                                 WATCH_ARGS_UNCONFIRMED_WARN_S,
                             )
                             runner.watch_args_unconfirmed_warned = True
+                        cockpit_aircraft = runner.aircraft_config
+                        if cockpit_aircraft is not None:
+                            crew_console.cockpit_readback = (
+                                crew_console.cockpit_readback.update(
+                                    cockpit_aircraft, desired_watch_args, readback_args
+                                )
+                            )
                         runner.guidance_unit_state = refresh_cockpit_switch_readback(
                             runner.guidance_unit_state,
                             readback_args,
@@ -8334,7 +8371,6 @@ def _run_crew_text_poll_loop(
                         is_sight_ready = guidance_unit_sight_ready(
                             runner.guidance_unit_state
                         )
-                        # Exposed to the OBSERV-on rule as param.guidance_ready().
                         crew_console.sight_ready = is_sight_ready
                         crew_console.aircraft_config = runner.aircraft_config
                         # Mission-start triggers, and the one reason
@@ -10477,6 +10513,7 @@ def main() -> None:
         ),
         config_error_pending=had_config_errors,
     )
+
     # `ActionContext.request_effector_write`'s own closure, built here (not
     # in `rules.actions`: keeps `rules.*` from importing
     # `belief.effector_engine`/`belief.effector_registry` directly, the
@@ -10599,6 +10636,7 @@ def main() -> None:
             crew_runner.last_mission_start_sequence
         ),
     )
+    _bind_rule_cockpit_reads(rules_ctx, effector_registries, polled_by_aircraft)
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,
         ctx=rules_ctx,

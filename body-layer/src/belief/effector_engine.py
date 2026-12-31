@@ -92,6 +92,13 @@ def _matches(effector_def: EffectorDef, raw: float, value_name: str) -> bool:
     return abs(raw - target) < _half_gap(effector_def.values)
 
 
+def observed_switch_position(effector: EffectorDef, raw: float) -> str | None:
+    """Resolve an observed value, using declaration order for aliases."""
+    return next(
+        (name for name in effector.values if _matches(effector, raw, name)), None
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _RunCursor:
     """Progress through one effector table.
@@ -378,7 +385,12 @@ def _run_rows(
         effector_def = (
             registry.get(row.effector) if isinstance(row, SwitchRow) else None
         )
-        needs_snapshot = effector_def is not None and not effector_def.blind_write
+        needs_snapshot = (
+            isinstance(row, SwitchRow)
+            and effector_def is not None
+            and row.value in effector_def.values
+            and not effector_def.blind_write
+        )
         if needs_snapshot and cursor.snapshot is None:
             try:
                 values = client.read_args(sorted(read_args))
@@ -423,10 +435,8 @@ def _run_rows(
 
         # Already resolved above (`needs_snapshot`'s own lookup) --
         # not re-fetched, so the two can never disagree.
-        if effector_def is None:
-            # Validated away at load time; unreachable in practice.
-            # Fail closed by skipping, never writing on an
-            # unresolvable effector.
+        if effector_def is None or row.value not in effector_def.values:
+            # A queued row must still resolve against the active registry.
             cursor = replace(cursor, row_index=cursor.row_index + 1)
             continue
 
@@ -504,11 +514,14 @@ def advance(
             continue
 
         ad_hoc_effector_def = registry.get(ad_hoc.effector)
-        if ad_hoc_effector_def is None:
+        if (
+            ad_hoc_effector_def is None
+            or ad_hoc.value not in ad_hoc_effector_def.values
+        ):
             # Validated against this same registry at `effector.write`
             # dispatch time (`rules.actions._write_effector`); unreachable
             # in practice. Drop it rather than retry forever on a name
-            # that can never resolve.
+            # or value that can never resolve.
             continue
 
         snapshot = ad_hoc.snapshot

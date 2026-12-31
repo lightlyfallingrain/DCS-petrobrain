@@ -100,13 +100,13 @@ Each reader takes zero arguments and reports the simulated crew’s current stat
 
 **Returns** `"pilot"` or `"operator"`. Every mission starts with you in the pilot seat.
 
+### `param.observ_available()`
+
+**Returns** Whether the current aircraft is a Mi-24P equipped with the 9K113.
+
 ### `param.observ()`
 
-**Returns** `"off"`, `"aligning"` (OBSERV on or just commanded, gyros still aligning — about 10–13 s) or `"ready"` (the 9K113 can be used).
-
-### `param.guidance_ready()`
-
-**Returns** Whether the guidance unit has finished powering up. OBSERV can still be off.
+**Returns** `"off"`, `"aligning"` (OBSERV on or just commanded, gyros still aligning — about 10–13 s) or `"ready"` (the 9K113 can be used). Calling this reader without the Mi-24P's 9K113 raises a rule error.
 
 ### `param.ground_speed_kmh()`
 
@@ -176,6 +176,12 @@ Reads the current pedal margin gate.
 
 ## Effectors
 
+### `effector.read(name)`
+
+Reads a switch by its name in the current aircraft's `effectors.toml`. Register the switch under `effectors` in `polled.toml` for continuous readback. Unsupported names raise a rule error.
+
+**Returns** The observed named position, such as `"off"`, or `nil` if no position can be read. Pending writes appear only after cockpit readback confirms their position.
+
 ### `effector.write(name, value [, says])`
 
 Queues a switch write. A pending write for the same switch and value is reused, and a different value replaces it. Unknown names or values refuse with `UNKNOWN_EFFECTOR`.
@@ -219,6 +225,14 @@ Queues the current rows in order. Sequences run one at a time. An empty table do
 - `t` — sequence table from `effector.sequence` in the same file.
 
 **Returns** No values.
+
+## Indicators
+
+### `indicator.read(name)`
+
+Reads a named indicator from the current aircraft's `polled.toml`. Unsupported names raise a rule error.
+
+**Returns** `true` for lit and `false` for unlit with `kind = "lamp"`. A gauge (`kind = "gauge"`, the default) returns its numeric reading. A supported indicator without a reading returns `nil`.
 
 ## Coordinates
 
@@ -612,13 +626,13 @@ Acknowledges and suppresses further speech until the next command.
 
 ### `crew.observ_on()`
 
-Queues the OBSERV-on transition. The speech rule checks aircraft, seat and guidance readiness before calling this action. The sequence handles readback.
+Queues the OBSERV-on transition. The speech rule checks aircraft, seat and guidance readiness before calling this action. The sequence handles readback. Calling this action without the Mi-24P's 9K113 raises a rule error.
 
 **Returns** An action result.
 
 ### `crew.observ_off()`
 
-Queues the OBSERV-off transition and cancels any deferred sight look. The speech rule checks aircraft and seat before calling this action. The sequence handles readback.
+Queues the OBSERV-off transition and cancels any deferred sight look. The speech rule checks aircraft and seat before calling this action. The sequence handles readback. Calling this action without the Mi-24P's 9K113 raises a rule error.
 
 **Returns** An action result.
 

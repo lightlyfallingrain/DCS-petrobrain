@@ -5,6 +5,7 @@ against a fake aircraft client, same posture as
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import cast
 
 import pytest
@@ -19,6 +20,7 @@ from belief.effector_engine import (
     enqueue_table,
     fire_trigger,
     has_pending_trigger,
+    request_write,
 )
 from belief.effector_registry import EffectorDef
 from belief.effector_sequences import (
@@ -224,6 +226,22 @@ def test_make_effector_table_rejects_invalid_switch_rows(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         make_effector_table(rows, None, "x.lua", _REGISTRY)
+
+
+def test_queued_writes_skip_values_missing_from_the_active_registry() -> None:
+    client = _FakeClient()
+    state = enqueue_table(
+        EffectorRunState(), _table([_row("stops", "on", "stops on")]), 0.0
+    )
+    state = request_write(state, "request", "stops", "on", "stops on", 0.0)
+    registry = {"stops": replace(_STOPS, values={"off": 0.0})}
+
+    result = advance(state, 0.0, cast(AircraftLayerClient, client), registry)
+
+    assert client.writes == []
+    assert result.spoken == ()
+    assert result.table_queue == ()
+    assert result.ad_hoc_runs == {}
 
 
 def test_make_effector_table_computes_read_args() -> None:

@@ -24,13 +24,13 @@ lives in `Export.lua`, not here."""
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
 from aircraft_client import AircraftLayerClient
 from audio_events_api import LaunchAuthorizedEvent
+from belief.cockpit_readback import lamp_is_lit
 
 #: The continuous (polled) set's own code-required args -- always unioned
 #: into `effector_registry.load_polled_config`'s result, with a warning
@@ -156,18 +156,6 @@ def launch_authorized_fires(
     return state, fired
 
 
-def _threshold_or_none(raw: float | None) -> bool | None:
-    """`raw >= 0.5`, or `None` when `raw` is absent or non-finite --
-    `>= 0.5` is the lamp-lit threshold. A non-finite `raw` (NaN)
-    is treated the same as absent, never as a value -- `AircraftLayerClient.
-    read_args`/`get_watched_args_latest` already reject a NaN before it
-    reaches here, but this function does not assume that upstream guard
-    is the only caller."""
-    if raw is None or not math.isfinite(raw):
-        return None
-    return raw >= 0.5
-
-
 def refresh_readback(
     state: GuidanceUnitState,
     readback_args: Mapping[str, float] | None,
@@ -187,9 +175,9 @@ def refresh_readback(
     in this class already takes."""
     if readback_args is None:
         return state
-    observe = _threshold_or_none(readback_args.get("886"))
-    align = _threshold_or_none(readback_args.get("898"))
-    ready = _threshold_or_none(readback_args.get("960"))
+    observe = lamp_is_lit(readback_args.get("886"))
+    align = lamp_is_lit(readback_args.get("898"))
+    ready = lamp_is_lit(readback_args.get("960"))
     return replace(
         state,
         observ_observed=observe if observe is not None else state.observ_observed,

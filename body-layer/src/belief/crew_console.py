@@ -148,6 +148,7 @@ from belief.callouts import (
     report_priority,
 )
 from belief.classification import AIR_DEFENSE_OP_CLASSES, parent_class_of
+from belief.cockpit_readback import CockpitReadback
 from belief.contacts import ContactStore
 from belief.crew_state import CrewState
 from belief.decay import certainty_of
@@ -2110,8 +2111,12 @@ class CrewConsole:
     on_ground: bool = field(default=True, repr=False)
 
     #: Guidance-unit power-up readiness, refreshed every poll by body.py.
-    #: Exposed to the OBSERV-on rule as param.guidance_ready().
     sight_ready: bool = field(default=False, repr=False)
+
+    #: Replaced by the poll thread, so a rule reads one aircraft's observations.
+    cockpit_readback: CockpitReadback = field(
+        default_factory=CockpitReadback, repr=False
+    )
 
     #: The latched aircraft (BL-18, `belief.aircraft_config`), refreshed
     #: every poll by `body.py`; `None` until the aircraft is latched. Read

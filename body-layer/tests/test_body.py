@@ -6753,14 +6753,15 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
         ),
         kwargs={
             "effector_registry": {"mi-24p": effector_registry},
+            "polled_args": {"mi-24p": (886, 960)},
         },
     )
     poll_thread.start()
     try:
         deadline = time.monotonic() + 5.0
-        while runner.last_t_sim is None and time.monotonic() < deadline:
+        while crew_console.aircraft_config is None and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert runner.last_t_sim is not None
+        assert crew_console.aircraft_config is not None
         assert crew_console.sight_ready is False
 
         # OBSERV on before ready: refused, no write.
@@ -6770,17 +6771,12 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
         time.sleep(0.1)
         assert aircraft_client.cockpit_switch_writes == []
 
-        # Make the guidance unit ready without re-running takeoff detection
-        # (already covered above) -- jump the state directly, same as the
-        # second-takeoff test. Readback for "observ"/"weapon_safety"
+        # Report the ready lamp without re-running takeoff detection.
+        # Readback for "observ"/"weapon_safety"
         # (886/673) is seeded known-off, so each row's own implicit self-
         # check (R12) writes immediately rather than waiting on sim time
         # the test's polling loops below never advance.
-        runner.guidance_unit_state = GuidanceUnitState(
-            ready_observed=True,
-            guidance_unit_ready_prev_observed=True,
-        )
-        aircraft_client.raw_args = {"886": 0.0, "673": 0.0}
+        aircraft_client.raw_args = {"886": 0.0, "673": 0.0, "960": 1.0}
         deadline = time.monotonic() + 5.0
         while not crew_console.sight_ready and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -8472,11 +8468,6 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
 
     aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
     runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
-    # Already ready -- the power-up sequence itself is covered above.
-    runner.guidance_unit_state = GuidanceUnitState(
-        ready_observed=True,
-        guidance_unit_ready_prev_observed=True,
-    )
     # The guidance unit is already powered, so the startup takeoff table
     # can self-check and clear ahead of the OBSERV request in the FIFO.
     aircraft_client.raw_args = {
@@ -8485,6 +8476,7 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
         "761": 1.0,
         "885": 1.0,
         "955": 1.0,
+        "960": 1.0,
     }
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     effector_sequences, effector_registry = _fixture_effector_config()
@@ -8506,6 +8498,7 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
         kwargs={
             "slew_trace_path": slew_trace_path,
             "effector_registry": {"mi-24p": effector_registry},
+            "polled_args": {"mi-24p": (886, 898, 960)},
         },
     )
     poll_thread.start()
@@ -8521,6 +8514,11 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
         while not slew_trace_path.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert slew_trace_path.exists(), "no row was ever written"
+
+        deadline = time.monotonic() + 5.0
+        while not crew_console.sight_ready and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert crew_console.sight_ready
 
         install_rules(crew_console)
         lines = crew_console.handle_command("observ_on", now_sim=sim_t)

@@ -13,14 +13,20 @@ effectors = [
 # Indicators: not clickable, so not in effectors.toml. By DCS arg number, with a name.
 [indicators.align_lamp]
 arg = 898                              # L5 gyro alignment -- sight head caged -> free
+kind = "lamp"
 [indicators.ready_lamp]
 arg = 960                              # guidance unit READY -- sight_ready, "Guidance unit ready"
+kind = "lamp"
 # SAU channel ON lamps (green), read by the BL-B183 mode 1 hold. Args from DCS-BIOS Mi-24P.lua.
 [indicators.sau_h_on_lamp]
 arg = 279
+kind = "lamp"
 [indicators.sau_k_on_lamp]
 arg = 281
+kind = "lamp"
 [indicators.sau_t_on_lamp]
 arg = 294
+kind = "lamp"
 [indicators.sau_b_on_lamp]
 arg = 296
+kind = "lamp"

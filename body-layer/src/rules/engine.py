@@ -1048,6 +1048,22 @@ def _make_sequence_api(
     return sequence, execute
 
 
+def _make_cockpit_reader(
+    api: str, read: Callable[[str], str | bool | float | None] | None
+) -> Callable[..., str | bool | float | None]:
+    def reader(*args: object) -> str | bool | float | None:
+        if len(args) != 1 or not isinstance(args[0], str):
+            raise RuleRuntimeError(f"{api} requires one string name")
+        if read is None:
+            raise RuleRuntimeError(f"{api}: cockpit readings unavailable")
+        try:
+            return read(args[0])
+        except ValueError as exc:
+            raise RuleRuntimeError(f"{api}: {exc}") from exc
+
+    return reader
+
+
 def _build_param_table(sandbox: RuleSandbox, ctx: ActionContext) -> Any:
     """One reader per `actions.PARAMS` entry, with fresh Lua tables for mappings."""
     table = sandbox.table()
@@ -1131,6 +1147,8 @@ def _make_env_builder(
 
     shared["param"] = _build_param_table(sandbox, ctx)
     effector_actions: Any = shared.get("effector")
+    read_effector = _make_cockpit_reader("effector.read", ctx.read_effector)
+    read_indicator = _make_cockpit_reader("indicator.read", ctx.read_indicator)
 
     def env_builder(
         file_label: str,
@@ -1144,10 +1162,14 @@ def _make_env_builder(
         if effector_actions is not None:
             for key, action in effector_actions.items():
                 effector[key] = action
+        effector["read"] = read_effector
         effector["sequence"], effector["execute"] = _make_sequence_api(
             sandbox, ctx, file_label
         )
         env["effector"] = effector
+        indicator = sandbox.table()
+        indicator["read"] = read_indicator
+        env["indicator"] = indicator
         env["when"] = _build_when_table(
             sandbox, file_label, registrations, failures, known_aircraft
         )

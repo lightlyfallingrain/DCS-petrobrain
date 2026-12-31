@@ -23,11 +23,15 @@ local MI_24P = { aircraft = { "Mi-24P" } }
 
 -- Equipment sequences speak when the switch actually moves.
 when.speech("observ_on", "<verb:observ|observe> on", "always", function()
+  if not param.observ_available() then
+    say(unable("NO_EQUIPMENT"))
+    return
+  end
   if param.player_seat() ~= "pilot" then
     say(unable("PILOT_SEAT"))
     return
   end
-  if not param.guidance_ready() then
+  if indicator.read("ready_lamp") ~= true then
     say(unable("GUIDANCE_NOT_READY"))
     return
   end
@@ -35,6 +39,10 @@ when.speech("observ_on", "<verb:observ|observe> on", "always", function()
 end, MI_24P)
 
 when.speech("observ_off", "<verb:observ|observe> off", "always", function()
+  if not param.observ_available() then
+    say(unable("NO_EQUIPMENT"))
+    return
+  end
   if param.player_seat() ~= "pilot" then
     say(unable("PILOT_SEAT"))
     return
