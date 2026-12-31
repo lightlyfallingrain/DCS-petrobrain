@@ -123,6 +123,7 @@ from belief.boresight import (
     BORESIGHT_TARGET_SCAN_TIMEOUT_S,
     PendingBoresightTarget,
     contact_in_boresight_box,
+    hud_scan_box,
 )
 from belief.brain_commands import (
     EMPTY_CATALOGUE,
@@ -310,6 +311,8 @@ from perception.cockpit_mask import cockpit_station, mask_for
 from perception.gaze import (
     RELATIVE_SECTORS,
     SECTOR_WEDGE_DEG,
+    ScanAzimuth,
+    ScanBox,
     clock_wedge_body_relative,
     compass_wedge_body_relative,
     scan_point_box,
@@ -601,12 +604,6 @@ _CLOCK_REPORT_LABELS: dict[int, str] = {
 _CLOCK_SCAN_TOKENS: dict[str, int] = {
     f"scan_clock_{p}": p for p in (8, 9, 10, 11, 12, 1, 2, 3, 4)
 }
-
-#: the `reason` a `scan_boresight` task carries
-#: (`tools.scan_area`'s reason parameter), which is how `body.
-#: _active_gaze` tells a boresight scan (12 o'clock leg *plus* the HUD
-#: search box) from a plain "scan twelve o'clock" (leg only).
-BORESIGHT_SCAN_REASON = "scan boresight command"
 
 #: The "look commands" -- tokens whose job is to direct a new visual
 #: search, refused with "Unable, on the ground." while
@@ -1114,14 +1111,8 @@ def _describe_token_for_confirm(
     which is honest rather than polished: there is no dispatch behind it
     for the confirm to be about.
 
-    **`report_bearing_deg`/`scan_bearing_deg` say the quantised sector, not
-    the number** (`"scan northwest, confirm?"`, never `"scan bearing 317,
-    confirm?"`) -- the confirm prompt's job is to expose a
-    misunderstanding, and repeating the raw number while the dispatch
-    itself acts on a coarser bucket would hide the only discrepancy worth
-    hearing, the same reasoning `render_scan_readback`'s own call site
-    follows. `slots["bearing_degrees"]` is only consulted for those two
-    tokens; every other token ignores it."""
+    A bearing scan confirmation reads back the precise requested bearing.
+    The report command still names the sector it summarizes."""
     if token in _RELATIVE_SCAN_TOKENS:
         return f"scan {_RELATIVE_SCAN_LABELS[_RELATIVE_SCAN_TOKENS[token]]}"
     if token in _BEARING_SCAN_TOKENS:
@@ -1227,12 +1218,12 @@ def _describe_token_for_confirm(
     if token == "disengage":
         return "disengage"
     bearing_degrees = slots.get("bearing_degrees") if slots is not None else None
-    if token in ("scan_bearing_deg", "report_bearing_deg") and isinstance(
-        bearing_degrees, int
-    ):
-        sector = _nearest_sector(bearing_degrees)
-        verb = "scan" if token == "scan_bearing_deg" else "report"
-        return f"{verb} {_SECTOR_SCAN_LABELS[sector]}"
+    if isinstance(bearing_degrees, int):
+        if token == "scan_bearing_deg" and 0 <= bearing_degrees < 360:
+            spoken_bearing = " ".join(f"{bearing_degrees:03d}")
+            return f"scan bearing {spoken_bearing}"
+        if token == "report_bearing_deg":
+            return f"report {_SECTOR_SCAN_LABELS[_nearest_sector(bearing_degrees)]}"
     return _TOKEN_DESCRIPTIONS.get(token, token.replace("_", " "))
 
 
@@ -5353,7 +5344,11 @@ class CrewConsole:
                 expires_sim=now_sim + BORESIGHT_TARGET_SCAN_TIMEOUT_S,
                 descriptor=descriptor,
             )
-            return self._handle_scan_boresight(now_sim)
+            return self._handle_scan(
+                now_sim,
+                scan_goal=hud_scan_box(),
+                sector_label="boresight",
+            )
         if referent:
             contact_id, no_match_lines = self._resolve_referent_target(
                 now_sim,
@@ -7521,31 +7516,10 @@ class CrewConsole:
         self._confirmation_expired_sim = None
         return [render_confirm_request("need observ").text]
 
-    def scan_relative(self, direction: str, now_sim: float) -> dict[str, object]:
-        """Start a sector scan from speech or a trigger, without speaking."""
-        if direction not in _RELATIVE_SCAN_LABELS:
-            raise ValueError("invalid scan direction")
-        return self._rule_scan(now_sim, relative=direction)
-
-    def scan_sector(self, word: str, now_sim: float) -> dict[str, object]:
-        if word not in _SECTOR_FOR_WORD:
-            raise ValueError("invalid compass direction")
-        return self._rule_scan(now_sim, sector=_SECTOR_FOR_WORD[word])
-
-    def scan_bearing(self, degrees: int, now_sim: float) -> dict[str, object]:
-        return self._rule_scan(now_sim, sector=_nearest_sector(degrees))
-
-    def _rule_scan(
-        self,
-        now_sim: float,
-        *,
-        relative: RelativeSector | None = None,
-        sector: Sector | None = None,
-        clock: int | None = None,
-        boresight: bool = False,
+    def scan_angles(
+        self, goal: ScanAzimuth | ScanBox, callout: str, now_sim: float
     ) -> dict[str, object]:
-        if clock is not None and clock not in _CLOCK_REPORT_LABELS:
-            raise ValueError("invalid scan clock")
+        """Register a standing scan from a validated Lua goal."""
         self._pending_boresight_target = None
         if self.on_ground:
             return {"ok": False, "reason": "ON_GROUND"}
@@ -7555,17 +7529,13 @@ class CrewConsole:
             return {"ok": False, "reason": "NO_WORLD_MODEL"}
         if self.tasks is None:
             return {"ok": False, "reason": "NO_TASK_STORE"}
-        label = _SECTOR_SCAN_LABELS[sector] if sector is not None else ""
         self._handle_scan(
             now_sim,
-            sector=sector,
-            relative_sector=relative,
-            relative_clock_hour=clock,
-            reason=BORESIGHT_SCAN_REASON if boresight else _SCAN_COMMAND_REASON,
-            sector_label=label,
+            scan_goal=goal,
+            sector_label=callout,
             readback_text="",
         )
-        return {"ok": True, "direction": label}
+        return {"ok": True}
 
     def report_contacts(
         self, now_sim: float, slots: dict[str, int | str]
@@ -7814,45 +7784,15 @@ class CrewConsole:
         now_sim: float,
         *,
         sector_label: str,
-        sector: Sector | None = None,
         relative_sector: RelativeSector | None = None,
-        relative_clock_hour: int | None = None,
         readback_text: str | None = None,
-        reason: str = _SCAN_COMMAND_REASON,
+        scan_goal: ScanAzimuth | ScanBox | None = None,
     ) -> list[str]:
-        """Registers a real `belief.tasks.PendingIntent` via `belief.tools.
-        scan_area`, with `center`/`radius_m`/`reason` all fixed (ownship's
-        own position, `None` (unbounded), `_SCAN_COMMAND_REASON`) rather than
-        player-supplied, since an F10 button carries no bearing/range/
-        free-text the way a typed `scan-area` command does. `radius_m=None`
-        is deliberate, not a missing value: a sector scan gets everything
-        visible within its wedge -- the area's own `radius_m` field
-        documents the reasoning in full. At most one of `sector`/
-        `relative_sector`/`relative_clock_hour` is set by the caller
-        (`handle_command`'s lookup tables), never more than one --
-        `scan_area`/`ContactStore.add_area` would raise `ValueError` if they
-        were. The newest such task steers the naked-eye/binocular gaze
-        (`body._active_gaze`).
+        """Register a standing scan over an angle or a relative sight sector.
 
-        **Fires no DCS effector, deliberately.** `aircraft_client.
-        trigger_petrovich_search` drives DCS Petrovich's **9K113 sight**,
-        which the project glossary assigns to a different verb (`docs/
-        concept/state-transitions.jpg`): *Scan = visual scan for targets*,
-        *Observ = scan with 9K113*. Scan is this project's own
-        naked-eye/binocular perception (`perception.naked_eye_source`), not
-        the AI wheel.
-
-        Requires both `self.enrichment` (for ownship's position) and
-        `self.tasks` (to register the task) -- returns a plain one-line
-        message without raising when either is unset, the same graceful-
-        degradation shape `_handle_watch_nearest` follows for a missing
-        `enrichment`.
-
-        **`readback_text`** overrides `render_scan_readback`'s own
-        "Scanning <where>." wording -- `_start_point`'s own `relative`-slot
-        reuse of this method's task registration, which needs the
-        point-style "<Where>." readback instead (`look` is its own verb, not
-        a `scan` synonym). `None` keeps the scan readback."""
+        Perception determines its range. A relative sight look can supply
+        its own readback while reusing the same standing task.
+        """
         if self.enrichment is None:
             return ["no world-model connection configured"]
         if self.tasks is None:
@@ -7868,32 +7808,20 @@ class CrewConsole:
             self.tasks,
             center,
             None,
-            reason,
+            _SCAN_COMMAND_REASON,
             now_sim,
-            sector=sector,
             relative_sector=relative_sector,
-            relative_clock_hour=relative_clock_hour,
+            scan_goal=scan_goal,
+            scan_callout=sector_label,
+            scan_attitude=(
+                ownship.heading_true_deg,
+                ownship.pitch_deg,
+                ownship.bank_deg,
+            ),
         )
         if readback_text is not None:
             return [readback_text]
         return [render_scan_readback(sector_label).text]
-
-    def _handle_scan_boresight(self, now_sim: float) -> list[str]:
-        """Scan boresight -- a standing scan of the
-        pilot's HUD box: the 12 o'clock leg for the naked eye,
-        plus `body._active_gaze`'s boresight search box for the
-        binoculars (and the 9K113, only where it is already sighting --
-        the sight's own sweep machinery reads that same box and never
-        turns OBSERV on for a scan). Registered as a `scan_area` task
-        with clock hour 12 and `BORESIGHT_SCAN_REASON`, so "cancel
-        scan" and newer-scan supersession work through the existing
-        machinery unchanged; `body.py` keys the box off the reason."""
-        return self._handle_scan(
-            now_sim,
-            relative_clock_hour=12,
-            sector_label="boresight",
-            reason=BORESIGHT_SCAN_REASON,
-        )
 
     def _handle_slotted_report(
         self,
@@ -8423,6 +8351,8 @@ class CrewConsole:
             return None
         area = task.area
         assert area is not None  # every scan_area task carries an area
+        if area.scan_goal is not None and area.scan_callout:
+            return f"scan {area.scan_callout}"
         if area.relative_sector is not None:
             return f"scan {_RELATIVE_SCAN_LABELS[area.relative_sector]}"
         if area.relative_clock_hour is not None:

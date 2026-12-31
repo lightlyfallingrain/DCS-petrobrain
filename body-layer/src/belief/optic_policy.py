@@ -37,16 +37,17 @@ from itertools import pairwise
 from typing import Final, Literal
 
 import tuning
-from belief.boresight import (
-    BORESIGHT_AZ_HALF_DEG,
-    BORESIGHT_EL_DOWN_DEG,
-    BORESIGHT_EL_UP_DEG,
-)
 from belief.enrichment import CLOCK_BUCKET_DEG
 from belief.position_belief import PositionEstimate
 from perception.estimation import look_sigma_m
-from perception.gaze import SCAN_CYCLE_PERIOD_S
-from perception.geometry import GeoPosition, body_relative_direction, range_m
+from perception.gaze import SCAN_CYCLE_PERIOD_S, ScanBox
+from perception.geometry import (
+    GeoPosition,
+    angular_delta_deg,
+    bearing_deg,
+    body_relative_direction,
+    range_m,
+)
 from perception.light_level import light_factor as _optic_light_factor
 from perception.object_model import apparent_extent_m, distinctiveness_of, profile_for
 
@@ -591,6 +592,8 @@ class LookTarget:
     #: exact-location clause -- the user wants exact location *"for enemy
     #: units especially"*. Ordering is unchanged.
     believed_enemy: bool = False
+    #: Bearing from ownship to the contact's believed position.
+    true_bearing_deg: float | None = None
 
 
 #: Which leg of the idle sight's search cycle is current: a wide S-scan
@@ -1052,16 +1055,17 @@ def _step_centres_deg(half_width_deg: float, fov_full_width_deg: float) -> list[
     return [-half_width_deg + stride * (index + 0.5) for index in range(steps_across)]
 
 
-def boresight_sweep(optic: Optic) -> list[tuple[float, float]]:
-    """Sweep the HUD in body angles. Each cell fits the circular eyepiece."""
+def angular_box_sweep(optic: Optic, box: ScanBox) -> list[tuple[float, float]]:
+    """Sweep a bounded box in body angles."""
     radius = optic.fov_half_angle_deg
     if radius is None or radius <= 0.0:
         return []
     # The cell diagonal must fit the field diameter to cover the corners.
     width = math.sqrt(2.0) * radius
-    azimuths = _step_centres_deg(BORESIGHT_AZ_HALF_DEG, width)
-    mid = (BORESIGHT_EL_UP_DEG + BORESIGHT_EL_DOWN_DEG) / 2.0
-    elevations = _step_centres_deg(BORESIGHT_EL_UP_DEG - mid, width)
+    center, half_width = box.azimuth
+    azimuths = [center + offset for offset in _step_centres_deg(half_width, width)]
+    mid = (box.up_deg + box.down_deg) / 2.0
+    elevations = _step_centres_deg(box.up_deg - mid, width)
     steps: list[tuple[float, float]] = []
     for offset in elevations:
         elevation = mid + offset
@@ -3105,19 +3109,24 @@ def _decide_sighting(
 
 
 def _within_sector(
-    target: LookTarget, sector_wedge_deg: tuple[float, float] | None
+    target: LookTarget,
+    sector_wedge_deg: tuple[float, float] | None,
+    sector_wedge_world: bool = False,
 ) -> bool:
     """Whether `target`'s *believed* body azimuth, **this poll's**
     `LookTarget` (not where the eye last saw it), falls inside the swept
     sector's own wedge. `None` means no restriction at all: every live
     contact is a candidate. `sector_wedge_deg` is already widened by the
     half-binocular-field margin by the caller (`body.py`) -- this function
-    only tests membership. No wraparound handling: every sector this
-    project's tables ever produce sits inside the forward hemisphere."""
+    only tests membership on the azimuth circle."""
     if sector_wedge_deg is None:
         return True
     lo, hi = sector_wedge_deg
-    return lo <= target.azimuth_deg <= hi
+    azimuth = target.true_bearing_deg if sector_wedge_world else target.azimuth_deg
+    return (
+        azimuth is not None
+        and angular_delta_deg(azimuth, (lo + hi) / 2) <= (hi - lo) / 2
+    )
 
 
 def _glass_budget_admits_look(
@@ -3359,6 +3368,8 @@ def _decide_without_guidance(
     steady: bool,
     search: Sequence[tuple[float, float]] = (),
     sector_wedge_deg: tuple[float, float] | None = None,
+    sector_wedge_world: bool = False,
+    refresh_search_pattern: bool = False,
     n_sectors: int = 1,
     glass_budget_per_cycle_s: float | None = None,
     sight_steady: bool = True,
@@ -3468,11 +3479,19 @@ def _decide_without_guidance(
             return _back_to_home(state, now_sim)
         elapsed = now_sim - state.phase_started_sim
         index = int(elapsed // SEARCH_STEP_S)
-        if index >= len(state.search_pattern_steps):
+        steps = state.search_pattern_steps
+        if refresh_search_pattern:
+            current = (
+                sight_out_of_regard_search
+                if state.home_phase is OpticPhase.SIGHTING
+                else search
+            )
+            steps = tuple(current)
+        if index >= len(steps):
             return _back_to_home(state, now_sim)
-        azimuth, elevation = state.search_pattern_steps[index]
+        azimuth, elevation = steps[index]
         return (
-            replace(state, search_step_index=index),
+            replace(state, search_step_index=index, search_pattern_steps=steps),
             OpticDecision(
                 optic=BINOCULAR_OPTIC,
                 look_azimuth_deg=azimuth,
@@ -3641,7 +3660,7 @@ def _decide_without_guidance(
             next_worth_looking = [
                 target
                 for target in targets
-                if _within_sector(target, sector_wedge_deg)
+                if _within_sector(target, sector_wedge_deg, sector_wedge_world)
                 and is_worth_a_look(
                     target,
                     committed_state,
@@ -3789,7 +3808,7 @@ def _decide_without_guidance(
     worth_looking = [
         target
         for target in targets
-        if _within_sector(target, sector_wedge_deg)
+        if _within_sector(target, sector_wedge_deg, sector_wedge_world)
         and is_worth_a_look(
             target,
             state,
@@ -3998,6 +4017,8 @@ def decide(
     steady: bool,
     search: Sequence[tuple[float, float]] = (),
     sector_wedge_deg: tuple[float, float] | None = None,
+    sector_wedge_world: bool = False,
+    refresh_search_pattern: bool = False,
     n_sectors: int = 1,
     glass_budget_per_cycle_s: float | None = None,
     sight_steady: bool = True,
@@ -4090,6 +4111,8 @@ def decide(
         steady=steady,
         search=search,
         sector_wedge_deg=sector_wedge_deg,
+        sector_wedge_world=sector_wedge_world,
+        refresh_search_pattern=refresh_search_pattern,
         n_sectors=n_sectors,
         glass_budget_per_cycle_s=glass_budget_per_cycle_s,
         sight_steady=sight_steady,
@@ -4215,5 +4238,6 @@ def look_target_for(
         ),
         area_check=area_check,
         believed_enemy=believed_enemy,
+        true_bearing_deg=bearing_deg(observer, target_position),
         **kwargs,
     )

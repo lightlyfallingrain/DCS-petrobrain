@@ -85,7 +85,7 @@ flowchart LR
 <div class="grid2">
 <section>
   <h2><span class="n">3</span> Search</h2>
-  <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock and bearing are relative to the nose and to north respectively. “Look” is no longer a scan word — see card 7. <b>Line scans</b>: between two waypoints or marks, from here to one, or along the route leg into a waypoint; contacts in the corridor are reported as found.</p>
+  <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock sectors turn with the nose. A numeric bearing scans 30° centered on that true bearing as the aircraft turns. “Look” is no longer a scan word — see card 7. <b>Line scans</b>: between two waypoints or marks, from here to one, or along the route leg into a waypoint; contacts in the corridor are reported as found.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   SB(["scan boresight"]) --> HUD["Search the HUD field as the nose moves"]
@@ -94,7 +94,7 @@ flowchart LR
   FS(["full scan"])
   S --> CK["8 … 4  o'clock"]
   S --> CP["north … northwest"]
-  S --> B(["bearing"]) --> D["three digits, 5° steps&lt;br/&gt;“three two zero”"]
+  S --> B(["bearing"]) --> D["three digits&lt;br/&gt;“three two zero”"]
   CS(["cancel scan / stop scan / stop scanning"])
   PS(["scan mark · scan waypoint"]) --> PSn["N (waypoint 0 = mission start)"] -.-> PSr(["radius"]) --> PSd["distance, default 1 km"]
   PSn --> PSa["“Scanning waypoint 2.”&lt;br/&gt;eyes on the ground there, binoculars sweep around it&lt;br/&gt;“Unable, waypoint 2 height not known yet.”"]
@@ -409,7 +409,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "c4c4f4f5259826af7941c8ac42aef08e098ea72df7e084ac929aa11a8fa1df55"
+ "rules_sha256": "5a7c8ef362d72ace87be0932ab861f68b64a48d9eb4e1e590e8b3279d243ebee"
 }
 </script>
 </div>

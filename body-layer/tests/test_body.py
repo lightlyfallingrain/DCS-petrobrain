@@ -2002,18 +2002,23 @@ def test_active_gaze_resolves_a_pending_relative_sector_task() -> None:
 
 
 def test_active_gaze_boresight_scan_gets_the_hud_search_box() -> None:
-    """A `scan_boresight` task resolves to the eye
-    staring down the nose (fixed look azimuth/elevation 0) plus the
-    HUD search box the binocular and sight sweeps consume."""
-    from belief.crew_console import BORESIGHT_SCAN_REASON
+    """The eye and optics share the same bounded HUD rectangle."""
+    from belief.boresight import hud_scan_box
 
     tasks = TaskStore()
     tasks.create(
         "scan_area",
-        _relative_area("AREA_1", "ahead"),
+        AttentionArea(
+            "AREA_1",
+            GeoPosition(0.0, 0.0, 500.0),
+            None,
+            "normal",
+            "scan_area",
+            scan_goal=hud_scan_box(),
+        ),
         created_sim=3.0,
         deadline_sim=60.0,
-        reason=BORESIGHT_SCAN_REASON,
+        reason="scan area",
     )
     ownship = OwnshipState(t_sim=3.0, x=0.0, z=0.0, alt_m=500.0, heading_true_deg=0.0)
 
@@ -2021,7 +2026,11 @@ def test_active_gaze_boresight_scan_gets_the_hud_search_box() -> None:
 
     assert plan.fixed_look is not None
     assert plan.fixed_look.center_azimuth_deg == 0.0
-    assert plan.boresight_scan
+    assert plan.angular_box == hud_scan_box()
+    assert plan.fixed_look.elevation_limits_deg == (
+        hud_scan_box().down_deg,
+        hud_scan_box().up_deg,
+    )
     assert plan.search_box is None
 
 
@@ -2031,8 +2040,8 @@ def test_boresight_sweeps_cover_hud_in_body_frame(pitch: float, bank: float) -> 
         BORESIGHT_AZ_HALF_DEG,
         BORESIGHT_EL_DOWN_DEG,
         BORESIGHT_EL_UP_DEG,
+        hud_scan_box,
     )
-    from belief.crew_console import BORESIGHT_SCAN_REASON
     from perception.optics import (
         BINOCULAR_OPTIC,
         within_field_of_regard,
@@ -2042,10 +2051,17 @@ def test_boresight_sweeps_cover_hud_in_body_frame(pitch: float, bank: float) -> 
     tasks = TaskStore()
     tasks.create(
         "scan_area",
-        _relative_area("AREA_1", "ahead"),
+        AttentionArea(
+            "AREA_1",
+            GeoPosition(0.0, 0.0, 500.0),
+            None,
+            "normal",
+            "scan_area",
+            scan_goal=hud_scan_box(),
+        ),
         created_sim=3.0,
         deadline_sim=60.0,
-        reason=BORESIGHT_SCAN_REASON,
+        reason="scan area",
     )
     ownship = _ownship_for_search(alt_agl_m=500.0, pitch_deg=pitch, bank_deg=bank)
     plan = _active_gaze(tasks, 0.0, ownship=ownship)

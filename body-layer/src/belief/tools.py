@@ -115,6 +115,7 @@ from belief.events import Event
 from belief.group_view import CollapseDepth, CollapseNode, collapse
 from belief.mission_phase import MissionPhaseTracker, mission_phase_relevance
 from belief.tasks import PendingIntent, TaskKind, TaskStore
+from perception.gaze import ScanAzimuth, ScanBox
 from perception.geometry import GeoPosition
 from perception.source import OwnshipState
 from query.search import PlaceMatch, find_place_by_name
@@ -974,6 +975,10 @@ def scan_area(
     sector: Sector | None = None,
     relative_sector: RelativeSector | None = None,
     relative_clock_hour: int | None = None,
+    *,
+    scan_goal: ScanAzimuth | ScanBox | None = None,
+    scan_callout: str = "",
+    scan_attitude: tuple[float, float, float] = (0.0, 0.0, 0.0),
 ) -> PendingIntent:
     """Ask Petrovich to search, and register what "found something relevant"
     would mean for that ask. Registers a `"normal"`-level `AttentionArea` (`store.
@@ -1018,6 +1023,9 @@ def scan_area(
         sector=sector,
         relative_sector=relative_sector,
         relative_clock_hour=relative_clock_hour,
+        scan_goal=scan_goal,
+        scan_callout=scan_callout,
+        scan_attitude=scan_attitude,
     )
     kind: TaskKind = "scan_area"
     return tasks.create(

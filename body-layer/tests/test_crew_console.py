@@ -1881,7 +1881,7 @@ def test_trigger_can_scan_without_speaking(
     from rules.sandbox import RuleSandbox
 
     (tmp_path / "custom.lua").write_text(
-        'when.trigger("seat-pilot", "any", function() scan.relative("right") end)'
+        'when.trigger("seat-pilot", "any", function() scan.azimuth("aircraft", 30, 90) end)'
     )
     tasks = TaskStore()
     console = CrewConsole(
@@ -1893,13 +1893,42 @@ def test_trigger_can_scan_without_speaking(
     rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
     outcome = run_trigger_handlers(rules, "seat-pilot", "copilot", sandbox)
     assert not outcome.error and not outcome.lines
-    assert tasks.tasks[0].area.relative_sector == "right"
+    area = tasks.tasks[0].area
+    assert area is not None and area.wedge_deg == (60.0, 30.0)
 
 
-def test_invalid_relative_direction_has_no_effect() -> None:
-    console = CrewConsole(store=ContactStore())
-    with pytest.raises(ValueError):
-        console.scan_relative("up", 0.0)
+@pytest.mark.parametrize(
+    "call",
+    [
+        'scan.azimuth("aircraft", 30, -30)',
+        'scan.azimuth("world", 320, 320)',
+        'scan.azimuth("aircraft", -30, 30, nil, true, -20)',
+        'scan.azimuth("world", -5, 25)',
+        'scan.azimuth("aircraft", -30, 30, nil, 1)',
+        "scan.box(-4, 4, 8, -8)",
+        "scan.box(-4, 4, -41, 5)",
+    ],
+)
+def test_invalid_scan_goal_creates_no_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_trigger_handlers
+    from rules.sandbox import RuleSandbox
+
+    (tmp_path / "custom.lua").write_text(
+        f'when.trigger("seat-pilot", "any", function() {call} end)'
+    )
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    console.on_ground = False
+    sandbox = RuleSandbox()
+    ctx = ActionContext(console=console, now_sim=lambda: 4.0)
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    run_trigger_handlers(rules, "seat-pilot", "copilot", sandbox)
+    assert not tasks.tasks
     assert console.point_request_transition is None
 
 
@@ -2307,7 +2336,7 @@ def test_scan_ahead_registers_a_task_and_fires_no_dcs_effector(
     assert len(tasks.tasks) == 1
     task = tasks.tasks[0]
     assert task.status == "pending"
-    assert task.area.relative_sector == "ahead"
+    assert task.area.wedge_deg == (0.0, 30.0)
 
 
 def test_scan_bearing_n_registers_a_task_with_the_absolute_sector(
@@ -2325,16 +2354,12 @@ def test_scan_bearing_n_registers_a_task_with_the_absolute_sector(
 
     assert lines == ["Scanning north."]
     task = tasks.tasks[0]
-    assert task.area.sector == "N"
-    assert task.area.relative_sector is None
+    assert task.area.wedge_deg == (0.0, 45.0)
 
 
-def test_scan_clock_1_registers_a_task_with_the_relative_clock_hour(
+def test_scan_clock_1_registers_the_relative_angular_goal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The ownship-relative o'clock scan family -- the fine-grained
-    sibling of `scan_ahead`/`scan_bearing_n`, registering `AttentionArea.
-    relative_clock_hour` instead of `relative_sector`/`sector`."""
     store = ContactStore()
     tasks = TaskStore()
     console = CrewConsole(
@@ -2347,18 +2372,15 @@ def test_scan_clock_1_registers_a_task_with_the_relative_clock_hour(
 
     assert lines == ["Scanning one o'clock."]
     task = tasks.tasks[0]
-    assert task.area.relative_clock_hour == 1
-    assert task.area.relative_sector is None
-    assert task.area.sector is None
+    from perception.gaze import ScanAzimuth
+
+    assert task.area.scan_goal == ScanAzimuth(30.0, 15.0, False, glass_search=False)
 
 
-def test_scan_boresight_registers_a_task_with_the_boresight_reason(
+def test_scan_boresight_registers_the_calibrated_hud_box(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Scan boresight registers the 12 o'clock leg
-    under `BORESIGHT_SCAN_REASON` (the marker `body._active_gaze` keys
-    the HUD search box off), with the plain scan readback."""
-    from belief.crew_console import BORESIGHT_SCAN_REASON
+    from belief.boresight import hud_scan_box
 
     store = ContactStore()
     tasks = TaskStore()
@@ -2373,9 +2395,8 @@ def test_scan_boresight_registers_a_task_with_the_boresight_reason(
     assert lines == ["Scanning boresight."]
     task = tasks.tasks[0]
     assert task.kind == "scan_area"
-    assert task.reason == BORESIGHT_SCAN_REASON
     assert task.area is not None
-    assert task.area.relative_clock_hour == 12
+    assert task.area.scan_goal == hud_scan_box()
 
     # Standing until cancelled, like every commanded scan: "cancel
     # scan" ends it through the existing scan_area cancel path.
@@ -5052,14 +5073,27 @@ def test_slotted_report_confirm_readback_names_a_slot_it_cannot_yet_filter_on() 
     )
 
 
-def test_scan_bearing_deg_quantises_and_registers_the_nearest_sector_task(
+@pytest.mark.parametrize(
+    ("bearing", "spoken", "headings"),
+    [
+        (320, "3 2 0", (300.0, 320.0, 350.0)),
+        (5, "0 0 5", (350.0, 5.0, 35.0)),
+    ],
+)
+def test_bearing_scan_keeps_the_exact_world_sweep_through_turns(
     monkeypatch: pytest.MonkeyPatch,
+    bearing: int,
+    spoken: str,
+    headings: tuple[float, ...],
 ) -> None:
-    """Mirrors `test_scan_bearing_n_registers_a_task_with_the_absolute_
-    sector` -- `scan_bearing_deg(317)` must reduce to exactly the same
-    behaviour as `scan_bearing_nw`, including the readback naming the
-    sector, never the raw number ("readback names the sector, not the
-    number")."""
+    from belief.attention import area_contains
+    from belief.optic_policy import OpticPhase, OpticState, decide
+    from body import _active_gaze, _search_sweep, _sight_in_regard_sweep
+    from perception.gaze import gaze_at
+    from perception.geometry import angular_delta_deg
+    from perception.optics import SIGHT_WIDE_OPTIC
+    from perception.source import OwnshipState
+
     store = ContactStore()
     tasks = TaskStore()
     console = CrewConsole(
@@ -5069,12 +5103,72 @@ def test_scan_bearing_deg_quantises_and_registers_the_nearest_sector_task(
     console.on_ground = False
 
     lines = console.handle_command(
-        "scan_bearing_deg", now_sim=0.0, slots={"bearing_degrees": 317}
+        "scan_bearing_deg", now_sim=0.0, slots={"bearing_degrees": bearing}
     )
+    assert lines == [f"Scanning bearing {spoken}."]
+    (task,) = tasks.tasks
+    assert task.area is not None
+    assert task.area.wedge_deg == (bearing, 15.0)
 
-    assert lines == ["Scanning northwest."]
-    assert len(tasks.tasks) == 1
-    assert tasks.tasks[0].area.sector == "NW"
+    def point_at(origin: GeoPosition, azimuth: float) -> GeoPosition:
+        theta = math.radians(azimuth)
+        return GeoPosition(
+            x=origin.x + 1000 * math.cos(theta),
+            z=origin.z + 1000 * math.sin(theta),
+            alt_m=0.0,
+        )
+
+    searching = OpticState(phase=OpticPhase.SEARCHING, phase_started_sim=4.0)
+    for heading in headings:
+        origin = GeoPosition(x=10.0, z=20.0, alt_m=120.0)
+        ownship = OwnshipState(
+            t_sim=4.0,
+            x=origin.x,
+            z=origin.z,
+            alt_m=origin.alt_m,
+            alt_agl_m=120.0,
+            heading_true_deg=heading,
+        )
+        store.reproject_relative_areas(origin, heading)
+        live = store.get_area(task.area.id)
+        assert live is not None and live.center == origin
+        for sign in (-1, 1):
+            assert area_contains(live, point_at(origin, bearing + sign * 14.99))
+            assert not area_contains(live, point_at(origin, bearing + sign * 15.01))
+        plan = _active_gaze(tasks, heading, ownship=ownship)
+        eye = gaze_at(ownship.t_sim, plan)
+        assert (eye.center_azimuth_deg + heading) % 360 == pytest.approx(bearing)
+        assert eye.half_width_deg == 15.0
+        glass_steps = _search_sweep(plan, ownship)
+        searching, choice = decide(
+            searching,
+            now_sim=ownship.t_sim,
+            scan_cycle_period_s=2.0,
+            targets=(),
+            steady=True,
+            search=glass_steps,
+            refresh_search_pattern=True,
+        )
+        assert searching.phase is OpticPhase.SEARCHING
+        assert searching.phase_started_sim == 4.0
+        assert choice.look_azimuth_deg == glass_steps[0][0]
+
+        for steps in (
+            glass_steps,
+            _sight_in_regard_sweep(
+                plan, ownship, optic=SIGHT_WIDE_OPTIC, near_m=2333, far_m=5647
+            ),
+        ):
+            assert len(steps) > 1
+            assert all(angular_delta_deg(az + heading, bearing) < 15 for az, _ in steps)
+            assert all(
+                any(
+                    angular_delta_deg(az + heading, bearing) > 5
+                    and sign * ((az + heading - bearing + 180) % 360 - 180) > 0
+                    for az, _ in steps
+                )
+                for sign in (-1, 1)
+            )
 
 
 def test_nearest_sector_quantises_to_the_nearest_compass_bucket() -> None:
@@ -5085,13 +5179,10 @@ def test_nearest_sector_quantises_to_the_nearest_compass_bucket() -> None:
     assert _nearest_sector(225) == "SW"
 
 
-def test_describe_token_for_confirm_names_the_quantised_sector_not_the_number() -> None:
-    """The confirm prompt's job is to expose a misunderstanding, and
-    repeating the raw number while the dispatch itself acts on a coarser
-    bucket would hide the only discrepancy worth hearing."""
+def test_describe_token_for_confirm_names_scan_bearing_and_report_sector() -> None:
     assert (
         _describe_token_for_confirm("scan_bearing_deg", {"bearing_degrees": 317})
-        == "scan northwest"
+        == "scan bearing 3 1 7"
     )
     assert (
         _describe_token_for_confirm("report_bearing_deg", {"bearing_degrees": 5})
@@ -5130,7 +5221,7 @@ def test_a_confirm_band_bearing_survives_the_affirm_round_trip(
         now_sim=0.0,
         slots={"bearing_degrees": 317},
     )
-    assert lines == ["Scan northwest, confirm?"]
+    assert lines == ["Scan bearing 3 1 7, confirm?"]
 
     lines = console.handle_transcript(
         transcript="affirm",
@@ -5142,9 +5233,9 @@ def test_a_confirm_band_bearing_survives_the_affirm_round_trip(
         now_sim=1.0,
     )
 
-    assert lines == ["Scanning northwest."]
+    assert lines == ["Scanning bearing 3 1 7."]
     assert len(tasks.tasks) == 1
-    assert tasks.tasks[0].area.sector == "NW"
+    assert tasks.tasks[0].area.wedge_deg == (317.0, 15.0)
 
 
 def test_a_reply_extends_the_callout_scheduler_occupancy(
@@ -9689,7 +9780,7 @@ def test_trigger_can_scan_and_report_a_bearing(
     from rules.sandbox import RuleSandbox
 
     (tmp_path / "custom.lua").write_text(
-        'when.trigger("seat-pilot", "any", function() scan.bearing(315) say(report.bearing(0).text) end)'
+        'when.trigger("seat-pilot", "any", function() scan.azimuth("world", 300, 330) say(report.bearing(0).text) end)'
     )
     tasks = TaskStore()
     console = CrewConsole(
@@ -9702,7 +9793,7 @@ def test_trigger_can_scan_and_report_a_bearing(
     outcome = run_trigger_handlers(rules, "seat-pilot", "copilot", sandbox)
     assert not outcome.error
     assert outcome.lines == ["North, clear."]
-    assert tasks.tasks[0].area.sector == "NW"
+    assert tasks.tasks[0].area.wedge_deg == (315.0, 15.0)
 
 
 def test_rule_report_keeps_deferred_correlation(
