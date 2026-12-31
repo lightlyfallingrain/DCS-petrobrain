@@ -61,5 +61,5 @@ end)
 -- The operator's Fire Shturm button; the handler answers either way.
 when.speech("launch", "launch", "always", function()
   local r = crew.launch()
-  for i = 1, r.count do say(r[tostring(i)]) end
+  say(r["1"])
 end)
