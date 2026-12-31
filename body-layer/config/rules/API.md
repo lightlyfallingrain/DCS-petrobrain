@@ -662,7 +662,7 @@ action produced a readback, including when the request was refused.
 | `"Unable."` | Required equipment is missing or the current seat is the pilot seat. |
 | `"Unable, no aircraft link."` | The aircraft link is unavailable. |
 
-Outside the `launch` speech rule, returns `{ ok = false, reason = "NOT_READY" }`.
+Outside the `launch` speech rule, the action refuses with `NOT_READY` and stops the handler.
 
 ## Scans and reports
 
