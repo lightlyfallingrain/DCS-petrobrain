@@ -374,6 +374,50 @@ class TestSecondElement:
 
 
 class TestFormation:
+    def test_handler_can_decline_formation(
+        self, tmp_path: Path, feeds: PlayerFeeds
+    ) -> None:
+        rules = _rules(
+            tmp_path,
+            """
+when.speech("wingman_formation", "formation <formation:formation>", "wingman",
+    function() end)
+""",
+        )
+        radio = Radio(rules, _manager(feeds, "Two", "Three"))
+        assert not radio.radio.receive(
+            RadioCommand(
+                "Flight, formation wedge",
+                "wingman_formation",
+                {"formation": "wedge"},
+                frozenset({2, 3}),
+                addressee="flight",
+            )
+        )
+        assert feeds.sent == []
+        assert radio.said == []
+
+    def test_custom_rule_requests_one_formation(
+        self, tmp_path: Path, feeds: PlayerFeeds
+    ) -> None:
+        rules = _rules(
+            tmp_path,
+            """
+when.speech("gather", "gather", "wingman", function()
+    if wingman.request_formation("wedge").requested then say("Gathering.") end
+    if wingman.request_formation("column").requested then say("Forming column.") end
+end)
+""",
+        )
+        radio = Radio(rules, _manager(feeds, "Two", "Three"))
+        assert not radio.radio.receive(
+            RadioCommand("Flight, gather", "gather", None, frozenset({2, 3}), "flight")
+        )
+        assert feeds.sent == [
+            {"kind": "formation", "sequence": 1, "formation": "wedge"}
+        ]
+        assert radio.said == ["Two, Gathering.", "Three."]
+
     @pytest.mark.parametrize("addressee", [None, "flight"])
     def test_whole_flight_requests_one_option(
         self, shipped: Radio, feeds: PlayerFeeds, addressee: RadioAddressee

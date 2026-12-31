@@ -63,17 +63,43 @@ when.speech("wingman_break", "break <direction:left|right>", "wingman",
     end
   end)
 
--- Acknowledgement and retuning use the live radio exchange, outside the sandbox.
+-- Each wingman changes channel after sending its readback on the old frequency.
 when.speech("wingman_radio_channel",
     "set radio channel <channel:quantity> <radio:radio_name>",
     "wingman",
-    function() end)
+  function(s)
+    if type(s.radio) ~= "string" or math.type(s.channel) ~= "integer" or
+       s.channel < 0 or s.channel > 9007199254740991 then
+      return
+    end
+    if wingman.set_radio_channel(s.radio, s.channel).queued then
+      local radio = s.radio == "R-863" and "R 8 6 3" or "R 8 2 8"
+      say("Channel " .. s.channel .. ", " .. radio .. ".")
+    end
+  end)
 
--- Formation is a group option, dispatched with the radio recipient context.
 when.speech("wingman_formation",
     "formation <formation:formation>",
     "wingman",
-    function() end)
+  function(s)
+    local shape, spacing
+    if type(s.formation) == "string" then
+      shape, spacing = string.match(s.formation, "^([^:]*):(.*)$")
+      shape = shape or s.formation
+    end
+    if spacing == "" then spacing = nil end
+    local result = wingman.request_formation(shape or "", spacing)
+    if result.requested then
+      local suffix = spacing and ", " .. spacing .. " spacing" or ""
+      say("Requested " .. shape .. " formation" .. suffix .. ".")
+    elseif result.reason == "WHOLE_FLIGHT_REQUIRED" then
+      say("Call the whole flight for formation.")
+    elseif result.reason == "INVALID_FORMATION" then
+      say("Say again formation.")
+    elseif result.reason == "FORMATION_UNAVAILABLE" then
+      say("Unable to send formation request.")
+    end
+  end)
 
 -- The stock shortcut is dispatched once for the flight, outside the sandbox.
 when.speech("wingman_cover_me", "cover me", "wingman", function() end)

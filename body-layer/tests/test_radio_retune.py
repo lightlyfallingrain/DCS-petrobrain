@@ -7,13 +7,20 @@ from importlib import import_module
 from pathlib import Path
 from time import monotonic, sleep
 
+import pytest
+from test_radio_replies import _session
 from test_wingbrain_lifecycle import FakeFeeds
-from test_wingbrain_radio import Radio, _manager
+from test_wingbrain_radio import Radio, _manager, _rules
 
 from belief.briefing import BriefingState
 from rules.loader import DEFAULT_RULES_DIR
 from wingbrain.radio import WingmanRadio, WingmanSpeech
-from wingbrain.radio_client import RADIO_CHECK_IN, RADIO_SAY_AGAIN, RadioClient
+from wingbrain.radio_client import (
+    RADIO_CHECK_IN,
+    RADIO_SAY_AGAIN,
+    RadioClient,
+    RadioCommand,
+)
 from wingbrain.radio_exchange import ReplyScheduler
 from wingbrain.radio_replies import WingmanReplies
 from wingbrain.radio_worker import RadioWorker
@@ -27,6 +34,131 @@ def _until(tick: Callable[[], None], condition: Callable[[], bool]) -> None:
             return
         sleep(0.01)
     raise AssertionError("radio exchange did not reach expected state")
+
+
+@pytest.mark.parametrize("sent", [True, False, None])
+def test_custom_lua_readback_controls_retune(tmp_path: Path, sent: bool | None) -> None:
+    rules = _rules(
+        tmp_path,
+        """
+when.speech("wingman_radio_channel",
+    "set radio channel <channel:quantity> <radio:radio_name>",
+    "wingman", function() end)
+when.speech("backup_radio", "switch to backup", "wingman", function()
+    if wingman.set_radio_channel("R-863", 3).queued then say("Going to backup.") end
+end)
+""",
+    )
+    harness = Radio(rules, _manager(FakeFeeds(), "Two", "Three"))
+    replies, speech, _, _ = _session()
+    old_hz, new_hz = 125_000_000, 126_000_000
+    briefing = BriefingState(radio_presets_hz=(("R-863", 3, new_hz),))
+    tuning = []
+    dispatcher = WingmanRadio(
+        lambda: harness.rule_set,
+        harness.sandbox,
+        harness.ctx.wingman_scope,
+        None,
+        replies=replies,
+        preset_frequency=briefing.radio_preset_hz,
+        retune=lambda number, origin, destination: tuning.append(
+            (number, origin, destination)
+        ),
+    )
+    recipients = frozenset({2})
+    assert not dispatcher.receive(
+        RadioCommand(
+            "Two, set radio channel 3 R-863",
+            "wingman_radio_channel",
+            {"channel": 3, "radio": "R-863"},
+            recipients,
+            2,
+            ("radio", 1),
+            old_hz,
+        )
+    )
+    replies.poll()
+    assert speech.queued == []
+    assert tuning == []
+    assert not dispatcher.command("switch to backup", "backup_radio", False, None)
+    assert not dispatcher.receive(
+        RadioCommand(
+            "Two, switch to backup",
+            "backup_radio",
+            None,
+            recipients,
+            2,
+            ("radio", 2),
+            old_hz,
+        )
+    )
+    replies.poll()
+    (reply,) = speech.queued
+    assert (reply.number, reply.text) == (2, "Two, Going to backup.")
+    assert tuning == []
+    assert reply.claim()
+    reply.done(sent)
+    replies.poll()
+    assert tuning == ([] if sent is None else [(2, old_hz, new_hz)])
+
+
+@pytest.mark.parametrize("delay", [0, 2])
+def test_custom_trigger_cannot_leave_unacknowledged_retune(
+    tmp_path: Path, delay: int
+) -> None:
+    rules = _rules(
+        tmp_path,
+        f"""
+trigger.register("switch-radio")
+when.speech("backup_radio", "switch to backup", "wingman", function()
+    trigger.fire("switch-radio", {delay})
+end)
+when.trigger("switch-radio", "wingman", function()
+    if wingman.set_radio_channel("R-863", 3).queued then
+        local missing
+        say(missing + 1)
+    end
+end)
+""",
+    )
+    harness = Radio(rules, _manager(FakeFeeds(), "Two", "Three"))
+    replies, speech, _, _ = _session()
+    tuning = []
+    presets = []
+
+    def preset_frequency(radio: str, channel: int) -> int:
+        presets.append((radio, channel))
+        return 126_000_000
+
+    dispatcher = WingmanRadio(
+        lambda: harness.rule_set,
+        harness.sandbox,
+        harness.ctx.wingman_scope,
+        None,
+        replies=replies,
+        preset_frequency=preset_frequency,
+        retune=lambda number, origin, destination: tuning.append(
+            (number, origin, destination)
+        ),
+    )
+    assert dispatcher.receive(
+        RadioCommand(
+            "Two, switch to backup",
+            "backup_radio",
+            None,
+            frozenset({2}),
+            2,
+            ("radio", 1),
+            125_000_000,
+        )
+    ) is (delay == 0)
+    if delay:
+        harness.rule_set.advance_delayed_triggers(100.0, harness.sandbox, None)
+        harness.rule_set.advance_delayed_triggers(102.0, harness.sandbox, None)
+    assert presets == ([] if delay else [("R-863", 3)])
+    replies.poll()
+    assert speech.queued == []
+    assert tuning == []
 
 
 def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> None:

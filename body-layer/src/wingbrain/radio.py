@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from threading import Lock
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -31,6 +32,7 @@ from rules.engine import (
 from rules.gates import RADIO_CATEGORIES
 from rules.sandbox import RuleSandbox
 from wingbrain.auto_status import Claim, Complete
+from wingbrain.formation import valid_formation
 from wingbrain.radio_client import (
     RADIO_CHECK_IN,
     RadioClient,
@@ -48,24 +50,8 @@ if TYPE_CHECKING:
     from wingbrain.contact_radio import ContactRadio
 
 logger = logging.getLogger(__name__)
-_SET_CHANNEL = "wingman_radio_channel"
 _STATUS = "wingman_status"
 _COVER_ME = "wingman_cover_me"
-_FORMATION = "wingman_formation"
-_FORMATIONS = frozenset(
-    {
-        "line abreast",
-        "trail",
-        "wedge",
-        "echelon right",
-        "echelon left",
-        "finger four",
-        "spread four",
-        "front right",
-        "front left",
-        "column",
-    }
-)
 _BINGO_ACK = "wingman_bingo_ack"
 _TARGET_RULES = frozenset({"wingman_set_target", "wingman_engage"})
 
@@ -262,6 +248,13 @@ class WingmanSpeech:
         self._worker.enqueue(text, False, correlation_id, None, delivery=deliver)
 
 
+@dataclass
+class _RuleRadioReply:
+    # Radio actions can speak without superseding a pending flight order.
+    recipients: set[int] = field(default_factory=set)
+    on_sent: Callable[[int], None] | None = None
+
+
 class WingmanRadio:
     """Runs radio commands and wingman triggers through the rules and speaks
     the wingmen's answers. `rule_set` is read on every call, so a rules
@@ -366,12 +359,6 @@ class WingmanRadio:
                 for number, line in reports.items():
                     self._say(number, line, "readback")
             return False
-        if token == _SET_CHANNEL:
-            self._change_channel(received, slots)
-            return False
-        if token == _FORMATION:
-            self._formation_command(slots, recipients, received)
-            return False
         if token == _COVER_ME:
             self._cover_me_command(recipients, received)
             return False
@@ -389,7 +376,10 @@ class WingmanRadio:
             recipients=recipients,
             four_heard_element_order=four_heard,
         )
+        radio_reply = _RuleRadioReply()
         try:
+            if received is not None:
+                self._bind_radio_actions(received, radio_reply)
             outcome = run_rule(
                 self._rule_set(),
                 token,
@@ -401,19 +391,18 @@ class WingmanRadio:
             )
         finally:
             numbers = self._scope.end()
-        if outcome.error:
+        if outcome.error or (outcome.trigger_error and radio_reply.on_sent is not None):
             self._respond([], [], received)
             return True
         if self._contacts is not None:
             self._contacts.supersede(numbers)
-        if not numbers:
+        replies = set(numbers if four_heard is None else (n for n in numbers if n == 3))
+        replies.update(radio_reply.recipients)
+        if not replies:
             logger.info("radio: %s reached no wingman, nobody answers", token)
-        replies = (
-            [number for number in numbers if number == 3]
-            if four_heard is not None
-            else numbers
+        self._respond(
+            sorted(replies), outcome.lines, received, on_sent=radio_reply.on_sent
         )
-        self._respond(replies, outcome.lines, received)
         return False
 
     def _cover_me_command(
@@ -437,37 +426,6 @@ class WingmanRadio:
                 logger.warning("cover request not sent: %s", exc)
             else:
                 line = "Requested cover from the flight."
-        self._respond(sorted(addressed), [line], received)
-
-    def _formation_command(
-        self,
-        slots: dict[str, int | str] | None,
-        recipients: frozenset[int] | None,
-        received: RadioCommand | None,
-    ) -> None:
-        flight = frozenset(self._flight_numbers())
-        addressed = flight if recipients is None else recipients
-        if not addressed:
-            return
-        formation = (slots or {}).get("formation")
-        name, _, spacing = (
-            formation.partition(":") if isinstance(formation, str) else ("", "", "")
-        )
-        if addressed != flight or (
-            received is not None and received.addressee not in (None, "flight")
-        ):
-            line = "Call the whole flight for formation."
-        elif (
-            not isinstance(formation, str)
-            or name not in _FORMATIONS
-            or spacing not in ("", "tight", "normal", "spread")
-        ):
-            line = "Say again formation."
-        elif self._request_formation is None or not self._request_formation(formation):
-            line = "Unable to send formation request."
-        else:
-            suffix = f", {spacing} spacing" if spacing else ""
-            line = f"Requested {name} formation{suffix}."
         self._respond(sorted(addressed), [line], received)
 
     def _target_command(
@@ -529,35 +487,54 @@ class WingmanRadio:
                 spoken.add(lines)
         return error
 
-    def _change_channel(
-        self, call: RadioCommand | None, slots: dict[str, int | str] | None
-    ) -> None:
-        if call is None:
-            return
-        radio = slots.get("radio") if slots is not None else None
-        channel = slots.get("channel") if slots is not None else None
-        origin = call.frequency_hz
-        retune = self._retune
-        if (
-            radio not in ("R-863", "R-828")
-            or type(channel) is not int
-            or origin is None
-            or self._preset_frequency is None
-            or retune is None
-        ):
-            self._respond([], [], call)
-            return
-        assert isinstance(radio, str)
-        destination = self._preset_frequency(radio, channel)
-        if destination is None:
-            self._respond([], [], call)
-            return
-        self._respond(
-            sorted(call.recipients),
-            [f"Channel {channel}, R {' '.join(radio[2:])}."],
-            call,
-            on_sent=lambda number: retune(number, origin, destination),
-        )
+    def _bind_radio_actions(self, call: RadioCommand, reply: _RuleRadioReply) -> None:
+        formation_attempted = False
+
+        def request_formation(shape: str, spacing: str | None) -> str | None:
+            nonlocal formation_attempted
+            if not call.recipients:
+                return "NO_RECIPIENTS"
+            reply.recipients.update(call.recipients)
+            flight = frozenset(self._flight_numbers())
+            if call.recipients != flight or call.addressee not in (None, "flight"):
+                return "WHOLE_FLIGHT_REQUIRED"
+            if not valid_formation(shape, "normal" if spacing is None else spacing):
+                return "INVALID_FORMATION"
+            if self._request_formation is None or formation_attempted:
+                return "FORMATION_UNAVAILABLE"
+            formation_attempted = True
+            preset = shape if spacing is None else f"{shape}:{spacing}"
+            if not self._request_formation(preset):
+                return "FORMATION_UNAVAILABLE"
+            return None
+
+        def set_radio_channel(radio: str, channel: int) -> bool:
+            origin = call.frequency_hz
+            retune = self._retune
+            if (
+                not call.recipients
+                or radio not in ("R-863", "R-828")
+                or origin is None
+                or self._replies is None
+                or self._preset_frequency is None
+                or retune is None
+                or reply.on_sent is not None
+            ):
+                return False
+            destination = self._preset_frequency(radio, channel)
+            if destination is None:
+                return False
+
+            def on_sent(number: int) -> None:
+                if number in call.recipients:
+                    retune(number, origin, destination)
+
+            reply.recipients.update(call.recipients)
+            reply.on_sent = on_sent
+            return True
+
+        self._scope.request_formation = request_formation
+        self._scope.set_radio_channel = set_radio_channel
 
     def _respond(
         self,

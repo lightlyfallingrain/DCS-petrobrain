@@ -83,6 +83,8 @@ class RuleOutcome:
 
     lines: list[str]
     error: bool = False
+    # Custom listeners can fail after the speech handler produced its lines.
+    trigger_error: bool = False
 
 
 @dataclass(frozen=True)
@@ -1251,7 +1253,7 @@ def run_rule(
     lines = outcome.lines + emitted.lines
     if emitted.error:
         lines.append(ACTION_FILE_ERROR_LINE)
-    return RuleOutcome(lines=lines)
+    return RuleOutcome(lines=lines, trigger_error=emitted.error)
 
 
 def firing_events_table(

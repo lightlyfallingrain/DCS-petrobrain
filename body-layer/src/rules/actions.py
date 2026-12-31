@@ -159,6 +159,8 @@ class WingmanScope:
     #: None for calls that do not carry the explicit address to the element lead.
     four_heard_element_order: bool | None = None
     contact_matcher: Callable[[ContactStore, str, float], bool] | None = None
+    set_radio_channel: Callable[[str, int], bool] | None = None
+    request_formation: Callable[[str, str | None], str | None] | None = None
 
     def begin(
         self,
@@ -174,6 +176,8 @@ class WingmanScope:
         self.four_heard_element_order = four_heard_element_order
         self.addressed = []
         self.contact_matcher = None
+        self.set_radio_channel = None
+        self.request_formation = None
 
     def end(self) -> list[int]:
         addressed = self.addressed
@@ -2014,6 +2018,27 @@ def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
     return Action(name=name, params=params, invoke=invoke)
 
 
+def _set_radio_channel(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    radio, channel = args["radio"], args["channel"]
+    assert isinstance(radio, str) and isinstance(channel, int)
+    request = ctx.wingman_scope.set_radio_channel
+    return {"ok": True, "queued": request is not None and request(radio, channel)}
+
+
+def _request_radio_formation(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    shape, spacing = args["shape"], args["spacing"]
+    assert isinstance(shape, str) and (spacing is None or isinstance(spacing, str))
+    request = ctx.wingman_scope.request_formation
+    reason = "NO_RADIO_CALL" if request is None else request(shape, spacing)
+    if reason is None:
+        return {"ok": True, "requested": True}
+    return {"ok": True, "requested": False, "reason": reason}
+
+
 _WINGMAN = _optional_int("wingman", 1, MAX_FLIGHT_NUMBER)
 _REQUIRED_WINGMAN = ActionParam(name="wingman", lo=1, hi=MAX_FLIGHT_NUMBER)
 _SPEED = _optional_int("speed_kmh", 0, 2000)
@@ -2063,6 +2088,19 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
         _optional_text("spacing"),
     ),
     _wingman_formation_action("get_formation"),
+    Action(
+        name="request_formation",
+        params=(ActionParam(name="shape", kind="str"), _optional_text("spacing")),
+        invoke=_request_radio_formation,
+    ),
+    Action(
+        name="set_radio_channel",
+        params=(
+            ActionParam(name="radio", kind="str"),
+            ActionParam(name="channel", lo=0, hi=2**53 - 1),
+        ),
+        invoke=_set_radio_channel,
+    ),
     _wingman_formation_action(
         "set_position",
         _REQUIRED_WINGMAN,

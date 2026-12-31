@@ -932,6 +932,37 @@ Ends standing contact watches.
 
 Calls queue commands for the addressed wingmen. `wingman` is an optional flight number (integer 1–16). Omit it to use the current recipients, the trigger’s wingman, or all flying AI wingmen, depending on context. For flight goals, omitted heading, speed and altitude retain existing goals or fall back to current flight values. Use `nil` for gaps.
 
+### `wingman.set_radio_channel(radio, channel)`
+
+Requests a channel change for the recipients of the current wingman radio
+command. Use `"R-863"` or `"R-828"` and a whole channel number from the
+mission briefing. Only one preset can be queued per exchange. Use `say(...)`
+for the readback. Each recipient changes after its reply is transmitted on the
+old frequency.
+
+**Returns** An action result with `queued`. It is false if there is no live
+radio exchange, no matching preset, or a request is already queued.
+
+```lua
+when.speech("wingman_switch_to_backup", "switch to backup", "wingman", function()
+  if wingman.set_radio_channel("R-863", 3).queued then
+    say("Switching to backup.")
+  end
+end)
+```
+
+### `wingman.request_formation(shape [, spacing])`
+
+Requests a shared formation while handling a wingman radio command. Use the
+same shape and spacing as `wingman.set_formation`. The unaddressed or
+flight-wide command must reach every AI wingman. At most one formation
+request is sent per exchange.
+
+**Returns** An action result with `requested` and, on refusal, one of
+`NO_RADIO_CALL`, `NO_RECIPIENTS`, `WHOLE_FLIGHT_REQUIRED`,
+`INVALID_FORMATION`, or `FORMATION_UNAVAILABLE`. The last includes a
+native request that failed to send. Use `say(...)` to choose the reply.
+
 ### `wingman.set_formation(shape [, spacing])` and `wingman.get_formation()`
 
 Selects the flight preset used by radio and Lua orders. Use a [formation
