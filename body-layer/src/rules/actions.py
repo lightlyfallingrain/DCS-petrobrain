@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from threading import local
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 from belief.ai_pilot_wheel import AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M
@@ -52,6 +53,7 @@ from wingbrain.commands import (
     MAX_UNIT_ID,
     SPOKEN_WEAPONS,
 )
+from wingbrain.radio_mark import MARK_INDEX_MAX, mark_grid_words
 
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
@@ -119,7 +121,6 @@ class MarkActionOps:
     add: Callable[[int, int, str | None], dict[str, object]] | None = None
     get: Callable[[int], dict[str, object]] | None = None
     count: Callable[[], dict[str, object]] | None = None
-    send_to: Callable[[int, str], str] | None = None
     #: Offset provenance keeps the translated coordinate at full precision.
     add_offset: Callable[[float, float, str | None], dict[str, object]] | None = None
 
@@ -141,15 +142,14 @@ class WaypointActionOps:
 
 
 @dataclass
-class WingmanScope:
+class WingmanScope(local):
     """Who a running rule speaks for and addresses (`[[WB-4]]`). Set by the
     caller around one rule or trigger dispatch on the poll thread, read by
     `wingman.*` and `param.wingman()`."""
 
     #: The wingman a `wingman`-role trigger runs for; `None` elsewhere.
     number: int | None = None
-    #: `wingman-lost`: `wingman.*` without a number addresses every
-    #: remaining wingman, not the lost one.
+    #: Lost-wingman handlers speak as Petrovich and have no direct wingman authority.
     lost: bool = False
     #: Flight numbers the dispatch's `wingman.*` calls reached, in order --
     #: who answers a radio command.
@@ -244,6 +244,12 @@ class ActionContext:
     #: `--print-rules`'s own standalone load) -- every `mark.*` action
     #: degrades to `"NOT_READY"` rather than crashing in that case.
     mark_ops: MarkActionOps | None = None
+    radio_mark_address: Callable[[str], dict[str, object]] | None = None
+    radio_transmit_mark: Callable[[str, int, str, str], str | None] | None = None
+    radio_only_commands: bool = False
+    radio_send_command: (
+        Callable[[str, str, dict[str, int | str], int | str, int | None], bool] | None
+    ) = None
     #: The mission-waypoint closures behind `waypoint.*`, built in `body.py` the same way
     #: `mark_ops` is. `None` for a bare `ActionContext` -- every
     #: `waypoint.*` action then answers `"NOT_READY"`.
@@ -1013,17 +1019,6 @@ def _mark_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
     return ctx.mark_ops.count()
 
 
-def _mark_send_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    recipient = args["recipient"]
-    assert isinstance(recipient, str)
-    if ctx.mark_ops is None or ctx.mark_ops.send_to is None:
-        return {"ok": True, "text": "Unable, radio unavailable."}
-    return {
-        "ok": True,
-        "text": ctx.mark_ops.send_to(_int_arg(args, "index"), recipient),
-    }
-
-
 def _mark_add_offset(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     if ctx.mark_ops is None or ctx.mark_ops.add_offset is None:
         return {"ok": False, "reason": "NOT_READY"}
@@ -1049,14 +1044,6 @@ def _mark_add_offset(ctx: ActionContext, args: dict[str, object]) -> dict[str, o
 #: deliberately kept-in-sync duplicate of that number.
 MARK_ACTIONS: tuple[Action, ...] = (
     Action(name="here", params=(), invoke=_mark_here),
-    Action(
-        name="send_to",
-        params=(
-            ActionParam(name="index", lo=1, hi=9999),
-            ActionParam(name="recipient", kind="str"),
-        ),
-        invoke=_mark_send_to,
-    ),
     Action(
         name="add",
         params=(
@@ -1583,15 +1570,21 @@ def _coord_mgrs(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
 
 def _coord_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     theatre = _coord_theatre(ctx)
-    if theatre is None:
-        return {"ok": False, "reason": "NOT_READY"}
-    try:
-        ref = dcs_to_snail(
-            theatre, _int_arg(args, "x"), _int_arg(args, "z"), _int_arg(args, "depth")
-        )
-    except ValueError:
-        return {"ok": False, "reason": "NOT_ON_MAP"}
-    return {"ok": True, "snail": ref}
+    if theatre is not None:
+        try:
+            ref = dcs_to_snail(
+                theatre,
+                cast(float, args["x"]),
+                cast(float, args["z"]),
+                _int_arg(args, "depth"),
+            )
+        except ValueError:
+            pass
+        else:
+            return {"ok": True, "snail": ref}
+    if args["allow_missing"]:
+        return {"ok": True}
+    return {"ok": False, "reason": "NOT_READY" if theatre is None else "NOT_ON_MAP"}
 
 
 #: Longest MGRS/snail reference a rule may pass -- a 1 m MGRS is 18
@@ -1712,7 +1705,12 @@ COORD_CONVERSIONS: tuple[Action, ...] = (
     Action(name="mgrs", params=_COORD_XZ, invoke=_coord_mgrs),
     Action(
         name="snail",
-        params=(*_COORD_XZ, ActionParam(name="depth", lo=1, hi=SNAIL_MAX_DEPTH)),
+        params=(
+            ActionParam(name="x", kind="real", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+            ActionParam(name="z", kind="real", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+            ActionParam(name="depth", lo=1, hi=SNAIL_MAX_DEPTH),
+            ActionParam(name="allow_missing", kind="bool", optional=True),
+        ),
         invoke=_coord_snail,
     ),
 )
@@ -1932,6 +1930,14 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                 data["number" if name == "wingman" else name] = value
         if "number" not in data and scope.number is not None and not scope.lost:
             data["number"] = scope.number
+        if (
+            ctx.radio_only_commands
+            and scope.recipients is None
+            and (
+                scope.number is None or scope.lost or data.get("number") != scope.number
+            )
+        ):
+            return {"ok": False, "reason": "NO_RADIO_CALL"}
         if "altitude_m" in data and "ref" not in data:
             data["ref"] = _wingman_ref(data["altitude_m"])
         text = None
@@ -2068,6 +2074,18 @@ def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
                 radio.formation_readback(number)
                 return {"ok": True, "applied": True}
             return {"ok": True, "applied": False}
+        if (
+            ctx.radio_only_commands
+            and scope.recipients is None
+            and name
+            not in ("formation_layout", "get_formation", "get_position", "get_lead")
+        ) and (
+            name not in ("detach", "set_position", "set_lead")
+            or scope.lost
+            or scope.number is None
+            or args["wingman"] != scope.number
+        ):
+            return {"ok": False, "reason": "NO_RADIO_CALL"}
         result = ctx.wingman_formation(name, args, scope.recipients)
         numbers = result.pop("numbers", ())
         if result.get("ok") and isinstance(numbers, (list, tuple)):
@@ -2149,9 +2167,56 @@ def _set_frequency(_ctx: ActionContext, args: dict[str, object]) -> dict[str, ob
     }
 
 
+def _radio_mark_address(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    recipient = args["recipient"]
+    assert isinstance(recipient, str)
+    if ctx.radio_mark_address is None:
+        return {"ok": True, "text": "Unable, radio unavailable."}
+    return ctx.radio_mark_address(recipient)
+
+
+def _radio_mark_grid(_ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    snail = args["snail"]
+    assert isinstance(snail, str)
+    return {"ok": True, "speech": mark_grid_words(snail)}
+
+
+def _radio_transmit_mark(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    speech, snail, recipient = args["speech"], args["snail"], args["recipient"]
+    assert isinstance(speech, str)
+    assert isinstance(snail, str)
+    assert isinstance(recipient, str)
+    if not speech.strip() or len(speech) > MAX_SAY_LEN:
+        raise RuleRuntimeError("radio.transmit: invalid speech length")
+    error = (
+        ctx.radio_transmit_mark(speech, _int_arg(args, "index"), snail, recipient)
+        if ctx.radio_transmit_mark is not None
+        else "Unable, radio unavailable."
+    )
+    return {"ok": True, "text": error}
+
+
 _RADIO_NAME = ActionParam(name="radio", kind="str")
 _CHANNEL = ActionParam(name="channel", lo=0, hi=2**53 - 1)
+_MARK_RECIPIENT = ActionParam(name="recipient", kind="str")
+_MARK_SNAIL = ActionParam(name="snail", kind="str")
 RADIO_ACTIONS = (
+    Action(name="mark_address", params=(_MARK_RECIPIENT,), invoke=_radio_mark_address),
+    Action(name="mark_grid", params=(_MARK_SNAIL,), invoke=_radio_mark_grid),
+    Action(
+        name="transmit_mark",
+        params=(
+            ActionParam(name="speech", kind="str"),
+            ActionParam(name="index", lo=1, hi=MARK_INDEX_MAX),
+            _MARK_SNAIL,
+            _MARK_RECIPIENT,
+        ),
+        invoke=_radio_transmit_mark,
+    ),
     Action(name="reception", params=(), invoke=_radio_reception),
     Action(
         name="after_readback",

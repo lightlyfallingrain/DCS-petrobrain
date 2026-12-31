@@ -403,6 +403,7 @@ local core = real_dofile(PETRO_DIR .. "/core.lua")
 local profile = real_dofile(PETRO_DIR .. "/profiles/mi-24p.lua")
 local radio = real_dofile(PETRO_DIR .. "/radio.lua")
 local hz = 125000000
+local operator_ics = 0
 function GetDevice(id)
     return {
         get_frequency = function()
@@ -412,6 +413,8 @@ function GetDevice(id)
         get_argument_value = function(self, arg)
             if arg == 455 then return 0 end
             if arg == 659 then return 0.4 end
+            if arg == 456 then return 0 end
+            if arg == 660 then return operator_ics end
             return 1
         end,
     }
@@ -422,15 +425,19 @@ radio.push_state("operator")
 radio.push_state("operator")
 hz = 126000000
 radio.push_state("operator")
+operator_ics = 1
+radio.push_state("operator")
 radio.force_resend()
 radio.push_state("pilot")
 """
     )
-    first, retuned, switched = map(json.loads, out)
+    first, retuned, ics, switched = map(json.loads, out)
     assert first["radio_aircraft"] == "Mi-24P"
     assert first["seat"] == "operator"
     assert first["pilot_source"] == 0
     assert first["operator_source"] == 0.4
+    assert first["pilot_ics"] == first["operator_ics"] == 0
+    assert ics["operator_ics"] == 1
     assert first["r863_hz"] == 125_000_000
     assert first["r828_hz"] is None
     assert retuned["r863_hz"] == switched["r863_hz"] == 126_000_000

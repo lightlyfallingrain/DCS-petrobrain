@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from threading import Condition, Thread
 
@@ -15,6 +15,7 @@ from wingbrain.radio_client import (
     RadioClient,
     RadioCommand,
     RadioReception,
+    member_id,
 )
 from wingbrain.radio_mark import MarkReport
 
@@ -25,6 +26,8 @@ logger = logging.getLogger(__name__)
 class _Roster:
     mission: int | None
     members: tuple[tuple[int, object, int], ...]
+    startup_hz: int | None = None
+    mission_receipt: float | None = None
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,10 @@ class _PlayerTransmission:
     token: str
     slots: dict[str, int | str] | None
     addressee: RadioAddressee
+    sender: str = "player"
+    typed_order: dict[str, object] | None = None
+    origin: tuple[int, object] | None = None
+    epoch: str | None = None
 
 
 @dataclass(frozen=True)
@@ -72,12 +79,17 @@ class RadioWorker:
         *,
         initial_frequency_hz: int | None,
         identities: Mapping[int, object] | None = None,
+        mission_receipt: float | None = None,
+        player_startup_hz: int | None = None,
     ) -> list[RadioReception]:
         """Publish the current roster and take completed commands without waiting."""
         with self._condition:
             if self._closed:
                 return []
-            if mission != self._roster.mission:
+            if (mission, mission_receipt) != (
+                self._roster.mission,
+                self._roster.mission_receipt,
+            ):
                 self._waiting_for_preset = False
                 self._outbound.clear()
                 self._received.clear()
@@ -103,7 +115,9 @@ class RadioWorker:
                     "wingman radio waiting for mission R-863 channel 0 frequency"
                 )
             self._waiting_for_preset = waiting_for_preset
-            self._roster = _Roster(mission, tuple(members))
+            self._roster = _Roster(
+                mission, tuple(members), player_startup_hz, mission_receipt
+            )
             self._poll_due = True
             results = list(self._received)
             epoch = self._epoch
@@ -134,6 +148,37 @@ class RadioWorker:
     def epoch(self) -> str | None:
         with self._condition:
             return self._epoch
+
+    def scope_guard(
+        self, recipients: frozenset[int] | None, actor: int | None
+    ) -> Callable[[], bool]:
+        with self._condition:
+            session = (self._roster.mission, self._roster.mission_receipt, self._epoch)
+            selected = {
+                n: identity
+                for n, identity, _ in self._roster.members
+                if n == actor or recipients is not None and n in recipients
+            }
+
+        required = (recipients or frozenset()) | (
+            {actor} if actor is not None else set()
+        )
+
+        def current() -> bool:
+            with self._condition:
+                members = {n: identity for n, identity, _ in self._roster.members}
+                return (
+                    not self._closed
+                    and required <= selected.keys()
+                    and session
+                    == (self._roster.mission, self._roster.mission_receipt, self._epoch)
+                    and all(
+                        n in members and members[n] is identity
+                        for n, identity in selected.items()
+                    )
+                )
+
+        return current
 
     def tuned(self, number: int, expected_hz: int) -> bool:
         with self._condition:
@@ -166,12 +211,54 @@ class RadioWorker:
         token: str,
         slots: dict[str, int | str] | None,
         addressee: RadioAddressee = None,
-    ) -> None:
-        self._enqueue(
-            _PlayerTransmission(
-                speech, token, slots.copy() if slots else slots, addressee
+        *,
+        actor: int | None = None,
+        petrovich: bool = False,
+    ) -> bool:
+        with self._condition:
+            origin = next(
+                (
+                    (n, identity)
+                    for n, identity, _ in self._roster.members
+                    if n == actor
+                ),
+                None,
             )
-        )
+            if actor is not None and origin is None:
+                return False
+            sender = (
+                member_id(actor)
+                if actor is not None
+                else "petrovich"
+                if petrovich
+                else "player"
+            )
+            return self._enqueue(
+                _PlayerTransmission(
+                    speech,
+                    token,
+                    slots.copy() if slots else slots,
+                    addressee,
+                    sender=sender,
+                    origin=origin,
+                    epoch=self._epoch,
+                )
+            )
+
+    def transmit_order(self, order: dict[str, object]) -> bool:
+        with self._condition:
+            if self._epoch is None:
+                return False
+            return self._enqueue(
+                _PlayerTransmission(
+                    "Wingman command",
+                    "",
+                    None,
+                    None,
+                    typed_order=order.copy(),
+                    epoch=self._epoch,
+                )
+            )
 
     def transmit_contact(
         self, speech: str, report: TargetReport, correlation_id: str
@@ -190,18 +277,19 @@ class RadioWorker:
             _PetrovichTransmission(speech, report, correlation_id, (mission, epoch))
         )
 
-    def _enqueue(self, call: _PlayerTransmission | _PetrovichTransmission) -> None:
+    def _enqueue(self, call: _PlayerTransmission | _PetrovichTransmission) -> bool:
         with self._condition:
             # A call made before any wingman joins must not reach a later roster.
             if self._closed or (
                 isinstance(call, _PlayerTransmission) and not self._roster.members
             ):
-                return
+                return False
             full = len(self._outbound) == self._outbound.maxlen
             self._outbound.append(call)
             self._condition.notify()
         if full:
             logger.warning("radio transmit queue full, dropped oldest outgoing call")
+        return True
 
     def close(self) -> None:
         with self._condition:
@@ -213,15 +301,21 @@ class RadioWorker:
 
     def _still_current(self, roster: _Roster) -> bool:
         with self._condition:
-            return not self._closed and self._roster.mission == roster.mission
+            return (
+                not self._closed
+                and self._roster.mission == roster.mission
+                and self._roster.mission_receipt == roster.mission_receipt
+            )
 
     def _poll(self, roster: _Roster) -> None:
         commands = self._client.poll(
             roster.mission,
             tuple((number, hz) for number, _, hz in roster.members),
+            startup_hz=roster.startup_hz,
+            mission_receipt=roster.mission_receipt,
         )
         with self._condition:
-            if not self._closed and roster.mission == self._roster.mission:
+            if self._still_current(roster):
                 self._epoch = self._client.epoch
                 polled = {number: identity for number, identity, _ in roster.members}
                 active = {
@@ -249,7 +343,10 @@ class RadioWorker:
                     self._poll_due = False
                     call = self._outbound.popleft() if self._outbound else None
 
-                if call is not None and roster != last_polled_roster:
+                peer_send = (
+                    isinstance(call, _PlayerTransmission) and call.origin is not None
+                )
+                if call is not None and (roster != last_polled_roster or peer_send):
                     # Establish the current mission and members before sending.
                     self._poll(roster)
                     last_polled_roster = roster
@@ -270,13 +367,44 @@ class RadioWorker:
                 elif isinstance(call, _PlayerTransmission) and self._still_current(
                     roster
                 ):
-                    data: dict[str, object] = {
-                        "command": call.token,
-                        "slots": call.slots,
-                    }
-                    if call.addressee is not None:
-                        data["addressee"] = call.addressee
-                    self._client.transmit("player", call.speech, data)
+                    with self._condition:
+                        if call.epoch is not None and call.epoch != self._epoch:
+                            continue
+                        source_hz = None
+                        if call.origin is not None:
+                            if (
+                                not self._client.registration_confirmed
+                                or roster != self._roster
+                            ):
+                                continue
+                            source_hz = next(
+                                (
+                                    hz
+                                    for n, identity, hz in roster.members
+                                    if n == call.origin[0]
+                                    and identity is call.origin[1]
+                                ),
+                                None,
+                            )
+                            if source_hz is None:
+                                continue
+                    data: dict[str, object]
+                    if call.typed_order is not None:
+                        data = {"kind": "wingman_command", "order": call.typed_order}
+                    else:
+                        data = {"command": call.token, "slots": call.slots}
+                        if call.addressee is not None:
+                            data["addressee"] = call.addressee
+                    if call.typed_order is not None or call.sender != "player":
+                        self._client.send(
+                            call.sender,
+                            call.speech,
+                            data,
+                            expected_frequency_hz=source_hz,
+                            record_command=True,
+                        )
+                    else:
+                        self._client.transmit(call.sender, call.speech, data)
                 if self._still_current(roster):
                     self._poll(roster)
                     last_polled_roster = roster

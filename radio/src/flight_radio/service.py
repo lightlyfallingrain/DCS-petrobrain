@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import logging
 from collections import OrderedDict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
 from threading import Lock
 from time import monotonic
 from typing import IO, NotRequired, TypedDict
@@ -26,6 +28,7 @@ Transmission = TypedDict(
         "data": dict[str, object],
         "frequency_hz": int | None,
         "correlation_id": NotRequired[str],
+        "sender_host": NotRequired[str],
     },
 )
 
@@ -37,41 +40,97 @@ class _Recall(TypedDict):
     speech: str
 
 
+@dataclass(frozen=True)
+class PlayerRadio:
+    transmit_hz: int | None = None
+    receive_hz: int | None = None
+    awaiting_mission: tuple[int, float] | None = None
+
+
+@dataclass(frozen=True)
+class _Registration:
+    expires: float
+    members: dict[str, tuple[int, ...]]
+    # The current mission sequence and its authored R-863 channel 0 frequency.
+    startup: tuple[tuple[int, float], int] | None
+
+
+def _transmit_frequency(
+    frequencies: tuple[int, ...], expected_hz: int | None
+) -> int | None:
+    if expected_hz is None:
+        return frequencies[0] if frequencies else None
+    return next((hz for hz in frequencies if abs(hz - expected_hz) <= MATCH_HZ), None)
+
+
 class Radio:
     def __init__(
         self,
-        player_frequency: Callable[[], int | None],
+        read_cockpit: Callable[[], PlayerRadio],
         speak: Callable[[str, int, str | None], bool],
         transmission_log: IO[str] | None = None,
         *,
         speak_petrovich: Callable[[str, int, str | None], bool] | None = None,
     ) -> None:
-        self._player_frequency = player_frequency
+        self._read_cockpit = read_cockpit
         self._speak = speak
         self._speak_petrovich = speak_petrovich
         self._transmission_log = transmission_log
         self._lock = Lock()
-        self._members: dict[str, tuple[float, dict[str, int]]] = {}
+        self._cockpit_lock = Lock()
+        self._members: dict[str, _Registration] = {}
         self._seq = 0
         self._epoch = uuid4().hex
         self._recall: OrderedDict[tuple[int, str, str | None], _Recall] = OrderedDict()
         self._ring: deque[tuple[Transmission, dict[str, list[str]]]] = deque(maxlen=128)
 
-    def register(self, host: str, members: dict[str, int]) -> None:
+    def register(
+        self,
+        host: str,
+        members: Mapping[str, int | tuple[int, ...]],
+        *,
+        startup: tuple[tuple[int, float], int] | None = None,
+    ) -> None:
         with self._lock:
             self._expire()
-            if members:
+            if members or startup is not None:
                 if host not in self._members and len(self._members) >= 64:
                     raise ValueError("too many radio hosts")
-                self._members[host] = (monotonic() + MEMBER_LEASE_S, members)
+                self._members[host] = _Registration(
+                    monotonic() + MEMBER_LEASE_S,
+                    {
+                        member: (hz,) if isinstance(hz, int) else hz
+                        for member, hz in members.items()
+                    },
+                    startup,
+                )
             else:
                 self._members.pop(host, None)
 
     def _expire(self) -> None:
         now = monotonic()
-        for host, (expires, _) in tuple(self._members.items()):
-            if expires <= now:
+        for host, registration in tuple(self._members.items()):
+            if registration.expires <= now:
                 del self._members[host]
+
+    @contextmanager
+    def _routing(self) -> Iterator[PlayerRadio]:
+        # Serialize reading and using the snapshot without holding the membership
+        # lock during aircraft-layer I/O.
+        with self._cockpit_lock:
+            player = self._read_cockpit()
+            with self._lock:
+                self._expire()
+                if player.awaiting_mission is not None:
+                    presets = {
+                        offer[1]
+                        for registration in self._members.values()
+                        if (offer := registration.startup) is not None
+                        and offer[0] == player.awaiting_mission
+                    }
+                    if len(presets) == 1:
+                        player = PlayerRadio(transmit_hz=presets.pop())
+                yield player
 
     def _latest_recall(
         self, frequency_hz: int | None, data: dict[str, object], host: str | None
@@ -104,8 +163,11 @@ class Radio:
                 return entry, frequency_hz
             owner = entry["host"]
             members = self._members.get(owner) if owner is not None else None
-            member_hz = members[1].get(entry["sender"]) if members else None
-            if member_hz is not None and abs(member_hz - frequency_hz) <= MATCH_HZ:
+            member_hz = _transmit_frequency(
+                members.members.get(entry["sender"], ()) if members else (),
+                frequency_hz,
+            )
+            if member_hz is not None:
                 return entry, member_hz
             return None
         return None
@@ -121,12 +183,10 @@ class Radio:
     ) -> dict[str, object]:
         recall = sender == "player" and data.get("command") == "radio_say_again"
         cockpit = sender in {"player", "petrovich"}
-        player_hz = self._player_frequency() if cockpit else None
-        with self._lock:
-            self._expire()
-            frequency_hz = player_hz
+        with self._routing() as player:
+            frequency_hz = player.transmit_hz if cockpit else None
             if recall:
-                replay = self._latest_recall(player_hz, data, host)
+                replay = self._latest_recall(frequency_hz, data, host)
                 if replay is None:
                     return {
                         "seq": self._seq,
@@ -140,34 +200,35 @@ class Radio:
                 correlation_id = None
             elif not cockpit:
                 if host is not None and host in self._members:
-                    frequency_hz = self._members[host][1].get(sender)
+                    frequency_hz = _transmit_frequency(
+                        self._members[host].members.get(sender, ()),
+                        expected_frequency_hz,
+                    )
                 elif host is None:
                     candidates = [
-                        (owner, members[sender])
-                        for owner, (_, members) in self._members.items()
-                        if sender in members
+                        (owner, registration.members[sender])
+                        for owner, registration in self._members.items()
+                        if sender in registration.members
                     ]
                     if len(candidates) == 1:
-                        host, frequency_hz = candidates[0]
-                if (
-                    expected_frequency_hz is not None
-                    and frequency_hz is not None
-                    and abs(frequency_hz - expected_frequency_hz) > MATCH_HZ
-                ):
-                    frequency_hz = None
+                        host, frequencies = candidates[0]
+                        frequency_hz = _transmit_frequency(
+                            frequencies, expected_frequency_hz
+                        )
 
             audiences: dict[str, list[str]] = {}
             if frequency_hz is not None:
-                for owner, (_, members) in self._members.items():
+                for owner, registration in self._members.items():
                     matches = [
                         member
-                        for member, hz in members.items()
+                        for member, frequencies in registration.members.items()
                         if (host, sender) != (owner, member)
-                        and abs(hz - frequency_hz) <= MATCH_HZ
+                        and _transmit_frequency(frequencies, frequency_hz) is not None
                     ]
                     if matches:
                         audiences[owner] = matches
 
+            epoch = self._epoch
             self._seq += 1
             row: Transmission = {
                 "seq": self._seq,
@@ -192,6 +253,8 @@ class Radio:
                 self._recall.move_to_end(key)
                 if len(self._recall) > RECALL_ENTRIES:
                     self._recall.popitem(last=False)
+            if host is not None and sender != "player" and frequency_hz is not None:
+                row["sender_host"] = host
             if sender == "petrovich" and correlation_id is not None:
                 row["correlation_id"] = correlation_id
             recipients = [
@@ -204,6 +267,12 @@ class Radio:
             except OSError:
                 logger.exception("radio stdout write failed")
 
+            player_hears = (
+                sender != "player"
+                and frequency_hz is not None
+                and player.receive_hz is not None
+                and abs(player.receive_hz - frequency_hz) <= MATCH_HZ
+            )
             if self._transmission_log is not None:
                 audit = json.dumps({**row, "recipients": audiences}, ensure_ascii=True)
                 try:
@@ -214,12 +283,13 @@ class Radio:
 
         speak = self._speak_petrovich if sender == "petrovich" else self._speak
         playback_queued = (
-            sender != "player"
+            player_hears
             and speak is not None
             and frequency_hz is not None
             and speak(speech, frequency_hz, correlation_id)
         )
         return {
+            "epoch": epoch,
             "seq": row["seq"],
             "frequency_hz": frequency_hz,
             "recipients": recipients,
@@ -241,12 +311,22 @@ class Radio:
             }
 
     def state(self) -> dict[str, object]:
-        with self._lock:
-            self._expire()
+        with self._routing() as player:
             return {
                 "epoch": self._epoch,
                 "seq": self._seq,
                 "members": {
-                    host: members for host, (_, members) in self._members.items()
+                    host: {
+                        member: frequencies[0] if len(frequencies) == 1 else frequencies
+                        for member, frequencies in registration.members.items()
+                    }
+                    for host, registration in self._members.items()
+                    if registration.members
+                },
+                "player": {
+                    "frequencies_hz": []
+                    if player.transmit_hz is None
+                    else [player.transmit_hz],
+                    "receive_hz": player.receive_hz,
                 },
             }

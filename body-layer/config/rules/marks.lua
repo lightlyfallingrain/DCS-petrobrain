@@ -5,7 +5,7 @@
 local tools = require("tools")
 
 when.speech("send_wingman_mark", "send mark <index:quantity> to <recipient:mark_recipient>", "always", function(s)
-  if not s.index or s.index < 1 or s.index > 9999 then
+  if type(s.index) ~= "number" or s.index % 1 ~= 0 or s.index < 1 or s.index > 9999 then
     say("Unable, invalid mark number.")
     return
   end
@@ -13,7 +13,27 @@ when.speech("send_wingman_mark", "send mark <index:quantity> to <recipient:mark_
     say("Say again recipient.")
     return
   end
-  say(mark.send_to(s.index, s.recipient).text)
+  local point = mark.get(s.index)
+  if not point then
+    say("Unable, no mark " .. s.index .. ".")
+    return
+  end
+  local address = radio.mark_address(s.recipient)
+  if address.text then
+    say(address.text)
+    return
+  end
+  local snail = point.coord:snail(3, true)
+  local grid = snail and radio.mark_grid(snail).speech
+  if not grid then
+    say("Unable, no grid reference.")
+    return
+  end
+  local result = radio.transmit({
+    speech = address.name .. ", " .. address.sender .. ", set mark " .. s.index .. ", snail " .. grid,
+    data = { kind = "mark", index = s.index, snail = snail, addressee = s.recipient },
+  })
+  say(result.text or "Copy.")
 end)
 
 when.speech(

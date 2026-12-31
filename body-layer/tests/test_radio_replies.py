@@ -143,7 +143,7 @@ def test_claimed_delivery_settles_before_new_reply_even_after_queue_timeout() ->
     replies.poll()
     assert speech.queued == [old]
     replies.playback_ended(old.correlation_id, 7)
-    clock.now = 7
+    clock.now = 9
     replies.poll()
     assert speech.queued[-1].text == "3, heading 320"
 

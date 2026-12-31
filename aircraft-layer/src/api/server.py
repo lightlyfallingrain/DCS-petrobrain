@@ -830,7 +830,19 @@ def _make_handler(
                 self._respond_json(200, _handle_ptt_state(ptt_cache, spu8_cache))
                 return
             if path == "/radio/state":
-                self._respond_json(200, radio_state.state.to_dict())
+                snapshot = radio_state.snapshot
+                mission = mission_start_cache.latest()
+                awaiting_mission = (
+                    [mission.sequence, mission.received_wall_clock_s]
+                    if snapshot.bootstrap_after is not None
+                    and mission is not None
+                    and mission.received_wall_clock_s >= snapshot.bootstrap_after
+                    else None
+                )
+                self._respond_json(
+                    200,
+                    {**snapshot.state.to_dict(), "awaiting_mission": awaiting_mission},
+                )
                 return
             if path == _SPU8_STATE_PATH:
                 self._respond_json(200, _handle_spu8_state(spu8_cache))
