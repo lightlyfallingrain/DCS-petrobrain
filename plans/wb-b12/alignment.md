@@ -2,7 +2,7 @@
 
 ## Goal check
 
-Goal Aligner · `495b48b52392266f28636f850907fae2b87568fc` · **ALIGNED** for planning
+Goal Aligner · `16adad2ee4238512f60e27c20726a42919d17959` · **ALIGNED** for planning
 
 The player should see a separated wingman search for its lead, hear a credible exchange when help is needed, and know where to find a returning element.
 
@@ -13,6 +13,7 @@ The user chose Wingbrain-controlled formation first. This includes explicit Wing
 - E1. Each follower needs its own visual contact with its actual lead to fly formation or complete a rejoin. Losing sight interrupts formation. Turning toward the expected position and seeing the lead again restores ordinary formation or rejoin without an unnecessary call.
 - E2. If the search fails, the follower requests the lead’s location. Three answers Four while leading it. Petrovich answers for One when Two, Three or a reassigned Four follows One. The requester acknowledges and flies toward the reported position. Visual acquisition still governs completion.
 - E3. The player can designate a waypoint or mark. An aircraft or element finishing a task out of range of its lead travels there and orbits until the lead arrives or orders rejoin at its current position. Both exits respect E1.
+- E4. The user requires a no-visual trigger for Lua rules. The affected wingman’s `wingman` handler chooses its response. Direct actions affect only that wingman. Commands to others require radio reception. E1 remains enforced even if the handler is absent or fails.
 
 ### Evidence and consequential choices
 
