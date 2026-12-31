@@ -652,7 +652,17 @@ Requests the safe safety-switch state. The sequence handles readback.
 
 Presses the operator’s Fire Shturm button. Requires speech rule ID `launch`.
 
-**Returns** A line result.
+**Returns** `{ ok = true, count = 1, ["1"] = readback }` in the `launch` speech rule.
+The readback is stored under the string key `"1"`. `ok = true` indicates that the
+action produced a readback, including when the request was refused.
+
+| `readback` | Condition |
+|---|---|
+| `"Launching."` | The simulated button press was started asynchronously. |
+| `"Unable."` | Required equipment is missing or the current seat is the pilot seat. |
+| `"Unable, no aircraft link."` | The aircraft link is unavailable. |
+
+Outside the `launch` speech rule, returns `{ ok = false, reason = "NOT_READY" }`.
 
 ## Scans and reports
 
