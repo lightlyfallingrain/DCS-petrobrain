@@ -20,4 +20,14 @@ Let Lua authors operate simulated aircraft systems using what Petrovich can obse
 
 ### Decision and next action
 
-The current speech filters address E1. The bespoke readiness reader and unguarded OBSERV actions leave E2/E3 open. Proceed to architecture using aircraft-specific mappings and keep unrelated system migrations outside this change. No outstanding user decision.
+Use aircraft-specific mappings and keep unrelated system migrations outside this change.
+
+## Plan check
+
+Goal Aligner · d80cd9dc3b995f6a11eb50c815d236eec90a204e · ALIGNED
+
+- E1. The planned ready-lamp check preserves the distinction between power-up and gyro alignment. The speech filters and existing asynchronous actions cover seat, aircraft, confirmation and readback.
+- E2. Named position, boolean lamp and numeric gauge reads use confirmed cockpit observations. Document that a switch needs continuous polling for a reading. Unknown samples and mission resets have explicit semantics consistent with `sight_effector.refresh_readback`.
+- E3. The plan checks the live aircraft at the API boundary, retains the existing rejection of invalid writes and guards direct OBSERV calls. Checking aircraft before the shared mark rule asks for sight status addresses the cross-aircraft interaction.
+
+Proceed to implementation and verify unfiltered calls, missing readings, shared scans and the normal command paths as planned. No unresolved user decision.
