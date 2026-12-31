@@ -526,6 +526,11 @@ def _make_action_wrapper(
             if value is None and param.optional:
                 args[param.name] = None
                 continue
+            if param.kind == "function":
+                if not sandbox.is_function(value):
+                    reject(f"{param.name} must be a Lua function")
+                args[param.name] = value
+                continue
             if param.kind == "str":
                 if not isinstance(value, str):
                     reject(f"{param.name} must be a string, got {value!r}")
@@ -562,7 +567,7 @@ def _make_action_wrapper(
         if not result.get("ok"):
             reason = result.get("reason")
             raise RuleUnable(reason if isinstance(reason, str) else None)
-        return sandbox.table_from(result)
+        return sandbox.table_from(result, recursive=True)
 
     return wrapper
 
@@ -1260,6 +1265,34 @@ def run_rule(
     if emitted.error:
         lines.append(ACTION_FILE_ERROR_LINE)
     return RuleOutcome(lines=lines, trigger_error=emitted.error)
+
+
+def run_radio_readback(
+    rule_set: RuleSet,
+    sandbox: RuleSandbox,
+    handler: Callable[[int, str | None], None],
+    number: int,
+    aircraft_type: str | None,
+    actions: RadioRuleActions,
+    file: str,
+) -> RuleOutcome:
+    """Run one readback continuation with fresh speech and radio scopes."""
+    completed = False
+
+    def invoke() -> None:
+        nonlocal completed
+        handler(number, aircraft_type)
+        completed = True
+
+    outcome = _invoke_handler(
+        rule_set,
+        sandbox,
+        _CustomDispatch({}, radio_actions=actions),
+        "radio readback",
+        file,
+        invoke,
+    )
+    return outcome if completed else RuleOutcome(lines=[], error=True)
 
 
 def firing_events_table(

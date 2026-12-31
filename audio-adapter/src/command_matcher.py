@@ -1207,7 +1207,7 @@ def _literal_radio_number(text: str) -> bool:
     return False
 
 
-def _literal_channel_value(text: str) -> bool:
+def _literal_channel_value(text: str, *, named_radio: bool) -> bool:
     """Keep punctuation from joining, signing or changing a preset number."""
     raw = text.casefold()
     channel = re.search(r"\bchannel\b", raw)
@@ -1215,13 +1215,14 @@ def _literal_channel_value(text: str) -> bool:
         return False
     after_channel = raw[channel.end() :]
     radio = re.search(r"\br(?=\W|\d)", after_channel)
-    if radio is None:
+    if named_radio != (radio is not None):
         return False
+    value = after_channel if radio is None else after_channel[: radio.start()]
     # Clauses can be separated by speech punctuation. Require unsigned
     # words or decimal numerals within the channel value itself.
     match = re.fullmatch(
         r"\s*(?:[,:.!?]+\s+)?([^\W_]+(?:\s+[^\W_]+)*)[\s,:.!?]*",
-        after_channel[: radio.start()],
+        value,
     )
     return match is not None and all(
         word.isdecimal() or not any(char.isnumeric() for char in word)
@@ -1321,8 +1322,14 @@ def match_radio_transcript(text: str, rules: tuple[CompiledRule, ...]) -> MatchR
             match.match_step != "exact" or match.match_ratio != 1.0
         ):
             return miss
-        if match.token == "wingman_radio_channel" and not _literal_channel_value(text):
-            return miss
+        if match.token == "wingman_radio_channel":
+            named_radio = bool(match.slots and "radio" in match.slots)
+            if not named_radio and (
+                match.match_step != "exact" or match.match_ratio != 1.0
+            ):
+                return miss
+            if not _literal_channel_value(text, named_radio=named_radio):
+                return miss
         return replace(match, radio_addressee=addressee)
     return miss
 

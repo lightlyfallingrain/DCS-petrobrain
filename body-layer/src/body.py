@@ -10562,6 +10562,7 @@ def main() -> None:
         request_cover_me=aircraft_client.post_cover_me,
         request_formation=wingbrain_manager.request_formation,
         flight_numbers=lambda: (brain.number for brain in wingbrain_manager.wingbrains),
+        wingman_type=wingbrain_manager.aircraft_type,
         contacts=contact_radio,
         receive_mark=mark_radio.receive if mark_radio is not None else None,
         acknowledge_bingo=automatic_status.acknowledge

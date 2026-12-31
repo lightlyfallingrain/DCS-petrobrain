@@ -294,10 +294,10 @@ flowchart LR
   TD --> TR["Petrovich reports on selected frequency"]
   TF --> TR
   SM(["send mark"]) --> SMN{{"mark number"}} --> SMT["to"] --> SMR{{"flight or callsign"}}
-  RT(["set radio channel"]) --> N["preset number"] --> RX["R eight six three · R eight two eight"]
+  RT(["set radio channel"]) --> N["preset number"] -.-> RX["R eight six three · R eight two eight"]
   </pre></div>
   <p class="note">Wingmen call when a carried weapon type runs out or total fuel drops below the flight’s bingo threshold, set in Briefing → Loadout and defaulting to 200 kilograms. Say “copy” or “roger”, optionally followed by “bingo fuel”, to acknowledge the latest bingo call on your frequency. Say “Two, roger” to acknowledge wingman two. A wingman repeats its bingo warning after 20 seconds without acknowledgement.</p>
-  <p class="note">Say “Flight, formation wedge” when the whole flight is on your frequency. Helicopters can use wedge, echelon right, echelon left, front right, front left or column. Airplanes can use line abreast, trail, wedge, echelon right, echelon left, finger four or spread four. In Wingbrain formation Mode 1, add tight, normal or spread after the formation name.</p>
+  <p class="note">Say “Flight, formation wedge.” In Wingbrain formation Mode 1, each wingman on your frequency applies their slot. Native formation requires the whole flight on frequency. Helicopters can use wedge, echelon right, echelon left, front right, front left or column. Airplanes can use line abreast, trail, wedge, echelon right, echelon left, finger four or spread four. In Wingbrain formation Mode 1, add tight, normal or spread after the formation name.</p>
   <p class="note">Say “Two, cover me.” The temporary shortcut requests cover from the whole flight even when you name one wingman.</p>
   <p class="note">In a four-ship led by One, say “Three, heading zero nine zero” to steer the second element. Heading, speed, altitude and “Three, rejoin” apply to Three and Four when both are on your frequency. Three gives the readback.</p>
   <p class="note">Say “Two, break left” or “Two, break right.” The waypoint is 90° to that side from Two’s current heading. Two is asked to fly at least 200 km/h, subject to aircraft limits, then rejoin.</p>
@@ -309,7 +309,7 @@ flowchart LR
   </ol>
   <p class="note">On ICS, say “send mark three to flight” or “send mark five to Dragonfly one two.” Petrovich says “Copy” and sends the mark’s snail grid on the selected frequency. The first addressed wingman to reply reads back the mark and grid.</p>
   <p class="note">Say “say again” over radio to hear the latest full message on the selected frequency from its original sender. Say “Three, say again” to hear Three’s latest full message. Callsign-only acknowledgements are skipped.</p>
-  <p class="note">For a preset change, try “Flight, set radio channel three R eight six three.” Listen for acknowledgments on the old frequency. Tune your radio to the destination and say “Flight” for a check-in.</p>
+  <p class="note">For a preset change, say “Flight, set radio channel three R eight six three.” For Mi-24 wingmen, “Flight, set radio channel three” defaults to R-863. Wingmen finish their readbacks on the old frequency before changing. Tune your radio to the destination and say “Flight” for a check-in.</p>
   <p class="note">Try “set target armor two o'clock”, then “engage with rockets”. Or say “engage armor” in one call. After “Target destroyed” the wingman rejoins and clears the selection.</p>
 </section>
 </div>
@@ -409,7 +409,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "7a63adf82cf2fc85cb7a82aae3125145dfe2cef977722690b162527a18162cc6"
+ "rules_sha256": "c4c4f4f5259826af7941c8ac42aef08e098ea72df7e084ac929aa11a8fa1df55"
 }
 </script>
 </div>

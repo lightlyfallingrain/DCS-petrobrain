@@ -40,32 +40,40 @@ _BY_CATEGORY: Final = {
     "helicopter": _SHARED | {"front right", "front left", "column"},
     "airplane": _SHARED | {"line abreast", "trail", "finger four", "spread four"},
 }
-_SPACING: Final = {"tight": 0.5, "normal": 1.0, "spread": 2.0}
+SPACING_FACTORS: Final = {"tight": 0.5, "normal": 1.0, "spread": 2.0}
 
 
 def valid_formation(shape: str, spacing: str) -> bool:
-    return shape in _SLOTS and spacing in _SPACING
+    return shape in _SLOTS and spacing in SPACING_FACTORS
 
 
 def supports_shape(category: str, shape: str) -> bool:
     return shape in _BY_CATEGORY.get(category, _SHARED)
 
 
-def follow_goal(number: int, shape: str, spacing: str) -> Goal:
-    """Four uses Three as its reference in both assembled and detached flight."""
+def formation_lead(number: int) -> int:
+    """Four follows Three in both the assembled flight and the second element."""
+    return 3 if number == 4 else 1
+
+
+def formation_slot(number: int, shape: str) -> tuple[int, int, int]:
+    """Return the lead and the normal-spacing forward/right distances in metres."""
     slots = _SLOTS[shape]
     forward, right = slots[number - 2]
-    leader = 1
     if number == 4:
-        leader = 3
         lead_forward, lead_right = slots[1]
         forward -= lead_forward
         right -= lead_right
-    distance = SEPARATION_M * _SPACING[spacing]
+    return formation_lead(number), forward * SEPARATION_M, right * SEPARATION_M
+
+
+def follow_goal(number: int, shape: str, spacing: str) -> Goal:
+    leader, forward, right = formation_slot(number, shape)
+    factor = SPACING_FACTORS[spacing]
     return Goal(
         kind="follow",
         leader=leader,
-        forward_m=round(forward * distance),
-        right_m=round(right * distance),
+        forward_m=round(forward * factor),
+        right_m=round(right * factor),
         formation=shape,
     )

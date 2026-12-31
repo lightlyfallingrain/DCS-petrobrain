@@ -196,6 +196,10 @@ class RuleSandbox:
         value_type: str | None = lua54.lua_type(value)
         return value_type == "table"
 
+    @staticmethod
+    def is_function(value: object) -> bool:
+        return bool(lua54.lua_type(value) == "function")
+
     def trusted_function(self, source: str) -> Any:
         """Evaluates `source` -- a Lua expression this codebase wrote,
         never a rule file -- in the **unrestricted** runtime and returns
@@ -206,12 +210,14 @@ class RuleSandbox:
         the rule gains nothing it could not already do."""
         return self._rt.eval(source)
 
-    def table_from(self, data: Mapping[str, object] | Mapping[int, object]) -> Any:
-        """A genuine Lua table built from a flat Python mapping (string or
-        integer keys, primitive values) -- the only way this codebase hands a
-        structured value to Lua (module docstring: never a raw Python
-        object)."""
-        return self._rt.table_from(dict(data))
+    def table_from(
+        self,
+        data: Mapping[str, object] | Mapping[int, object],
+        *,
+        recursive: bool = False,
+    ) -> Any:
+        """Build a genuine Lua table from a mapping with string or integer keys."""
+        return self._rt.table_from(dict(data), recursive=recursive)
 
     def compile(self, source: str, chunk_name: str, env: Any) -> Any:
         """`load(source, chunk_name, "t", env)` -- `"t"` refuses a

@@ -106,6 +106,9 @@ class Radio:
             wingman_view=manager.rule_view,
             wingman_belief=manager.belief,
             wingman_has_target=manager.has_target,
+            wingman_formation=lambda action, args, eligible: manager.formation_rule(
+                action, args, 1, None, eligible
+            ),
         )
         self.rule_set = RuleSet.load(
             rules_dir, self.sandbox, ACTION_NAMESPACES, self.ctx
@@ -118,6 +121,7 @@ class Radio:
             lambda _number, text, _kind: self.said.append(text),
             flight_numbers=lambda: (brain.number for brain in manager.wingbrains),
             request_formation=manager.request_formation,
+            wingman_type=manager.aircraft_type,
         )
 
     def queued(self) -> list[dict[str, object]]:

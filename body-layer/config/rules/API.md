@@ -932,6 +932,31 @@ Ends standing contact watches.
 
 Calls queue commands for the addressed wingmen. `wingman` is an optional flight number (integer 1–16). Omit it to use the current recipients, the trigger’s wingman, or all flying AI wingmen, depending on context. For flight goals, omitted heading, speed and altitude retain existing goals or fall back to current flight values. Use `nil` for gaps.
 
+### `radio.reception()`
+
+Returns the current radio call's `addressee` (a flight number, `"flight"`,
+or nil) and an array of the flight numbers that received it. A readback
+continuation sees only its own sender in that array. Outside a radio call
+the array is empty.
+
+### `radio.after_readback(handler)`
+
+Registers one Lua function for the live player radio call. It receives
+`(number, aircraft_type)` for each replying wingman after that wingman's own
+successful playback. Use `say(...)` in the speech rule for the readback.
+A handler can also use `say(...)` for a follow-up while still tuned to the
+original frequency. Pending handlers expire with the call and are discarded
+on replacement, mission change or rule reload. Returns an action result with
+`queued`.
+
+### `radio.channel_frequency(radio, channel)` and `radio.set_frequency(frequency_hz)`
+
+In a readback handler, look up a named radio's whole channel number in the
+current mission briefing. The result has `frequency_hz` when the preset is
+available. Set a positive whole frequency in Hz for the replying wingman
+only. The setter returns an action result with `queued`. Tuning is applied
+when the handler succeeds and the wingman is still on the original frequency.
+
 ### `wingman.set_radio_channel(radio, channel)`
 
 Requests a channel change for the recipients of the current wingman radio
@@ -963,9 +988,24 @@ request is sent per exchange.
 `INVALID_FORMATION`, or `FORMATION_UNAVAILABLE`. The last includes a
 native request that failed to send. Use `say(...)` to choose the reply.
 
+### `wingman.formation_layout(shape)` and `wingman.set_formation_offset(wingman, lead, forward_m, right_m)`
+
+The layout result reports the current `controller` mode. In Mode 1 it
+includes `slots` for supported shapes, indexed by flight numbers 2 through
+4, and the `spacing` factors for tight, normal and spread. Each slot contains
+`lead`, `forward_m` and `right_m` at normal spacing. Two and Three use One
+as their lead. Four uses Three.
+
+The offset setter accepts new assignments for the Mode 1 wingmen who
+received an explicit Flight call. Scale a slot by the desired spacing and
+pass signed forward and right distances within 3,000 metres of its lead.
+Distances are rounded to whole metres. The result reports `applied`.
+`wingman.get_position` and `wingman.get_lead` report the resulting assignment.
+
 ### `wingman.set_formation(shape [, spacing])` and `wingman.get_formation()`
 
-Selects the flight preset used by radio and Lua orders. Use a [formation
+Selects the shared flight preset. Mode 1 spoken formation changes update
+individual assignments visible through `wingman.get_position`. Use a [formation
 name supported by the aircraft category](../../../docs/help/formation.md).
 Spacing defaults to `"normal"`. The Mode 1 four-ship also accepts `"tight"`
 and `"spread"`. Selecting a preset restores its offsets, retaining explicit
