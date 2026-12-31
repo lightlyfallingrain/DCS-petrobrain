@@ -628,12 +628,15 @@ class TestMessage:
         assert _texts(lines) == ["30 Open briefing at http://host:7802/"]
         assert _calls(lines) == []
 
-    def test_only_last_message_of_a_frame_is_shown(self) -> None:
+    def test_both_startup_messages_in_one_frame_are_shown(self) -> None:
         lines = _run(
-            'INBOX[#INBOX + 1] = { op = "message", text = "one" }\n'
-            'INBOX[#INBOX + 1] = { op = "message", text = "two" }\nframe(0.1)\n'
+            'INBOX[#INBOX + 1] = { op = "message", text = "Petrobrain active" }\n'
+            'INBOX[#INBOX + 1] = { op = "message", text = "Wingbrain active for 2,3,4" }\nframe(0.1)\n'
         )
-        assert _texts(lines) == ["30 two"]
+        assert _texts(lines) == [
+            "30 Petrobrain active",
+            "30 Wingbrain active for 2,3,4",
+        ]
 
     def test_quoted_text_is_data_not_code(self) -> None:
         lines = _run(

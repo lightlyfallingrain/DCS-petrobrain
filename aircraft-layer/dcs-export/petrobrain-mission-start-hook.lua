@@ -927,7 +927,7 @@ local function showMessage(text)
 end
 
 --: Drains pending commands; per flight number only the last one this frame
---: is applied, with formation and screen messages coalesced separately.
+--: is applied, with the last formation and every screen message.
 --: `now` is real time.
 local function pollWingmanCommands(now)
     if listenSocket == nil then
@@ -935,7 +935,7 @@ local function pollWingmanCommands(now)
     end
     local latest = {}
     local formation = nil
-    local message = nil
+    local messages = {}
     local recoveryRequested = false
     for _ = 1, MAX_WINGMAN_DATAGRAMS_PER_FRAME do
         local data = listenSocket:receivefrom()
@@ -955,7 +955,7 @@ local function pollWingmanCommands(now)
                 end
             end
         elseif decodeOk and type(decoded) == "table" and decoded.op == "message" then
-            message = decoded
+            messages[#messages + 1] = decoded
         elseif decodeOk and type(decoded) == "table" and decoded.op == "mission_state" then
             recoveryRequested = true
         end
@@ -968,7 +968,7 @@ local function pollWingmanCommands(now)
         local ok, result = dostring("scripting", chunk)
         logi("flight formation: " .. tostring(ok) .. " " .. tostring(result))
     end
-    if message ~= nil then
+    for _, message in ipairs(messages) do
         showMessage(message.text)
     end
     if recoveryRequested then replayMissionState(now) end
