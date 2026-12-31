@@ -60,11 +60,13 @@ The user: *"test flight would tell more than guessing if the test model correct"
 `defaults.toml`, the seat tables in `tools/replay_one_law.py`, a bench like `test_mi8_bench_lua.py`.
 Until `PROFILES[type].one_law` exists a take is refused.
 
-## Ask the user first
+## Decided by the user (2026-12-31)
 
-- Autopilot channels and trim during Mode 1: on or off?
-- Which variant and loadout first?
-- Turn bank, pace, top speed and rotor limits. Mi-8 answers, not to be assumed here: 20 to 25° of bank,
-  50 km/h in about 8 s, *"Normal flying, not agressive."*
-- Mi-8 answer likely to carry over: entering the hover keeps a commanded barometric height, otherwise
-  the height above ground as flown (common code).
+- **Order:** Mode 1 before the talk triggers ([AC-9](../../aircraft-layer/ROADMAP/AC-9.md) later).
+- **Variant first:** SA342M.
+- **Autopilot:** PA channels off while Petrovich flies Mode 1. Probe and tune in that state.
+- **Character:** nimble scout: about 30° of bank, quicker speed changes than the Mi-8 (50 km/h in
+  about 8 s there), still inside the module's limits. Top speed and rotor limits come from the module
+  and the probe.
+- Not asked, assumed from the Mi-8 (common code): entering the hover keeps a commanded barometric
+  height, otherwise the height above ground as flown.
