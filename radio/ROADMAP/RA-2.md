@@ -32,8 +32,9 @@
   - Wingmen acknowledge a channel-change command on the old channel, then switch. The
     destination channel has no automatic check-in.
 
-  The shipped Lua channel rule supplies that acknowledgement. Custom radio rules can use
-  the same [channel action](../../body-layer/config/rules/API.md#wingmanset_radio_channelradio-channel).
+  The shipped Lua channel rule supplies that acknowledgement. The
+  [Lua API guide](../../body-layer/config/rules/API.md) documents
+  `wingman.set_radio_channel` for custom radio rules.
 
   The 2 s gap and the skip timeout change what the player hears, so they are tunables
   (root `CLAUDE.md`, "Behaviour-affecting constants are tunable").

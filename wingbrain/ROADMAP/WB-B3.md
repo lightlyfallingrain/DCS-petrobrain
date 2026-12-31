@@ -9,8 +9,8 @@ The [command map](../../docs/status/petrovich-commands.html) lists the supported
 helicopter and airplane names. Each uses its documented default spacing.
 
 The shipped radio rule requests the formation and supplies its readback in
-Lua. Custom radio rules can use the same
-[formation action](../../body-layer/config/rules/API.md#wingmanrequest_formationshape--spacing).
+Lua. The [Lua API guide](../../body-layer/config/rules/API.md) documents
+`wingman.request_formation` for custom radio rules.
 
 The controller call and category values were verified offline. Live response
 in a player-led DCS flight remains unverified.
