@@ -14,3 +14,13 @@ Goal Aligner reviewed `ff27230a9ed7f1d9e5ef1864f9ea5a1a45ba635b`. **ALIGNED** fo
 - **E4.** Check remaining recent migrations for obsolete adapters. Ownship at PTT release, contact belief, short snail references, mark transmission and per-wingman circle orders all carry distinct semantics. The cockpit migration already removed its previous sequence machinery.
 
 Preservation of distinct capabilities and concise migration guidance are inferred from the user's replacement criterion. No outstanding user decision. Next action is architecture with an explicit caller audit and verification of the retained behaviors.
+
+## Plan check
+
+Goal Aligner reviewed the [design](plan.md) at `df5dd9e276d0319007fc80b6e3dad47177f6863a`. **ALIGNED** for implementation after scan integration.
+
+- **E1, E4.** Coordinate callers have migrated. The design retires the indexed wrappers and unused helper, keeps the position-independent existence query and preserves arrival labels, provenance and distinct mark operations.
+- **E2.** Custom radio calls move to the same successful playback completion gate as shipped rules. Transmission accounting and reply order still serve active exchanges.
+- **E3.** Default preset delivery stays queued. Immediate delivery retains live radio scope, whole-flight admission and transport refusal for native formation. Mode 1 still assigns only actual Flight recipients, with Four following Three.
+
+U2 is covered. No open decision. Next action is implementation and verification against the scan-integrated baseline.
