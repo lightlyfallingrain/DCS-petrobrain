@@ -1097,10 +1097,6 @@ function petrobrainMissionStart.onSimulationStart()
     }
     rosterCategory = nil
     nextRecoveryAt = 0
-    local ok, err = pcall(send, sequence, missionStart)
-    if not ok then
-        logi("sendMissionStart failed: " .. tostring(err))
-    end
     censusPending = true
     censusWaitLogged = false
     nextCensusAt = 0
@@ -1109,6 +1105,11 @@ function petrobrainMissionStart.onSimulationStart()
     local listenOk, listenErr = pcall(openListener)
     if not listenOk then
         logi("wingman listener failed: " .. tostring(listenErr))
+    end
+    -- Body-layer can send its startup message as soon as it sees this event.
+    local ok, err = pcall(send, sequence, missionStart)
+    if not ok then
+        logi("sendMissionStart failed: " .. tostring(err))
     end
 end
 

@@ -31,12 +31,19 @@ LOGS = {}
 log = { INFO = 1, write = function(_, _, msg) print("LOG " .. msg) end }
 REAL, MODEL = 0, 0
 INBOX, SENT = {}, {}
+local listenerBound = false
 local sock = {
-    sendto = function(_, data) SENT[#SENT + 1] = data; return 1 end,
-    setsockname = function() return 1 end,
+    sendto = function(_, data)
+        SENT[#SENT + 1] = data
+        if START_REPLY and data.kind == nil and listenerBound then
+            INBOX[#INBOX + 1] = { op = "message", text = START_REPLY }
+        end
+        return 1
+    end,
+    setsockname = function() listenerBound = true; return 1 end,
     settimeout = function() end,
     receivefrom = function() return table.remove(INBOX, 1) end,
-    close = function() print("CLOSED") end,
+    close = function() listenerBound = false; print("CLOSED") end,
 }
 package.preload["socket"] = function() return { udp = function() return sock end } end
 local dcs = {
@@ -202,11 +209,13 @@ end
 """
 
 
-def _run(scenario: str) -> list[str]:
+def _run(scenario: str, *, before_start: str = "") -> list[str]:
     exe = next((found for tool in _EXEC_TOOLS if (found := shutil.which(tool))), None)
     if exe is None:
         pytest.skip(f"no Lua 5.1 interpreter on PATH (tried: {', '.join(_EXEC_TOOLS)})")
-    script = f"HOOK = [[{_HOOK}]]\n" + _HARNESS + "\nstart()\n" + scenario
+    script = (
+        f"HOOK = [[{_HOOK}]]\n" + _HARNESS + before_start + "\nstart()\n" + scenario
+    )
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".lua", delete=False, encoding="utf-8"
     ) as handle:
@@ -627,6 +636,10 @@ class TestMessage:
         )
         assert _texts(lines) == ["30 Open briefing at http://host:7802/"]
         assert _calls(lines) == []
+
+    def test_immediate_reply_to_mission_start_is_shown(self) -> None:
+        lines = _run("", before_start='START_REPLY = "Petrobrain active"')
+        assert _texts(lines) == ["30 Petrobrain active"]
 
     def test_both_startup_messages_in_one_frame_are_shown(self) -> None:
         lines = _run(
