@@ -19,4 +19,12 @@ Players should be able to predict radio traffic from their cockpit controls. A w
 - E2/E3. `mission-radio-frequency/plan.md` covers delayed presets for wingmen. Inferred safeguard: current cockpit settings supersede startup defaults, including an explicit disconnected state. A late preset or prior mission must never overwrite that choice.
 - E3/E4. `service.py` samples the cockpit for sends. Aircraft-layer resolves seat, source, power, frequency and gain, then gates queued playback. Verify seat-specific Radio/ICS switch polarity during design. The SPU-8 research distinguishes pilot 456 and operator 660 from operator intercom power 664.
 
-No unresolved user decision. Next action is architecture and targeted evidence gathering for cockpit mapping.
+## Plan check
+
+Goal Aligner reviewed `42854b14cc15126285297348e253405199c446cb`. **ALIGNED.**
+
+- E1/E4. Plan steps 1–2 preserve “Copy” before radio transmission. Matched radio reception determines mark storage even when the player's local radio audio fails. Test interrupted intercom separately from interrupted radio playback.
+- E2/E3. Steps 3–4 apply the preset only before initial cockpit data. Reconciling before routing and inspection makes the effective selection observable on the next call. The cited switch polarity models the approved behavior. Native DCS routing remains unverified.
+- E4. Radio controls eligible synthesis. The playback gate catches subsequent retunes and mutes. Exercise muted transmission with a receiving wingman.
+
+No unresolved user decision. Proceed to implementation.
