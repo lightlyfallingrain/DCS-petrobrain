@@ -2077,9 +2077,10 @@ def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
         if (
             ctx.radio_only_commands
             and scope.recipients is None
-            and name != "formation_layout"
+            and name
+            not in ("formation_layout", "get_formation", "get_position", "get_lead")
         ) and (
-            name != "detach"
+            name not in ("detach", "set_position", "set_lead")
             or scope.lost
             or scope.number is None
             or args["wingman"] != scope.number

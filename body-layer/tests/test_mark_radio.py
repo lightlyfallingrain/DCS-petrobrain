@@ -5,7 +5,7 @@ from __future__ import annotations
 from http.server import ThreadingHTTPServer
 from io import StringIO
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from time import monotonic, sleep
 from typing import cast
 
@@ -478,7 +478,18 @@ def test_peer_and_debug_orders_require_radio_reception(
         speak,
         speak_petrovich=speak,
     )
-    with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
+    reject_registration = Event()
+    rejected = Event()
+
+    class Handler(make_handler(radio)):
+        def do_PUT(self) -> None:
+            if reject_registration.is_set():
+                rejected.set()
+                self.send_error(503)
+            else:
+                super().do_PUT()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()
         worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}"))
@@ -511,8 +522,26 @@ def test_peer_and_debug_orders_require_radio_reception(
             assert worker.epoch is not None
             assert radio.state()["player"] == {"frequencies_hz": [], "receive_hz": None}
             awaiting = False
+            reject_registration.set()
             worker.retune(2, _FREQUENCY, other_hz)
             worker.retune(3, _FREQUENCY, other_hz)
+            assert rejected.wait(2.0)
+            seq = radio.state()["seq"]
+            assert worker.transmit(
+                "Dropped peer course",
+                "wingman_heading",
+                {"heading_deg": 110},
+                "flight",
+                actor=2,
+            )
+            # A later player send proves the worker consumed the peer call while PUT failed.
+            assert worker.transmit("probe", "test_probe", None, 2)
+            deadline = monotonic() + 2.0
+            while radio.state()["seq"] == seq and monotonic() < deadline:
+                sleep(0.01)
+            assert radio.state()["seq"] == seq + 1
+            assert heard == []
+            reject_registration.clear()
             assert worker.transmit(
                 "Fly peer course",
                 "wingman_heading",
@@ -547,6 +576,7 @@ def test_peer_and_debug_orders_require_radio_reception(
             assert crew.recipients == {3}
             assert heard == ["Fly crew course"]
         finally:
+            reject_registration.clear()
             worker.close()
             server.shutdown()
             thread.join()
@@ -587,3 +617,56 @@ def test_local_wingman_authority_cannot_leak_to_another_dispatch(
     run_rule(rules, "test_local", {"number": 2}, sandbox)
     assert accepted == [{"kind": "fly", "heading_deg": 120, "number": 2}]
     ctx.wingman_scope.end()
+
+
+def test_radio_only_formation_authority_preserves_queries_and_self_assignment(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "test.lua").write_text(
+        """
+when.speech("queries", "query formation", "always", function()
+  if wingman.get_formation().ok and wingman.get_position(2).ok
+    and wingman.get_lead(2).ok and wingman.formation_layout("wedge").ok then
+    say("Read")
+  end
+end)
+when.speech("position", "change position", "always", function(s)
+  wingman.set_position(s.number, -10, 20)
+end)
+when.speech("lead", "change lead", "always", function(s)
+  wingman.set_lead(s.number, "flight_number", 1)
+end)
+when.speech("formation", "change formation", "always", function()
+  wingman.set_formation("wedge")
+end)
+""",
+        encoding="utf-8",
+    )
+    mutations: list[tuple[str, object]] = []
+
+    def formation(
+        name: str, args: dict[str, object], audience: frozenset[int] | None
+    ) -> dict[str, object]:
+        if name.startswith("set_"):
+            assert audience is None
+            mutations.append((name, args.get("wingman")))
+        return {"ok": True}
+
+    ctx = ActionContext(
+        console=CrewConsole(store=ContactStore()),
+        radio_only_commands=True,
+        wingman_formation=formation,
+    )
+    sandbox = RuleSandbox()
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx)
+    assert rules.failures == ()
+    assert run_rule(rules, "queries", None, sandbox).lines == ["Read"]
+
+    for actor, lost in [(None, False), (2, True), (3, False), (2, False)]:
+        ctx.wingman_scope.begin(actor, lost=lost)
+        assert run_rule(rules, "queries", None, sandbox).lines == ["Read"]
+        run_rule(rules, "position", {"number": 2}, sandbox)
+        run_rule(rules, "lead", {"number": 2}, sandbox)
+        run_rule(rules, "formation", None, sandbox)
+        ctx.wingman_scope.end()
+    assert mutations == [("set_position", 2), ("set_lead", 2)]

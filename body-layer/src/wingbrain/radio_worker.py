@@ -343,7 +343,10 @@ class RadioWorker:
                     self._poll_due = False
                     call = self._outbound.popleft() if self._outbound else None
 
-                if call is not None and roster != last_polled_roster:
+                peer_send = (
+                    isinstance(call, _PlayerTransmission) and call.origin is not None
+                )
+                if call is not None and (roster != last_polled_roster or peer_send):
                     # Establish the current mission and members before sending.
                     self._poll(roster)
                     last_polled_roster = roster
@@ -367,11 +370,24 @@ class RadioWorker:
                     with self._condition:
                         if call.epoch is not None and call.epoch != self._epoch:
                             continue
-                        if call.origin is not None and not any(
-                            n == call.origin[0] and identity is call.origin[1]
-                            for n, identity, _ in self._roster.members
-                        ):
-                            continue
+                        source_hz = None
+                        if call.origin is not None:
+                            if (
+                                not self._client.registration_confirmed
+                                or roster != self._roster
+                            ):
+                                continue
+                            source_hz = next(
+                                (
+                                    hz
+                                    for n, identity, hz in roster.members
+                                    if n == call.origin[0]
+                                    and identity is call.origin[1]
+                                ),
+                                None,
+                            )
+                            if source_hz is None:
+                                continue
                     data: dict[str, object]
                     if call.typed_order is not None:
                         data = {"kind": "wingman_command", "order": call.typed_order}
@@ -379,7 +395,9 @@ class RadioWorker:
                         data = {"command": call.token, "slots": call.slots}
                         if call.addressee is not None:
                             data["addressee"] = call.addressee
-                    self._client.transmit(call.sender, call.speech, data)
+                    self._client.transmit(
+                        call.sender, call.speech, data, expected_frequency_hz=source_hz
+                    )
                 if self._still_current(roster):
                     self._poll(roster)
                     last_polled_roster = roster

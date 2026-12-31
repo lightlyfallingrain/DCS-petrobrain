@@ -98,6 +98,10 @@ class RadioClient:
     def epoch(self) -> str | None:
         return self._epoch
 
+    @property
+    def registration_confirmed(self) -> bool:
+        return self._registered is not None and self._epoch is not None
+
     def _request(
         self,
         method: str,
@@ -225,7 +229,7 @@ class RadioClient:
                     "frequency_hz": startup_hz,
                 }
             response = self._request("PUT", "/members", payload)
-            if response is None:
+            if response is None or response.get("ok") is not True:
                 self._registered = None
                 return []
             self._registered = registration
