@@ -8,15 +8,19 @@ again by unit category, so the bounds here are input limits, not flight
 limits.
 
     {"sequence": <int>, "number": <int>, "goal_id": <int>,
-     "kind": "fly"|"fly_to"|"hold"|"hold_position"|"rejoin"|"attack"|"follow", ...}
+     "kind": "fly"|"fly_to"|"hold"|"hold_position"|"rejoin"|"attack"|"follow"
+             |"recover_to"|"rendezvous"|"signal_flare", ...}
 
 | kind | fields |
 |---|---|
 | fly | heading_deg (grid), speed_kmh, altitude_m, ref |
 | fly_to | x, z, speed_kmh, altitude_m, ref |
+| recover_to | x, z, speed_kmh, altitude_m, ref |
+| rendezvous | x, z, speed_kmh, altitude_m, ref |
 | hold | x and z, or neither (where it is) |
 | rejoin | none |
-| follow | forward_m, right_m and either leader with formation, or lead_slot / lead_unit_id with up_m |
+| follow | forward_m, right_m and either leader with formation, or lead_slot / lead_unit_id with up_m. Optional visual_required boolean |
+| signal_flare | color (red, green, yellow or white) |
 | attack | target (DCS unit name), weapons (1-3 distinct of `atgm`, `cannon`, `rockets`, in preference order) |
 
 A formation request uses `{"kind": "formation", "sequence": <int>,
@@ -57,6 +61,9 @@ _FLIGHT_FIELDS: Final = ("speed_kmh", "altitude_m", "ref")
 _FIELDS_BY_KIND: Final[dict[str, tuple[str, ...]]] = {
     "fly": ("heading_deg", *_FLIGHT_FIELDS),
     "fly_to": ("x", "z", *_FLIGHT_FIELDS),
+    "recover_to": ("x", "z", *_FLIGHT_FIELDS),
+    "rendezvous": ("x", "z", *_FLIGHT_FIELDS),
+    "signal_flare": ("color",),
     "hold": ("x", "z"),
     "hold_position": (),
     "rejoin": (),
@@ -70,6 +77,7 @@ _FIELDS_BY_KIND: Final[dict[str, tuple[str, ...]]] = {
         "lead_slot",
         "lead_unit_id",
         "up_m",
+        "visual_required",
     ),
 }
 _BOUNDS: Final[dict[str, tuple[int, int]]] = {
@@ -120,6 +128,8 @@ def parse_wingman_command(data: Any) -> dict[str, Any]:
             else {"leader", "formation"}
         )
         expected = {*identity, "kind", "forward_m", "right_m", *lead_fields}
+        if "visual_required" in given:
+            expected.add("visual_required")
         if set(given) != expected:
             raise WingmanCommandError("invalid follow goal fields")
         allowed = tuple(key for key in allowed if key in expected)
@@ -149,6 +159,14 @@ def parse_wingman_command(data: Any) -> dict[str, Any]:
 
 
 def _checked(key: str, value: Any) -> Any:
+    if key == "visual_required":
+        if not isinstance(value, bool):
+            raise WingmanCommandError("'visual_required' must be a boolean")
+        return value
+    if key == "color":
+        if value not in ("red", "green", "yellow", "white"):
+            raise WingmanCommandError("'color' must be red, green, yellow or white")
+        return value
     if key == "ref":
         if value not in ("agl", "msl"):
             raise WingmanCommandError(f"'ref' must be 'agl' or 'msl', got {value!r}")

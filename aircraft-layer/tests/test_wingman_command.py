@@ -55,6 +55,18 @@ _CUSTOM_FOLLOW = {
     "up_m": 80,
 }
 
+_RECOVER_TO = {
+    **_BASE,
+    "kind": "recover_to",
+    "x": -1000,
+    "z": 2000,
+    "speed_kmh": 220,
+    "altitude_m": 150,
+    "ref": "agl",
+}
+
+_SIGNAL_FLARE = {**_BASE, "number": 1, "kind": "signal_flare", "color": "white"}
+
 
 class TestParse:
     @pytest.mark.parametrize(
@@ -64,6 +76,11 @@ class TestParse:
             _FORMATION,
             _FOLLOW,
             _CUSTOM_FOLLOW,
+            {**_CUSTOM_FOLLOW, "visual_required": True},
+            {**_FOLLOW, "visual_required": False},
+            _RECOVER_TO,
+            {**_RECOVER_TO, "kind": "rendezvous"},
+            _SIGNAL_FLARE,
             {
                 key: value
                 for key, value in {**_CUSTOM_FOLLOW, "lead_slot": 4}.items()
@@ -116,6 +133,11 @@ class TestParse:
             {**_CUSTOM_FOLLOW, "leader": 1},
             {**_CUSTOM_FOLLOW, "up_m": -3001},
             {**_CUSTOM_FOLLOW, "lead_unit_id": None, "lead_slot": 2},
+            {**_CUSTOM_FOLLOW, "visual_required": "true"},
+            {**_RECOVER_TO, "x": None},
+            {**_RECOVER_TO, "kind": "rendezvous", "ref": None},
+            {**_SIGNAL_FLARE, "color": "blue"},
+            {**_SIGNAL_FLARE, "x": 1},
             {**_BASE, "kind": "rejoin", "x": 1},
             {**_FLY, "heading_deg": 360},
             {**_FLY, "heading_deg": 90.5},
@@ -195,6 +217,8 @@ class TestRoute:
             follow = json.loads(hook.recv(4096))
             custom_follow_status, _ = _post(server.port, _CUSTOM_FOLLOW)
             custom_follow = json.loads(hook.recv(4096))
+            flare_status, _ = _post(server.port, _SIGNAL_FLARE)
+            flare = json.loads(hook.recv(4096))
             bad_status, bad_body = _post(server.port, {**_FLY, "ref": "qfe"})
         finally:
             server.close()
@@ -207,6 +231,7 @@ class TestRoute:
         assert follow_status == 200 and follow == {"op": "wingman", **_FOLLOW}
         assert custom_follow_status == 200
         assert custom_follow == {"op": "wingman", **_CUSTOM_FOLLOW}
+        assert flare_status == 200 and flare == {"op": "wingman", **_SIGNAL_FLARE}
         assert bad_status == 400 and "'ref'" in bad_body["error"]
 
     def test_unconfigured_channel_answers_503(self) -> None:
