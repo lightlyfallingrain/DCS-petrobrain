@@ -315,31 +315,11 @@ Marks the referenced contact. Refuses with `NO_REFERENT` if it cannot resolve th
 
 ### `mark.exists(index)`
 
-Checks whether a mark exists.
+Checks whether a mark record exists, even before a position is available.
 
 - `index` — mark number (integer 1–9999).
 
 **Returns** An action result with `found` (boolean).
-
-### `mark.from_mark(origin_index, bearing_deg, distance_m)`
-
-Compatibility action. Marks a point offset from a mark, using grid north in the origin’s UTM zone.
-
-- `origin_index` — mark number (integer 1–9999).
-- `bearing_deg` — grid bearing (integer 0–359).
-- `distance_m` — offset in metres (integer 0–1,000,000).
-
-**Returns** An action result with `index` (integer), the new mark number.
-
-### `mark.from_waypoint(origin_index, bearing_deg, distance_m)`
-
-Compatibility action. Marks a point offset from a mission waypoint using grid north.
-
-- `origin_index` — waypoint number (integer 0–9999).
-- `bearing_deg` — grid bearing (integer 0–359).
-- `distance_m` — offset in metres (integer 0–1,000,000).
-
-**Returns** An action result with `index` (integer), the new mark number.
 
 ### `mark.from_here(bearing_deg, distance_m)`
 
@@ -376,21 +356,13 @@ Looks up a mark.
 
 - `index` — mark number (integer 1–9999).
 
-**Returns** `nil` if missing, otherwise `{index, coord, altitude, label, anchor}` where `coord` is a coordinate object, `altitude` is the ground height in metres MSL or `nil` pending terrain data, and `label` and `anchor` are text fields.
+**Returns** `nil` if no position is available, otherwise `{index, coord, altitude, label, anchor}` where `coord` is a coordinate object, `altitude` is the ground height in metres MSL or `nil` pending terrain data, and `label` and `anchor` are text fields.
 
 ### `mark.count()`
 
 Counts current mission marks.
 
 **Returns** An integer.
-
-### `mark.fly_to(index)`
-
-Compatibility action. Steers toward a mark until overflight, then holds heading.
-
-- `index` — mark number (integer 1–9999).
-
-**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, 0 when already there).
 
 ### `mark.send_to(index, recipient)`
 
@@ -414,14 +386,6 @@ Looks up a mission waypoint.
 Counts the loaded mission waypoints.
 
 **Returns** An integer.
-
-### `waypoint.fly_to(index)`
-
-Compatibility action. Steers toward one waypoint until overflight, then holds heading.
-
-- `index` — waypoint number (integer 0–9999).
-
-**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, 0 when already there).
 
 ## Flight
 
@@ -957,37 +921,6 @@ available. Set a positive whole frequency in Hz for the replying wingman
 only. The setter returns an action result with `queued`. Tuning is applied
 when the handler succeeds and the wingman is still on the original frequency.
 
-### `wingman.set_radio_channel(radio, channel)`
-
-Requests a channel change for the recipients of the current wingman radio
-command. Use `"R-863"` or `"R-828"` and a whole channel number from the
-mission briefing. Only one preset can be queued per exchange. Use `say(...)`
-for the readback. Each recipient changes after its reply is transmitted on the
-old frequency.
-
-**Returns** An action result with `queued`. It is false if there is no live
-radio exchange, no matching preset, or a request is already queued.
-
-```lua
-when.speech("wingman_switch_to_backup", "switch to backup", "wingman", function()
-  if wingman.set_radio_channel("R-863", 3).queued then
-    say("Switching to backup.")
-  end
-end)
-```
-
-### `wingman.request_formation(shape [, spacing])`
-
-Requests a shared formation while handling a wingman radio command. Use the
-same shape and spacing as `wingman.set_formation`. The unaddressed or
-flight-wide command must reach every AI wingman. At most one formation
-request is sent per exchange.
-
-**Returns** An action result with `requested` and, on refusal, one of
-`NO_RADIO_CALL`, `NO_RECIPIENTS`, `WHOLE_FLIGHT_REQUIRED`,
-`INVALID_FORMATION`, or `FORMATION_UNAVAILABLE`. The last includes a
-native request that failed to send. Use `say(...)` to choose the reply.
-
 ### `wingman.formation_layout(shape)` and `wingman.set_formation_offset(wingman, lead, forward_m, right_m)`
 
 The layout result reports the current `controller` mode. In Mode 1 it
@@ -1002,7 +935,7 @@ pass signed forward and right distances within 3,000 metres of its lead.
 Distances are rounded to whole metres. The result reports `applied`.
 `wingman.get_position` and `wingman.get_lead` report the resulting assignment.
 
-### `wingman.set_formation(shape [, spacing])` and `wingman.get_formation()`
+### `wingman.set_formation(shape [, spacing [, delivery]])` and `wingman.get_formation()`
 
 Selects the shared flight preset. Mode 1 spoken formation changes update
 individual assignments visible through `wingman.get_position`. Use a [formation
@@ -1011,10 +944,17 @@ Spacing defaults to `"normal"`. The Mode 1 four-ship also accepts `"tight"`
 and `"spread"`. Selecting a preset restores its offsets, retaining explicit
 lead assignments and detach state.
 
-The setter returns an action result when the request is accepted.
-For native formation, the crew poll sends the latest pending Lua preset.
-The getter reports the requested `shape` and `spacing` as soon as the
-setter accepts them.
+With `delivery` omitted or `"queued"`, the setter returns an action result
+when the request is accepted. For native formation, the crew poll sends the
+latest pending Lua preset. The getter reports the requested `shape` and
+`spacing` as soon as the setter accepts them.
+
+Use `"immediate"` when a live radio rule needs delivery confirmed before
+choosing its reply. The unaddressed or Flight command must reach every AI
+wingman. At most one formation request is sent per exchange. The action
+result has `requested` and, on refusal, one of `NO_RADIO_CALL`,
+`NO_RECIPIENTS`, `WHOLE_FLIGHT_REQUIRED`, `INVALID_FORMATION` or
+`FORMATION_UNAVAILABLE`. The last includes a native transmission failure.
 
 ### `wingman.set_position(wingman, forward_m, right_m [, up_m])` and `wingman.get_position(wingman)`
 
@@ -1150,3 +1090,32 @@ Engages the addressed wingman’s selected contact. Targeting requires a single 
 - `wingman` — optional flight number.
 
 **Returns** An action result with `queued` (boolean) and `reason` (string code) when targeting is refused.
+
+## Migrating older custom rules
+
+- For `mark.from_mark` or `mark.from_waypoint`, retrieve the origin with
+  `mark.get(index)` or `waypoint.get(index)`. If found, call
+  `mark.add(origin.coord:translate(bearing, distance), nil, "offset")`.
+- For `mark.fly_to` or `waypoint.fly_to`, retrieve the point the same way
+  and call `flight.fly_to(point.coord, label)` from a `flight_control` rule.
+- Replace `wingman.request_formation(shape, spacing)` with
+  `wingman.set_formation(shape, spacing, "immediate")` in a radio rule.
+
+To replace `wingman.set_radio_channel`, tune the replying wingman inside
+the readback handler:
+
+```lua
+when.speech("wingman_switch_to_backup", "switch to backup", "wingman", function()
+  local continuation = radio.after_readback(function()
+    local preset = radio.channel_frequency("R-863", 3)
+    if preset.frequency_hz then
+      radio.set_frequency(preset.frequency_hz)
+    else
+      say("petrobrain error - no radio channel data")
+    end
+  end)
+  if continuation.queued then
+    say("Switching to backup.")
+  end
+end)
+```

@@ -103,11 +103,7 @@ class MarkActionOps:
     #: referent_target`'s own optional qualifiers.
     target_referent: Callable[[str | None, int | None], dict[str, object]]
     exists: Callable[[int], dict[str, object]]
-    from_mark: Callable[[int, int, int], dict[str, object]]
-    from_waypoint: Callable[[int, int, int], dict[str, object]]
     snail: Callable[[str, str, str], dict[str, object]]
-    #: "Fly to mark N".
-    fly_to: Callable[[int], dict[str, object]]
     #: "Set mark bearing B, D" from ownship (`[[BL-B167]]`). Optional like
     #: `add`/`get`/`count`; a missing closure answers `"NOT_READY"`.
     from_here: Callable[[int, int], dict[str, object]] | None = None
@@ -134,12 +130,10 @@ class WaypointActionOps:
     waypoint, else `{"ok": True, "found": True, "index", "x", "z",
     "altitude" (DCS ground height or None), "label",
     "planned_altitude_m", "planned_altitude_ref", "speed_mps", "tot",
-    "notes", "action"}`. `fly_to` answers like `mark.fly_to`
-    (`heading_deg`, `already_there`) or the reason `"NO_SUCH_WAYPOINT"`."""
+    "notes", "action"}`."""
 
     get: Callable[[int], dict[str, object]]
     count: Callable[[], dict[str, object]]
-    fly_to: Callable[[int], dict[str, object]]
 
 
 @dataclass
@@ -185,7 +179,6 @@ class WingmanScope:
 
 @dataclass(frozen=True)
 class RadioRuleActions:
-    set_channel: Callable[[str, int], bool] | None = None
     request_formation: Callable[[str, str | None], str | None] | None = None
     addressee: int | Literal["flight"] | None = None
     recipients: frozenset[int] = frozenset()
@@ -236,7 +229,7 @@ class ActionContext:
         Callable[[str, str, str | None], dict[str, object]] | None
     ) = None
     #: The real mission-memory write (and the belief-package reads
-    #: `mark.target`/`mark.from_mark` need) must stay on the
+    #: `mark.target` needs) must stay on the
     #: `belief`/`mission_memory` side of the import-direction wall, not
     #: inside `rules/` -- same reasoning as
     #: `request_effector_write` above. Built once in `body.py`, the same
@@ -964,31 +957,6 @@ def _mark_exists(ctx: ActionContext, args: dict[str, object]) -> dict[str, objec
     return ctx.mark_ops.exists(_int_arg(args, "index"))
 
 
-def _mark_from_mark(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    if ctx.mark_ops is None:
-        return {"ok": False, "reason": "NOT_READY"}
-    return ctx.mark_ops.from_mark(
-        _int_arg(args, "origin_index"),
-        _int_arg(args, "bearing_deg"),
-        _int_arg(args, "distance_m"),
-    )
-
-
-def _mark_from_waypoint(
-    ctx: ActionContext, args: dict[str, object]
-) -> dict[str, object]:
-    """`mark.from_waypoint(origin_index, bearing_deg, distance_m)` --
-    an offset from a waypoint, like `_mark_from_mark`
-    but originating at a mission waypoint."""
-    if ctx.mark_ops is None:
-        return {"ok": False, "reason": "NOT_READY"}
-    return ctx.mark_ops.from_waypoint(
-        _int_arg(args, "origin_index"),
-        _int_arg(args, "bearing_deg"),
-        _int_arg(args, "distance_m"),
-    )
-
-
 def _mark_from_here(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     """`mark.from_here(bearing_deg, distance_m)` -- an offset from ownship."""
     if ctx.mark_ops is None or ctx.mark_ops.from_here is None:
@@ -1008,13 +976,6 @@ def _mark_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
     if ctx.mark_ops is None:
         return {"ok": False, "reason": "NOT_READY"}
     return ctx.mark_ops.snail(letter1, letter2, digits)
-
-
-def _mark_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """`mark.fly_to(index) -> {"ok": ...}`."""
-    if ctx.mark_ops is None:
-        return {"ok": False, "reason": "NOT_READY"}
-    return ctx.mark_ops.fly_to(_int_arg(args, "index"))
 
 
 def _mark_add(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
@@ -1079,10 +1040,7 @@ def _mark_add_offset(ctx: ActionContext, args: dict[str, object]) -> dict[str, o
 #: body-layer are separate subprojects with no sanctioned in-process
 #: import between them (root `CLAUDE.md` "Subprojects" names only the
 #: body-layer<->world-model and `dcs_coords` exceptions), so this is a
-#: deliberately kept-in-sync duplicate of that number. The off-map bounds
-#: check inside `mark.from_mark`'s own closure, and
-#: `mark_geometry.offset_from_mark`'s own `math.isfinite` guards, are the
-#: actual backstop regardless of this ceiling.
+#: deliberately kept-in-sync duplicate of that number.
 MARK_ACTIONS: tuple[Action, ...] = (
     Action(name="here", params=(), invoke=_mark_here),
     Action(
@@ -1131,24 +1089,6 @@ MARK_ACTIONS: tuple[Action, ...] = (
         invoke=_mark_exists,
     ),
     Action(
-        name="from_mark",
-        params=(
-            ActionParam(name="origin_index", lo=1, hi=9999),
-            ActionParam(name="bearing_deg", lo=0, hi=359),
-            ActionParam(name="distance_m", lo=0, hi=1_000_000),
-        ),
-        invoke=_mark_from_mark,
-    ),
-    Action(
-        name="from_waypoint",
-        params=(
-            ActionParam(name="origin_index", lo=0, hi=9999),
-            ActionParam(name="bearing_deg", lo=0, hi=359),
-            ActionParam(name="distance_m", lo=0, hi=1_000_000),
-        ),
-        invoke=_mark_from_waypoint,
-    ),
-    Action(
         name="from_here",
         params=(
             ActionParam(name="bearing_deg", lo=0, hi=359),
@@ -1164,11 +1104,6 @@ MARK_ACTIONS: tuple[Action, ...] = (
             ActionParam(name="digits", kind="str"),
         ),
         invoke=_mark_snail,
-    ),
-    Action(
-        name="fly_to",
-        params=(ActionParam(name="index", lo=1, hi=9999),),
-        invoke=_mark_fly_to,
     ),
 )
 
@@ -1188,13 +1123,6 @@ def _waypoint_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, ob
     return ctx.waypoint_ops.count()
 
 
-def _waypoint_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """`waypoint.fly_to(index)` -- like `mark.fly_to`."""
-    if ctx.waypoint_ops is None:
-        return {"ok": False, "reason": "NOT_READY"}
-    return ctx.waypoint_ops.fly_to(_int_arg(args, "index"))
-
-
 #: `waypoint.*` -- read-only access
 #: to the mission's waypoints (waypoint 0 is the mission start, hence
 #: `lo=0` where mark bounds are `lo=1`). No write action exists: only
@@ -1206,11 +1134,6 @@ WAYPOINT_ACTIONS: tuple[Action, ...] = (
         invoke=_waypoint_get,
     ),
     Action(name="count", params=(), invoke=_waypoint_count),
-    Action(
-        name="fly_to",
-        params=(ActionParam(name="index", lo=0, hi=9999),),
-        invoke=_waypoint_fly_to,
-    ),
 )
 
 
@@ -2029,6 +1952,12 @@ def _optional_int(name: str, lo: int, hi: int) -> ActionParam:
 
 def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
     def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+        if name == "set_formation":
+            if args["delivery"] is not None:
+                delivery = _str_choice(args, "delivery", ("queued", "immediate"))
+                if delivery == "immediate":
+                    return _request_radio_formation(args)
+            args.pop("delivery")
         if ctx.wingman_formation is None:
             if name == "formation_layout":
                 return {"ok": True, "controller": 0}
@@ -2061,25 +1990,7 @@ def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
     return Action(name=name, params=params, invoke=invoke)
 
 
-def _set_radio_channel(
-    _ctx: ActionContext, args: dict[str, object]
-) -> dict[str, object]:
-    radio, channel = args["radio"], args["channel"]
-    assert isinstance(radio, str) and isinstance(channel, int)
-    actions = _radio_actions.get()
-    return {
-        "ok": True,
-        "queued": (
-            actions is not None
-            and actions.set_channel is not None
-            and actions.set_channel(radio, channel)
-        ),
-    }
-
-
-def _request_radio_formation(
-    _ctx: ActionContext, args: dict[str, object]
-) -> dict[str, object]:
+def _request_radio_formation(args: dict[str, object]) -> dict[str, object]:
     shape, spacing = args["shape"], args["spacing"]
     assert isinstance(shape, str) and (spacing is None or isinstance(spacing, str))
     actions = _radio_actions.get()
@@ -2220,6 +2131,7 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
         "set_formation",
         ActionParam(name="shape", kind="str"),
         _optional_text("spacing"),
+        _optional_text("delivery"),
     ),
     _wingman_formation_action("get_formation"),
     _wingman_formation_action(
@@ -2241,16 +2153,6 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
             lo=-MAX_FORMATION_OFFSET_M,
             hi=MAX_FORMATION_OFFSET_M,
         ),
-    ),
-    Action(
-        name="request_formation",
-        params=(ActionParam(name="shape", kind="str"), _optional_text("spacing")),
-        invoke=_request_radio_formation,
-    ),
-    Action(
-        name="set_radio_channel",
-        params=(_RADIO_NAME, _CHANNEL),
-        invoke=_set_radio_channel,
     ),
     _wingman_formation_action(
         "set_position",

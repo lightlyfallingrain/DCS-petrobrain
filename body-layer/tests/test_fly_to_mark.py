@@ -46,7 +46,7 @@ class TestFlyToMark:
     def test_starts_the_goal_and_issues_the_first_heading_mode2(self) -> None:
         console = _console_mode2()
         ownship = _ownship(0.0, 0.0)
-        result = console.fly_to_mark(6, (0.0, 1000.0), ownship, 0.0)
+        result = console.fly_to_location((0.0, 1000.0), ownship, 0.0, "mark 6")
         assert result["ok"] is True
         assert result["already_there"] is False
         assert result["heading_deg"] == 90
@@ -57,7 +57,7 @@ class TestFlyToMark:
     def test_starts_the_goal_and_issues_the_first_heading_mode1(self) -> None:
         console = _console_mode1()
         ownship = _ownship(0.0, 0.0)
-        result = console.fly_to_mark(6, (0.0, 1000.0), ownship, 0.0)
+        result = console.fly_to_location((0.0, 1000.0), ownship, 0.0, "mark 6")
         assert result["ok"] is True
         assert isinstance(
             console.flight_control_goal_transition, FlightControlGoalRequest
@@ -67,7 +67,7 @@ class TestFlyToMark:
     def test_already_there_answers_without_starting_a_goal(self) -> None:
         console = _console_mode2()
         ownship = _ownship(0.0, MARK_FLIGHT_CPA_THRESHOLD_M - 1.0)
-        result = console.fly_to_mark(6, (0.0, 0.0), ownship, 0.0)
+        result = console.fly_to_location((0.0, 0.0), ownship, 0.0, "mark 6")
         assert result == {"ok": True, "heading_deg": 0, "already_there": True}
         assert console.mark_flight_goal is None
 
@@ -80,7 +80,7 @@ class TestDrainMarkFlight:
     def test_speaks_over_mark_once_and_clears_the_goal(self) -> None:
         console = _console_mode2()
         console.mark_flight_goal = MarkFlightGoal(
-            mark_index=6, world_center=(0.0, 0.0), min_range_m=500.0
+            arrival_label="mark 6", world_center=(0.0, 0.0), min_range_m=500.0
         )
         from belief.enrichment import EnrichmentContext
 
@@ -103,7 +103,9 @@ class TestMarkFlightGoalCoMovingFields:
         console.parked_flight_state = replace(
             console.parked_flight_state, held_heading=0.0
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.set_heading(90)
         assert console.mark_flight_goal is None
 
@@ -112,7 +114,9 @@ class TestMarkFlightGoalCoMovingFields:
         console.parked_flight_state = replace(
             console.parked_flight_state, held_heading=0.0
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.increment_ai_heading(10)
         assert console.mark_flight_goal is None
 
@@ -121,7 +125,9 @@ class TestMarkFlightGoalCoMovingFields:
         console.parked_flight_state = replace(
             console.parked_flight_state, held_heading=0.0
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.level_off()
         assert console.mark_flight_goal is None
 
@@ -130,7 +136,9 @@ class TestMarkFlightGoalCoMovingFields:
         console.parked_flight_state = replace(
             console.parked_flight_state, held_heading=0.0
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.level_flight()
         assert console.mark_flight_goal is None
 
@@ -139,20 +147,26 @@ class TestMarkFlightGoalCoMovingFields:
         new heading or turn command ends it), not re-fight it on the next
         poll."""
         console = _console_mode2()
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.cbtm_break(1)
         assert console.mark_flight_goal is None
 
     def test_cbtm_break_away_clears_it(self) -> None:
         """Same review fix as `test_cbtm_break_clears_it`, for "break away"."""
         console = _console_mode2()
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.cbtm_break_away()
         assert console.mark_flight_goal is None
 
     def test_axes_set_heading_clears_it(self) -> None:
         console = _console_mode1()
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.axes_set_heading(90)
         assert console.mark_flight_goal is None
 
@@ -161,7 +175,9 @@ class TestMarkFlightGoalCoMovingFields:
         console.flight_control_state = replace(
             console.flight_control_state, measured_heading=0.0
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.axes_increment_heading(10)
         assert console.mark_flight_goal is None
 
@@ -170,19 +186,25 @@ class TestMarkFlightGoalCoMovingFields:
         console.flight_control_state = replace(
             console.flight_control_state, measured_heading=0.0
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.axes_level_off()
         assert console.mark_flight_goal is None
 
     def test_axes_level_flight_clears_it(self) -> None:
         console = _console_mode1()
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.axes_level_flight()
         assert console.mark_flight_goal is None
 
     def test_axes_turn_continuous_clears_it(self) -> None:
         console = _console_mode1()
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.axes_turn_continuous(1)
         assert console.mark_flight_goal is None
 
@@ -193,7 +215,9 @@ class TestMarkFlightGoalCoMovingFields:
         console.flight_control_state = replace(
             console.flight_control_state, measured_heading=0.0
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.axes_break_turn(1, 45.0)
         assert console.mark_flight_goal is None
 
@@ -204,7 +228,9 @@ class TestMarkFlightGoalCoMovingFields:
         console.flight_control_state = replace(
             console.flight_control_state, measured_heading=0.0
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.axes_break_away(45.0)
         assert console.mark_flight_goal is None
 
@@ -216,7 +242,9 @@ class TestMarkFlightGoalCoMovingFields:
         console.parked_flight_state = replace(
             console.parked_flight_state, ai_mode="HVR"
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         result = console.hvrt_translate("left")
         assert result["ok"] is True
         assert console.mark_flight_goal is None
@@ -228,7 +256,9 @@ class TestMarkFlightGoalCoMovingFields:
         console.parked_flight_state = replace(
             console.parked_flight_state, ai_mode="HVRT"
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         result = console.hvrt_hold()
         assert result["ok"] is True
         assert console.mark_flight_goal is None
@@ -240,14 +270,18 @@ class TestMarkFlightGoalCoMovingFields:
         console.parked_flight_state = replace(
             console.parked_flight_state, ai_mode="HVRT"
         )
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         result = console.hvrt_step("up")
         assert result["ok"] is True
         assert console.mark_flight_goal is None
 
     def test_i_have_controls_clears_it(self) -> None:
         console = _console_mode1()
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.release_controls()
         assert console.mark_flight_goal is None
 
@@ -259,7 +293,9 @@ class TestMarkFlightGoalCoMovingFields:
         future mode-switch change that adds a clear here would break
         this."""
         console = _console_mode2()
-        console.mark_flight_goal = MarkFlightGoal(mark_index=6, world_center=(0.0, 0.0))
+        console.mark_flight_goal = MarkFlightGoal(
+            arrival_label="mark 6", world_center=(0.0, 0.0)
+        )
         console.flight_authority_state = replace(
             console.flight_authority_state, fd_mode="m1"
         )
@@ -301,7 +337,7 @@ class TestHvrtTranslateEndsMarkFlight:
         console = _console_mode2()
         console.parked_flight_state = runner.parked_flight_state
         console.mark_flight_goal = MarkFlightGoal(
-            mark_index=6, world_center=(0.0, 2000.0)
+            arrival_label="mark 6", world_center=(0.0, 2000.0)
         )
 
         result = console.hvrt_translate("left")

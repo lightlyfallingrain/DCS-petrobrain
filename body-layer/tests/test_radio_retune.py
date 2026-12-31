@@ -48,12 +48,16 @@ when.speech("wingman_radio_channel",
     "set radio channel <channel:quantity> <radio:radio_name>",
     "wingman", function() end)
 when.speech("backup_radio", "switch to backup", "wingman", function()
-    if wingman.set_radio_channel("R-863", 3).queued then say("Going to backup.") end
+    local result = radio.after_readback(function()
+        local preset = radio.channel_frequency("R-863", 3)
+        radio.set_frequency(preset.frequency_hz)
+    end)
+    if result.queued then say("Going to backup.") end
 end)
 """,
     )
     harness = Radio(rules, _manager(FakeFeeds(), "Two", "Three"))
-    replies, speech, _, _ = _session()
+    replies, speech, clock, _ = _session()
     old_hz, new_hz = 125_000_000, 126_000_000
     briefing = BriefingState(radio_presets_hz=(("R-863", 3, new_hz),))
     tuning = []
@@ -102,7 +106,11 @@ end)
     assert reply.claim()
     reply.done(sent)
     replies.poll()
-    assert tuning == ([] if sent is None else [(2, old_hz, new_hz)])
+    assert tuning == []
+    clock.now = 1
+    replies.playback_ended(reply.correlation_id, clock.now)
+    replies.poll()
+    assert tuning == ([(2, old_hz, new_hz)] if sent is True else [])
 
 
 @pytest.mark.parametrize("delay", [0, 2])
@@ -117,7 +125,11 @@ when.speech("backup_radio", "switch to backup", "wingman", function()
     trigger.fire("switch-radio", {delay})
 end)
 when.trigger("switch-radio", "wingman", function()
-    if wingman.set_radio_channel("R-863", 3).queued then
+    local result = radio.after_readback(function()
+        local preset = radio.channel_frequency("R-863", 3)
+        radio.set_frequency(preset.frequency_hz)
+    end)
+    if result.queued then
         local missing
         say(missing + 1)
     end
@@ -158,7 +170,7 @@ end)
     if delay:
         harness.rule_set.advance_delayed_triggers(100.0, harness.sandbox, None)
         harness.rule_set.advance_delayed_triggers(102.0, harness.sandbox, None)
-    assert presets == ([] if delay else [("R-863", 3)])
+    assert presets == []
     replies.poll()
     assert speech.queued == []
     assert tuning == []
@@ -172,8 +184,8 @@ def test_radio_actions_are_local_to_the_running_dispatch(
         """
 when.speech("flight_call", "flight call", "wingman", function() end)
 when.speech("cockpit_call", "cockpit call", "always", function()
-    say(tostring(wingman.set_radio_channel("R-863", 3).queued))
-    say(wingman.request_formation("wedge").reason or "formation requested")
+    say(tostring(radio.after_readback(function() end).queued))
+    say(wingman.set_formation("wedge", nil, "immediate").reason or "formation requested")
 end)
 """,
     )

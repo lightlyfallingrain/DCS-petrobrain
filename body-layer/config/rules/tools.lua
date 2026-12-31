@@ -21,14 +21,6 @@ function tools.get_point(kind, index, strict_mark_index)
   return p
 end
 
-function tools.mark_exists(index)
-  local found = mark.exists(index).found
-  if not found then
-    say_missing_point("mark", index)
-  end
-  return found
-end
-
 function tools.get_ground_position(kind, index)
   local p = tools.get_point(kind, index)
   if not p then return nil end

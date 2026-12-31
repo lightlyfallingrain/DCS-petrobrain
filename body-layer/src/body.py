@@ -6106,27 +6106,16 @@ def _mark_ops_fn(
                     break
         return {"ok": True, "found": found}
 
-    def _origin_position(origin_index: int) -> tuple[float, float] | None:
-        return _mark_position_xz(memory, origin_index)
-
-    def from_mark(
-        origin_index: int, bearing_deg: int, distance_m: int
-    ) -> dict[str, object]:
-        return _mark_offset_from(
-            _origin_position(origin_index), bearing_deg, distance_m
-        )
-
-    def _mark_offset_from(
-        origin: tuple[float, float] | None, bearing_deg: int, distance_m: int
-    ) -> dict[str, object]:
-        """The one offset-mark write `from_mark` and `from_waypoint` share
-        -- only the origin differs (a mark, or a mission waypoint)."""
-        if origin is None or runner.world_model_conn is None or runner.theatre is None:
+    def from_here(bearing_deg: int, distance_m: int) -> dict[str, object]:
+        position = _ptt_ownship_xz()
+        if position is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        if runner.world_model_conn is None or runner.theatre is None:
             return {"ok": False, "reason": "OFF_MAP"}
         region = load_only_region(runner.world_model_conn)
         if region is None:
             return {"ok": False, "reason": "OFF_MAP"}
-        origin_x, origin_z = origin
+        origin_x, origin_z = position
         result = offset_from_mark(
             origin_x,
             origin_z,
@@ -6138,22 +6127,6 @@ def _mark_ops_fn(
         if result is None:
             return {"ok": False, "reason": "OFF_MAP"}
         return _write_location_mark(*result, None, "offset")
-
-    def from_waypoint(
-        origin_index: int, bearing_deg: int, distance_m: int
-    ) -> dict[str, object]:
-        """The "set mark from waypoint N, bearing B, D" closure: the same
-        offset as `from_mark`, from the waypoint's `x`/`z`."""
-        waypoint = runner.waypoints.get(origin_index)
-        if waypoint is None:
-            return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
-        return _mark_offset_from((waypoint.x, waypoint.z), bearing_deg, distance_m)
-
-    def from_here(bearing_deg: int, distance_m: int) -> dict[str, object]:
-        position = _ptt_ownship_xz()
-        if position is None:
-            return {"ok": False, "reason": "NOT_READY"}
-        return _mark_offset_from(position, bearing_deg, distance_m)
 
     def snail(letter1_in: str, letter2_in: str, digits: str) -> dict[str, object]:
         letter1 = _snail_letter(letter1_in)
@@ -6193,22 +6166,6 @@ def _mark_ops_fn(
         assert isinstance(entry.payload, MarkPayload)
         queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
-
-    def fly_to(index: int) -> dict[str, object]:
-        """The `mark.fly_to` closure -- resolves the mark's own position
-        (the one thing only `body.py` has, per the import-direction wall)
-        and hands it, with this poll's live ownship, to
-        `CrewConsole.fly_to_mark`. Has-controls is already checked by the
-        rule's own `"flight_control"` category gate before this is ever
-        reached."""
-        if runner.enrichment is None:
-            return {"ok": False, "reason": "NOT_READY"}
-        position = _origin_position(index)
-        if position is None:
-            return {"ok": False, "reason": "NO_SUCH_MARK"}
-        return console.fly_to_mark(
-            index, position, runner.enrichment.ownship, _mark_now_sim(runner)
-        )
 
     def _write_location_mark(
         x: float, z: float, label: str | None, anchor: Literal["rule", "offset"]
@@ -6310,11 +6267,8 @@ def _mark_ops_fn(
         target=target,
         target_referent=target_referent,
         exists=exists,
-        from_mark=from_mark,
-        from_waypoint=from_waypoint,
         from_here=from_here,
         snail=snail,
-        fly_to=fly_to,
         add=add,
         add_offset=add_offset,
         get=get,
@@ -6338,9 +6292,7 @@ def _fly_to_location(
     )
 
 
-def _waypoint_ops_fn(
-    runner: ConsolePerceptionRunner, console: CrewConsole
-) -> WaypointActionOps:
+def _waypoint_ops_fn(runner: ConsolePerceptionRunner) -> WaypointActionOps:
     """Builds `ActionContext.waypoint_ops` -- read-only closures over
     `runner.waypoints`, read live on every call (the list is replaced by
     MI's Send and cleared at every mission start). No write closure exists:
@@ -6371,25 +6323,7 @@ def _waypoint_ops_fn(
     def count() -> dict[str, object]:
         return {"ok": True, "count": runner.waypoints.count()}
 
-    def fly_to(index: int) -> dict[str, object]:
-        """Heading only, no auto-advance (next-waypoint tracking is the
-        pilot's job). The goal keeps this point even if the list changes
-        while it runs. Has-controls is the rule's own `"flight_control"`
-        gate."""
-        if runner.enrichment is None:
-            return {"ok": False, "reason": "NOT_READY"}
-        waypoint = runner.waypoints.get(index)
-        if waypoint is None:
-            return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
-        return console.fly_to_mark(
-            index,
-            (waypoint.x, waypoint.z),
-            runner.enrichment.ownship,
-            _mark_now_sim(runner),
-            kind="waypoint",
-        )
-
-    return WaypointActionOps(get=get, count=count, fly_to=fly_to)
+    return WaypointActionOps(get=get, count=count)
 
 
 #: Bounds the place-handle cache `_brain_tool_fns` keeps across turns:
@@ -7469,7 +7403,7 @@ def _run_crew_text_poll_loop(
         rule_runtime.ctx.mark_ops = _mark_ops_fn(
             mission_memory, runner, crew_console, mark_radio
         )
-        rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner, crew_console)
+        rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner)
         rule_runtime.ctx.fly_to_location = functools.partial(
             _fly_to_location, runner, crew_console
         )

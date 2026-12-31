@@ -408,8 +408,8 @@ when.speech("wingman_formation", "formation <formation:formation>", "wingman",
             tmp_path,
             """
 when.speech("gather", "gather", "wingman", function()
-    if wingman.request_formation("wedge").requested then say("Gathering.") end
-    if wingman.request_formation("column").requested then say("Forming column.") end
+    if wingman.set_formation("wedge", nil, "immediate").requested then say("Gathering.") end
+    if wingman.set_formation("column", nil, "immediate").requested then say("Forming column.") end
 end)
 """,
         )

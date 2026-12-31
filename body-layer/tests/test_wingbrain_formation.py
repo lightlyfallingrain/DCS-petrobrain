@@ -276,7 +276,7 @@ def test_native_lua_preset_sends_only_latest_request_on_poll(
         """
         wingman.set_formation("wedge")
         say(wingman.get_formation().shape)
-        wingman.set_formation("echelon left")
+        wingman.set_formation("echelon left", nil, "queued")
         say(wingman.get_formation().shape)
         wingman.set_formation("echelon right")
         say(wingman.get_formation().shape)

@@ -11,7 +11,7 @@ nothing here touches real hardware.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Final, Literal
+from typing import Final
 
 import tuning
 from perception.geometry import GeoPosition, angular_delta_deg, bearing_deg, range_m
@@ -53,15 +53,10 @@ class MarkFlightGoal:
     happened) or falls under `MARK_FLIGHT_CPA_THRESHOLD_M`, `decide_
     mark_flight` declares the overflight and the goal is cleared."""
 
-    mark_index: int | None
     world_center: tuple[float, float]
+    arrival_label: str
     last_issued_heading_deg: float | None = None
     min_range_m: float | None = None
-    #: What is being flown to, for the arrival line: `"mark"` or
-    #: `"waypoint"` ("fly to waypoint N" -- same steering,
-    #: the goal holds the point it started with even if the list changes).
-    kind: Literal["mark", "waypoint"] = "mark"
-    arrival_label: str | None = None
 
 
 def decide_mark_flight(
@@ -90,10 +85,7 @@ def decide_mark_flight(
         goal.min_range_m is not None and range_to_mark_m > goal.min_range_m
     )
     if past_cpa:
-        label = goal.arrival_label or (
-            f"{goal.kind} {goal.mark_index}" if goal.mark_index is not None else "point"
-        )
-        return None, None, f"Over {label}."
+        return None, None, f"Over {goal.arrival_label}."
     desired_heading_deg = bearing_deg(observer, target)
     heading_to_issue: float | None = None
     if (

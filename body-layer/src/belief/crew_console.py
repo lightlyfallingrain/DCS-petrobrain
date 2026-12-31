@@ -2397,7 +2397,7 @@ class CrewConsole:
     #: `set_enabled_rule_ids` whenever it is given the rule patterns.
     brain_catalogue: BrainCatalogue = field(default=EMPTY_CATALOGUE, repr=False)
     #: "Fly to mark N"'s own standing, mode-agnostic goal. Written by
-    #: `fly_to_mark` (creation) and `body.py`'s per-poll driver
+    #: `fly_to_location` (creation) and `body.py`'s per-poll driver
     #: (`drain_mark_flight`, which calls `belief.mark_flight.
     #: decide_mark_flight` and writes the result back here); cleared by
     #: every rule-facing heading/turn/level-off method, every hover and
@@ -5660,21 +5660,6 @@ class CrewConsole:
         )
         return contact_id
 
-    def fly_to_mark(
-        self,
-        mark_index: int,
-        world_center: tuple[float, float],
-        ownship: OwnshipState,
-        now_sim: float,
-        kind: Literal["mark", "waypoint"] = "mark",
-    ) -> dict[str, object]:
-        """Compatibility entry point with a numbered mark or waypoint label."""
-        return self._start_location_flight(
-            MarkFlightGoal(mark_index=mark_index, world_center=world_center, kind=kind),
-            ownship,
-            now_sim,
-        )
-
     def fly_to_location(
         self,
         world_center: tuple[float, float],
@@ -5683,18 +5668,7 @@ class CrewConsole:
         arrival_label: str,
     ) -> dict[str, object]:
         """Fly a captured horizontal coordinate with a label for the arrival call."""
-        return self._start_location_flight(
-            MarkFlightGoal(
-                mark_index=None, world_center=world_center, arrival_label=arrival_label
-            ),
-            ownship,
-            now_sim,
-        )
-
-    def _start_location_flight(
-        self, goal: MarkFlightGoal, ownship: OwnshipState, now_sim: float
-    ) -> dict[str, object]:
-        """Issue the first heading immediately, with controls gated by the rule."""
+        goal = MarkFlightGoal(world_center=world_center, arrival_label=arrival_label)
         new_goal, heading_deg, _says = decide_mark_flight(ownship, goal, now_sim)
         self.mark_flight_goal = new_goal
         if new_goal is None or heading_deg is None:
