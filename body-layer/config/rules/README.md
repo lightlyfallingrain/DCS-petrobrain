@@ -315,7 +315,8 @@ for arguments and return values.
 
 - **Built-in wingman triggers** (WB-4) bind role `wingman`. Each fires for the one wingman it
   happened to, after the wingbrains' tick. `param.wingman()` is its flight
-  number:
+  number. A live wingman may use direct actions for its own aircraft. Use
+  `radio.send_command` to send commands to other wingmen.
 
   | trigger | fires when |
   |---|---|
@@ -325,7 +326,7 @@ for arguments and return values.
   | `wingman-separated` | flying formation, it is farther than `SEPARATED_M` (tuning, 3 km) from you; again only after it came back within `REJOINED_M` (2 km) |
   | `wingman-target-destroyed` | the last live member of an engaged contact is gone and the wingman rejoins |
   | `wingman-target-lost` | a queued engagement or the next attack cannot resolve its contact |
-  | `wingman-lost` | its unit is destroyed or removed, not at mission end. Petrovich speaks the lines, and `wingman.*` without a number goes to every remaining wingman |
+  | `wingman-lost` | its unit is destroyed or removed during the mission. Petrovich speaks the lines and may command remaining wingmen through `radio.send_command` |
 ### Port a custom Markdown sequence
 
 Body-layer loads cockpit procedures from Lua. Move a custom sequence into a

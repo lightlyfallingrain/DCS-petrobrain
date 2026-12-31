@@ -9,9 +9,9 @@
 -- reaches no wingman gets no answer.
 --
 -- Wingman triggers bind role "wingman" and run once for the wingman they
--- happened to: `param.wingman()` is its number, `wingman.*` without a number
--- goes to it, and it speaks what the handler says. In "wingman-lost" the
--- lines are Petrovich's and `wingman.*` goes to the remaining wingmen.
+-- happened to. It speaks the lines and can issue direct actions for itself.
+-- In "wingman-lost" Petrovich speaks the lines. Use `radio.send_command`
+-- from either kind of handler to issue commands to other wingmen.
 
 -- Mission-local records, keyed by the flight number from param.wingman().
 local wingbrain_states = {}
