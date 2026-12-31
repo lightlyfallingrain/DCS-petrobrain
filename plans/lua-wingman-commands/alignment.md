@@ -21,3 +21,12 @@ The player should hear credible radio procedure and see only wingmen who heard a
 - **E3–E4.** The existing shared request rejects partial reception and accepts unaddressed calls. Exercise both cases and verify missed orders stay missed through later guidance updates. WB-B11 and formation help distinguish native Mode 2. Preserve its existing command path, independent tasks, detach and rejoin behavior outside the requested change.
 
 Direct frequency commands are deferred. No unresolved user decision. Next action is architecture and a check against E1–E4.
+
+## Plan check
+
+Goal Aligner reviewed [the design](plan.md) at `2307416833948f75ced69241e35675209684cd73`. **ALIGNED** for implementation.
+
+- **E1–E2, U1–U2.** The reply sequence retains one full readback. Each successful playback enables Lua lookup and tuning for that sender. Missing data elicits the agreed error on the original frequency. Interrupted or superseded replies cannot trigger a switch.
+- **E3–E4, U3–U4.** Mode 1 applies scaled slots only to receivers of an explicit Flight call. Four tracks Three even if Three misses the call. Per-member assignments prevent later polls from spreading the order to absent receivers.
+
+No consequential mismatch. Next action is implementation and offline verification of these scenarios.
