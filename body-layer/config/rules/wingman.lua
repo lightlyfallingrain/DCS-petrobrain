@@ -16,12 +16,17 @@
 -- Mission-local records, keyed by the flight number from param.wingman().
 local wingbrain_states = {}
 
+local function ensure_wingbrain_state(number)
+  local state = wingbrain_states[number]
+  if not state then
+    state = { number = number, callsign = "Number " .. number }
+    wingbrain_states[number] = state
+  end
+  return state
+end
+
 when.trigger("wingman-start", "wingman", function()
-  local number = param.wingman()
-  wingbrain_states[number] = {
-    number = number,
-    callsign = "Number " .. number,
-  }
+  ensure_wingbrain_state(param.wingman())
 end)
 
 -- "speed <km/h>" -- the wingmen fly that indicated speed, heading and
@@ -164,66 +169,68 @@ trigger.register("fly-zigzag")
 trigger.register("zig")
 trigger.register("zag")
 
-local zigzags = {}
-
 local function fly_zigzag()
   local number = param.wingman()
-  if not number or zigzags[number] then return end
-  local state = param.wingman_flight()
-  if not state or state.right_m == nil or state.heading_deg == nil or
-    state.altitude_m == nil or state.lead_heading_deg == nil or state.lead_altitude_m == nil then
+  if not number then return end
+  local state = wingbrain_states[number]
+  if state and state.zigzag then return end
+  local flight = param.wingman_flight()
+  if not flight or flight.right_m == nil or flight.heading_deg == nil or
+    flight.altitude_m == nil or flight.lead_heading_deg == nil or flight.lead_altitude_m == nil then
     return
   end
 
-  wingman.detach(number)
-  zigzags[number] = {
-    actor_generation = state.actor_generation,
+  -- Another file's start handler can fire this before ours runs.
+  state = state or ensure_wingbrain_state(number)
+  wingman.detach(state.number)
+  state.zigzag = {
+    actor_generation = flight.actor_generation,
     zigzag_counter = 0,
-    side = state.right_m > 0 and "right" or "left"
+    side = flight.right_m > 0 and "right" or "left"
   }
   trigger.fire("zig")
 end
 
 local function zigzag_leg(is_zag)
-  local number = param.wingman()
-  local maneuver = zigzags[number]
+  local state = wingbrain_states[param.wingman()]
+  local maneuver = state and state.zigzag
   if not maneuver or is_zag ~= (maneuver.zigzag_counter % 2 == 1) then return end
 
   -- A refused order stops its handler. Clear progress before issuing it.
-  zigzags[number] = nil
-  local state = param.wingman_flight()
-  if not state or state.actor_generation ~= maneuver.actor_generation then return end
-  if state.roster_pending then
+  state.zigzag = nil
+  local flight = param.wingman_flight()
+  if not flight or flight.actor_generation ~= maneuver.actor_generation then return end
+  if flight.roster_pending then
     trigger.fire(is_zag and "zag" or "zig", 3)
-    zigzags[number] = maneuver
+    state.zigzag = maneuver
     return
   end
 
   local heading, altitude
   if is_zag then
-    if state.lead_heading_deg and state.lead_altitude_m then
-      heading = state.lead_heading_deg
-      altitude = math.max(state.lead_altitude_m - 10, 50)
+    if flight.lead_heading_deg and flight.lead_altitude_m then
+      heading = flight.lead_heading_deg
+      altitude = math.max(flight.lead_altitude_m - 10, 50)
     end
-  elseif state.heading_deg and state.altitude_m then
+  elseif flight.heading_deg and flight.altitude_m then
     local turn = maneuver.side == "right" and 20 or -20
-    heading = state.heading_deg + turn
-    altitude = state.altitude_m + 20
+    heading = flight.heading_deg + turn
+    altitude = flight.altitude_m + 20
   end
   if not heading then
-    wingman.rejoin(number)
+    wingman.rejoin(state.number)
     return
   end
 
   local heading_goal = math.floor(heading + 0.5) % 360
   local altitude_goal = math.max(0, math.min(20000, math.floor(altitude + 0.5)))
-  wingman.fly(heading_goal, nil, altitude_goal, "msl", number)
+  wingman.fly(heading_goal, nil, altitude_goal, "msl", state.number)
   maneuver.zigzag_counter = maneuver.zigzag_counter + 1
   if is_zag and maneuver.zigzag_counter > 5 then
-    wingman.rejoin(number)
+    wingman.rejoin(state.number)
   else
     trigger.fire(is_zag and "zig" or "zag", 3)
-    zigzags[number] = maneuver
+    state.zigzag = maneuver
   end
 end
 
