@@ -2,10 +2,10 @@
 
 - [~] **WB-B4 — Cover me** #status/in-progress
 
-**Temporary workaround.** Say “Two, cover me” on the wingman radio. With an
-eligible radio recipient, Petrobrain requests the stock DCS Cover Me keyboard
-action once. This requests cover from the entire flight. The stock shortcut
-is documented for Easy Communications.
+**Temporary workaround.** Say “Flight, cover me” on the wingman radio.
+Petrobrain requests the stock DCS Cover Me keyboard action once when the call
+reaches the entire flight. The stock shortcut is documented for Easy
+Communications.
 
 Replace the flight-wide shortcut with an addressed stock dispatch when
 available. See the [stock Cover Me research](../research/2026-12-28-stock-cover-me.md).
