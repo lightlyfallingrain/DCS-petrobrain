@@ -21,7 +21,7 @@ from uuid import uuid4
 from aircraft_client import AircraftLayerError
 from belief.ptt_hold import PttHoldGate
 from belief.speech_worker import SpeechWorker
-from rules.actions import WingmanScope
+from rules.actions import RadioRuleActions, WingmanScope
 from rules.engine import (
     DelayedDelivery,
     RuleSet,
@@ -338,6 +338,13 @@ class WingmanRadio:
         if token is None:
             self._respond([], [], received)
             return False
+        # Wire integers must fit the Lua 5.4 integer type before building a slots table.
+        if slots and any(
+            type(value) is int and not -(2**63) <= value < 2**63
+            for value in slots.values()
+        ):
+            self._respond([], [], received)
+            return False
         logger.info('radio: "%s" -> %s', transcript, token)
         if token == RADIO_CHECK_IN:
             self._respond(sorted(recipients or ()), [], received, check_in=True)
@@ -378,8 +385,6 @@ class WingmanRadio:
         )
         radio_reply = _RuleRadioReply()
         try:
-            if received is not None:
-                self._bind_radio_actions(received, radio_reply)
             outcome = run_rule(
                 self._rule_set(),
                 token,
@@ -388,6 +393,9 @@ class WingmanRadio:
                 self._aircraft_type(),
                 role="wingman",
                 deliver_delayed=self._delayed_delivery(),
+                radio_actions=self._radio_actions(received, radio_reply)
+                if received is not None
+                else None,
             )
         finally:
             numbers = self._scope.end()
@@ -487,7 +495,9 @@ class WingmanRadio:
                 spoken.add(lines)
         return error
 
-    def _bind_radio_actions(self, call: RadioCommand, reply: _RuleRadioReply) -> None:
+    def _radio_actions(
+        self, call: RadioCommand, reply: _RuleRadioReply
+    ) -> RadioRuleActions:
         formation_attempted = False
 
         def request_formation(shape: str, spacing: str | None) -> str | None:
@@ -533,8 +543,7 @@ class WingmanRadio:
             reply.on_sent = on_sent
             return True
 
-        self._scope.request_formation = request_formation
-        self._scope.set_radio_channel = set_radio_channel
+        return RadioRuleActions(set_radio_channel, request_formation)
 
     def _respond(
         self,

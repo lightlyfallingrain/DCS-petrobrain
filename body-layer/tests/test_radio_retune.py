@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from importlib import import_module
 from pathlib import Path
@@ -13,6 +15,7 @@ from test_wingbrain_lifecycle import FakeFeeds
 from test_wingbrain_radio import Radio, _manager, _rules
 
 from belief.briefing import BriefingState
+from rules.engine import run_rule
 from rules.loader import DEFAULT_RULES_DIR
 from wingbrain.radio import WingmanRadio, WingmanSpeech
 from wingbrain.radio_client import (
@@ -159,6 +162,118 @@ end)
     replies.poll()
     assert speech.queued == []
     assert tuning == []
+
+
+def test_radio_actions_are_local_to_the_running_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rules = _rules(
+        tmp_path,
+        """
+when.speech("flight_call", "flight call", "wingman", function() end)
+when.speech("cockpit_call", "cockpit call", "always", function()
+    say(tostring(wingman.set_radio_channel("R-863", 3).queued))
+    say(wingman.request_formation("wedge").reason or "formation requested")
+end)
+""",
+    )
+    feeds = FakeFeeds()
+    harness = Radio(rules, _manager(feeds, "Two", "Three"))
+    replies, speech, _, _ = _session()
+    presets: list[tuple[str, int]] = []
+    formations: list[str] = []
+    tune = []
+
+    def preset_frequency(radio: str, channel: int) -> int:
+        presets.append((radio, channel))
+        return 126_000_000
+
+    def request_formation(preset: str) -> bool:
+        formations.append(preset)
+        return True
+
+    dispatcher = WingmanRadio(
+        lambda: harness.rule_set,
+        harness.sandbox,
+        harness.ctx.wingman_scope,
+        None,
+        flight_numbers=lambda: (2, 3),
+        request_formation=request_formation,
+        replies=replies,
+        preset_frequency=preset_frequency,
+        retune=lambda number, origin, destination: tune.append(
+            (number, origin, destination)
+        ),
+    )
+    radio_active, allow_handler = threading.Event(), threading.Event()
+    cockpit_thread = threading.current_thread()
+    run_with_budget = harness.sandbox.run_with_budget
+
+    @contextmanager
+    def pause_radio_handler(budget: int) -> Iterator[None]:
+        if threading.current_thread() is not cockpit_thread:
+            radio_active.set()
+            assert allow_handler.wait(2)
+        with run_with_budget(budget):
+            yield
+
+    monkeypatch.setattr(harness.sandbox, "run_with_budget", pause_radio_handler)
+    call = RadioCommand(
+        "Flight, flight call",
+        "flight_call",
+        None,
+        frozenset({2, 3}),
+        "flight",
+        ("radio", 1),
+        125_000_000,
+    )
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        radio_result = pool.submit(dispatcher.receive, call)
+        try:
+            assert radio_active.wait(2)
+            outcome = run_rule(harness.rule_set, "cockpit_call", None, harness.sandbox)
+            assert not outcome.error
+            assert outcome.lines == ["false", "NO_RADIO_CALL"]
+        finally:
+            allow_handler.set()
+        assert not radio_result.result(timeout=2)
+
+    replies.poll()
+    assert speech.queued == []
+    assert presets == formations == tune == []
+
+
+@pytest.mark.parametrize("channel", [10**24, -(10**24)])
+def test_oversized_radio_channel_is_silent(channel: int) -> None:
+    harness = Radio(DEFAULT_RULES_DIR, _manager(FakeFeeds(), "Two"))
+    replies, speech, _, _ = _session()
+    presets = []
+    tuning = []
+    dispatcher = WingmanRadio(
+        lambda: harness.rule_set,
+        harness.sandbox,
+        harness.ctx.wingman_scope,
+        None,
+        replies=replies,
+        preset_frequency=lambda radio, channel: presets.append((radio, channel)),
+        retune=lambda number, origin, destination: tuning.append(
+            (number, origin, destination)
+        ),
+    )
+    assert not dispatcher.receive(
+        RadioCommand(
+            "Two, set radio channel R-863",
+            "wingman_radio_channel",
+            {"channel": channel, "radio": "R-863"},
+            frozenset({2}),
+            2,
+            ("radio", 1),
+            125_000_000,
+        )
+    )
+    replies.poll()
+    assert speech.queued == []
+    assert presets == tuning == []
 
 
 def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> None:

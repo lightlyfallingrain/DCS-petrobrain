@@ -43,7 +43,9 @@ from rules.actions import (
     TABLE_WAIT_MAX_S,
     Action,
     ActionContext,
+    RadioRuleActions,
     TableRowSpec,
+    radio_action_scope,
 )
 from rules.gates import GATE_REGISTRY
 from rules.loader import (
@@ -184,6 +186,7 @@ class _CustomDispatch:
     remaining: int = CUSTOM_TRIGGER_WORK_LIMIT
     exhausted: bool = False
     schedule: Callable[[list[tuple[str, float]]], None] | None = None
+    radio_actions: RadioRuleActions | None = None
 
     def charge(self) -> None:
         if not self.remaining:
@@ -363,7 +366,8 @@ class RuleSet:
         )
         token = self._sink_holder.active.set(active)
         try:
-            yield active
+            with radio_action_scope(active.events.radio_actions):
+                yield active
         finally:
             self._sink_holder.active.reset(token)
 
@@ -1220,6 +1224,7 @@ def run_rule(
     *,
     role: str = "copilot",
     deliver_delayed: DelayedDelivery | None = None,
+    radio_actions: RadioRuleActions | None = None,
 ) -> RuleOutcome:
     """Run a speech handler and deliver its custom triggers for the same actor.
 
@@ -1243,6 +1248,7 @@ def run_rule(
         rule.handler(sandbox.table_from(slots) if slots else sandbox.table())
 
     events = rule_set._dispatch(role, aircraft_type, deliver_delayed)
+    events.radio_actions = radio_actions
     rule_set._log_dispatch("Running rule", rule.id)
     outcome = _invoke_handler(
         rule_set, sandbox, events, f"rule {rule_id!r}", rule.file, invoke

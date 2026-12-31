@@ -25,7 +25,9 @@ calls the exact same code a rule does."""
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Literal, cast
 
@@ -159,8 +161,6 @@ class WingmanScope:
     #: None for calls that do not carry the explicit address to the element lead.
     four_heard_element_order: bool | None = None
     contact_matcher: Callable[[ContactStore, str, float], bool] | None = None
-    set_radio_channel: Callable[[str, int], bool] | None = None
-    request_formation: Callable[[str, str | None], str | None] | None = None
 
     def begin(
         self,
@@ -176,13 +176,32 @@ class WingmanScope:
         self.four_heard_element_order = four_heard_element_order
         self.addressed = []
         self.contact_matcher = None
-        self.set_radio_channel = None
-        self.request_formation = None
 
     def end(self) -> list[int]:
         addressed = self.addressed
         self.begin()
         return addressed
+
+
+@dataclass(frozen=True)
+class RadioRuleActions:
+    set_channel: Callable[[str, int], bool]
+    request_formation: Callable[[str, str | None], str | None]
+
+
+_radio_actions: ContextVar[RadioRuleActions | None] = ContextVar(
+    "radio_rule_actions", default=None
+)
+
+
+@contextmanager
+def radio_action_scope(actions: RadioRuleActions | None) -> Iterator[None]:
+    """Bind the radio capabilities of this handler, including an empty scope."""
+    token = _radio_actions.set(actions)
+    try:
+        yield
+    finally:
+        _radio_actions.reset(token)
 
 
 @dataclass
@@ -2019,21 +2038,28 @@ def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
 
 
 def _set_radio_channel(
-    ctx: ActionContext, args: dict[str, object]
+    _ctx: ActionContext, args: dict[str, object]
 ) -> dict[str, object]:
     radio, channel = args["radio"], args["channel"]
     assert isinstance(radio, str) and isinstance(channel, int)
-    request = ctx.wingman_scope.set_radio_channel
-    return {"ok": True, "queued": request is not None and request(radio, channel)}
+    actions = _radio_actions.get()
+    return {
+        "ok": True,
+        "queued": actions is not None and actions.set_channel(radio, channel),
+    }
 
 
 def _request_radio_formation(
-    ctx: ActionContext, args: dict[str, object]
+    _ctx: ActionContext, args: dict[str, object]
 ) -> dict[str, object]:
     shape, spacing = args["shape"], args["spacing"]
     assert isinstance(shape, str) and (spacing is None or isinstance(spacing, str))
-    request = ctx.wingman_scope.request_formation
-    reason = "NO_RADIO_CALL" if request is None else request(shape, spacing)
+    actions = _radio_actions.get()
+    reason = (
+        "NO_RADIO_CALL"
+        if actions is None
+        else actions.request_formation(shape, spacing)
+    )
     if reason is None:
         return {"ok": True, "requested": True}
     return {"ok": True, "requested": False, "reason": reason}
