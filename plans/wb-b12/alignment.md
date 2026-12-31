@@ -2,11 +2,13 @@
 
 ## Goal check
 
-Goal Aligner · `4ba3a377f5aa200c30816084ad261eb9c515b64e` · **ALIGNED** for planning
+Goal Aligner · `9103b7d2fccf8b0d4b017c28dded316a30fde264` · **ALIGNED** for planning
 
 The player should see a separated wingman search for its lead, hear a credible exchange when help is needed, and know where to find a returning element.
 
-### Roadmap expectations
+### Accepted scope and roadmap expectations
+
+The user chose Wingbrain-controlled formation first. This includes explicit Wingbrain lead or slot assignments across modes. Native DCS formation stays available for WB-B11’s pending comparison.
 
 - E1. Each follower needs its own visual contact with its actual lead to fly formation or complete a rejoin. Losing sight interrupts formation. Turning toward the expected position and seeing the lead again restores ordinary formation or rejoin without an unnecessary call.
 - E2. If the search fails, the follower requests the lead’s location. Three answers Four while leading it. Petrovich answers for One when Two, Three or a reassigned Four follows One. The requester acknowledges and flies toward the reported position. Visual acquisition still governs completion.
@@ -14,8 +16,9 @@ The player should see a separated wingman search for its lead, hear a credible e
 
 ### Evidence and consequential choices
 
-- E1. WB-B11’s opt-in controller is integrated and verified offline. Its live comparison and permanent default remain open. The Lua formation API also permits explicit leads in any mode, including aircraft outside the flight. Define where Wingbrain owns this behavior and what happens for a lead unable to answer. A native handoff during search could defeat E1.
+- E1. WB-B11’s opt-in controller is integrated and verified offline. The Lua API permits leads outside the flight. Define what happens when such a lead cannot answer. A native handoff during search could defeat E1.
 - E1–E2. Crew knowledge is bounded. An unseen lead’s live position cannot supply the search direction. Cover first acquisition with no prior estimate, an unanswered call, and a lead moving after reporting. Losing sight of Three alone must leave time for Three to answer Four. The fallback trigger and duration need a decision.
+- E2–E3. [Radio requirements E5–E7](../lua-radio-marks/command-alignment.md) apply to requests, replies, designations and recalls. Only addressed recipients who heard the call act or learn. Tuning in later cannot recover it. Each wingman transmits on its own frequency. Three and Four can exchange positions outside player earshot. Player tuning governs audible speech independently of peer action. Never synthesize the player’s voice. A follower seeing its lead turn gains no new order.
 - E3. Distinguish temporary occlusion from being out of range using information available to the crew. Specify when the point takes precedence over a location request, who receives a designation and how a direct recall overrides waiting. Preserve deliberate detach and explicit hold as inferred continuity with the existing rules API. For a returning element, test Three seeking One while Four can still see Three.
 
 Next action is a conditional plan identifying proposed choices for user review before implementation.
