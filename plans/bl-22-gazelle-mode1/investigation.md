@@ -39,17 +39,16 @@ air-start-only.
   smaller/shorter than the Mi-8's (0.03-0.04 vs 0.05, pulses 0.6-1.2 s vs 1-3 s), guards tighter
   (bank 25 deg, nose 12 deg, vs 6 m/s vs the Mi-8's 25/15/8), sampling at 50/s (was 25/s) to see the
   onset of a sag, and a `CLIMB` step that writes the collective itself toward argument 0.7 and lowers
-  it back the instant rotor rpm drops below 262 or the candidate lamp (below) lights, logging the
-  time to recover.
-- **Low-rotor-rpm lamp: not confirmed.** No DCS install was reachable this session
-  (`DCS_INSTALL_PATH` unset) to grep the live module. Best match from the already-read gauge table:
-  `TA_LIM` (arg 12, alarm-panel "limiter" lamp) -- logged every sample as `rotor_lamp_candidate`,
-  separate from the torque limit lamp (`Voyant_Torque`, arg 17). Inference from a name and a prior
-  static-read note, not a sourced claim; the flight log is the check. If it never lights while the
-  rotor visibly sags, say so rather than assume it is this lamp.
-- **The rotor floor (262 rpm)** is the one non-round point in the calibration table
-  (`2026-12-30-bl22-gazelle-gauge-table.md`), taken cautiously as this probe's own stop/back-off
-  threshold, not a confirmed module limit or a Mode 1 design value.
+  it back the instant rotor rpm drops below 361 rpm or a candidate lamp (below) comes on, logging the
+  time to recover to 381 rpm.
+- **Low-rotor-rpm lamp: not confirmed** (DCS install not reachable from the Mac this session).
+  Candidates `TA_LIM` (arg 12, alarm-panel "limiter") and `Voyant_ALARME` (arg 303, master alarm);
+  the climb backs off when either comes on during it. Alarm panel 1-13, torque limit lamp 17 and
+  303 are logged every sample as `lampN`; the flight shows which follows the rotor.
+- **Rotor thresholds:** 387 rpm taken as nominal (calibration point between 361.05 and 400). Climb
+  backs off below 361 rpm (93 %); any air stage stops below 340 rpm (88 %, the Mi-8 manual's
+  minimum). Coordinator fix: the first draft used 262 rpm (68 %), far below any working rotor speed.
+  Probe thresholds, not Mode 1 design values.
 - Mode 1 mechanism/values are out of scope here (next step after this probe).
 
 ## Checks run

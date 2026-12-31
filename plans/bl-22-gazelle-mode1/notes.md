@@ -68,5 +68,11 @@ Until `PROFILES[type].one_law` exists a take is refused.
 - **Character:** nimble scout: about 30° of bank, quicker speed changes than the Mi-8 (50 km/h in
   about 8 s there), still inside the module's limits. Top speed and rotor limits come from the module
   and the probe.
+- **How it flies (user):** *"Compared to Mi-8 and Mi-24, SA342 is light and small. It is nimble and
+  responds fast to controls. It is also a bit underpowered and rotor RPM easily drops at high
+  collective, but recovers fast when collective is lowered. There's a warning light for low RPM."*
+  So: shorter lags and higher bandwidths than either Mi; the rotor rpm balance (`rpm_zero_pct`,
+  `k_rpm`, `t_rpm_s`) matters more than on the Mi-8; the low-RPM lamp is a candidate input like the
+  Mi-8's SAU lamp.
 - Not asked, assumed from the Mi-8 (common code): entering the hover keeps a commanded barometric
   height, otherwise the height above ground as flown.

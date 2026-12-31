@@ -74,11 +74,13 @@ local SCAN_MIN, SCAN_MAX, SCAN_EPS = 0, 600, 0.01
 
 local ARG_BALL = 20
 local ARG_ROTOR, ARG_TURBINE, ARG_TORQUE = 52, 135, 16
--- TA_LIM, alarm panel "limiter" lamp (gauge table, arg table row 12). INFERRED match for a
--- low-rotor-rpm warning lamp: no live DCS install was reachable this session to confirm which
--- lamp lights for a low-rpm warning specifically, as opposed to the torque limit lamp (17,
--- Voyant_Torque, on the torque gauge, logged separately). Check against the cockpit in flight.
-local ARG_ROTOR_LAMP_CANDIDATE = 12
+-- Which lamp is the low-rotor-rpm warning is not known from the module: TA_LIM (12, alarm panel
+-- "limiter") and Voyant_ALARME (303, master alarm) are the candidates. The climb backs off when
+-- either comes on (off -> on during the climb, so a lamp already lit at its start does not count).
+-- The whole alarm panel (1-13), torque limit lamp (17) and master alarm are logged every sample, so
+-- the flight shows which one follows the rotor.
+local ROTOR_LAMP_CANDIDATES = { 12, 303 }
+local LOGGED_LAMPS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17, 303 }
 local ARG_PA = { master = 31, pitch = 32, roll = 33, yaw = 34, mode = 35, trim = 60, fault = 8 }
 
 -- Piecewise calibration, physical value <-> gauge argument (2026-12-30 gauge table). The probe only
@@ -90,11 +92,12 @@ local TURBINE_ARG = { 0.095, 0.181, 0.263, 0.346, 0.424, 0.505, 0.572, 0.665, 0.
 local TORQUE_PCT = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110 }
 local TORQUE_ARG = { 0.085, 0.172, 0.253, 0.326, 0.395, 0.466, 0.537, 0.607, 0.676, 0.746, 0.826, 0.908 }
 
--- The rotor table's one non-round calibration point (262 rpm) is taken cautiously as a floor, not
--- as a confirmed module limit: a stop/back-off threshold, never a design value for Mode 1 itself.
-local ROTOR_WARN_RPM = 262
-local ROTOR_ABORT_RPM = 220
-local ROTOR_RECOVER_MARGIN = 10
+-- 387 rpm is taken as nominal (the gauge table's calibration point between 361.05 and 400). The
+-- climb backs off below 361.05 rpm (93 %), the next calibration point down; any air stage stops
+-- below 340 rpm (88 %, the Mi-8's manual minimum). Probe thresholds, not Mode 1 design values.
+local ROTOR_WARN_RPM = 361
+local ROTOR_ABORT_RPM = 340
+local ROTOR_RECOVER_MARGIN = 20
 
 -- Ground sweep: small levels with the rotor turning, as the Mi-8's (2026-12-29), the collective
 -- kept to its lower third until the real bottom end is known -- lighter, so an even smaller margin
@@ -273,8 +276,10 @@ local function sample(now)
         "rotor_arg=" .. num(readArg(ARG_ROTOR)), "rotor_rpm=" .. num(rotorRpm()),
         "turbine_arg=" .. num(readArg(ARG_TURBINE)), "turbine_rpm=" .. num(turbineRpm()),
         "torque_arg=" .. num(readArg(ARG_TORQUE)), "torque_pct=" .. num(torquePct()),
-        "rotor_lamp_candidate=" .. num(readArg(ARG_ROTOR_LAMP_CANDIDATE)),
     }
+    for _, arg in ipairs(LOGGED_LAMPS) do
+        fields[#fields + 1] = "lamp" .. arg .. "=" .. num(readArg(arg))
+    end
     for name, arg in pairs(ARG_PA) do
         fields[#fields + 1] = "pa_" .. name .. "=" .. num(readArg(arg))
     end
@@ -591,19 +596,29 @@ local function climbRun(now, t)
             return false
         end
         state.climbing, state.base = true, readArg(chosen.arg) or chosen.b
+        state.lampsAtStart = {}
+        for _, arg in ipairs(ROTOR_LAMP_CANDIDATES) do
+            local v = readArg(arg)
+            state.lampsAtStart[arg] = v ~= nil and v > 0.5
+        end
         write("collective", (CLIMB_TARGET_ARG - chosen.b) / chosen.k)
         logLine("CLIMB raising collective toward arg " .. num(CLIMB_TARGET_ARG))
         show("climbing: the probe holds the collective up for up to " .. CLIMB_WATCH_S .. " s, and backs off "
             .. "itself if the rotor sags", 20)
         return false
     end
-    local rpm, lamp = rotorRpm(), readArg(ARG_ROTOR_LAMP_CANDIDATE)
-    local lit = lamp ~= nil and lamp > 0.5
+    local rpm, lit = rotorRpm(), nil
+    for _, arg in ipairs(ROTOR_LAMP_CANDIDATES) do
+        local v = readArg(arg)
+        if v ~= nil and v > 0.5 and not state.lampsAtStart[arg] then
+            lit = arg
+        end
+    end
     if not state.recovering then
         if (rpm and rpm < ROTOR_WARN_RPM) or lit then
             state.recovering, state.recoverAt = true, now
             write("collective", (state.base - chosen.b) / chosen.k)
-            logLine(string.format("ROTOR_GUARD t=%.2f rotor_rpm=%s lamp_candidate=%s -- lowering collective",
+            logLine(string.format("ROTOR_GUARD t=%.2f rotor_rpm=%s lamp_lit=%s -- lowering collective",
                 now, num(rpm), tostring(lit)))
             show("rotor low: the probe is lowering the collective", 10)
             return false
@@ -615,7 +630,7 @@ local function climbRun(now, t)
         end
         return false
     end
-    if rpm and rpm >= ROTOR_WARN_RPM + ROTOR_RECOVER_MARGIN then
+    if rpm and rpm >= ROTOR_WARN_RPM + ROTOR_RECOVER_MARGIN and not lit then
         logLine(string.format("ROTOR_GUARD recovered after %.2f s", now - state.recoverAt))
         stopWriting()
         return true
