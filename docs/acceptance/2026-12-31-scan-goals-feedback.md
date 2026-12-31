@@ -16,3 +16,5 @@ The [shipped scan rules](../../body-layer/config/rules/scans.lua) currently pass
 ## Confirmed decision
 
 **U1 Answered.** “Scan bearing 320” requests a 30° world-relative sweep from 305° to 335°, centered on 320°. Apply the same width around other numeric bearings, wrapping through north as needed.
+
+**U2 Answered.** After callers use generalized actions, remove the superseded command-specific Lua API and its obsolete Python code. Apply this to scans, formations, marks, waypoints, and other equivalent Lua migrations from December 30–31. Preserve the execution mechanisms and spoken commands that those APIs serve.
