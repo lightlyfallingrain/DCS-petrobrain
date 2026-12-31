@@ -37,17 +37,15 @@ frequency from its original sender. Say “Three, say again” or use an
 individual callsign to hear that wingman’s latest full message. Callsign-only replies and check-ins leave
 the last full message eligible. The sender must still be on that frequency.
 
+Run audio-adapter with `--target aircraft-layer` for simulated radio.
 For direct runs, configure playback completion events on the path back
 to body-layer.
 
-1. With audio-adapter’s `--target aircraft-layer`, set the aircraft-layer
-   collector’s `--playback-events-url` to
+1. Set the aircraft-layer collector’s `--playback-events-url` to
    `http://<audio-adapter-host>:7795/playback/events` using the adapter’s
    reachable address and port.
 2. Set audio-adapter’s `--body-layer-url` to the body-layer event listener’s
-   base URL, typically `http://<body-layer-host>:7806`. With
-   `--target local`, the adapter reports the local playback event directly
-   to this listener.
+   base URL, typically `http://<body-layer-host>:7806`.
 3. Set body-layer’s `--audio-events-host` to a listener address reachable
    from audio-adapter. Its `--audio-events-port` defaults to 7806.
 
