@@ -323,7 +323,10 @@ def test_client_reads_flight_roster(roster_server: tuple[str, dict[str, Any]]) -
 def test_reused_mission_sequence_drops_old_wingmen_and_queued_orders(
     feeds: FakeFeeds,
 ) -> None:
-    feeds.roster = {**_roster(1, ("Two", "Mi-24P", False)), "received_wall_clock_s": 1.0}
+    feeds.roster = {
+        **_roster(1, ("Two", "Mi-24P", False)),
+        "received_wall_clock_s": 1.0,
+    }
     manager = WingbrainManager(feeds)
     assert manager.poll(1, 0.0, mission_receipt=1.0)
     old = manager.wingbrains[0]
