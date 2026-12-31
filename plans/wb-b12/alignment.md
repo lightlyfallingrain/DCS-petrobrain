@@ -18,11 +18,11 @@ The user chose Wingbrain-controlled formation first, including explicit Wingbrai
 
 ## Plan check
 
-Goal Aligner · `d7f3542dfefd8528ea0c525f87f5805696336004` · **ALIGNED** for review
+Goal Aligner · `d7f3542dfefd8528ea0c525f87f5805696336004` · **CONCERNS**
 
 - E1, E4, E5. Sections 1–2 cover initial acquisition, stale evidence, the player as lead, same-actor Lua dispatch and continued enforcement across task changes. Verify the shared scan rules with a blocked sightline and a sight-only detection through an excluded optic.
-- E2–E3. Section 3 preserves [radio authority](../lua-radio-marks/command-alignment.md) through addressed reception and independent playback. Test Three and Four exchanging data outside player earshot and a missed recall surviving retuning. A report guides search. Visual contact still governs follow.
-- U5 remains proposed. Clarify that a designated point cannot divert Four from its required request to Three on ordinary visual loss. Test Three returning to the point while Four still sees Three. The trigger for restoring Three after fallback remains open.
+- E2–E3. Section 3 respects [radio authority](../lua-radio-marks/command-alignment.md) but leaves the recall destination implicit. A heard “rejoin here” needs a fresh reported position at transmission. It guides search without live tracking or permission to follow. Test a moving lead, split frequencies and a missed recall after retuning.
+- E2–E3. U5 could send a returning wingman straight to orbit after an unsuccessful search. Lack of evidence alone cannot establish distance. Preserve the location request and Four’s fallback before choosing the point on that path. Restoring Three after fallback remains open.
 - U6 remains proposed. The plan explicitly bounds enforcement to Wingbrain control and identifies release to DCS on bridge expiry or shutdown.
 
-Next action is user review of U5–U6 before implementation.
+Next action is to clarify both cases in the plan, then review proposed U5–U6 with the user.
