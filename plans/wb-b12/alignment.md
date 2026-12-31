@@ -20,9 +20,9 @@ The user chose Wingbrain-controlled formation first, including explicit Wingbrai
 
 ## Plan check
 
-Goal Aligner · `70b6c020399131557497e15a52644f1c708e8d2e` · **CONCERNS** pending revision
+Goal Aligner · `5fcc0e5e72c7b58e1ec7f5cfb6f3615a40c37469` · **ALIGNED** for user review
 
 - E1, E5, E7. Sections 1 and 3 preserve ambiguity among same-color cues and require an independent aircraft sighting. Detection uses the simulated flare without DCS export.
-- E2, E4, E7. Section 3 and U7 share one color across the launch, cue and report. Retries avoid duplicate launches. Position requests and fallback remain available. Section 2 honors U6.
+- E2, E4, E7. Section 3 and U7 use one stocked color across launch, cue and report. Acceptance spends one flare once. Planned checks cover separate aircraft, two per color, eight total, retries, rejection and mission reset. Empty stock preserves position recovery. Section 2 honors U6.
 
-Next action is to cover per-aircraft inventory, retries and exhaustion in the plan. DCS presentation needs a live check for player and AI leads.
+Next action is user review. Live DCS presentation remains unverified for player and AI leads.
