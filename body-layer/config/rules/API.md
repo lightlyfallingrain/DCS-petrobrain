@@ -104,6 +104,10 @@ Each reader takes zero arguments and reports the simulated crew’s current stat
 
 **Returns** `"off"`, `"aligning"` (OBSERV on or just commanded, gyros still aligning — about 10–13 s) or `"ready"` (the 9K113 can be used).
 
+### `param.guidance_ready()`
+
+**Returns** Whether the guidance unit has finished powering up. OBSERV can still be off.
+
 ### `param.ground_speed_kmh()`
 
 **Returns** ground speed in whole km/h, or `nil` before the first reading.
@@ -608,13 +612,13 @@ Acknowledges and suppresses further speech until the next command.
 
 ### `crew.observ_on()`
 
-Requests OBSERV on from the operator seat with guidance ready. The sequence handles readback.
+Queues the OBSERV-on transition. The speech rule checks aircraft, seat and guidance readiness before calling this action. The sequence handles readback.
 
 **Returns** An action result.
 
 ### `crew.observ_off()`
 
-Requests OBSERV off from the operator seat. The sequence handles readback.
+Queues the OBSERV-off transition and cancels any deferred sight look. The speech rule checks aircraft and seat before calling this action. The sequence handles readback.
 
 **Returns** An action result.
 

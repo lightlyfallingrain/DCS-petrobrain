@@ -2109,17 +2109,8 @@ class CrewConsole:
     #: same direction `alt_agl_m`'s own `0.0` default takes.
     on_ground: bool = field(default=True, repr=False)
 
-    #: Refreshed every poll (`body.py`, the same place
-    #: `on_ground`/`enrichment` are refreshed) from
-    #: `belief.sight_effector.sight_ready(runner.guidance_unit_state)`.
-    #: Read by `_handle_observ_on` to refuse an OBSERV-on request with
-    #: `render_unable("GUIDANCE_NOT_READY")` while the guidance unit has
-    #: not finished powering up -- perception/the power-up sequencer itself
-    #: is driven in `body.py`, not here; this field only decides what
-    #: `_handle_observ_on` answers. Defaults to `False` (not `on_ground`'s
-    #: `True`): before the first poll resolves this from real
-    #: `GuidanceUnitState`, "not ready" is the safe assumption to refuse
-    #: OBSERV-on under.
+    #: Guidance-unit power-up readiness, refreshed every poll by body.py.
+    #: Exposed to the OBSERV-on rule as param.guidance_ready().
     sight_ready: bool = field(default=False, repr=False)
 
     #: The latched aircraft (BL-18, `belief.aircraft_config`), refreshed
@@ -2145,7 +2136,7 @@ class CrewConsole:
     #: `drain_pending_point_request` alongside `sight_ready` -- "ready"
     #: means *both*: the lamp (`sight_ready`) is already checked
     #: synchronously, before a point request is ever queued, at
-    #: `_handle_observ_on`; this field is the one poll of lag still
+    #: the OBSERV-on rule; this field is the one poll of lag still
     #: outstanding once that lamp is lit (`decide()`'s own phase cycle
     #: moves `home_phase` into `SIGHTING` at its *next* phase boundary).
     #: Defaults to `False`, the safe "not yet" assumption before the first
@@ -5915,7 +5906,7 @@ class CrewConsole:
         weapon = weapon_raw if isinstance(weapon_raw, str) else None
         # Gated synchronously here, before anything else this handler does
         # (target resolution included), the same posture
-        # `_handle_observ_on`'s own readiness gate has: a request that
+        # the OBSERV-on rule uses: a request that
         # arrives before the guidance unit is ready is refused outright,
         # with **neither** `attack_run_state` nor `atgm_run_state` ever
         # created (`body.py`'s engage-apply block never runs, since
@@ -6048,7 +6039,7 @@ class CrewConsole:
         `drain_attack_run` itself performs.
 
         **Speaks "Observ on, wait." and sets `observ_transition = "on"`**
-        -- the same effector trigger `_handle_observ_on`'s own command path
+        -- the same effector trigger the OBSERV-on command path
         fires, but driven by `engage ... missiles` rather than a separate
         pilot command (he brings OBSERV up himself). `observ_is_on` is the
         caller's current `OpticState.home_phase is SIGHTING` reading -- a
@@ -6097,58 +6088,13 @@ class CrewConsole:
         return []
 
     def _handle_observ_on(self) -> dict[str, object]:
-        """ "Observ on" -- OBSERV on only on pilot command (user's rule).
-        Leaves `observ_transition` for the poll loop (`body.py`, which owns
-        `OpticState.home_phase`) rather than mutating state this class
-        cannot reach -- see that field's own docstring. Entering OBSERV
-        does not itself point the sight or change what Petrovich is looking
-        through this instant: the phase cycle
-        (`belief.optic_policy.decide`) only moves into `SIGHTING` at its
-        own next phase boundary, the structural rule that makes abandoning
-        a scan mid-sweep to glass up (or sight up) an inexpressible state.
-        **Unless the guidance unit is not ready**: gated synchronously
-        here, before `observ_transition` is ever set, so a request that
-        arrives before power-up completes is refused outright rather than
-        accepted and silently never engaging -- the command is the moment
-        to gate it, not a new branch inside `decide()`.
-
-        **Returns success on acceptance** -- "Observ on." is the `observ-on`
-        rule's switch row, spoken by
-        `belief.effector_engine.advance` when its row completes, drained by
-        `body.py`'s `CrewConsole.drain_effector_speech` call, not this
-        handler. The readiness refusal never reaches the sequence at all.
-
-        **Seat-gated** (OBSERV is a copilot-seat switch -- copilot only):
-        checked before the readiness gate above, same bare "Unable." every
-        other 9K113-family command answers from the pilot seat."""
-        if self.lacks(EQUIPMENT_9K113):
-            return {"ok": False, "reason": "NO_EQUIPMENT"}
-        if self.current_crew_state().seat != "copilot":
-            return {"ok": False, "reason": "PILOT_SEAT"}
-        if not self.sight_ready:
-            return {"ok": False, "reason": "GUIDANCE_NOT_READY"}
+        """Queue the accepted OBSERV-on request for the poll loop."""
         self.observ_transition = "on"
         return {"ok": True}
 
     def _handle_observ_off(self) -> dict[str, object]:
-        """ "Observ off" -- the pilot's own command to end OBSERV, and also
-        what a violent manoeuvre does automatically
-        (`belief.optic_policy._force_observ_off`) -- this handler is the
-        pilot-commanded path only; the manoeuvre path never calls it. **No
-        readiness gate** (OBSERV OFF needs no gating and no sequence).
-        **Returns success**, same shape as `_handle_observ_on` -- "Observ
-        off." is the `observ-off` rule's switch row.
-
-        **Seat-gated too**: when Petrovich is pilot the player sits in the
-        copilot seat, so OBSERV is under the player's own hand -- no
-        stuck-on carve-out is needed."""
-        if self.lacks(EQUIPMENT_9K113):
-            return {"ok": False, "reason": "NO_EQUIPMENT"}
-        if self.current_crew_state().seat != "copilot":
-            return {"ok": False, "reason": "PILOT_SEAT"}
+        """Queue the accepted OBSERV-off request and cancel any deferred look."""
         self.observ_transition = "off"
-        # The pilot's own "observ off" drops a look still waiting for the
-        # sight, silently.
         self.pending_point_request = None
         return {"ok": True}
 
@@ -7653,7 +7599,7 @@ class CrewConsole:
         `drain_events`/`drain_pending_positional_replies`/`drain_brain`.
 
         Waits for *both* `sight_ready` (the power-up lamp -- already
-        checked synchronously at `_handle_observ_on`, before OBSERV is
+        checked synchronously by the OBSERV-on rule, before OBSERV is
         even allowed to transition, so by the time a request is queued
         this is normally already `True`) **and** `sight_phase_is_sighting`
         (`decide()`'s own phase cycle catching up to `home_phase`, the one
@@ -8592,9 +8538,8 @@ class CrewConsole:
                         "observ_on", now_sim, correlation_id=correlation_id
                     )
                     if self.observ_transition == "on":
-                        # `_handle_observ_on` (via `handle_command` above)
-                        # did not itself refuse (`GUIDANCE_NOT_READY`) --
-                        # queue the deferred look to start once the phase
+                        # The OBSERV-on rule accepted the request. Queue
+                        # the deferred look to start once the phase
                         # cycle actually reaches `SIGHTING` (`drain_
                         # pending_point_request`'s own docstring).
                         self.pending_point_request = PendingPointRequest(

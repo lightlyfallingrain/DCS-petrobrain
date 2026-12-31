@@ -3687,7 +3687,7 @@ def test_observ_off_command_stops_the_sight_through_the_real_poll_loop() -> None
     # The real command surface: "Observ off" sets the transition
     # immediately -- the line itself is spoken by the engine when the
     # `observ-off` sequence row completes, not returned here.
-    install_rules(console)
+    install_rules(console, aircraft_type="Mi-24P")
     lines = console.handle_command("observ_off", now_sim=1.0)
     assert lines == []
     assert console.observ_transition == "off"
@@ -6708,7 +6708,7 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
     cmd 3020) -- all through the real `handle_command` ->
     `_run_crew_text_poll_loop` drain path, not just the handler setting
     the one-shot transition field. Also: "Observ on" *before* ready writes
-    nothing and is refused (the gate is synchronous in `_handle_observ_on`,
+    nothing and is refused (the Lua speech rule checks readiness synchronously,
     unit-tested in `test_crew_console.py`, but reproduced here against the
     real loop so a future change to the gate's wiring is caught here too).
 

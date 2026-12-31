@@ -7968,7 +7968,7 @@ def _run_crew_text_poll_loop(
                         # `drain_pending_point_request` can wait for the
                         # phase cycle actually reaching `SIGHTING` (not
                         # merely the power-up lamp, already checked
-                        # synchronously at `_handle_observ_on`) without
+                        # synchronously by the OBSERV-on rule) without
                         # reaching into `runner.optic_state` itself.
                         crew_console.sight_phase_is_sighting = (
                             runner.optic_state.home_phase is OpticPhase.SIGHTING
@@ -8334,9 +8334,7 @@ def _run_crew_text_poll_loop(
                         is_sight_ready = guidance_unit_sight_ready(
                             runner.guidance_unit_state
                         )
-                        # Refreshed every poll, same as `on_ground` --
-                        # `_handle_observ_on` reads this to gate the
-                        # command.
+                        # Exposed to the OBSERV-on rule as param.guidance_ready().
                         crew_console.sight_ready = is_sight_ready
                         crew_console.aircraft_config = runner.aircraft_config
                         # Mission-start triggers, and the one reason
@@ -8636,9 +8634,6 @@ def _run_crew_text_poll_loop(
                                     runner.last_t_sim + HANDS_BUSY_DURATION_S
                                 ),
                             )
-                            # `_handle_observ_on` has already gated this
-                            # on `sight_ready` at command time, so reaching
-                            # here means the request was accepted.
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.OBSERV_ON,

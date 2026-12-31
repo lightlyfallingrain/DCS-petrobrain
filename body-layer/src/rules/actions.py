@@ -1859,6 +1859,7 @@ PARAMS: dict[
     "flight_mode": _param_flight_mode,
     "player_seat": _param_player_seat,
     "observ": _param_observ,
+    "guidance_ready": lambda ctx: ctx.console.sight_ready,
     "ground_speed_kmh": _param_ground_speed_kmh,
     "hover": _param_hover,
     "hover_end": _param_hover_end,
