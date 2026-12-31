@@ -7,7 +7,8 @@ player-led four-ship. Two and Three track slots relative to One. Three
 leaves room for Two. Four tracks Three during assembled flight and when
 the second element detaches. The controller supports the WB-B3 formation
 names for each aircraft category, with tight, normal and spread spacing.
-Slot distances are documented estimates.
+Say “Flight, formation wedge” to assign slots to the wingmen who receive
+the call on your frequency. Slot distances are documented estimates.
 
 [Lua wingman rules](../../body-layer/config/rules/API.md#wingmen) can select a
 preset, assign an individual slot or lead aircraft, detach and rejoin. An

@@ -54,7 +54,15 @@ from wingbrain.commands import (
     parse_command,
     resolve,
 )
-from wingbrain.formation import CONTROLLER, follow_goal, supports_shape, valid_formation
+from wingbrain.formation import (
+    CONTROLLER,
+    SPACING_FACTORS,
+    follow_goal,
+    formation_lead,
+    formation_slot,
+    supports_shape,
+    valid_formation,
+)
 from wingbrain.sightlines import SightlineFeeds, WingmanSightlines
 from wingbrain.status import nonnegative_number, status_report
 from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
@@ -138,6 +146,7 @@ class _FormationAssignment:
     lead_slot: int | None = None
     lead_unit_id: int | None = None
     position: tuple[int, int, int] | None = None
+    follow_in_element: bool = False
 
 
 @dataclass(frozen=True)
@@ -261,6 +270,10 @@ class WingbrainManager:
     def has_target(self, number: int, contact_id: str, now_sim: float | None) -> bool:
         brain = self._for_number(number)
         return brain is not None and bool(brain.target_objects(contact_id, now_sim))
+
+    def aircraft_type(self, number: int) -> str | None:
+        brain = self._for_number(number)
+        return brain.unit_type if brain is not None and not brain.gone else None
 
     def _for_number(self, number: int) -> Wingbrain | None:
         return next(
@@ -674,9 +687,21 @@ class WingbrainManager:
         if command.kind == "rejoin":
             for brain in members:
                 self._detached.discard(brain)
-        with self._command_lock:
-            formation = self._formation
-        wing_goal = follow_goal(4, *formation) if CONTROLLER == 1 else goal
+        wing_goal = goal
+        if CONTROLLER == 1:
+            with self._command_lock:
+                formation = self._formation
+                assignment = self._formation_assignments.get(four)
+                flight = self._formation_flight
+            wing_goal = follow_goal(4, *formation)
+            if (
+                assignment is not None
+                and assignment.follow_in_element
+                and flight is not None
+            ):
+                wing_goal = (
+                    self._assigned_goal(4, assignment, flight, formation) or wing_goal
+                )
         three.adopt_flight_goal(goal)
         if wing_goal.kind != "follow" or wing_goal != four.goal:
             four.adopt_flight_goal(wing_goal)
@@ -858,7 +883,8 @@ class WingbrainManager:
             if element is not None and brain in element.members:
                 if CONTROLLER != 1 or brain is not element.members[1]:
                     continue
-                assignment = None
+                if assignment is not None and not assignment.follow_in_element:
+                    assignment = None
 
             follow = None
             if assignment is not None and self._element_ready((brain,), now_sim):
@@ -1083,6 +1109,28 @@ class WingbrainManager:
             return {"ok": True}
         with self._command_lock:
             flight = self._formation_flight
+            if action == "formation_layout":
+                result: dict[str, object] = {"ok": True, "controller": CONTROLLER}
+                shape = args["shape"]
+                assert isinstance(shape, str)
+                if (
+                    CONTROLLER == 1
+                    and flight is not None
+                    and flight.sequence == sequence
+                    and supports_shape(flight.category, shape)
+                ):
+                    slots = {}
+                    for slot_number in range(2, 5):
+                        slot_lead, slot_forward, slot_right = formation_slot(
+                            slot_number, shape
+                        )
+                        slots[slot_number] = {
+                            "lead": slot_lead,
+                            "forward_m": slot_forward,
+                            "right_m": slot_right,
+                        }
+                    result.update(slots=slots, spacing=SPACING_FACTORS.copy())
+                return result
             if flight is None or flight.sequence != sequence or not flight.members:
                 return {"ok": False, "reason": "NOT_READY"}
             if action == "get_formation":
@@ -1136,19 +1184,54 @@ class WingbrainManager:
                     brain.number, assignment, flight, self._formation
                 )
                 return {"ok": True, "forward_m": forward, "right_m": right, "up_m": up}
-            if action == "set_position":
+            if action == "set_formation_offset":
+                lead, offset_x, offset_z = (
+                    args["lead"],
+                    args["forward_m"],
+                    args["right_m"],
+                )
+                if (
+                    CONTROLLER != 1
+                    or brain.number not in (2, 3, 4)
+                    or brain.gone
+                    or lead != formation_lead(brain.number)
+                    or lead not in flight.slots
+                ):
+                    return {"ok": False, "reason": "FORMATION_UNAVAILABLE"}
+                assert isinstance(lead, int)
+                assert isinstance(offset_x, (int, float)) and isinstance(
+                    offset_z, (int, float)
+                )
+                assignment = _FormationAssignment(
+                    lead_slot=lead,
+                    position=(round(offset_x), round(offset_z), 0),
+                    follow_in_element=True,
+                )
+            elif action == "set_position":
                 x, z, y = args["forward_m"], args["right_m"], args["up_m"]
                 assert isinstance(x, int) and isinstance(z, int)
                 assert y is None or isinstance(y, int)
-                assignment = replace(assignment, position=(x, z, y or 0))
+                assignment = replace(
+                    assignment, position=(x, z, y or 0), follow_in_element=False
+                )
             else:
                 assert action == "set_lead"
                 lead = args["id"]
                 assert isinstance(lead, int)
                 if args["kind"] == "flight_number" and lead in flight.slots:
-                    assignment = replace(assignment, lead_slot=lead, lead_unit_id=None)
+                    assignment = replace(
+                        assignment,
+                        lead_slot=lead,
+                        lead_unit_id=None,
+                        follow_in_element=False,
+                    )
                 elif args["kind"] == "unit_id" and _unit_id(lead) is not None:
-                    assignment = replace(assignment, lead_slot=None, lead_unit_id=lead)
+                    assignment = replace(
+                        assignment,
+                        lead_slot=None,
+                        lead_unit_id=lead,
+                        follow_in_element=False,
+                    )
                 else:
                     return {"ok": False, "reason": "INVALID_LEAD"}
             if self._would_follow_self(brain, assignment, flight):
@@ -1209,7 +1292,7 @@ class WingbrainManager:
         self._formation_revision += 1
         self._pending_formation = None
         self._formation_assignments = {
-            brain: replace(assignment, position=None)
+            brain: replace(assignment, position=None, follow_in_element=False)
             for brain, assignment in self._formation_assignments.items()
             if assignment.lead_slot is not None or assignment.lead_unit_id is not None
         }

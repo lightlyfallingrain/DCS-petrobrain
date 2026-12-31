@@ -73,34 +73,61 @@ def test_wingbrain_formation_keeps_four_with_three(
     assert four.goal_id == four_id
     assert two.goal_id == two_id
 
+    heading_reply = flight.said.copy()
+    for addressee in (None, 2):
+        flight.radio.receive(
+            RadioCommand(
+                "formation wedge spread",
+                "wingman_formation",
+                {"formation": "wedge:spread"},
+                frozenset({2, 4}),
+                addressee=addressee,
+            )
+        )
+    now = _poll(manager, now)
+    assert two.goal_id == two_id
+    assert four.goal_id == four_id
+    assert flight.said == heading_reply
+
     flight.radio.receive(
         RadioCommand(
             "Flight, formation wedge spread",
             "wingman_formation",
             {"formation": "wedge:spread"},
-            frozenset({2, 3, 4}),
+            frozenset({2, 4}),
             addressee="flight",
         )
     )
     now = _poll(manager, now)
     assert _lua_do(tmp_path, manager, "say(wingman.get_formation().spacing)") == [
-        "spread"
+        "normal"
     ]
+    assert _lua_do(
+        tmp_path, manager, "for n = 2, 4 do say(wingman.get_position(n).right_m) end"
+    ) == ["600", "-300", "600"]
+    assert two.goal is not None and two.goal.right_m == 600
     assert four.goal is not None and four.goal.right_m == 600
+    assert four.goal.lead_slot == 3
     assert four.goal_id != four_id
     assert three.goal is not None and three.goal.kind == "fly"
-    assert any(
-        "Requested wedge formation, spread spacing." in line for line in flight.said
-    )
+    assert flight.said[-2:] == [
+        "Two, Requested wedge formation, spread spacing.",
+        "Four.",
+    ]
     spread_id = four.goal_id
     assert not manager.request_formation("finger four")
     now = _poll(manager, now)
     assert four.goal_id == spread_id
 
     _rejoin(flight)
-    _poll(manager, now)
+    now = _poll(manager, now)
     assert three.goal is not None and three.goal.leader == 1
-    assert four.goal is not None and four.goal.leader == 3
+    assert four.goal is not None and four.goal.lead_slot == 3
+    assert four.goal_id == spread_id
+
+    # Starting another paired goal uses Four's received offset immediately.
+    _heading(flight)
+    _poll(manager, now)
     assert four.goal_id == spread_id
 
 

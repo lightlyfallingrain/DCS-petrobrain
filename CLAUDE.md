@@ -2,7 +2,7 @@
 
 # Petrobrain
 
-Petrobrain is a single-player DCS World flight-simulation video game add-on. Its purpose is believable simulated crew interaction, not disconnected game systems. No real hardware is controlled. Include this context in every agent brief and external request.
+Petrobrain is a single-player DCS World flight-simulation video game add-on. It simulates believable crew interaction. No real hardware is controlled. Include this context in every agent brief and external request.
 
 ## Project invariants
 
@@ -16,7 +16,7 @@ Petrobrain is a single-player DCS World flight-simulation video game add-on. Its
 - Independent subprojects communicate through explicit interfaces, normally HTTP/JSON. Existing exceptions: body-layer/world-model query imports and shared pure dcs-coords math. Keep the brain asynchronous.
 - Prefer existing mechanisms. No duplicate systems or speculative scope.
 - In body-layer, behaviour-affecting constants use the existing bounded tuning mechanism. Check generated defaults.
-- Separate actions, state queries and decision logic. Keep simulated action values finite, plausible and bounded.
+- Lua rules choose flight, scan and formation goals. Checked Python APIs and DCS Lua execute them. Keep queries separate and actions finite, plausible and bounded.
 
 ## Working principles
 

@@ -185,8 +185,14 @@ class WingmanScope:
 
 @dataclass(frozen=True)
 class RadioRuleActions:
-    set_channel: Callable[[str, int], bool]
-    request_formation: Callable[[str, str | None], str | None]
+    set_channel: Callable[[str, int], bool] | None = None
+    request_formation: Callable[[str, str | None], str | None] | None = None
+    addressee: int | Literal["flight"] | None = None
+    recipients: frozenset[int] = frozenset()
+    formation_readback: Callable[[int], None] | None = None
+    after_readback: Callable[[Callable[[int, str | None], None]], bool] | None = None
+    channel_frequency: Callable[[str, int], int | None] | None = None
+    set_frequency: Callable[[int], bool] | None = None
 
 
 _radio_actions: ContextVar[RadioRuleActions | None] = ContextVar(
@@ -321,7 +327,7 @@ class ActionParam:
     name: str
     #: `"real"` (`coord.latlon`) -- a finite number checked
     #: against `lo`/`hi` and passed on as a `float`, not rounded.
-    kind: Literal["int", "str", "real"] = "int"
+    kind: Literal["int", "str", "real", "function"] = "int"
     lo: float = 0
     hi: float = 0
     optional: bool = False
@@ -2024,10 +2030,28 @@ def _optional_int(name: str, lo: int, hi: int) -> ActionParam:
 def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
     def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
         if ctx.wingman_formation is None:
+            if name == "formation_layout":
+                return {"ok": True, "controller": 0}
             return {"ok": False, "reason": "NOT_READY"}
         scope = ctx.wingman_scope
         if name == "detach" and args["wingman"] is None and not scope.lost:
             args["wingman"] = scope.number
+        if name == "set_formation_offset":
+            radio = _radio_actions.get()
+            number = args["wingman"]
+            assert isinstance(number, int)
+            if (
+                radio is None
+                or radio.addressee != "flight"
+                or number not in radio.recipients
+                or radio.formation_readback is None
+            ):
+                return {"ok": True, "applied": False}
+            result = ctx.wingman_formation(name, args, scope.recipients)
+            if result.get("ok"):
+                radio.formation_readback(number)
+                return {"ok": True, "applied": True}
+            return {"ok": True, "applied": False}
         result = ctx.wingman_formation(name, args, scope.recipients)
         numbers = result.pop("numbers", ())
         if result.get("ok") and isinstance(numbers, (list, tuple)):
@@ -2045,7 +2069,11 @@ def _set_radio_channel(
     actions = _radio_actions.get()
     return {
         "ok": True,
-        "queued": actions is not None and actions.set_channel(radio, channel),
+        "queued": (
+            actions is not None
+            and actions.set_channel is not None
+            and actions.set_channel(radio, channel)
+        ),
     }
 
 
@@ -2057,12 +2085,92 @@ def _request_radio_formation(
     actions = _radio_actions.get()
     reason = (
         "NO_RADIO_CALL"
-        if actions is None
+        if actions is None or actions.request_formation is None
         else actions.request_formation(shape, spacing)
     )
     if reason is None:
         return {"ok": True, "requested": True}
     return {"ok": True, "requested": False, "reason": reason}
+
+
+def _radio_reception(
+    _ctx: ActionContext, _args: dict[str, object]
+) -> dict[str, object]:
+    actions = _radio_actions.get()
+    return {
+        "ok": True,
+        "addressee": actions.addressee if actions is not None else None,
+        "recipients": {
+            index: number
+            for index, number in enumerate(
+                sorted(actions.recipients) if actions is not None else (), start=1
+            )
+        },
+    }
+
+
+def _after_readback(_ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    actions = _radio_actions.get()
+    handler = args["handler"]
+    assert callable(handler)
+    return {
+        "ok": True,
+        "queued": (
+            actions is not None
+            and actions.after_readback is not None
+            and actions.after_readback(handler)
+        ),
+    }
+
+
+def _channel_frequency(
+    _ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    actions = _radio_actions.get()
+    radio, channel = args["radio"], args["channel"]
+    assert isinstance(radio, str) and isinstance(channel, int)
+    frequency = (
+        actions.channel_frequency(radio, channel)
+        if actions is not None and actions.channel_frequency is not None
+        else None
+    )
+    return {"ok": True, "frequency_hz": frequency}
+
+
+def _set_frequency(_ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    actions = _radio_actions.get()
+    frequency = args["frequency_hz"]
+    assert isinstance(frequency, int)
+    return {
+        "ok": True,
+        "queued": (
+            actions is not None
+            and actions.set_frequency is not None
+            and actions.set_frequency(frequency)
+        ),
+    }
+
+
+_RADIO_NAME = ActionParam(name="radio", kind="str")
+_CHANNEL = ActionParam(name="channel", lo=0, hi=2**53 - 1)
+RADIO_ACTIONS = (
+    Action(name="reception", params=(), invoke=_radio_reception),
+    Action(
+        name="after_readback",
+        params=(ActionParam(name="handler", kind="function"),),
+        invoke=_after_readback,
+    ),
+    Action(
+        name="channel_frequency",
+        params=(_RADIO_NAME, _CHANNEL),
+        invoke=_channel_frequency,
+    ),
+    Action(
+        name="set_frequency",
+        params=(ActionParam(name="frequency_hz", lo=1, hi=2**53 - 1),),
+        invoke=_set_frequency,
+    ),
+)
 
 
 _WINGMAN = _optional_int("wingman", 1, MAX_FLIGHT_NUMBER)
@@ -2114,6 +2222,26 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
         _optional_text("spacing"),
     ),
     _wingman_formation_action("get_formation"),
+    _wingman_formation_action(
+        "formation_layout", ActionParam(name="shape", kind="str")
+    ),
+    _wingman_formation_action(
+        "set_formation_offset",
+        _REQUIRED_WINGMAN,
+        ActionParam(name="lead", lo=1, hi=3),
+        ActionParam(
+            name="forward_m",
+            kind="real",
+            lo=-MAX_FORMATION_OFFSET_M,
+            hi=MAX_FORMATION_OFFSET_M,
+        ),
+        ActionParam(
+            name="right_m",
+            kind="real",
+            lo=-MAX_FORMATION_OFFSET_M,
+            hi=MAX_FORMATION_OFFSET_M,
+        ),
+    ),
     Action(
         name="request_formation",
         params=(ActionParam(name="shape", kind="str"), _optional_text("spacing")),
@@ -2121,10 +2249,7 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
     ),
     Action(
         name="set_radio_channel",
-        params=(
-            ActionParam(name="radio", kind="str"),
-            ActionParam(name="channel", lo=0, hi=2**53 - 1),
-        ),
+        params=(_RADIO_NAME, _CHANNEL),
         invoke=_set_radio_channel,
     ),
     _wingman_formation_action(
@@ -2210,4 +2335,5 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
     "target": _TARGET_ACTIONS,
     "task": _TASK_ACTIONS,
     "wingman": WINGMAN_ACTIONS,
+    "radio": RADIO_ACTIONS,
 }
