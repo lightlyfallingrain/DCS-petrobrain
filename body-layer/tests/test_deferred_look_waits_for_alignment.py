@@ -82,7 +82,7 @@ def test_point_scan_rule_action_drops_it() -> None:
 
 def test_observ_off_drops_it_silently() -> None:
     console = _console_waiting()
-    install_rules(console)
+    install_rules(console, aircraft_type="Mi-24P")
     console.handle_command("observ_off", now_sim=1.0)
     assert console.pending_point_request is None
 

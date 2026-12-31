@@ -135,7 +135,8 @@ when.speech(
     -- only where its gimbal reaches. With OBSERV off he recommends it
     -- (no question is left open) when "observ on" would bring the sight
     -- in: Petrovich in the operator seat and not flying.
-    if param.observ() == "off" and param.player_seat() == "pilot"
+    if param.observ_available() and param.observ() == "off"
+        and param.player_seat() == "pilot"
         and param.flying() == "player" then
       say("scanning mark " .. digits(s.index) .. ". Recommend observ on.")
     else

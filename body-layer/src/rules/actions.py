@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 from belief.ai_pilot_wheel import AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M
+from belief.aircraft_config import EQUIPMENT_9K113
 from belief.boresight import hud_scan_box
 from belief.flight_control import HOVER_DIRECTIONS, HoverDirection
 from belief.speech import WINGMAN_NO_CONTACT_READBACK
@@ -44,6 +45,7 @@ from mission_memory.mark_geometry import translate_grid
 from perception.gaze import ScanAzimuth, ScanBox
 from perception.geometry import GeoPosition
 from perception.light_level import light_period
+from rules.sandbox import RuleRuntimeError
 from wingbrain.commands import (
     MAX_FLIGHT_NUMBER,
     MAX_FORMATION_OFFSET_M,
@@ -230,6 +232,8 @@ class ActionContext:
     request_effector_write: (
         Callable[[str, str, str | None], dict[str, object]] | None
     ) = None
+    read_effector: Callable[[str], str | None] | None = None
+    read_indicator: Callable[[str], bool | float | None] | None = None
     #: The real mission-memory write (and the belief-package reads
     #: `mark.target` needs) must stay on the
     #: `belief`/`mission_memory` side of the import-direction wall, not
@@ -1743,11 +1747,33 @@ def _param_player_seat(ctx: ActionContext) -> str:
     return "pilot"
 
 
+def _observ_available(ctx: ActionContext) -> bool:
+    config = ctx.console.aircraft_config
+    return (
+        config is not None
+        and config.type_name == "Mi-24P"
+        and config.has(EQUIPMENT_9K113)
+    )
+
+
+def _require_observ(ctx: ActionContext) -> None:
+    if not _observ_available(ctx):
+        raise RuleRuntimeError("OBSERV requires the Mi-24P's 9K113")
+
+
+def _request_observ(ctx: ActionContext, *, on: bool) -> dict[str, object]:
+    _require_observ(ctx)
+    if on:
+        return ctx.console._handle_observ_on()
+    return ctx.console._handle_observ_off()
+
+
 def _param_observ(ctx: ActionContext) -> str:
     """`param.observ()`: `"off"`, `"aligning"` (OBSERV
     commanded or on, gyros not yet aligned) or `"ready"` (on and aligned
     -- the 9K113 can serve a scan). From the switch under Petrovich's own
     hand and its lamps, never DCS truth he could not perceive."""
+    _require_observ(ctx)
     console = ctx.console
     if console.sight_phase_is_sighting or console.observ_transition == "on":
         if console.sight_phase_is_sighting and console.sight_aligned:
@@ -1859,6 +1885,7 @@ PARAMS: dict[
     "flight_mode": _param_flight_mode,
     "player_seat": _param_player_seat,
     "observ": _param_observ,
+    "observ_available": _observ_available,
     "ground_speed_kmh": _param_ground_speed_kmh,
     "hover": _param_hover,
     "hover_end": _param_hover_end,
@@ -2247,12 +2274,12 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
         Action(
             name="observ_on",
             params=(),
-            invoke=lambda ctx, args: ctx.console._handle_observ_on(),
+            invoke=lambda ctx, args: _request_observ(ctx, on=True),
         ),
         Action(
             name="observ_off",
             params=(),
-            invoke=lambda ctx, args: ctx.console._handle_observ_off(),
+            invoke=lambda ctx, args: _request_observ(ctx, on=False),
         ),
         Action(
             name="weapons_armed",
