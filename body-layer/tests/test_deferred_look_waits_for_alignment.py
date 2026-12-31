@@ -15,6 +15,7 @@ from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole, PendingPointRequest
 from belief.optic_policy import POINT_READY_TIMEOUT_S, BoundedSightLook
 from belief.tasks import TaskStore
+from perception.gaze import ScanAzimuth
 from perception.geometry import GeoPosition
 
 
@@ -68,7 +69,7 @@ def test_cancel_scan_drops_it_silently() -> None:
 
 def test_a_newer_scan_command_drops_it() -> None:
     console = _console_waiting()
-    console.scan_relative("left", now_sim=1.0)
+    console.scan_angles(ScanAzimuth(-60, 30, False), "left", now_sim=1.0)
     assert console.pending_point_request is None
 
 

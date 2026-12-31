@@ -196,6 +196,7 @@ from perception.gaze import Gaze, within_gaze
 # claim those tests exist to pin.
 from perception.geometry import (
     GeoPosition,
+    angular_delta_deg,
     bearing_deg,
     body_relative_direction,
     elevation_deg,
@@ -873,7 +874,19 @@ def check_visibility(
         bank_deg=ownship.bank_deg,
     )
 
-    if gaze is not None and not within_gaze(gaze, body_direction.azimuth_deg):
+    if gaze is not None and (
+        not within_gaze(gaze, body_direction.azimuth_deg)
+        or gaze.azimuth_limit_deg is not None
+        and angular_delta_deg(body_direction.azimuth_deg, gaze.azimuth_limit_deg[0])
+        > gaze.azimuth_limit_deg[1]
+        or gaze.world_azimuth_limit_deg is not None
+        and angular_delta_deg(candidate_bearing_deg, gaze.world_azimuth_limit_deg[0])
+        > gaze.world_azimuth_limit_deg[1]
+        or gaze.elevation_limits_deg is not None
+        and not gaze.elevation_limits_deg[0]
+        <= body_direction.elevation_deg
+        <= gaze.elevation_limits_deg[1]
+    ):
         _record(GateOutcome.GAZE)
         return None
 
