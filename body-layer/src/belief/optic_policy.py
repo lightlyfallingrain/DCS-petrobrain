@@ -40,7 +40,7 @@ import tuning
 from belief.enrichment import CLOCK_BUCKET_DEG
 from belief.position_belief import PositionEstimate
 from perception.estimation import look_sigma_m
-from perception.gaze import SCAN_CYCLE_PERIOD_S, ScanBox
+from perception.gaze import SCAN_CYCLE_PERIOD_S, ScanAzimuth, ScanBox
 from perception.geometry import (
     GeoPosition,
     angular_delta_deg,
@@ -2818,12 +2818,36 @@ def _decide_sighting_locked(
     )
 
 
+def _sight_contact_sweep(target: LookTarget, optic: Optic) -> list[tuple[float, float]]:
+    return look_sweep(
+        centre_azimuth_deg=target.azimuth_deg,
+        centre_elevation_deg=target.elevation_deg,
+        bearing_uncertainty_deg=target.bearing_uncertainty_deg,
+        fov_full_width_deg=(optic.fov_half_angle_deg or 0.0) * 2.0,
+        regard_optic=SIGHT_WIDE_OPTIC,
+    )
+
+
+def _inside_sight_scan(target: LookTarget, goal: ScanAzimuth | ScanBox) -> bool:
+    if isinstance(goal, ScanBox):
+        return (
+            goal.left_deg <= target.azimuth_deg <= goal.right_deg
+            and goal.down_deg <= target.elevation_deg <= goal.up_deg
+        )
+    return _within_sector(
+        target,
+        (goal.center_deg - goal.half_width_deg, goal.center_deg + goal.half_width_deg),
+        goal.world_relative,
+    )
+
+
 def _decide_sighting(
     state: OpticState,
     now_sim: float,
     targets: Sequence[LookTarget],
     sight_steady: bool,
     *,
+    sight_scan_goal: ScanAzimuth | ScanBox | None = None,
     sight_wide_near_search: Sequence[tuple[float, float]] = (),
     sight_wide_far_search: Sequence[tuple[float, float]] = (),
     sight_narrow_far_sweep_search: Sequence[tuple[float, float]] = (),
@@ -2907,6 +2931,43 @@ def _decide_sighting(
     )
     if now_sim - dwell_started_sim >= SIGHT_MAX_DWELL_S:
         return _start_glance_away(state, now_sim, targets)
+
+    if sight_scan_goal is not None and state.bounded_look is None:
+        # A scan may redirect automatic close-up looks. A tracked contact
+        # can also leave its scope between polls. Drop unearned attempt
+        # marks when this interrupts a look.
+        targets = [
+            target
+            for target in targets
+            if _inside_sight_scan(target, sight_scan_goal)
+            and within_field_of_regard(
+                SIGHT_WIDE_OPTIC, target.azimuth_deg, target.elevation_deg
+            )
+        ]
+        if state.look_contact_id is not None:
+            current = next(
+                (
+                    target
+                    for target in targets
+                    if target.contact_id == state.look_contact_id
+                ),
+                None,
+            )
+            if current is None:
+                state = lower_binoculars(state, now_sim)
+            elif (
+                current.azimuth_deg != state.look_envelope_azimuth_deg
+                or current.elevation_deg != state.look_elevation_deg
+            ):
+                # Keep the look's clock, but use the current body angles
+                # as the aircraft turns around a world-fixed contact.
+                sweep = _sight_contact_sweep(current, state.look_optic)
+                state = replace(
+                    state,
+                    search_pattern_steps=tuple(sweep),
+                    look_envelope_azimuth_deg=current.azimuth_deg,
+                    look_elevation_deg=current.elevation_deg,
+                )
 
     if state.look_contact_id is not None and look_is_finished(
         state,
@@ -3066,14 +3127,7 @@ def _decide_sighting(
     # optic has to be named and the two sight optics' `regard_*` fields are
     # identical.
     look_optic = sight_look_optic(chosen, sun_elevation_deg=sun_elevation_deg)
-    fov_full_width_deg = (look_optic.fov_half_angle_deg or 0.0) * 2.0
-    sweep = look_sweep(
-        centre_azimuth_deg=chosen.azimuth_deg,
-        centre_elevation_deg=chosen.elevation_deg,
-        bearing_uncertainty_deg=chosen.bearing_uncertainty_deg,
-        fov_full_width_deg=fov_full_width_deg,
-        regard_optic=SIGHT_WIDE_OPTIC,
-    )
+    sweep = _sight_contact_sweep(chosen, look_optic)
     envelope_half_width = max(chosen.bearing_uncertainty_deg, 0.0)
 
     pending = dict(state.pending_attempted_at_range_m)
@@ -3373,6 +3427,7 @@ def _decide_without_guidance(
     n_sectors: int = 1,
     glass_budget_per_cycle_s: float | None = None,
     sight_steady: bool = True,
+    sight_scan_goal: ScanAzimuth | ScanBox | None = None,
     sight_wide_near_search: Sequence[tuple[float, float]] = (),
     sight_wide_far_search: Sequence[tuple[float, float]] = (),
     sight_narrow_far_sweep_search: Sequence[tuple[float, float]] = (),
@@ -3743,6 +3798,7 @@ def _decide_without_guidance(
             now_sim,
             targets,
             sight_steady,
+            sight_scan_goal=sight_scan_goal,
             sight_wide_near_search=sight_wide_near_search,
             sight_wide_far_search=sight_wide_far_search,
             sight_narrow_far_sweep_search=sight_narrow_far_sweep_search,
@@ -4022,6 +4078,7 @@ def decide(
     n_sectors: int = 1,
     glass_budget_per_cycle_s: float | None = None,
     sight_steady: bool = True,
+    sight_scan_goal: ScanAzimuth | ScanBox | None = None,
     sight_wide_near_search: Sequence[tuple[float, float]] = (),
     sight_wide_far_search: Sequence[tuple[float, float]] = (),
     sight_narrow_far_sweep_search: Sequence[tuple[float, float]] = (),
@@ -4116,6 +4173,7 @@ def decide(
         n_sectors=n_sectors,
         glass_budget_per_cycle_s=glass_budget_per_cycle_s,
         sight_steady=sight_steady,
+        sight_scan_goal=sight_scan_goal,
         sight_wide_near_search=sight_wide_near_search,
         sight_wide_far_search=sight_wide_far_search,
         sight_narrow_far_sweep_search=sight_narrow_far_sweep_search,

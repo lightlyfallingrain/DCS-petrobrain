@@ -5171,6 +5171,120 @@ def test_bearing_scan_keeps_the_exact_world_sweep_through_turns(
             )
 
 
+def test_bearing_scan_scopes_automatic_sight_looks_through_a_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from belief.optic_policy import (
+        BoundedSightLook,
+        LookTarget,
+        OpticDecision,
+        OpticPhase,
+        OpticState,
+        decide,
+        look_target_for,
+    )
+    from body import _active_gaze, _sight_in_regard_sweep, _sight_scan_goal
+    from perception.optics import SIGHT_WIDE_OPTIC
+    from perception.source import OwnshipState
+
+    tasks = TaskStore()
+    console = CrewConsole(
+        store=ContactStore(), tasks=tasks, enrichment=_enrichment_context(monkeypatch)
+    )
+    install_rules(console)
+    console.on_ground = False
+    assert console.handle_command(
+        "scan_bearing_deg", 0.0, slots={"bearing_degrees": 320}
+    ) == ["Scanning bearing 3 2 0."]
+
+    observer = GeoPosition(x=0.0, z=0.0, alt_m=120.0)
+
+    def target(
+        contact_id: str, bearing: float, heading: float, distance: float
+    ) -> LookTarget:
+        az = math.radians(bearing)
+        return replace(
+            look_target_for(
+                contact_id,
+                observer=observer,
+                target_position=GeoPosition(
+                    x=distance * math.cos(az), z=distance * math.sin(az), alt_m=0.0
+                ),
+                heading_true_deg=heading,
+                object_type="BTR-80",
+                current_level="presence",
+            ),
+            bearing_uncertainty_deg=0.0,
+        )
+
+    def sight_poll(
+        state: OpticState, now: float, heading: float, *, include_inside: bool
+    ) -> tuple[tuple[OpticState, OpticDecision], list[tuple[float, float]]]:
+        ownship = OwnshipState(
+            t_sim=now,
+            x=0.0,
+            z=0.0,
+            alt_m=120.0,
+            alt_agl_m=120.0,
+            heading_true_deg=heading,
+        )
+        plan = _active_gaze(tasks, heading, ownship=ownship)
+        steps = _sight_in_regard_sweep(
+            plan,
+            ownship,
+            optic=SIGHT_WIDE_OPTIC,
+            near_m=2333,
+            far_m=5647,
+        )
+        assert steps
+        contacts = [target("outside", 0.0, heading, 1000)]
+        if include_inside:
+            contacts.append(target("inside", 325.0, heading, 1400))
+        return decide(
+            state,
+            now_sim=now,
+            scan_cycle_period_s=2.0,
+            targets=contacts,
+            steady=True,
+            sight_scan_goal=_sight_scan_goal(plan),
+            sight_wide_near_search=steps,
+        ), steps
+
+    ready = OpticState(
+        phase=OpticPhase.SIGHTING, home_phase=OpticPhase.SIGHTING, phase_started_sim=0.0
+    )
+    # A deliberate point beyond the scan limits still has its own look.
+    pointing = replace(
+        ready, bounded_look=BoundedSightLook(40.0, 5.0, 500.0, 1500.0, "point")
+    )
+    (pointed, _), _ = sight_poll(pointing, 1.0, 320.0, include_inside=False)
+    assert pointed.look_contact_id == "outside"
+
+    # An automatic look started before the scan must yield to the new raster.
+    previous, _ = decide(
+        ready,
+        now_sim=1.0,
+        scan_cycle_period_s=2.0,
+        targets=(target("outside", 0.0, 320.0, 1000),),
+        steady=True,
+    )
+    assert previous.look_contact_id == "outside"
+    assert previous.pending_attempted_at_range_m
+    (sighting, decision), steps = sight_poll(previous, 2.0, 320.0, include_inside=False)
+    assert sighting.look_contact_id is None
+    assert sighting.attempted_at_range_m == {}
+    assert sighting.pending_attempted_at_range_m == {}
+    assert decision.look_azimuth_deg == steps[0][0]
+
+    (tracking, decision), _ = sight_poll(sighting, 3.0, 320.0, include_inside=True)
+    assert tracking.look_contact_id == "inside"
+    assert decision.look_azimuth_deg == pytest.approx(5.0)
+    (turned, decision), _ = sight_poll(tracking, 4.0, 345.0, include_inside=True)
+    assert turned.look_contact_id == "inside"
+    assert turned.look_started_sim == tracking.look_started_sim
+    assert decision.look_azimuth_deg == pytest.approx(-20.0)
+
+
 def test_nearest_sector_quantises_to_the_nearest_compass_bucket() -> None:
     assert _nearest_sector(0) == "N"
     assert _nearest_sector(5) == "N"

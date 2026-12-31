@@ -1714,6 +1714,7 @@ class ConsolePerceptionRunner:
             # fourth leg here -- a binocular excursion for whatever a
             # commanded sector left outside the sight's own field of
             # regard.
+            sight_scan_goal=_sight_scan_goal(self.scan_plan),
             sight_wide_near_search=sight_wide_near,
             sight_wide_far_search=sight_wide_far,
             sight_narrow_far_sweep_search=sight_narrow_far,
@@ -2965,6 +2966,17 @@ def _split_sector_by_regard(
         lo, hi = max(span_low, regard_half_deg), span_high
         out_spans.append(((lo + hi) / 2.0, (hi - lo) / 2.0))
     return in_span, out_spans
+
+
+def _sight_scan_goal(scan_plan: ScanPlan) -> ScanAzimuth | ScanBox | None:
+    """The live 9K113 search bounds, in the frame used by the scan order."""
+    sweep = scan_plan.azimuth_sweep
+    if sweep is None:
+        return scan_plan.angular_box
+    if sweep.goal.world_relative:
+        return sweep.goal
+    center, half_width = sweep.sight_wedge
+    return replace(sweep.goal, center_deg=center, half_width_deg=half_width)
 
 
 def _sight_commanded_sector(
