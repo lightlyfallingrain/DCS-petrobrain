@@ -138,7 +138,7 @@ class _QueuedDetach:
 @dataclass(frozen=True)
 class _Element:
     members: tuple[Wingbrain, ...]
-    goals: tuple[Goal, Goal]
+    goals: tuple[Goal | None, Goal | None]
 
 
 @dataclass(frozen=True)
@@ -199,6 +199,8 @@ class WingbrainManager:
         self._finished: set[str] = set()
         self._finished_sequence: int | None = None
         self._link_down_since: float | None = None
+        self._mission_receipt: float | None = None
+        self._min_roster_receipt: float | None = None
         self._sequence: int | None = None
         self._unit_velocity: dict[str, Any] | None = None
         self._unit_velocity_request_started_s: float | None = None
@@ -435,7 +437,12 @@ class WingbrainManager:
         return triggers
 
     def poll(
-        self, mission_sequence: int | None, now: float, now_sim: float | None = None
+        self,
+        mission_sequence: int | None,
+        now: float,
+        now_sim: float | None = None,
+        *,
+        mission_receipt: float | None = None,
     ) -> bool:
         """Poll the current mission and return whether it has running wingbrains.
 
@@ -446,7 +453,17 @@ class WingbrainManager:
         self._unit_velocity = None
         self._unit_velocity_request_started_s = None
         if mission_sequence != self._sequence:
+            self._min_roster_receipt = None
             self.player_number = None
+        elif (
+            mission_receipt is not None
+            and self._mission_receipt is not None
+            and mission_receipt != self._mission_receipt
+        ):
+            self._min_roster_receipt = mission_receipt
+            self._finished_sequence = None
+            self.stop_all("new mission")
+        self._mission_receipt = mission_receipt
         try:
             roster = self._feeds.get_flight_roster_latest()
         except AircraftLayerError:
@@ -469,6 +486,13 @@ class WingbrainManager:
             self._finished.clear()
             self._finished_sequence = mission_sequence
         self._sequence = mission_sequence
+        if self._min_roster_receipt is not None and (
+            roster is None
+            or (received := nonnegative_number(roster.get("received_wall_clock_s")))
+            is None
+            or received < self._min_roster_receipt
+        ):
+            roster = None
         wanted, reason = _wanted_members(roster, mission_sequence)
         self.player_number = _player_number(roster, mission_sequence)
         self._four_ship = bool(wanted) and _player_leads_four_ship(roster)
@@ -722,14 +746,35 @@ class WingbrainManager:
         element = self._element
         if element is None:
             return ()
-        remaining = tuple(
-            brain
-            for brain, goal in zip(element.members, element.goals, strict=True)
-            if self._wingbrains.get(brain.unit_name) is brain and brain.goal is goal
+        three, four = element.members
+        lead, follow = element.goals
+        lead = (
+            lead
+            if lead is not None
+            and three.goal is lead
+            and self._wingbrains.get(three.unit_name) is three
+            else None
         )
-        if self._four_ship and len(remaining) == len(element.members):
+        follow = (
+            follow
+            if follow is not None
+            and four.goal is follow
+            and self._wingbrains.get(four.unit_name) is four
+            else None
+        )
+        if self._four_ship:
+            self._element = (
+                _Element(element.members, (lead, follow))
+                if lead is not None or follow is not None
+                else None
+            )
             return ()
         self._element = None
+        remaining = tuple(
+            brain
+            for brain, goal in zip(element.members, (lead, follow), strict=True)
+            if goal is not None
+        )
         for brain in remaining:
             brain.adopt_flight_goal(Goal(kind="rejoin"))
         return remaining
@@ -834,7 +879,11 @@ class WingbrainManager:
                 candidates=candidates,
                 attitude_rad=self._attitude_for(name, world_time),
                 detached=brain in self._detached
-                or (self._element is not None and brain is self._element.members[1])
+                or (
+                    self._element is not None
+                    and self._element.goals[1] is not None
+                    and brain is self._element.members[1]
+                )
                 or (
                     (assignment := assignments.get(brain)) is not None
                     and assignment.lead_unit_id is not None
@@ -885,7 +934,11 @@ class WingbrainManager:
                     self._send(brain)
                 continue
             assignment = assignments.get(brain)
-            if element is not None and brain in element.members:
+            leased = element is not None and any(
+                brain is member and goal is not None
+                for member, goal in zip(element.members, element.goals, strict=True)
+            )
+            if leased and element is not None:
                 if CONTROLLER != 1 or brain is not element.members[1]:
                     continue
                 if assignment is not None and not assignment.follow_in_element:
@@ -906,7 +959,7 @@ class WingbrainManager:
                     or (
                         three is not None
                         and self._element_ready((three,), now_sim)
-                        and (element is not None or _formation_free(three))
+                        and (leased or _formation_free(three))
                     )
                 )
             ):
@@ -914,7 +967,7 @@ class WingbrainManager:
             if follow is None:
                 if current is None or current.kind != "follow":
                     continue
-                if element is not None and brain is element.members[1]:
+                if leased and element is not None and brain is element.members[1]:
                     # Keep the paired lease while the mission hook checks the
                     # live units. Roster loss is handled by paired release.
                     continue
@@ -922,7 +975,7 @@ class WingbrainManager:
             if follow == current:
                 continue
             brain.adopt_flight_goal(follow)
-            if element is not None and brain is element.members[1]:
+            if leased and element is not None and brain is element.members[1]:
                 self._element = _Element(element.members, (element.goals[0], follow))
             self._send(brain)
 

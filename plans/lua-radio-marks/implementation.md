@@ -1,0 +1,13 @@
+# Implementation
+
+Implementer verified revision `63863ba7081e17b2ee3d3cae6aed4297e1245b23`. **READY FOR REVIEW.**
+
+- U1 / E1–E4. The shipped Lua command composes the spoken mark and grid from the exact stored coordinate. An intercom acknowledgment commits the send, and radio reception lets wingmen store the communicated grid independently of cockpit playback. Radio accepts the leased startup preset only for a positively identified Mi-24 profile and the matching mission sequence and collector receipt. Multi-frequency subscriptions retain singleton compatibility.
+- U2 / E3–E4. Effective cockpit radio selection and power determine transmission. Seat-local ICS switches clear the path, and receive gain determines local audio eligibility. Aircraft-layer rechecks frequency and gain at playback.
+- U3 / E5–E7. Speech, explicit Lua commands, and debug orders cross the radio boundary before reaching a wingman. Received peer commands are scoped by the sender's live registration, owning host and the intended recipients that actually heard the call. Lua retains formation queries in their original scopes, permits direct self-assignment for autonomous actors, and isolates dispatch authority across threads. Peer sends require confirmed roster synchronization and the service checks their expected source frequency. Cover Me requires the whole addressed flight, and one member's order replacement preserves its partner's still-current lease.
+- U3 / E5–E7. Typed debug Player orders and Petrovich or peer rule commands require a one-use receipt for the original Body transmission, matched to mission, service epoch and sequence, origin, frequency, speech and payload. The receipt is consumed only through radio reception. Legacy spoken Player commands and Petrovich reports retain their existing handling. Peer structured reports do not enter belief.
+- U3 / E5–E7. Accepted readbacks and contact reports continue when local playback is silent, interrupted or unavailable. Failed radio submissions do not continue. Mission and member replacement discard stale scoped actions. Player speech remains input only.
+
+Body-layer and radio verify passed. The Body run covered 4,036 changed-file tests, one skip and four expected failures, including synthetic unmatched and replayed receipts, changed payload and tuning, mission and epoch transitions, and unsupported peer reports. Loopback exercises legitimate dispatch. Radio passed nine tests. Aircraft-layer was unchanged by this repair and previously passed 1,412 tests. Shipped Lua wording and the command map previously passed. Live DCS cockpit switching remains unverified.
+
+Next action is independent review and full-suite verification.

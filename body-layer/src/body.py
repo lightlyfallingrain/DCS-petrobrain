@@ -312,7 +312,6 @@ from belief.waypoints import WaypointList, waypoints_from_route
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
 from dcs_coords import dcs_to_wgs84, has_projection
-from dcs_coords.snail import dcs_to_snail
 from debug_api import DEFAULT_PORT as DEBUG_API_DEFAULT_PORT
 from debug_api import DebugStateServer, SaidLog
 from detection_trace_writer import DetectionTraceWriter
@@ -426,6 +425,7 @@ from tuning import render_print_tuning, render_startup_block, validate_against_d
 from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
 from wingbrain.auto_status import AutomaticStatus
+from wingbrain.commands import WingmanCommandError, parse_command
 from wingbrain.contact_radio import ContactRadio
 from wingbrain.manager import WingbrainManager
 from wingbrain.mark_radio import MarkRadio
@@ -437,7 +437,6 @@ from wingbrain.radio_client import (
     RadioClient,
     valid_radio_addressee,
 )
-from wingbrain.radio_mark import SNAIL_DEPTH
 from wingbrain.radio_replies import WingmanReplies
 from wingbrain.radio_worker import RadioWorker
 
@@ -1058,6 +1057,7 @@ class ConsolePerceptionRunner:
     #: returns, to the sequence just processed, so a reset never leaves
     #: this field looking like "never checked" for the poll that follows.
     last_mission_start_sequence: int | None = None
+    last_mission_start_receipt: float | None = None
 
     #: Whether `_check_for_new_mission` has seen the collector report *no*
     #: mission-start event at all (`GET /mission_start/latest` empty) while
@@ -5893,10 +5893,20 @@ def _check_for_new_mission(
         logger.warning("mission-start event missing/invalid 'sequence': %r", event)
         return False
 
+    raw_receipt = event.get("received_wall_clock_s")
+    receipt = (
+        float(raw_receipt)
+        if isinstance(raw_receipt, (int, float))
+        and not isinstance(raw_receipt, bool)
+        and 0 < raw_receipt < math.inf
+        else None
+    )
+    previously_received = runner.last_mission_start_receipt
     if runner.last_mission_start_sequence is None and (
         not runner.mission_start_absent_seen or event.get("recovered") is True
     ):
         runner.last_mission_start_sequence = sequence
+        runner.last_mission_start_receipt = receipt
         # No reset (the process has just started with clean state), but
         # the latest event's theatre is still the live mission's own --
         # adopt it now rather than waiting for the next mission (re)start.
@@ -5933,7 +5943,10 @@ def _check_for_new_mission(
             adopted=True,
         )
         return False
-    if sequence == runner.last_mission_start_sequence:
+    if (
+        sequence == runner.last_mission_start_sequence
+        and receipt == previously_received
+    ):
         return False
 
     logger.info(
@@ -6039,6 +6052,7 @@ def _check_for_new_mission(
     # docstring for why this is wall-clock time, not a poll count.
     runner.mission_start_resolving_since_wall = time.monotonic()
     runner.last_mission_start_sequence = sequence
+    runner.last_mission_start_receipt = receipt
     return True
 
 
@@ -6228,7 +6242,6 @@ def _mark_ops_fn(
     memory: MissionMemory,
     runner: ConsolePerceptionRunner,
     console: CrewConsole,
-    mark_radio: MarkRadio | None = None,
 ) -> MarkActionOps:
     """Builds `ActionContext.mark_ops` -- the closures
     `rules.actions.MARK_ACTIONS` calls, over the live
@@ -6439,35 +6452,6 @@ def _mark_ops_fn(
         }
         return {"ok": True, "count": len(indices)}
 
-    def send_to(index: int, recipient: str) -> str:
-        theatre = runner.theatre
-        if mark_radio is None:
-            return "Unable, radio unavailable."
-        position = _mark_position_xz(memory, index)
-        if position is None:
-            return f"Unable, no mark {index}."
-        if theatre is None:
-            return "Unable, no grid reference."
-        try:
-            snail = dcs_to_snail(theatre, *position, SNAIL_DEPTH)
-        except ValueError:
-            return "Unable, no grid reference."
-        reading = runner.mission_reading
-        artifact = reading.compact_artifact if reading is not None else None
-        tagged = artifact.get("briefing_facts") if artifact is not None else None
-        facts = tagged.get("value") if isinstance(tagged, Mapping) else None
-        own_name = facts.get("own_callsign") if isinstance(facts, Mapping) else None
-        send, reply = mark_radio.prepare(
-            runner.last_mission_start_sequence,
-            index,
-            snail,
-            recipient,
-            own_name if isinstance(own_name, str) else None,
-        )
-        if send is not None and not console.stage_mark_send(send):
-            return "Unable, radio unavailable."
-        return reply
-
     return MarkActionOps(
         here=here,
         target=target,
@@ -6479,8 +6463,45 @@ def _mark_ops_fn(
         add_offset=add_offset,
         get=get,
         count=count,
-        send_to=send_to,
     )
+
+
+def _bind_mark_radio(
+    ctx: ActionContext,
+    runner: ConsolePerceptionRunner,
+    console: CrewConsole,
+    mark_radio: MarkRadio,
+) -> None:
+    def own_callsign() -> str | None:
+        reading = runner.mission_reading
+        artifact = reading.compact_artifact if reading is not None else None
+        tagged = artifact.get("briefing_facts") if artifact is not None else None
+        facts = tagged.get("value") if isinstance(tagged, Mapping) else None
+        name = facts.get("own_callsign") if isinstance(facts, Mapping) else None
+        return name if isinstance(name, str) else None
+
+    def address(recipient: str) -> dict[str, object]:
+        return mark_radio.address(
+            runner.last_mission_start_sequence, recipient, own_callsign()
+        )
+
+    def transmit(speech: str, index: int, snail: str, recipient: str) -> str | None:
+        send, error = mark_radio.prepare(
+            runner.last_mission_start_sequence,
+            index,
+            snail,
+            recipient,
+            own_callsign(),
+            speech,
+        )
+        if send is None:
+            return error
+        if not console.stage_mark_send(send):
+            return "Unable, radio unavailable."
+        return None
+
+    ctx.radio_mark_address = address
+    ctx.radio_transmit_mark = transmit
 
 
 def _fly_to_location(
@@ -7632,9 +7653,9 @@ def _run_crew_text_poll_loop(
     # "<compass> of mark N" reads mark positions directly.
     crew_console.mark_position = functools.partial(_mark_position_xz, mission_memory)
     if rule_runtime is not None:
-        rule_runtime.ctx.mark_ops = _mark_ops_fn(
-            mission_memory, runner, crew_console, mark_radio
-        )
+        rule_runtime.ctx.mark_ops = _mark_ops_fn(mission_memory, runner, crew_console)
+        if mark_radio is not None:
+            _bind_mark_radio(rule_runtime.ctx, runner, crew_console, mark_radio)
         rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner)
         rule_runtime.ctx.fly_to_location = functools.partial(
             _fly_to_location, runner, crew_console
@@ -7745,6 +7766,14 @@ def _run_crew_text_poll_loop(
                     own_weapon_tracker=own_weapon_tracker,
                     mission_reading_client=mission_reading_client,
                 ):
+                    if radio_worker is not None:
+                        radio_worker.poll(None, (), initial_frequency_hz=None)
+                    if wingman_replies is not None:
+                        wingman_replies.refresh(None, {})
+                    if contact_radio is not None:
+                        contact_radio.refresh(None, {})
+                    if mark_radio is not None:
+                        mark_radio.refresh(None, {}, None)
                     trace_writer, belief_truth_writer, slew_trace_writer = (
                         _reroll_run_logs(
                             runner,
@@ -7817,7 +7846,10 @@ def _run_crew_text_poll_loop(
                 # guard: a wingbrain fault must never cost Petrovich's poll.
                 try:
                     wingbrains_ready = wingbrain_manager.poll(
-                        mission, time.monotonic(), runner.last_t_sim
+                        mission,
+                        time.monotonic(),
+                        runner.last_t_sim,
+                        mission_receipt=runner.last_mission_start_receipt,
                     )
                 except Exception:
                     logger.warning("wingbrain poll failed (continuing)", exc_info=True)
@@ -7848,13 +7880,19 @@ def _run_crew_text_poll_loop(
                         )
                     if wingman_replies is not None:
                         wingman_replies.refresh(mission, members)
+                    initial_hz = runner.briefing_state.radio_preset_hz("R-863", 0)
                     calls = radio_worker.poll(
                         mission,
                         tuple(sorted(members)),
-                        initial_frequency_hz=runner.briefing_state.radio_preset_hz(
-                            "R-863", 0
-                        ),
+                        initial_frequency_hz=initial_hz,
                         identities=members,
+                        mission_receipt=runner.last_mission_start_receipt,
+                        player_startup_hz=(
+                            initial_hz
+                            if runner.aircraft_config is not None
+                            and runner.aircraft_config.type_name == "Mi-24P"
+                            else None
+                        ),
                     )
                     if contact_radio is not None:
                         contact_radio.refresh(mission, members)
@@ -10606,6 +10644,7 @@ def main() -> None:
             if crew_runner.light_level_from_clock
             else None
         ),
+        radio_only_commands=True,
         wingman_command=lambda data: wingbrain_manager.submit_rule(
             data, crew_runner.last_mission_start_sequence
         ),
@@ -10720,8 +10759,6 @@ def main() -> None:
     ) -> None:
         if wingman_replies is not None:
             wingman_replies.playback_ended(correlation_id, received_at, finished)
-        if contact_radio is not None:
-            contact_radio.playback_ended(correlation_id, received_at, finished)
         if mark_radio is not None:
             mark_radio.playback_ended(correlation_id, received_at, finished)
 
@@ -10734,6 +10771,33 @@ def main() -> None:
         if wingman_speech is not None
         else None
     )
+
+    def _wingman_scope_guard(
+        recipients: frozenset[int] | None, actor: int | None
+    ) -> Callable[[], bool]:
+        if recipients is not None and radio_worker is not None:
+            return radio_worker.scope_guard(recipients, actor)
+        session = (
+            crew_runner.last_mission_start_sequence,
+            crew_runner.last_mission_start_receipt,
+        )
+        member = next(
+            (brain for brain in wingbrain_manager.wingbrains if brain.number == actor),
+            None,
+        )
+
+        def current() -> bool:
+            return session == (
+                crew_runner.last_mission_start_sequence,
+                crew_runner.last_mission_start_receipt,
+            ) and (
+                actor is None
+                or member is not None
+                and member in wingbrain_manager.wingbrains
+            )
+
+        return current
+
     wingman_radio = WingmanRadio(
         lambda: rule_runtime.rule_set,
         rule_runtime.sandbox,
@@ -10752,6 +10816,8 @@ def main() -> None:
         wingman_type=wingbrain_manager.aircraft_type,
         contacts=contact_radio,
         receive_mark=mark_radio.receive if mark_radio is not None else None,
+        typed_command=rules_ctx.wingman_radio_command,
+        scope_guard=_wingman_scope_guard,
         acknowledge_bingo=automatic_status.acknowledge
         if automatic_status is not None
         else None,
@@ -10780,8 +10846,32 @@ def main() -> None:
             radio_worker.transmit(transcript, token, slots, addressee)
         return False
 
+    def _send_rule_command(
+        speech: str,
+        token: str,
+        slots: dict[str, int | str],
+        recipient: int | str,
+        actor: int | None,
+    ) -> bool:
+        if radio_worker is None or not valid_radio_addressee(recipient):
+            return False
+        command = wingman_radio.token_for(speech, token, False)
+        return bool(
+            command is not None
+            and command != RADIO_CHECK_IN
+            and radio_worker.transmit(
+                speech,
+                command,
+                slots or None,
+                recipient,
+                actor=actor,
+                petrovich=actor is None,
+            )
+        )
+
     if radio_worker is not None:
         crew_console.radio_rule_runner = _transmit_radio_command
+        rules_ctx.radio_send_command = _send_rule_command
     crew_console.wingman_trigger_runner = wingman_radio.trigger
     _push_rules(rule_runtime, audio_adapter_client, crew_console)
     stop_event = threading.Event()
@@ -10854,9 +10944,20 @@ def main() -> None:
                 "wingmen": list(wingbrain_manager.view),
             }
 
-        DebugStateServer(
-            _debug_state, said_log, wingman=wingbrain_manager.submit
-        ).open()
+        def _debug_wingman(data: dict[str, object]) -> dict[str, object]:
+            command = parse_command(data)
+            if command.kind == "set_target" and command.number is None:
+                raise WingmanCommandError(
+                    "'number' is required for a wingman's local contact"
+                )
+            admitted = radio_worker is not None and radio_worker.transmit_order(data)
+            return (
+                {"ok": True, "queued": True}
+                if admitted
+                else {"ok": False, "reason": "RADIO_UNAVAILABLE"}
+            )
+
+        DebugStateServer(_debug_state, said_log, wingman=_debug_wingman).open()
     print(CREW_TEXT_HELP_TEXT, file=sys.stdout)
     try:
         _run_crew_text_repl(crew_runner, crew_console)

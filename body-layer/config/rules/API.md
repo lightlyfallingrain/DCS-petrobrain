@@ -300,13 +300,14 @@ Formats the position as MGRS.
 
 **Returns** A string at 1 m precision.
 
-### `c:snail(depth)`
+### `c:snail(depth [, allow_missing])`
 
 Formats the position as a snail reference.
 
 - `depth` — integer 1–10 (3 gives a cell about 3.7 km wide).
+- `allow_missing` — pass `true` to handle unavailable conversion in the rule.
 
-**Returns** A string including zone and band.
+**Returns** A string including zone and band, or `nil` for an unavailable conversion when allowed.
 
 ## Marks and waypoints
 
@@ -381,15 +382,6 @@ Looks up a mark.
 Counts current mission marks.
 
 **Returns** An integer.
-
-### `mark.send_to(index, recipient)`
-
-Sends a mark’s snail cell on the selected radio channel.
-
-- `index` — mark number (integer 1–9999).
-- `recipient` — resolved callsign slot or `"flight"` (string).
-
-**Returns** An action result with `text` (string readback).
 
 ### `waypoint.get(index)`
 
@@ -909,7 +901,39 @@ Ends standing contact watches.
 
 ## Wingmen
 
-Calls queue commands for the addressed wingmen. `wingman` is an optional flight number (integer 1–16). Omit it to use the current recipients, the trigger’s wingman, or all flying AI wingmen, depending on context. For flight goals, omitted heading, speed and altitude retain existing goals or fall back to current flight values. Use `nil` for gaps.
+A received radio rule can command the addressed wingmen that heard the call.
+For actions with an optional `wingman` argument, omit it to use those recipients
+or pass a flight number from 1 to 16. In a live wingman's own trigger, direct
+actions apply only to that wingman and default to it when the number is optional.
+Petrovich, including in `wingman-lost`, and wingmen addressing other aircraft
+issue commands through `radio.send_command`.
+
+For flight goals, omitted heading, speed and altitude retain existing goals or
+fall back to current flight values. Use `nil` for gaps.
+
+### `radio.mark_address(recipient)`
+
+Resolves a spoken mark recipient such as `"flight"`, `"2"`, or `"dragonfly12"`.
+Returns `name` and `sender` as spoken callsigns, or refusal `text`.
+
+### `radio.mark_grid(snail)`
+
+Returns `speech` for a depth-3 snail reference as phonetic square letters and
+three digits. An invalid reference has no `speech`.
+
+### `radio.transmit(message)`
+
+Stages a mark call in the send-mark speech dispatch. Pass `speech` and a data table
+with `kind = "mark"`, `index`, `snail`, and the spoken `addressee`.
+The result provides `text` if staging is refused. On success, the rule says
+“Copy.” and the call goes out on the selected radio after that intercom acknowledgment.
+
+### `radio.send_command(speech, token, slots, recipient)`
+
+Queues a loaded wingman speech rule over radio from Petrovich or the
+wingman running its own trigger. In `wingman-lost`, Petrovich is the sender.
+Pass `nil` or a table of string and integer slot values. Address a flight number or `"flight"`. The result
+reports `queued`. Actual recipients depend on radio reception.
 
 ### `radio.reception()`
 
@@ -921,8 +945,8 @@ the array is empty.
 ### `radio.after_readback(handler)`
 
 Registers one Lua function for the live player radio call. It receives
-`(number, aircraft_type)` for each replying wingman after that wingman's own
-successful playback. Use `say(...)` in the speech rule for the readback.
+`(number, aircraft_type)` for each replying wingman after its radio transmission
+is accepted and any queued local playback settles. Use `say(...)` in the speech rule for the readback.
 A handler can also use `say(...)` for a follow-up while still tuned to the
 original frequency. Pending handlers expire with the call and are discarded
 on replacement, mission change or rule reload. Returns an action result with
@@ -938,7 +962,8 @@ when the handler succeeds and the wingman is still on the original frequency.
 
 ### `wingman.formation_layout(shape)` and `wingman.set_formation_offset(wingman, lead, forward_m, right_m)`
 
-The layout result reports the current `controller` mode. In Mode 1 it
+Formation queries are available outside radio reception. The layout result
+reports the current `controller` mode. In Mode 1 it
 includes `slots` for supported shapes, indexed by flight numbers 2 through
 4, and the `spacing` factors for tight, normal and spread. Each slot contains
 `lead`, `forward_m` and `right_m` at normal spacing. Two and Three use One
@@ -952,7 +977,8 @@ Distances are rounded to whole metres. The result reports `applied`.
 
 ### `wingman.set_formation(shape [, spacing [, delivery]])` and `wingman.get_formation()`
 
-Selects the shared flight preset. Mode 1 spoken formation changes update
+The setter requires a radio rule whose call reached the whole flight. It
+selects the shared flight preset. Mode 1 spoken formation changes update
 individual assignments visible through `wingman.get_position`. Use a [formation
 name supported by the aircraft category](../../../docs/help/formation.md).
 Spacing defaults to `"normal"`. The Mode 1 four-ship also accepts `"tight"`
@@ -961,8 +987,8 @@ lead assignments and detach state.
 
 With `delivery` omitted or `"queued"`, the setter returns an action result
 when the request is accepted. For native formation, the crew poll sends the
-latest pending Lua preset. The getter reports the requested `shape` and
-`spacing` as soon as the setter accepts them.
+latest pending Lua preset. The getter can be called outside radio reception
+and reports the requested `shape` and `spacing` as soon as the setter accepts them.
 
 Use `"immediate"` when a live radio rule needs delivery confirmed before
 choosing its reply. The unaddressed or Flight command must reach every AI
@@ -973,25 +999,27 @@ result has `requested` and, on refusal, one of `NO_RADIO_CALL`,
 
 ### `wingman.set_position(wingman, forward_m, right_m [, up_m])` and `wingman.get_position(wingman)`
 
-Sets one AI wingman's goal relative to its lead. Positive offsets mean
-ahead, right and above. Each offset is an integer from −3,000 to 3,000
+Sets one AI wingman's goal relative to its lead. The wingman must be in the
+current radio audience, or be the actor running its own trigger. Positive
+offsets mean ahead, right and above. Each offset is an integer from −3,000 to 3,000
 metres. Omit `up_m` for zero. Heading changes by the lead rotate forward
 and right offsets with it.
 
-The setter returns an action result. The getter returns a table with
-`forward_m`, `right_m` and `up_m` when Wingbrain has a slot goal. Native DCS
-slot geometry is unavailable to the getter.
+The setter returns an action result. The getter can be called outside radio
+reception and returns a table with `forward_m`, `right_m` and `up_m` when
+Wingbrain has a slot goal. Native DCS slot geometry is unavailable to the getter.
 
 ### `wingman.set_lead(wingman, kind, id)` and `wingman.get_lead(wingman)`
 
-Assigns one AI wingman to follow an aircraft. Use `"flight_number"` with a
-current flight slot or `"unit_id"` with a positive DCS Mission Scripting
+Assigns one AI wingman to follow an aircraft. The wingman must be in the
+current radio audience, or be the actor running its own trigger. Use
+`"flight_number"` with a current flight slot or `"unit_id"` with a positive DCS Mission Scripting
 unit ID below 2⁵³. The lead can be a human-controlled aircraft or an aircraft
 from another flight. Self-follow and cycles within the roster are rejected.
 
-The setter returns an action result. The getter returns a table with
-`flight_number` and `unit_id` where known for the assigned lead or Wingbrain's
-default reference. A lead outside the flight has only `unit_id`.
+The setter returns an action result. The getter can be called outside radio
+reception and returns a table with `flight_number` and `unit_id` where known
+for the assigned lead or Wingbrain's default reference. A lead outside the flight has only `unit_id`.
 
 Setting a lead or a position enables Wingbrain guidance for the addressed
 wingman in any formation mode. The controller uses the existing lead or
@@ -1001,10 +1029,11 @@ functions report requests and configured goals. DCS needs an airborne lead
 and usable flight geometry before it can steer the wingman.
 
 ```lua
--- Position Two behind an aircraft from another flight.
-wingman.set_lead(2, "unit_id", other_flight_unit_id)
-wingman.set_position(2, -300, 150, 25)
-wingman.rejoin(2)
+-- Inside a live wingman's trigger, position itself behind a known aircraft.
+local number = param.wingman()
+wingman.set_lead(number, "unit_id", other_flight_unit_id)
+wingman.set_position(number, -300, 150, 25)
+wingman.rejoin(number)
 ```
 
 ### `wingman.fly(heading_deg, speed_kmh, altitude_m, ref, wingman)`

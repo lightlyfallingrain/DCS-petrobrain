@@ -12,7 +12,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient, RadioCommand
+from perception.radio_report import TargetReport
+from wingbrain.radio_client import (
+    RADIO_CHECK_IN,
+    RadioClient,
+    RadioCommand,
+    RadioContactCall,
+)
 from wingbrain.radio_worker import RadioWorker
 
 
@@ -360,3 +366,119 @@ def test_three_retains_fours_delivery_and_current_radio_eligibility(
     assert len(calls) == 1
     assert calls[0].recipients == frozenset({3})
     assert calls[0].four_heard is eligible
+
+
+@pytest.mark.parametrize("sender", ["player", "petrovich", "wingman-2"])
+def test_new_command_paths_require_matching_one_use_receipt(
+    monkeypatch: pytest.MonkeyPatch, sender: str
+) -> None:
+    client = RadioClient("http://radio.invalid")
+    frequency = 125_000_000
+    members = ((2, frequency), (3, frequency))
+    mission_receipt = 10.0
+    epoch = "current"
+    seq = 0
+    rows: list[dict[str, object]] = []
+    data: dict[str, object] = (
+        {"kind": "wingman_command", "order": {"kind": "fly", "heading_deg": 110}}
+        if sender == "player"
+        else {"command": "wingman_heading", "slots": {"heading_deg": 110}}
+    )
+
+    def request(method: str, _path: str, _payload=None, **_kwargs):
+        if method == "PUT":
+            return {"ok": True}
+        if method == "GET":
+            return {"epoch": epoch, "seq": seq, "transmissions": rows}
+        assert method == "POST"
+        return {
+            "epoch": epoch,
+            "seq": seq,
+            "frequency_hz": frequency,
+            "playback_queued": False,
+        }
+
+    def poll():
+        return client.poll(1, members, mission_receipt=mission_receipt)
+
+    def returned(**changes: object) -> dict[str, object]:
+        return {
+            "seq": seq,
+            "from": sender,
+            "sender_host": client._host,
+            "speech": "Fly course",
+            "data": data,
+            "frequency_hz": frequency,
+            "recipients": ["wingman-3"],
+            **changes,
+        }
+
+    monkeypatch.setattr(client, "_request", request)
+    assert poll() == []
+    seq = 1
+    rows = [returned()]
+    assert poll() == []
+
+    seq = 2
+    assert client.send(sender, "Fly course", data, record_command=True) is not None
+    wrong_payload = (
+        {"kind": "wingman_command", "order": {"kind": "fly", "heading_deg": 111}}
+        if sender == "player"
+        else {"command": "wingman_heading", "slots": {"heading_deg": 111}}
+    )
+    correct = returned()
+    rows = [
+        returned(data=wrong_payload),
+        returned(frequency_hz=frequency + 1),
+        correct,
+        correct,
+    ]
+    [call] = poll()
+    assert isinstance(call, RadioCommand)
+    assert call.sender == sender
+    assert call.recipients == {3}
+    assert poll() == []
+
+    seq = 3
+    assert client.send(sender, "Fly course", data, record_command=True) is not None
+    rows = [returned()]
+    mission_receipt = 11.0
+    assert poll() == []
+    assert poll() == []
+
+    seq = 4
+    assert client.send(sender, "Fly course", data, record_command=True) is not None
+    rows = [returned()]
+    epoch = "next"
+    assert poll() == []
+
+
+def test_only_petrovich_may_send_existing_structured_contact_reports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = RadioClient("http://radio.invalid")
+    frequency = 125_000_000
+    members = ((2, frequency), (3, frequency))
+    rows: list[dict[str, object]] = []
+
+    def request(method: str, _path: str, _payload=None, **_kwargs):
+        if method == "PUT":
+            return {"ok": True}
+        return {"epoch": "current", "seq": len(rows), "transmissions": rows}
+
+    monkeypatch.setattr(client, "_request", request)
+    assert client.poll(1, members) == []
+    report = TargetReport("01" * 16, 50.0, 60.0, 0.0, 50.0, 2.0, "OP_ARMORED", 2, True)
+    row = {
+        "sender_host": client._host,
+        "speech": "Target report",
+        "data": report.wire(),
+        "frequency_hz": frequency,
+        "recipients": ["wingman-3"],
+    }
+    rows.append({**row, "from": "wingman-2", "seq": 1})
+    assert client.poll(1, members) == []
+    rows.append({**row, "from": "petrovich", "seq": 2})
+    [call] = client.poll(1, members)
+    assert isinstance(call, RadioContactCall)
+    assert call.report == report
