@@ -640,43 +640,30 @@ Presses the operator’s Fire Shturm button. Requires speech rule ID `launch`.
 
 Scan actions in this section supersede the previous scan or sight look. Scans can refuse with `ON_GROUND`. For a point scan plus sight look, call the scan first.
 
-### `scan.relative(direction)`
+### `scan.azimuth(frame, left_deg, right_deg [, callout [, glass_search [, sight_left_deg, sight_right_deg [, alternate_left_deg, alternate_right_deg]]]])`
 
-Starts a standing relative scan.
+Starts a standing scan over an azimuth span.
 
-- `direction` — `"left"`, `"right"`, `"ahead"` or `"full"`.
+- `frame` — `"aircraft"` for signed angles from the nose (−180 to 180°), or `"world"` for true compass bearings (0 to less than 360°). The sweep runs clockwise from left to right and can wrap through north in the world frame. The span must be greater than 0° and at most 180°.
+- `callout` — optional short label for cancellation replies. The rule speaks its own opening readback.
+- `glass_search` — boolean, defaults to true. Enables the existing binocular search band. Optic readiness and reach still govern the sweep.
+- `sight_left_deg, sight_right_deg` — optional 9K113 window for an aircraft-relative scan. Provide both bounds. An additional pair alternates with the first at the usual sight cadence.
 
-**Returns** An action result with `direction` (an empty string).
+**Returns** An action result.
 
-### `scan.sector(direction)`
+### `scan.box(left_deg, right_deg, down_deg, up_deg [, callout])`
 
-Starts a standing compass-sector scan.
+Starts a standing scan of an aircraft-relative angular rectangle. Azimuth must be within −15 to 15° and elevation within −40 to 15°. Both pairs must increase. Optics use their existing raster spacing and limits.
 
-- `direction` — one of the eight compass words (lowercase string).
+**Returns** An action result.
 
-**Returns** An action result with `direction` (the compass word).
+### `scan.hud_bounds()`
 
-### `scan.clock(hour)`
+Reads the calibrated HUD field. Pass these values to `scan.box` for a boresight scan.
 
-Starts a forward clock-sector scan.
+**Returns** An action result with `left_deg`, `right_deg`, `down_deg` and `up_deg`.
 
-- `hour` — integer 8–12 or 1–4.
-
-**Returns** An action result with `direction` (an empty string).
-
-### `scan.bearing(bearing_degrees)`
-
-Scans the compass sector nearest the requested bearing.
-
-- `bearing_degrees` — bearing in degrees (integer 0–359).
-
-**Returns** An action result with `direction` (string compass word).
-
-### `scan.boresight()`
-
-Scans the HUD box.
-
-**Returns** An action result with `direction` (an empty string).
+For example, `scan.azimuth("world", 305, 335, "bearing 3 2 0")` centers one 30° sector on true bearing 320°. Ground locations use [`point.scan`](#pointscanx-z-alt_m-radius_m).
 
 ### `report.contacts([descriptor [, clock [, sector [, relative [, band]]]]])`
 

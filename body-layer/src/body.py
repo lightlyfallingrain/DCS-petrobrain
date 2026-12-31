@@ -171,7 +171,6 @@ from belief.attention import (
     effective_attention,
 )
 from belief.audio_client import AudioAdapterClient, AudioAdapterError
-from belief.boresight import BORESIGHT_AZ_HALF_DEG
 from belief.brain_client import BrainLayerClient
 from belief.briefing import (
     MI_BUSY_PHASES,
@@ -180,12 +179,11 @@ from belief.briefing import (
     advance_briefing_state,
 )
 from belief.contacts import Contact, ContactStore
+from belief.crew_console import HELP_TEXT as CREW_TEXT_HELP_TEXT
 from belief.crew_console import (
-    BORESIGHT_SCAN_REASON,
     ON_GROUND_AGL_THRESHOLD_M,
     CrewConsole,
 )
-from belief.crew_console import HELP_TEXT as CREW_TEXT_HELP_TEXT
 from belief.effector_engine import EffectorRunState, EffectorTrigger
 from belief.effector_engine import advance as advance_effectors
 from belief.effector_engine import drain_fired as drain_fired_effector_triggers
@@ -277,8 +275,8 @@ from belief.optic_policy import (
     OpticPhase,
     OpticState,
     advance_sight_aim,
+    angular_box_sweep,
     area_look_covers,
-    boresight_sweep,
     deliberate_look_pending,
     is_steady,
     look_target_for,
@@ -350,6 +348,7 @@ from perception.cockpit_mask import (
 from perception.detection_trace import DetectionTrace, DetectionTraceCollector
 from perception.forest import ForestOcclusion
 from perception.gaze import (
+    FOCUS_CONE_HALF_WIDTH_DEG,
     FOCUS_DWELL_S,
     FREE_SCAN_PLAN,
     GLASS_BUDGET_PER_CYCLE_S,
@@ -359,7 +358,10 @@ from perception.gaze import (
     SIGHT_AHEAD_LEGS,
     SIGHT_AHEAD_WINDOW_DWELL_S,
     SIGHT_SECTOR_WEDGE_DEG,
+    AzimuthSweep,
     Gaze,
+    ScanAzimuth,
+    ScanBox,
     ScanPlan,
     SearchBox,
     _gaze_for_clock_hour,
@@ -373,10 +375,12 @@ from perception.gaze import (
 from perception.geometry import (
     GeoPosition,
     alignment_direction,
+    angular_delta_deg,
     heading_relative_to_body_relative,
     open_world_model,
     range_m,
     sector_runs_for_legs,
+    world_direction_from_body,
 )
 from perception.hybrid_source import HybridPerceptionSource
 from perception.light_level import MISSION_CLOCK_MAX_AGE_S, SIGHT_FULL_DARK_SUN_ELEV_DEG
@@ -1460,6 +1464,8 @@ class ConsolePerceptionRunner:
         self.store.reproject_relative_areas(
             GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
             ownship.heading_true_deg,
+            ownship.pitch_deg,
+            ownship.bank_deg,
         )
         ownship_position = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
         if self.mission_phase_tracker is not None:
@@ -1510,7 +1516,10 @@ class ConsolePerceptionRunner:
         # recomputation) resets the sector bookkeeping: a stale index from
         # a different scan mode's own partition means nothing under the new
         # one.
-        if commanded_scan_plan.command_t_sim != self._last_scan_command_t_sim:
+        scan_changed = (
+            commanded_scan_plan.command_t_sim != self._last_scan_command_t_sim
+        )
+        if scan_changed:
             self._last_scan_command_t_sim = commanded_scan_plan.command_t_sim
             self.optic_state = replace(
                 self.optic_state,
@@ -1667,6 +1676,11 @@ class ConsolePerceptionRunner:
             ownship,
             self.enrichment.iff_facts if self.enrichment is not None else None,
         )
+        sight_scan_goal = _sight_scan_goal(self.scan_plan)
+        sweep = self.scan_plan.azimuth_sweep
+        glass_scan_goal = (
+            sweep.goal if sweep is not None else self.scan_plan.angular_box
+        )
         self.optic_state, optic_decision = decide_optic(
             self.optic_state,
             now_sim=ownship.t_sim,
@@ -1678,6 +1692,15 @@ class ConsolePerceptionRunner:
             # the glass step's own target filter, sector count (the rolling
             # budget's own window length) and binocular-time budget.
             sector_wedge_deg=sector_wedge_deg,
+            sector_wedge_world=(
+                self.scan_plan.azimuth_sweep is not None
+                and self.scan_plan.azimuth_sweep.goal.world_relative
+            ),
+            refresh_search_pattern=(
+                scan_changed
+                or self.scan_plan.azimuth_sweep is not None
+                or self.scan_plan.angular_box is not None
+            ),
             n_sectors=n_sectors,
             glass_budget_per_cycle_s=GLASS_BUDGET_PER_CYCLE_S,
             # The sight's own, higher manoeuvre-tolerance threshold, read
@@ -1698,6 +1721,9 @@ class ConsolePerceptionRunner:
             # fourth leg here -- a binocular excursion for whatever a
             # commanded sector left outside the sight's own field of
             # regard.
+            sight_scan_goal=sight_scan_goal,
+            sight_aim_allowed=_scan_aim_filter(sight_scan_goal, ownship),
+            glass_aim_allowed=_scan_aim_filter(glass_scan_goal, ownship),
             sight_wide_near_search=sight_wide_near,
             sight_wide_far_search=sight_wide_far,
             sight_narrow_far_sweep_search=sight_narrow_far,
@@ -1930,6 +1956,74 @@ class ConsolePerceptionRunner:
         return observations
 
 
+def _resolve_angular_scan(
+    goal: ScanAzimuth,
+    created_sim: float,
+    heading_true_deg: float,
+    ownship: OwnshipState | None,
+) -> ScanPlan:
+    center = goal.center_deg
+    half_width = goal.half_width_deg
+    if goal.world_relative:
+        center = (center - heading_true_deg + 180.0) % 360.0 - 180.0
+    relative_wedge = (center, half_width)
+
+    def airframe_direction(azimuth: float) -> tuple[float, float]:
+        if not goal.world_relative or ownship is None:
+            return azimuth, 0.0
+        direction = heading_relative_to_body_relative(
+            azimuth,
+            0.0,
+            heading_true_deg=heading_true_deg,
+            pitch_deg=ownship.pitch_deg,
+            bank_deg=ownship.bank_deg,
+        )
+        return direction.azimuth_deg, direction.elevation_deg
+
+    cone = min(half_width, FOCUS_CONE_HALF_WIDTH_DEG)
+    aims: tuple[float, ...]
+    if half_width <= FOCUS_CONE_HALF_WIDTH_DEG:
+        aims = (center,)
+    else:
+        hours = legs_within_wedge(center, half_width)
+        if not goal.world_relative and center == 0.0 and half_width == 90.0:
+            hours = tuple(hour for hour in SCAN_PLAN if hour in hours)
+        elif not goal.world_relative and center + half_width <= 0.0:
+            hours = tuple(reversed(hours))
+        aims = tuple(_gaze_for_clock_hour(hour).center_azimuth_deg for hour in hours)
+
+    gazes = []
+    for aim in aims or (center,):
+        az, el = airframe_direction(aim)
+        gazes.append(
+            Gaze(
+                center_azimuth_deg=az,
+                half_width_deg=cone,
+                label="angular_scan",
+                center_elevation_deg=el,
+                azimuth_limit_deg=None if goal.world_relative else relative_wedge,
+                world_azimuth_limit_deg=(goal.center_deg, half_width)
+                if goal.world_relative
+                else None,
+            )
+        )
+    sight_wedge = relative_wedge
+    if goal.sight_windows:
+        now = ownship.t_sim if ownship is not None else created_sim
+        window = int(now // SIGHT_AHEAD_WINDOW_DWELL_S) % len(goal.sight_windows)
+        sight_wedge = goal.sight_windows[window]
+    return ScanPlan(
+        commanded_sector=None,
+        command_t_sim=created_sim,
+        azimuth_sweep=AzimuthSweep(
+            goal,
+            relative_wedge,
+            sight_wedge,
+            tuple(gazes),
+        ),
+    )
+
+
 def _active_gaze(
     tasks: TaskStore,
     heading_true_deg: float = 0.0,
@@ -2094,12 +2188,26 @@ def _active_gaze(
             return replace(look, search_box=box)
         if task.kind != "scan_area" or task.area is None:
             continue
-        if task.reason == BORESIGHT_SCAN_REASON:
-            return replace(
-                ScanPlan.fixed_look_at(azimuth_deg=0.0, elevation_deg=0.0),
-                boresight_scan=True,
-            )
         area = task.area
+        goal = area.scan_goal
+        if isinstance(goal, ScanAzimuth):
+            return _resolve_angular_scan(
+                goal, task.created_sim, heading_true_deg, ownship
+            )
+        if isinstance(goal, ScanBox):
+            center, half_width = goal.azimuth
+            return ScanPlan(
+                commanded_sector=None,
+                command_t_sim=task.created_sim,
+                fixed_look=Gaze(
+                    center_azimuth_deg=center,
+                    half_width_deg=half_width,
+                    center_elevation_deg=(goal.down_deg + goal.up_deg) / 2,
+                    elevation_limits_deg=(goal.down_deg, goal.up_deg),
+                    label="angular_box",
+                ),
+                angular_box=goal,
+            )
         if area.relative_sector is not None:
             return ScanPlan(
                 commanded_sector=area.relative_sector,
@@ -2160,15 +2268,19 @@ def _resolve_sector_scan(
       legs): treated as *one* sector spanning the whole commanded leg
       set -- `n_sectors=1`, `sector_period_s` is that set's own length (so
       a faster commanded scan brings binoculars round sooner).
-      `resolved_scan_plan` is `scan_plan` unchanged -- `gaze_at` already
-      cycles `commanded_legs`/`commanded_sector` continuously from
-      `command_t_sim`, which needs no sector anchor of its own.
+      `gaze_at` cycles the commanded directions from `command_t_sim`.
+      An explicit world sweep supplies a true-bearing wedge for the optic's
+      candidate filter. Other wedges are aircraft-relative.
     - **Fixed look** (an attack run's own `fixed_look_at`): passed
       through unchanged, with no sector mechanism at all."""
     if scan_plan.fixed_look is not None:
-        if scan_plan.boresight_scan:
-            half = BORESIGHT_AZ_HALF_DEG + _SECTOR_MARGIN_DEG
-            return scan_plan, SCAN_CYCLE_PERIOD_S, (-half, half), 1
+        if scan_plan.angular_box is not None:
+            angular_box = scan_plan.angular_box
+            wedge = (
+                angular_box.left_deg - _SECTOR_MARGIN_DEG,
+                angular_box.right_deg + _SECTOR_MARGIN_DEG,
+            )
+            return scan_plan, SCAN_CYCLE_PERIOD_S, wedge, 1
         box = scan_plan.search_box
         if box is not None:
             # `scan_point`: only contacts inside the box (plus the usual
@@ -2180,6 +2292,17 @@ def _resolve_sector_scan(
             wedge = (box.center_azimuth_deg - half, box.center_azimuth_deg + half)
             return scan_plan, SCAN_CYCLE_PERIOD_S, wedge, 1
         return scan_plan, SCAN_CYCLE_PERIOD_S, None, 1
+
+    sweep = scan_plan.azimuth_sweep
+    if sweep is not None:
+        center, width = sweep.goal.center_deg, sweep.goal.half_width_deg
+        half = width + _SECTOR_MARGIN_DEG
+        return (
+            scan_plan,
+            len(sweep.gazes) * FOCUS_DWELL_S,
+            (center - half, center + half),
+            1,
+        )
 
     if scan_plan.commanded_sector is not None:
         legs = sector_legs_for(scan_plan.commanded_sector)
@@ -2710,7 +2833,10 @@ _SEARCH_BAND_M: tuple[float, float] = (2_333.0, 5_647.0)
 
 
 def _to_body_relative_steps(
-    steps: Sequence[tuple[float, float]], ownship: OwnshipState
+    steps: Sequence[tuple[float, float]],
+    ownship: OwnshipState,
+    *,
+    preserve_azimuth: bool = False,
 ) -> list[tuple[float, float]]:
     """Rotate `search_pattern`'s ground-anchored (heading-relative azimuth,
     horizon-relative depression) steps into true body-relative directions,
@@ -2730,7 +2856,12 @@ def _to_body_relative_steps(
             pitch_deg=ownship.pitch_deg,
             bank_deg=ownship.bank_deg,
         )
-        body_steps.append((direction.azimuth_deg, direction.elevation_deg))
+        body_steps.append(
+            (
+                azimuth_deg if preserve_azimuth else direction.azimuth_deg,
+                direction.elevation_deg,
+            )
+        )
     return body_steps
 
 
@@ -2772,12 +2903,17 @@ def _search_sweep(
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     if fov_full_width_deg <= 0.0:
         return []
-    if scan_plan.boresight_scan:
-        return boresight_sweep(BINOCULAR_OPTIC)
+    if scan_plan.angular_box is not None:
+        return angular_box_sweep(BINOCULAR_OPTIC, scan_plan.angular_box)
+    sweep = scan_plan.azimuth_sweep
     box = scan_plan.search_box
     if box is not None:
         center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
         near_m, far_m, height_m = box.near_m, box.far_m, box.height_m
+    elif sweep is not None and sweep.goal.glass_search:
+        center_deg, half_width_deg = sweep.relative_wedge
+        near_m, far_m = _SEARCH_BAND_M
+        height_m = max(ownship.alt_agl_m, 0.0)
     elif scan_plan.commanded_sector is not None:
         center_deg, half_width_deg = SECTOR_WEDGE_DEG[scan_plan.commanded_sector]
         near_m, far_m = _SEARCH_BAND_M
@@ -2792,7 +2928,11 @@ def _search_sweep(
         altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
     )
-    return _to_body_relative_steps(steps, ownship)
+    return _to_body_relative_steps(
+        steps,
+        ownship,
+        preserve_azimuth=sweep is not None and not sweep.goal.world_relative,
+    )
 
 
 def _split_sector_by_regard(
@@ -2837,6 +2977,42 @@ def _split_sector_by_regard(
     return in_span, out_spans
 
 
+def _scan_aim_filter(
+    goal: ScanAzimuth | ScanBox | None, ownship: OwnshipState
+) -> Callable[[float, float], bool] | None:
+    if goal is None:
+        return None
+
+    def inside(azimuth: float, elevation: float) -> bool:
+        if isinstance(goal, ScanBox):
+            return (
+                goal.left_deg <= azimuth <= goal.right_deg
+                and goal.down_deg <= elevation <= goal.up_deg
+            )
+        if goal.world_relative:
+            azimuth, _ = world_direction_from_body(
+                azimuth,
+                elevation,
+                heading_true_deg=ownship.heading_true_deg,
+                pitch_deg=ownship.pitch_deg,
+                bank_deg=ownship.bank_deg,
+            )
+        return angular_delta_deg(azimuth, goal.center_deg) <= goal.half_width_deg
+
+    return inside
+
+
+def _sight_scan_goal(scan_plan: ScanPlan) -> ScanAzimuth | ScanBox | None:
+    """The live 9K113 search bounds, in the frame used by the scan order."""
+    sweep = scan_plan.azimuth_sweep
+    if sweep is None:
+        return scan_plan.angular_box
+    if sweep.goal.world_relative:
+        return sweep.goal
+    center, half_width = sweep.sight_wedge
+    return replace(sweep.goal, center_deg=center, half_width_deg=half_width)
+
+
 def _sight_commanded_sector(
     scan_plan: ScanPlan, ownship: OwnshipState
 ) -> tuple[float, float] | None:
@@ -2859,6 +3035,8 @@ def _sight_commanded_sector(
     `commanded_legs` (a compass-absolute scan) spans its legs. A
     `scan_point` box is not a sector: `_sight_in_regard_sweep` and
     `_sight_out_of_regard_sweep` read `ScanPlan.search_box` themselves."""
+    if scan_plan.azimuth_sweep is not None:
+        return scan_plan.azimuth_sweep.sight_wedge
     if scan_plan.commanded_sector == "ahead":
         index = int(ownship.t_sim // SIGHT_AHEAD_WINDOW_DWELL_S) % len(SIGHT_AHEAD_LEGS)
         return SIGHT_AHEAD_LEGS[index]
@@ -2891,7 +3069,8 @@ def _scan_is_commanded(scan_plan: ScanPlan) -> bool:
         scan_plan.commanded_sector is not None
         or scan_plan.commanded_legs is not None
         or scan_plan.search_box is not None
-        or scan_plan.boresight_scan
+        or scan_plan.azimuth_sweep is not None
+        or scan_plan.angular_box is not None
     )
 
 
@@ -2945,8 +3124,10 @@ def _sight_in_regard_sweep(
     transient nose-up attitude is reachable again the moment the nose
     comes back down, with no extra state to reset."""
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
-    if scan_plan.boresight_scan:
-        return boresight_sweep(optic)
+    if scan_plan.angular_box is not None:
+        return angular_box_sweep(optic, scan_plan.angular_box)
+    sweep = scan_plan.azimuth_sweep
+    world = sweep is not None and sweep.goal.world_relative
     box = scan_plan.search_box
     if box is not None:
         # A `scan_point` box (scan mark) -- this leg covers the part of its
@@ -2963,7 +3144,13 @@ def _sight_in_regard_sweep(
             scan_plan, ownship, regard
         )
         height_m = max(ownship.alt_agl_m, 0.0)
-    in_span, _ = _split_sector_by_regard(center_deg, half_width_deg, regard)
+    in_span: tuple[float, float] | None
+    if world:
+        # Gimbal limits apply after the ground direction rotates into the
+        # airframe. Clipping in the heading frame can discard reachable aim.
+        in_span = (center_deg, half_width_deg)
+    else:
+        in_span, _ = _split_sector_by_regard(center_deg, half_width_deg, regard)
     if in_span is None:
         return []
     in_center_deg, in_half_width_deg = in_span
@@ -2977,9 +3164,11 @@ def _sight_in_regard_sweep(
         far_m=far_m,
         altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
-        max_half_width_deg=regard,
+        max_half_width_deg=half_width_deg if world else regard,
     )
-    body_steps = _to_body_relative_steps(steps, ownship)
+    body_steps = _to_body_relative_steps(
+        steps, ownship, preserve_azimuth=sweep is not None and not world
+    )
     return [
         step for step in body_steps if within_field_of_regard(optic, step[0], step[1])
     ]
@@ -3024,7 +3213,12 @@ def _sight_out_of_regard_sweep(
         return []
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
     center_deg, half_width_deg = commanded
-    _, out_spans = _split_sector_by_regard(center_deg, half_width_deg, regard)
+    sweep = scan_plan.azimuth_sweep
+    world = sweep is not None and sweep.goal.world_relative
+    if world and half_width_deg <= FOCUS_CONE_HALF_WIDTH_DEG:
+        out_spans = [(center_deg, half_width_deg)]
+    else:
+        _, out_spans = _split_sector_by_regard(center_deg, half_width_deg, regard)
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     if fov_full_width_deg <= 0.0:
         return []
@@ -3040,7 +3234,12 @@ def _sight_out_of_regard_sweep(
                 fov_full_width_deg=fov_full_width_deg,
             )
         )
-    return _to_body_relative_steps(steps, ownship)
+    body_steps = _to_body_relative_steps(
+        steps, ownship, preserve_azimuth=sweep is not None and not world
+    )
+    if world:
+        return [step for step in body_steps if abs(step[0]) > regard]
+    return body_steps
 
 
 def _sight_point_sweep(
@@ -4298,6 +4497,13 @@ def _drain_briefing_ready(
         )
     except AircraftLayerError as exc:
         logger.warning("briefing link text not shown: %s", exc)
+
+
+def _show_startup_message(aircraft_client: AircraftLayerClient, text: str) -> None:
+    try:
+        aircraft_client.post_screen_message(text)
+    except AircraftLayerError as exc:
+        logger.warning("startup message %r not shown: %s", text, exc)
 
 
 def _maybe_start_mission_briefing(
@@ -7439,6 +7645,8 @@ def _run_crew_text_poll_loop(
     #: random id, since nothing here needs unguessability, only
     #: uniqueness within this process's lifetime.
     _next_atgm_request_id = itertools.count()
+    petrobrain_announced_mission: int | None = None
+    wingbrain_announced_mission: int | None = None
     if wingbrain_manager is None:
         wingbrain_manager = WingbrainManager(
             aircraft_client,
@@ -7528,6 +7736,11 @@ def _run_crew_text_poll_loop(
                             expected_area_log_base=expected_area_log_base,
                         )
                     )
+                mission = runner.last_mission_start_sequence
+                # A recovered or already-running mission also needs a notice.
+                if mission is not None and mission != petrobrain_announced_mission:
+                    petrobrain_announced_mission = mission
+                    _show_startup_message(aircraft_client, "Petrobrain active")
                 # One call per poll, unconditional on whether a mission
                 # (re)start fired this poll (the common case is "no," every
                 # poll of an already-running mission). A true no-op while
@@ -7577,19 +7790,26 @@ def _run_crew_text_poll_loop(
                 # `run_once` so they tick with the current mission and clock. Own
                 # guard: a wingbrain fault must never cost Petrovich's poll.
                 try:
-                    wingbrain_manager.poll(
-                        runner.last_mission_start_sequence,
-                        time.monotonic(),
-                        runner.last_t_sim,
+                    wingbrains_ready = wingbrain_manager.poll(
+                        mission, time.monotonic(), runner.last_t_sim
                     )
                 except Exception:
                     logger.warning("wingbrain poll failed (continuing)", exc_info=True)
+                else:
+                    if wingbrains_ready and mission != wingbrain_announced_mission:
+                        wingbrain_announced_mission = mission
+                        numbers = sorted(
+                            brain.number for brain in wingbrain_manager.wingbrains
+                        )
+                        _show_startup_message(
+                            aircraft_client,
+                            "Wingbrain active for " + ",".join(map(str, numbers)),
+                        )
                 if radio_worker is not None and wingman_radio is not None:
                     members = {
                         wingman.number: wingman
                         for wingman in wingbrain_manager.wingbrains
                     }
-                    mission = runner.last_mission_start_sequence
                     if automatic_status is not None:
                         automatic_status.observe(
                             mission,

@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 from belief.ai_pilot_wheel import AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M
+from belief.boresight import hud_scan_box
 from belief.flight_control import HOVER_DIRECTIONS, HoverDirection
 from belief.speech import WINGMAN_NO_CONTACT_READBACK
 from belief.tools import BETWEEN_CORRIDOR_HALF_WIDTH_M
@@ -40,6 +41,7 @@ from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
 from dcs_coords.snail import MAX_DEPTH as SNAIL_MAX_DEPTH
 from dcs_coords.snail import dcs_to_snail, snail_to_dcs
 from mission_memory.mark_geometry import translate_grid
+from perception.gaze import ScanAzimuth, ScanBox
 from perception.geometry import GeoPosition
 from perception.light_level import light_period
 from wingbrain.commands import (
@@ -320,7 +322,7 @@ class ActionParam:
     name: str
     #: `"real"` (`coord.latlon`) -- a finite number checked
     #: against `lo`/`hi` and passed on as a `float`, not rounded.
-    kind: Literal["int", "str", "real", "function"] = "int"
+    kind: Literal["int", "str", "real", "bool", "function"] = "int"
     lo: float = 0
     hi: float = 0
     optional: bool = False
@@ -1159,26 +1161,84 @@ def _silence(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     return {"ok": True}
 
 
-def _look_action(name: str, *params: ActionParam) -> Action:
-    def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-        console = ctx.console
-        speech = console.rule_speech_context
-        now = speech[0] if speech else ctx.now_sim() if ctx.now_sim else None
-        if now is None:
-            return {"ok": False, "reason": "NOT_READY"}
-        if name == "relative":
-            return console.scan_relative(cast(str, args["direction"]), now)
-        if name == "sector":
-            return console.scan_sector(cast(str, args["direction"]), now)
-        if name == "clock":
-            return console._rule_scan(now, clock=_int_arg(args, "hour"))
-        if name == "boresight":
-            return console._rule_scan(now, clock=12, boresight=True)
-        if name == "bearing":
-            return console.scan_bearing(_int_arg(args, "bearing_degrees"), now)
-        raise ValueError(name)
+def _submit_scan(
+    ctx: ActionContext, goal: ScanAzimuth | ScanBox, callout: object
+) -> dict[str, object]:
+    speech = ctx.console.rule_speech_context
+    now = speech[0] if speech else ctx.now_sim() if ctx.now_sim else None
+    if now is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    if isinstance(callout, str) and len(callout) > 60:
+        return {"ok": False, "reason": None}
+    return ctx.console.scan_angles(goal, cast(str | None, callout) or "", now)
 
-    return Action(name=name, params=params, invoke=invoke)
+
+def _scan_azimuth(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    left, right = cast(float, args["left_deg"]), cast(float, args["right_deg"])
+    frame = args["frame"]
+    if frame == "world" and 0 <= left < 360 and 0 <= right < 360:
+        width = (right - left) % 360
+    elif frame == "aircraft" and -180 <= left < right <= 180:
+        width = right - left
+    else:
+        return {"ok": False, "reason": None}
+    if not 0 < width <= 180:
+        return {"ok": False, "reason": None}
+
+    windows: list[tuple[float, float]] = []
+    for prefix in ("sight", "alternate"):
+        lo = cast(float | None, args[f"{prefix}_left_deg"])
+        hi = cast(float | None, args[f"{prefix}_right_deg"])
+        if lo is None and hi is None:
+            continue
+        if (
+            frame != "aircraft"
+            or lo is None
+            or hi is None
+            or not 0 < hi - lo <= 180
+            or prefix == "alternate"
+            and not windows
+        ):
+            return {"ok": False, "reason": None}
+        windows.append(((lo + hi) / 2, (hi - lo) / 2))
+
+    center = (left + width / 2) % 360 if frame == "world" else (left + right) / 2
+    return _submit_scan(
+        ctx,
+        ScanAzimuth(
+            center,
+            width / 2,
+            frame == "world",
+            args["glass_search"] is not False,
+            tuple(windows),
+        ),
+        args["callout"],
+    )
+
+
+def _scan_box(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    box = ScanBox(
+        *(
+            cast(float, args[name])
+            for name in ("left_deg", "right_deg", "down_deg", "up_deg")
+        )
+    )
+    if not (box.left_deg < box.right_deg and box.down_deg < box.up_deg):
+        return {"ok": False, "reason": None}
+    return _submit_scan(ctx, box, args["callout"])
+
+
+def _scan_hud_bounds(
+    _ctx: ActionContext, _args: dict[str, object]
+) -> dict[str, object]:
+    box = hud_scan_box()
+    return {
+        "ok": True,
+        "left_deg": box.left_deg,
+        "right_deg": box.right_deg,
+        "down_deg": box.down_deg,
+        "up_deg": box.up_deg,
+    }
 
 
 def _report_contacts(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
@@ -2209,11 +2269,38 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
         ),
     ),
     "scan": (
-        _look_action("relative", ActionParam(name="direction", kind="str")),
-        _look_action("sector", ActionParam(name="direction", kind="str")),
-        _look_action("clock", ActionParam(name="hour", lo=1, hi=12)),
-        _look_action("bearing", ActionParam(name="bearing_degrees", lo=0, hi=359)),
-        _look_action("boresight"),
+        Action(
+            name="azimuth",
+            params=(
+                ActionParam(name="frame", kind="str"),
+                ActionParam(name="left_deg", kind="real", lo=-180, hi=360),
+                ActionParam(name="right_deg", kind="real", lo=-180, hi=360),
+                ActionParam(name="callout", kind="str", optional=True),
+                ActionParam(name="glass_search", kind="bool", optional=True),
+                *(
+                    ActionParam(name=name, kind="real", lo=-180, hi=180, optional=True)
+                    for name in (
+                        "sight_left_deg",
+                        "sight_right_deg",
+                        "alternate_left_deg",
+                        "alternate_right_deg",
+                    )
+                ),
+            ),
+            invoke=_scan_azimuth,
+        ),
+        Action(
+            name="box",
+            params=(
+                ActionParam(name="left_deg", kind="real", lo=-15, hi=15),
+                ActionParam(name="right_deg", kind="real", lo=-15, hi=15),
+                ActionParam(name="down_deg", kind="real", lo=-40, hi=15),
+                ActionParam(name="up_deg", kind="real", lo=-40, hi=15),
+                ActionParam(name="callout", kind="str", optional=True),
+            ),
+            invoke=_scan_box,
+        ),
+        Action(name="hud_bounds", params=(), invoke=_scan_hud_bounds),
     ),
     "report": (
         Action(

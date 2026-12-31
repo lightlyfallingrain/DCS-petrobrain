@@ -436,10 +436,13 @@ class WingbrainManager:
 
     def poll(
         self, mission_sequence: int | None, now: float, now_sim: float | None = None
-    ) -> None:
-        """One crew poll. `mission_sequence` is body-layer's current
-        mission-start sequence (`None` before any); `now` is
-        `time.monotonic()`. `now_sim` is the current player telemetry clock."""
+    ) -> bool:
+        """Poll the current mission and return whether it has running wingbrains.
+
+        `now` is monotonic time and `now_sim` is the player telemetry clock.
+        If the roster feed is unreachable, return False even while the old
+        wingbrains are retained for the link-loss grace period.
+        """
         self._unit_velocity = None
         self._unit_velocity_request_started_s = None
         if mission_sequence != self._sequence:
@@ -455,7 +458,7 @@ class WingbrainManager:
                 self._link_down_since = now
             elif now - self._link_down_since >= LINK_LOSS_STOP_S:
                 self.stop_all("aircraft layer unreachable")
-            return
+            return False
         self._link_down_since = None
 
         if mission_sequence != self._finished_sequence:
@@ -541,6 +544,8 @@ class WingbrainManager:
             )
         else:
             self._rule_unit_ids = None
+
+        return bool(self._wingbrains)
 
     def _active_member_ids(self, members: object) -> tuple[tuple[int, int], ...]:
         if not isinstance(members, list):

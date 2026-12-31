@@ -536,6 +536,11 @@ def _make_action_wrapper(
                     reject(f"{param.name} must be a string, got {value!r}")
                 args[param.name] = value
                 continue
+            if param.kind == "bool":
+                if not isinstance(value, bool):
+                    reject(f"{param.name} must be a boolean")
+                args[param.name] = value
+                continue
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 reject(f"{param.name} must be a number, got {value!r}")
             if param.kind == "real":
