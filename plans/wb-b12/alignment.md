@@ -2,7 +2,7 @@
 
 ## Goal check
 
-Goal Aligner · `6ebc1c1756ecd2df6531af8b8281ac26a965f675` · **ALIGNED** for revised planning
+Goal Aligner · `2aa053ec2fc879c5a1c3002bc5c2ef03aafae662` · **ALIGNED** for revised planning
 
 The player should see wingmen search, ask for help identifying their lead and rejoin believably.
 
@@ -16,13 +16,13 @@ The user chose Wingbrain-controlled formation first, including explicit Wingbrai
 - E4. The affected wingman’s Lua rules handle no-visual. Direct actions affect only that wingman. Commands to others require radio reception. E1 holds even if Lua fails.
 - E5. The user requires the same detection rules for lead visibility as for scanning, including line of sight. Only eyes and binoculars qualify.
 - E6. While still closing on One or Two, Four immediately flies to Three if Four sees and identifies Three. Once established with One or Two, Four stays in formation while Three is rejoining. Switch to Three when Three has actually joined and Four has visual contact with Three. No further player order is required.
-- E7. If the wingman cannot find its lead or distinguish it among aircraft, Lua may request a signal flare by radio. A capable Mi-24 or Mi-8 lead receiving the request fires one signal flare and radios its color. The wingman can see the flare when line of sight and weather permit. A matching observed flare helps locate or distinguish the lead. E1 still requires visual identification of the aircraft.
+- E7. If the wingman cannot find or distinguish its lead, Lua may request a signal flare over radio. On receipt, the Mi-24 or Mi-8 lead’s checked effector fires one player-visible flare in DCS and registers a matching simulated flare for Wingbrain. The lead radios its color. Each observer detects the simulated cue with eyes or binoculars when weather and line of sight permit. A matching sighting helps locate or distinguish the aircraft. E1 still applies.
 
 ## Plan check
 
-Goal Aligner · `6ebc1c1756ecd2df6531af8b8281ac26a965f675` · **CONCERNS** pending revision
+Goal Aligner · `2aa053ec2fc879c5a1c3002bc5c2ef03aafae662` · **CONCERNS** pending revision
 
-- E1, E5, E7. A private DCS identity match alone could resolve lookalikes automatically. Preserve ambiguity until the wingman has enough visual evidence. Test an obscured flare, a wrong color and an aircraft hidden behind a visible flare.
-- E2, E4, E7. Keep requests bounded. Preserve ordinary recovery when unavailable. Mi-24P and Mi-8MT switch references document player cockpit controls. Verify AI execution, actual launch color and observability separately. [BL-B75](../../body-layer/ROADMAP/BL-B75.md) leaves DCS effect export open.
+- E1, E5, E7. Sections 1 and 3 preserve ambiguity until the aircraft is visually identified. A hidden aircraft can remain unseen behind a visible flare.
+- E4, E7. Section 3 and U7 need the player-visible DCS launch. Verify presentation separately. Detection works independently of DCS flare export. Keep requests bounded and verify one launch, one matching cue and consistent radio color across retries.
 
-Next action is evidence gathering and revised design for E7.
+Next action is to revise the effector design and recheck E7.
