@@ -16,13 +16,13 @@ The user chose Wingbrain-controlled formation first, including explicit Wingbrai
 - E4. The affected wingman’s Lua rules handle no-visual. Direct actions affect only that wingman. Commands to others require radio reception. E1 holds even if Lua fails.
 - E5. The user requires the same detection rules for lead visibility as for scanning, including line of sight. Only eyes and binoculars qualify.
 - E6. While still closing on One or Two, Four immediately flies to Three if Four sees and identifies Three. Once established with One or Two, Four stays in formation while Three is rejoining. Switch to Three when Three has actually joined and Four has visual contact with Three. No further player order is required.
-- E7. If the wingman cannot find or distinguish its lead, Lua may request a signal flare over radio. On receipt, the Mi-24 or Mi-8 lead’s checked effector fires one player-visible flare in DCS and registers a matching simulated flare for Wingbrain. The lead radios its color. Each observer detects the simulated cue with eyes or binoculars when weather and line of sight permit. A matching sighting helps locate or distinguish the aircraft. E1 still applies.
+- E7. If the wingman cannot find or distinguish its lead, Lua may request a signal flare over radio. On receipt, the Mi-24 or Mi-8 lead’s checked effector uses one color for the player-visible DCS flare, Wingbrain’s simulated cue and the radio report. Each observer detects the simulated cue with eyes or binoculars when weather and line of sight permit. For the active request, match the color seen to the color heard. E1 still applies.
 
 ## Plan check
 
-Goal Aligner · `2aa053ec2fc879c5a1c3002bc5c2ef03aafae662` · **CONCERNS** pending revision
+Goal Aligner · `4bbd4a3628495703e66d038b9924671beea8b80d` · **ALIGNED** for user review
 
-- E1, E5, E7. Sections 1 and 3 preserve ambiguity until the aircraft is visually identified. A hidden aircraft can remain unseen behind a visible flare.
-- E4, E7. Section 3 and U7 need the player-visible DCS launch. Verify presentation separately. Detection works independently of DCS flare export. Keep requests bounded and verify one launch, one matching cue and consistent radio color across retries.
+- E1, E5, E7. Sections 1 and 3 preserve ambiguity among same-color cues and require an independent aircraft sighting. Detection uses the simulated flare without DCS export.
+- E2, E4, E7. Section 3 and U7 share one color across the launch, cue and report. Retries avoid duplicate launches. Position requests and fallback remain available. Section 2 honors U6.
 
-Next action is to revise the effector design and recheck E7.
+Next action is user review. The live DCS presentation check remains planned for player and AI leads.
