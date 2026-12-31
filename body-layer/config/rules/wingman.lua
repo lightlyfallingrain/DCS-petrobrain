@@ -13,6 +13,17 @@
 -- goes to it, and it speaks what the handler says. In "wingman-lost" the
 -- lines are Petrovich's and `wingman.*` goes to the remaining wingmen.
 
+-- Mission-local records, keyed by the flight number from param.wingman().
+local wingbrain_states = {}
+
+when.trigger("wingman-start", "wingman", function()
+  local number = param.wingman()
+  wingbrain_states[number] = {
+    number = number,
+    callsign = "Number " .. number,
+  }
+end)
+
 -- "speed <km/h>" -- the wingmen fly that indicated speed, heading and
 -- altitude kept. A value outside 1..2000 km/h reaches no wingman.
 when.speech("wingman_speed",
@@ -229,7 +240,11 @@ when.trigger("wingman-damaged", "wingman", function()
 end)
 
 when.trigger("wingman-lost", "wingman", function()
-  say("Number " .. param.wingman() .. " is down.")
+  local number = param.wingman()
+  local state = wingbrain_states[number]
+  wingbrain_states[number] = nil
+  local callsign = state and state.callsign or ("Number " .. number)
+  say(callsign .. " is down.")
 end)
 
 local function select_contact(s)
