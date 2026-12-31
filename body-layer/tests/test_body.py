@@ -728,6 +728,9 @@ class FakeConsoleAircraftClient:
             "received_wall_clock_s": 0.0,
         }
 
+    def post_screen_message(self, text: str) -> None:
+        pass
+
     def get_flight_roster_latest(self) -> dict[str, Any] | None:
         return None
 
@@ -5629,6 +5632,83 @@ def test_crew_text_poll_loop_resets_belief_on_mission_restart(
     assert runner.last_mission_start_sequence == 2
     assert runner.tasks.tasks == []
     assert crew_console.commands_handled == 0
+
+
+@pytest.mark.parametrize("mission_already_running", [False, True])
+def test_crew_text_announces_each_mission_and_its_active_wingbrains(
+    monkeypatch: pytest.MonkeyPatch, mission_already_running: bool
+) -> None:
+    aircraft = FakeConsoleAircraftClient(_console_telemetry_dict(), {"objects": []})
+    runner = ConsolePerceptionRunner(aircraft_client=aircraft)  # type: ignore[arg-type]
+    console = CrewConsole(store=runner.store, tasks=runner.tasks)
+    messages: list[str] = []
+    messages_by_poll: list[list[str]] = []
+    roster: dict[str, Any] | None = None
+
+    def flight_roster(sequence: int, *numbers: int) -> dict[str, Any]:
+        return {
+            "sequence": sequence,
+            "phase": "roster",
+            "members": [
+                {
+                    "unit_name": f"unit-{n}",
+                    "unit_type": "Mi-24P",
+                    "number": n,
+                    "human": n == 1,
+                }
+                for n in numbers
+            ],
+        }
+
+    states = [
+        (1, None),
+        (1, flight_roster(1, 4, 2, 1, 3)),
+        (1, flight_roster(1, 4, 2, 1, 3)),
+        (2, flight_roster(1, 4, 2, 1, 3)),  # stale roster from the old mission
+        (2, flight_roster(2, 1)),  # solo flight has no Wingbrain notice
+        (3, flight_roster(3, 1, 3)),
+    ]
+    expected = [
+        ["Petrobrain active"],
+        ["Wingbrain active for 2,3,4"],
+        [],
+        ["Petrobrain active"],
+        [],
+        ["Petrobrain active", "Wingbrain active for 3"],
+    ]
+    if not mission_already_running:
+        states.insert(0, (None, None))
+        expected.insert(0, [])
+
+    polls = iter(states)
+    aircraft.mission_start_sequence, roster = next(polls)
+
+    def advance(stop_event: threading.Event, *_: object, **__: object) -> float:
+        nonlocal roster
+        messages_by_poll.append(messages.copy())
+        messages.clear()
+        following = next(polls, None)
+        if following is None:
+            stop_event.set()
+        else:
+            aircraft.mission_start_sequence, roster = following
+        return 0.0
+
+    monkeypatch.setattr(aircraft, "get_flight_roster_latest", lambda: roster)
+    monkeypatch.setattr(aircraft, "post_screen_message", messages.append)
+    monkeypatch.setattr(body_module, "_wait_for_next_tick", advance)
+
+    _run_crew_text_poll_loop(
+        runner,
+        console,
+        aircraft,
+        None,
+        None,
+        1.0,
+        threading.Event(),  # type: ignore[arg-type]
+    )
+
+    assert messages_by_poll == expected
 
 
 def test_crew_text_poll_loop_switches_theatre_on_mission_restart(

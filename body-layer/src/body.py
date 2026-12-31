@@ -4300,6 +4300,13 @@ def _drain_briefing_ready(
         logger.warning("briefing link text not shown: %s", exc)
 
 
+def _show_startup_message(aircraft_client: AircraftLayerClient, text: str) -> None:
+    try:
+        aircraft_client.post_screen_message(text)
+    except AircraftLayerError as exc:
+        logger.warning("startup message %r not shown: %s", text, exc)
+
+
 def _maybe_start_mission_briefing(
     runner: ConsolePerceptionRunner,
     crew_console: CrewConsole | None,
@@ -7505,6 +7512,8 @@ def _run_crew_text_poll_loop(
     #: random id, since nothing here needs unguessability, only
     #: uniqueness within this process's lifetime.
     _next_atgm_request_id = itertools.count()
+    petrobrain_announced_mission: int | None = None
+    wingbrain_announced_mission: int | None = None
     if wingbrain_manager is None:
         wingbrain_manager = WingbrainManager(
             aircraft_client,
@@ -7594,6 +7603,11 @@ def _run_crew_text_poll_loop(
                             expected_area_log_base=expected_area_log_base,
                         )
                     )
+                mission = runner.last_mission_start_sequence
+                # A recovered or already-running mission also needs a notice.
+                if mission is not None and mission != petrobrain_announced_mission:
+                    petrobrain_announced_mission = mission
+                    _show_startup_message(aircraft_client, "Petrobrain active")
                 # One call per poll, unconditional on whether a mission
                 # (re)start fired this poll (the common case is "no," every
                 # poll of an already-running mission). A true no-op while
@@ -7643,19 +7657,26 @@ def _run_crew_text_poll_loop(
                 # `run_once` so they tick with the current mission and clock. Own
                 # guard: a wingbrain fault must never cost Petrovich's poll.
                 try:
-                    wingbrain_manager.poll(
-                        runner.last_mission_start_sequence,
-                        time.monotonic(),
-                        runner.last_t_sim,
+                    wingbrains_ready = wingbrain_manager.poll(
+                        mission, time.monotonic(), runner.last_t_sim
                     )
                 except Exception:
                     logger.warning("wingbrain poll failed (continuing)", exc_info=True)
+                else:
+                    if wingbrains_ready and mission != wingbrain_announced_mission:
+                        wingbrain_announced_mission = mission
+                        numbers = sorted(
+                            brain.number for brain in wingbrain_manager.wingbrains
+                        )
+                        _show_startup_message(
+                            aircraft_client,
+                            "Wingbrain active for " + ",".join(map(str, numbers)),
+                        )
                 if radio_worker is not None and wingman_radio is not None:
                     members = {
                         wingman.number: wingman
                         for wingman in wingbrain_manager.wingbrains
                     }
-                    mission = runner.last_mission_start_sequence
                     if automatic_status is not None:
                         automatic_status.observe(
                             mission,
