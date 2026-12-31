@@ -11,6 +11,7 @@ from typing import Any, Final, Protocol
 import tuning
 from aircraft_client import AircraftLayerError
 from perception.association import WorldObjectCandidate
+from perception.geometry import GeoPosition
 from perception.naked_eye_source import _resolve_los_by_unit_name
 from perception.source import OwnshipState
 from perception.wingman_source import Sightline
@@ -38,6 +39,12 @@ _Ray = tuple[float, float, float, float, float, float]
 _Identity = tuple[int, str | None, str, bool | None]
 
 
+@dataclass(frozen=True)
+class _Point:
+    key: int
+    position: GeoPosition
+
+
 class SightlineFeeds(Protocol):
     def get_wingman_sightlines_latest(self) -> dict[str, Any] | None: ...
 
@@ -50,7 +57,7 @@ class SightlineFeeds(Protocol):
 class _Key:
     observer: object
     own_identity: _Identity
-    target_identity: _Identity
+    target_identity: _Identity | _Point
 
 
 @dataclass(frozen=True)
@@ -139,7 +146,10 @@ class WingmanSightlines:
             for key, value in self._cache.items()
             if key.observer in active_set
             and key.own_identity in identities
-            and key.target_identity in identities
+            and (
+                isinstance(key.target_identity, _Point)
+                or key.target_identity in identities
+            )
             and _fresh(t_sim, value[0])
         }
 
@@ -168,7 +178,10 @@ class WingmanSightlines:
                 if request is not None
                 and request.key.observer in active_set
                 and request.key.own_identity in identities
-                and request.key.target_identity in identities
+                and (
+                    isinstance(request.key.target_identity, _Point)
+                    or request.key.target_identity in identities
+                )
                 and _fresh(t_sim, request.t_sim)
                 else None
                 for request in batch.requests
@@ -220,12 +233,62 @@ class WingmanSightlines:
         own_object_id: int,
         candidate: WorldObjectCandidate,
         deferred_at: float | None,
+        *,
+        independent: bool = False,
     ) -> Sightline:
         own_identity = self._identities.get(own_object_id)
         target_identity = self._identities.get(candidate.object_id)
         if own_identity is None or target_identity is None:
             return Sightline.UNKNOWN
         key = _Key(observer, own_identity, target_identity)
+        shared = None
+        player = self._player
+        if (
+            not independent
+            and player is not None
+            and math.dist(
+                (ownship.x, ownship.z, ownship.alt_m),
+                (player.x, player.z, player.alt_m),
+            )
+            <= PLAYER_SHARE_RADIUS_M
+        ):
+            shared = self._player_verdicts.get(candidate.object_id)
+        return self._check(
+            key,
+            ownship,
+            GeoPosition(candidate.x, candidate.z, candidate.alt_m),
+            deferred_at,
+            shared,
+        )
+
+    def check_point(
+        self,
+        observer: object,
+        ownship: OwnshipState,
+        own_object_id: int,
+        point_key: int,
+        point: GeoPosition,
+        deferred_at: float | None,
+    ) -> Sightline:
+        own_identity = self._identities.get(own_object_id)
+        if own_identity is None:
+            return Sightline.UNKNOWN
+        return self._check(
+            _Key(observer, own_identity, _Point(point_key, point)),
+            ownship,
+            point,
+            deferred_at,
+            None,
+        )
+
+    def _check(
+        self,
+        key: _Key,
+        ownship: OwnshipState,
+        point: GeoPosition,
+        deferred_at: float | None,
+        shared: bool | None,
+    ) -> Sightline:
         cached = self._cache.get(key)
         batch = self._batch
         waiting = batch is not None and any(
@@ -241,30 +304,21 @@ class WingmanSightlines:
             and (cached is None or cached[0] != deferred_at)
         ):
             return Sightline.UNKNOWN
-        player = self._player
-        if (
-            player is not None
-            and math.dist(
-                (ownship.x, ownship.z, ownship.alt_m),
-                (player.x, player.z, player.alt_m),
-            )
-            <= PLAYER_SHARE_RADIUS_M
-        ):
-            shared = self._player_verdicts.get(candidate.object_id)
-            if shared is not None:
-                return Sightline.CLEAR if shared else Sightline.BLOCKED
+        if shared is not None:
+            return Sightline.CLEAR if shared else Sightline.BLOCKED
         if cached is not None:
             return cached[1]
         if waiting:
             return Sightline.WAITING if deferred_at is not None else Sightline.UNKNOWN
+        observer = key.observer
         if deferred_at is None and self._remaining.get(observer, 0) > 0:
             ray: _Ray = (
                 ownship.x,
                 ownship.z,
                 ownship.alt_m,
-                candidate.x,
-                candidate.z,
-                candidate.alt_m,
+                point.x,
+                point.z,
+                point.alt_m,
             )
             if all(-2_000_000 <= value <= 2_000_000 for value in ray):
                 self._remaining[observer] -= 1
