@@ -20,4 +20,12 @@ Players can rely on who heard a transmission to predict who responds, acts or le
 - E6. `RadioClient.poll` discards every wingman sender. Exercise actual peer data delivery and exclusion of an untuned peer. Speech-only acknowledgments should never become executable commands or cause reply loops.
 - E7. `service.py` distinguishes the player from Petrovich. `radio_replies.py` and `contact_radio.py` tie continuations to local playback. Test muted/off-frequency player reception with successful radio readback, retuning and contact handling, while preserving ordering and rejecting failed transmissions.
 
-No unresolved user decision. Next action is to revise architecture for E5–E7 and verify split-frequency cases.
+## Plan check
+
+Goal Aligner reviewed `f279103a803bbea33987ac21f361dc3f99989a6d`. **ALIGNED.**
+
+- E5. Steps 1–4 cover debug and Lua admission, whole-flight effects, and retention of an unheard partner's prior orders. Verify pending actions survive unrelated transmissions on another frequency.
+- E6. Trusted peer origins, own tuning and recipient checks support peer commands even when the player is elsewhere. Speech-only replies cannot trigger a command.
+- E7. Step 5 preserves audible sequencing and lets accepted readbacks continue after muted, interrupted or missing local playback. Test failed radio submission separately.
+
+No unresolved user decision. Proceed to implementation.
