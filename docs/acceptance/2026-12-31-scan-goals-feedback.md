@@ -7,11 +7,12 @@ The user wants Lua rules to choose scan goals and the checked Python API and DCS
 | O’clock | Left and right azimuth limits relative to aircraft boresight |
 | Left, right, ahead | Left and right azimuth limits relative to aircraft boresight |
 | North, northeast and other compass directions | Left and right compass limits in a world frame |
+| Numeric bearing | World-relative azimuth limits one clock sector wide, centered on the exact bearing |
 | Boresight | HUD-relative azimuth and vertical limits |
 | Mark | Ground point and scan radius |
 
 The [shipped scan rules](../../body-layer/config/rules/scans.lua) currently pass directional labels to Python. Mark scan already resolves the ground point and default radius in Lua before calling the point-scan action. Existing compass scans keep their world direction as the aircraft turns, and a numeric bearing command currently selects the nearest named compass sector.
 
-## Open decision
+## Confirmed decision
 
-Confirm whether a numeric “scan bearing 320” still selects the nearest named compass sector or centers its world-relative sweep on exactly 320°.
+**U1 Answered.** “Scan bearing 320” requests a 30° world-relative sweep from 305° to 335°, centered on 320°. Apply the same width around other numeric bearings, wrapping through north as needed.
