@@ -2,13 +2,13 @@
 
 ## Goal check
 
-Goal Aligner · `f4758b6140e459d08f961fa7ce84ee2c62cbe6e2` · **ALIGNED** for revised planning
+Goal Aligner · `6ebc1c1756ecd2df6531af8b8281ac26a965f675` · **ALIGNED** for revised planning
 
 The player should see wingmen search, ask for help identifying their lead and rejoin believably.
 
 ### Accepted scope and roadmap expectations
 
-The user chose Wingbrain-controlled formation first, including explicit Wingbrain assignments across modes. WB-B11’s native comparison and permanent default remain open.
+The user chose Wingbrain-controlled formation first, including explicit Wingbrain assignments across modes. U6 is accepted. Hand control back to DCS when Wingbrain shuts down or the command bridge expires.
 
 - E1. Formation and rejoin require the follower’s own visual identification of its lead. On loss, turn toward the expected position. Resume on reacquisition.
 - E2. If the search fails, request the lead’s location. Three answers Four. Petrovich answers for One to Two, Three or a reassigned Four. The requester acknowledges and flies toward the reported position. Four switches to One after a bounded search and an unanswered request to Three. Four’s receipt determines success independently of player playback.
@@ -20,10 +20,9 @@ The user chose Wingbrain-controlled formation first, including explicit Wingbrai
 
 ## Plan check
 
-Goal Aligner · `f4758b6140e459d08f961fa7ce84ee2c62cbe6e2` · **CONCERNS** pending revision
+Goal Aligner · `6ebc1c1756ecd2df6531af8b8281ac26a965f675` · **CONCERNS** pending revision
 
 - E1, E5, E7. A private DCS identity match alone could resolve lookalikes automatically. Preserve ambiguity until the wingman has enough visual evidence. Test an obscured flare, a wrong color and an aircraft hidden behind a visible flare.
 - E2, E4, E7. Keep requests bounded. Preserve ordinary recovery when unavailable. Mi-24P and Mi-8MT switch references document player cockpit controls. Verify AI execution, actual launch color and observability separately. [BL-B75](../../body-layer/ROADMAP/BL-B75.md) leaves DCS effect export open.
-- U6 proposes release to DCS on bridge expiry or shutdown, ending Wingbrain’s visual enforcement.
 
 Next action is evidence gathering and revised design for E7.
