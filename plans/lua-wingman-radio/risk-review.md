@@ -1,0 +1,8 @@
+# Lua wingman radio commands
+
+Performance and Security reviewed `06de2b3cf57b1112435ac96e805764028c501c55`. **APPROVED**.
+
+- **Performance approved.** No new idle polling or background work. Live commands add slot validation, bounded recipient bookkeeping and the existing Lua instruction and trigger budgets. A probe made 100 formation calls from one rule and observed one native attempt even on failure. Native formation still sends synchronously on the crew poll, now with the shared Lua runtime held for the call. A concurrent cockpit rule waited 101 ms while the test held the callback for 100 ms. This affects concurrent Lua dispatch during an explicit native formation request and is bounded by the existing local transport behavior, with a default two-second socket timeout.
+- **Security approved.** The action wrapper exposes typed preset inputs and primitive results. The handler-local capability scope holds the callbacks and restores the previous context on exit. Delayed events create a fresh scope. Wire slots are checked before Lua integer conversion. Formation enforces live recipient coverage and valid presets. Retune resolves a mission preset and runs only for an authorized member after a successful old-frequency send, through the existing reply and worker checks. No transport endpoints or dependencies changed.
+
+Independently passed 126 focused tests, including isolation across concurrent handlers, rejected oversized slots, delayed and failed retunes, current-member reply checks and native failure. The command map, decision ledger and whitespace checks passed. Verification was offline. Next action is independent definition-of-done verification.
