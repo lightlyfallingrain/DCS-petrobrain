@@ -368,6 +368,7 @@ local ONE_LAW_KEYS = {
     ground_slow_time_s = { 5.0, 20.0 },
     -- The start out of the hover; a profile without the value refuses it.
     hover_out_accel_mps2 = { 0.8, 3.0 },
+    run_out_accel_mps2 = { 1.0, 3.5 },
     k_slip_pedal = { 0.0, 0.03 },
     k_slip_pedal_p = { 0.0, 0.03 },
     -- The best-climb speed and the lift's span, each in its in-flight range.

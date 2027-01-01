@@ -1304,6 +1304,17 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         rpm_zero_pct = 94.0,
         best_climb_kmh = 120.0,
 
+        -- The start out of the hover as the user flies it: nose about -10
+        -- deg (g x tan), then -15 to -20 from about 25 km/h flown, which
+        -- the plan's speed leads by about 6; the fade is where the power
+        -- for it reaches the torque line.
+        hover_out_accel_mps2 = 1.7,
+        run_out_accel_mps2 = 3.0,
+        run_out_kmh = { 30.0, 40.0, 90.0, 130.0 },
+        -- At 3.0 m/s^2 he trails the plan by 2.5 m/s, where a lead of 3.0
+        -- already slows the plan's clock and holds the nose at -14.7.
+        lead_speed_mps = 4.0,
+
         -- The player cannot hold this aircraft steady by hand, so the
         -- hand-back is a last resort: over twice the turn bank.
         handback_bank_deg = 45.0,
