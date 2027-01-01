@@ -1339,7 +1339,7 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         speed_first_climb_mps = 1.0,
 
         -- The player cannot hold this aircraft steady by hand, so the
-        -- hand-back is a last resort: over twice the turn bank.
+        -- hand-back is a last resort: half as much again as the turn bank.
         handback_bank_deg = 45.0,
         handback_nose_deg = 30.0,
         -- The Mi-8's sink bound and speed key.

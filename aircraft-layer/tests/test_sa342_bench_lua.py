@@ -48,7 +48,7 @@ _LIMITS = _limits()
 def test_the_wire_limits_are_the_gazelles_own() -> None:
     assert _LIMITS == {
         "max_ias_kmh": 180.0,
-        "max_turn_bank_deg": 20.0,
+        "max_turn_bank_deg": 30.0,
         "retreating_blade_stall_ias_kmh": 210.0,
         "vrs_max_descent_mps": 3.0,
         "vrs_tight_max_descent_mps": 1.5,
@@ -512,8 +512,31 @@ end, 40.0, 10.0, settle_watch(function(p) return wrap(p.psi - target) end, funct
     _still(res)
     assert res["settle"] < 15.0, res
     assert res["past"] < 3.0, res
-    assert res["bank"] < 25.0, res
+    assert res["bank"] < 33.0, res
     assert res["dh"] < 10.0, res
+
+
+@_CELLS
+@_SPEEDS
+@pytest.mark.parametrize("turn", [90.0, -90.0])
+def test_a_90_degree_turn_uses_his_bank(
+    v_kmh: float, cells: float, turn: float
+) -> None:
+    res = _fly(
+        f"""
+local target
+fly({cells}, slowly({v_kmh}), function(p)
+    target = (p.psi + {turn}) % 360.0
+    return {{ heading_deg = target }}
+end, 45.0, 10.0, settle_watch(function(p) return wrap(p.psi - target) end, function() return 0.0 end,
+    3.0, {1.0 if turn > 0 else -1.0}))
+"""
+    )
+    assert 28.0 < res["bank"] < 33.0, res
+    assert res["settle"] < 22.0, res
+    assert res["past"] < 7.0, res
+    assert res["dh"] < 2.0, res
+    assert res["tq"] < 90.0, res
 
 
 @_CELLS
@@ -585,7 +608,7 @@ end, 40.0, 10.0, settle_watch(function(p) return wrap(T.nose_psi(p) - target) en
     )
     _still(res)
     assert res["settle"] < 20.0, res
-    assert res["bank"] < 25.0, res
+    assert res["bank"] < 33.0, res
 
 
 # ---- The torque line: a plant that needs three times the collective to climb, so the routine
@@ -827,7 +850,7 @@ def test_the_start_in_a_turn_or_a_climb(v_kmh: float, first: str, cells: float) 
     )
     assert res["t97"] < 30.0, res
     assert max(res["1_pedal"], res["2_pedal"]) < 0.85, res
-    assert res["2_bank"] < 25.0, res
+    assert res["2_bank"] < 33.0, res
 
 
 @_CELLS
