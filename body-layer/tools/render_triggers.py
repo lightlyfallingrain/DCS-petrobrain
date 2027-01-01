@@ -44,6 +44,20 @@ _CARDINALITY_LABEL = {
 }
 
 
+def render_table() -> str:
+    lines = [
+        "| Trigger | Fires when | Cardinality |",
+        "| --- | --- | --- |",
+    ]
+    for trigger in EffectorTrigger:
+        info = TRIGGER_INFO[trigger]
+        lines.append(
+            f"| `{trigger.value}` | {info.description} | "
+            f"{_CARDINALITY_LABEL[info.cardinality]} |"
+        )
+    return "\n".join(lines)
+
+
 def render_markdown() -> str:
     lines = [
         "# Effector-sequence triggers",
@@ -64,16 +78,9 @@ def render_markdown() -> str:
         "then again after a wait if another row needs a snapshot.",
         "See [Trigger rules and effector tables](../rules/README.md#trigger-rules-and-effector-tables).",
         "",
-        "| Trigger | Fires when | Cardinality |",
-        "| --- | --- | --- |",
+        render_table(),
     ]
-    for trigger in EffectorTrigger:
-        info = TRIGGER_INFO[trigger]
-        lines.append(
-            f"| `{trigger.value}` | {info.description} | "
-            f"{_CARDINALITY_LABEL[info.cardinality]} |"
-        )
-    return "\n".join(lines).rstrip() + "\n"
+    return "\n".join(lines) + "\n"
 
 
 def main() -> int:

@@ -25,19 +25,12 @@ Registers a spoken or brain-dispatched rule.
 
 Registers a handler for a built-in or custom trigger. Handlers run in filename order, then declaration order.
 
-- `trigger` — an exact name from the [effector trigger list](triggers.md), the [wingman trigger list](README.md#trigger-rules-and-effector-tables), `firing-events`, or a name declared with `trigger.register`.
+- `trigger` — an exact [built-in trigger](#built-in-triggers) name or a name declared with `trigger.register`.
 - `role` — `"pilot"` or `"copilot"` for Petrovich's current seat, `"any"` for either seat, or `"wingman"` for a wingman. Built-in wingman triggers require `"wingman"`. Custom triggers can use any of these roles.
-- `handler` — function called without arguments. For `firing-events`, the handler receives one Lua array of firing records.
+- `handler` — function called without arguments. For [`firing-events`](#firing-events), the handler receives one Lua array of firing records.
 - `options` — optional table with an aircraft list in `aircraft`.
 
 **Returns** No values.
-
-`firing-events` runs once per non-empty page read by the body layer. Each record has
-`initiator`, `initiator_class`, `initiator_position`, `target`, `target_class`,
-`target_position`, `start_time`, `end_time`, `weapon`, and `hit`. Positions use
-horizontal DCS coordinates `{x, y}`, and times are mission seconds. Unknown fields
-are `nil`. Pending records may appear in multiple reads. A false `hit` means no
-correlated hit has been observed. The payload is raw simulator telemetry.
 
 ### `trigger.register(name)`
 
@@ -55,6 +48,50 @@ Queues a custom trigger from inside a speech or trigger handler. After that hand
 - `delay_s` — optional finite, nonnegative simulation seconds. Omit it or pass zero for immediate delivery after the handler. A positive delay delivers on the first body-layer tick at or after the deadline, keeping the original actor and aircraft. If the simulation clock is unavailable, the delay starts on the first tick with simulation time. Pending events are cleared on mission reload or aircraft change. A full pending queue reports an action file error. If several events are due together, any remaining after the tick reaches its work limit stay queued for the next tick. Both overflow cases are logged to stdout.
 
 **Returns** No values.
+
+## Built-in triggers
+
+Bind these events with [`when.trigger`](#whentriggertrigger-role-handler--options).
+Use `pilot`, `copilot`, or `any` for cockpit and firing events. Use `wingman`
+for wingman events.
+
+### Cockpit events
+
+The [effector trigger catalog](triggers.md) describes the cockpit events and how
+often they fire.
+
+<!-- cockpit trigger table -->
+
+`cockpit-recovery-request` fires when the player hears a recovery radio message
+addressed to their aircraft. For a position request, the handler can call
+`wingman.recovery("respond")` for the aircraft Petrovich is aboard.
+
+### Wingman events
+
+Each event runs for the wingman it happened to. Use `param.wingman()` for
+that wingman’s flight number. A live wingman may use direct actions for its own
+aircraft. Use `radio.send_command` to send commands to other wingmen.
+
+| Trigger | Fires when |
+|---|---|
+| `wingman-start` | its wingbrain starts: at mission start, or when the wingman appears later |
+| `wingman-arrived` | it reaches a `wingman.fly_to` point, after switching to hold or rejoin; a command from the handler replaces that |
+| `wingman-damaged` | its damage level drops; at most once per `DAMAGED_COOLDOWN_S` (tuning, 30 s) |
+| `wingman-no-visual` | the wingman first needs to identify its assigned lead, or loses that visual contact |
+| `wingman-recovery-update` | the wingman receives a recovery radio message or fresh evidence permits a formation handoff |
+| `wingman-separated` | flying formation, it is farther than `SEPARATED_M` (tuning, 3 km) from you; again only after it came back within `REJOINED_M` (2 km) |
+| `wingman-target-destroyed` | the last live member of an engaged contact is gone and the wingman rejoins |
+| `wingman-target-lost` | a queued engagement or the next attack cannot resolve its contact |
+| `wingman-lost` | its unit is destroyed or removed during the mission. Petrovich speaks the lines and may command remaining wingmen through `radio.send_command` |
+
+### `firing-events`
+
+`firing-events` runs once per non-empty page read by the body layer. Each record has
+`initiator`, `initiator_class`, `initiator_position`, `target`, `target_class`,
+`target_position`, `start_time`, `end_time`, `weapon`, and `hit`. Positions use
+horizontal DCS coordinates `{x, y}`, and times are mission seconds. Unknown fields
+are `nil`. Pending records may appear in multiple reads. A false `hit` means no
+correlated hit has been observed. The payload is raw simulator telemetry.
 
 ## Speech helpers
 
