@@ -686,3 +686,32 @@ def test_without_the_switch_nothing_of_it_is_read_or_written() -> None:
         "nil",
     ]
     assert not any("ap_master" in row for row in _trace(out))
+
+
+def test_the_refused_take_reaches_the_request_as_precondition() -> None:
+    """Through the real `flight_desired.lua`: a take command, the wait, the refusal's ack."""
+    exported = "\n".join(f"_G.{name} = {name}" for name in fc._CORE_HELPERS)
+    desired_lua = (fc._PETROBRAIN_DIR / "flight_desired.lua").as_posix()
+    out = fc._run(
+        _FIXTURE
+        + _TAKE
+        + _AP
+        + exported
+        + f"""
+_G.debug_log = debug_log
+_G.flight_control = flight_control
+flight_desired = dofile("{desired_lua}")
+AP_STUCK = true
+flight_desired.reset(1)
+flight_desired.handle_flight_command('{{"op":"flight","epoch":1,"seq":1,"until":9,"kind":"take"}}', T)
+for _ = 1, 50 do
+    frames(0.02)
+    flight_desired.tick(T)
+end
+flight_desired.push_flight_desired_state(T)
+print(sent_lines[#sent_lines])
+"""
+    )
+    assert _ap_writes(out) == [(0.02, 0), (0.52, 1)]
+    assert "precondition" in out[-1], out[-1]
+    assert fc._field(out[-1], "fd_mode") == "off"
