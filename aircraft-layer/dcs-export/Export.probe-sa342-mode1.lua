@@ -14,16 +14,16 @@ and the climb step backs the collective off itself at the first sign of a sag.
 
 TWO PARTS. A hot start on the ground flies both in one mission; an air start flies only the second.
   GROUND, engines and rotor running: writes each axis command (2013 pitch, 2014 roll, 2015 pedals,
-    2087 collective) at a few small levels. For each level it reads every argument 0-600, not only
-    the candidates (gauge args 74/71/266/104, commented out in mainpanel_init.lua; the named
-    per-seat set 412/413/414/411 pilot and 408/409/410/407 copilot), and keeps whichever argument(s)
-    moved with the command; then fits arg = k * command + b to each. Then the camera position in
-    both seats.
+    2087 collective; for the first three 2001 to 2003 when those move nothing) at a few small levels.
+    At each level it reads every argument 0-600 and fits arg = k * command + b to all that moved. The
+    named candidates win (gauge args 74/71/266/104, commented out in mainpanel_init.lua; the per-seat
+    set 412/413/414/411 pilot and 408/409/410/407 copilot), then the best other argument. Then the
+    camera position in both seats.
   AIR, with the PA master/pitch/roll/yaw channels OFF (as Mode 1 will fly): the player holds level
     flight, then induces sideslip for the ball sign, then holds level at a few speeds, then the
     probe nudges whichever control was confirmed to move (an axis with no confirmed argument is
     skipped -- too unsafe to write blind), then one climb where the probe itself raises the
-    collective and watches the rotor.
+    collective and watches the rotor and the torque.
 
 OUTCOMES   yes: an axis's command moves a readable argument, fits a line, and nudges show a response
            no: an axis's command moved no readable argument in the wide scan -- the air nudge for
@@ -36,14 +36,14 @@ CONTROL    the SA342 Gyro Test Switch (device 7 AUTOPILOT panel, cockpit arg 198
            the standby gyro only, no flight effect): click it ON then OFF again within 1.5 s to skip
            a step; click it ON and leave it ON past 1.5 s to stop the probe (then switch it back
            off). Every write ends by itself on finish, stop, error, skip and guard, and the climb
-           step lowers the collective itself if the rotor sags.
+           step lowers the collective itself if the rotor sags or the torque nears 100 %.
+           The switch has a cover (arg 197): open it before the flight.
 LOG        Saved Games\DCS\Logs\petrobrain-probe-sa342-mode1.log
 ]]
 
 local TOPIC = "sa342-mode1"
 local LOG_PATH = lfs.writedir() .. "Logs\\petrobrain-probe-" .. TOPIC .. ".log"
 local MESSAGE_PORT = 7809
-local DEBUG = false -- true also logs every wide-scan argument that did NOT move, not only the ones that did
 
 -- Control: SA342 Gyro Test Switch, device 7 (AUTOPILOT), cmd 3015, arg 198 -- a latching 0/1
 -- tumbler with no flight effect (switch-reference.md). It does not spring back, so the probe times
@@ -57,6 +57,8 @@ local FLUSH_S = 2.0
 local AXES = { "pitch", "roll", "pedals", "collective" }
 -- Saved-binding axis commands (BL-22 roadmap "Mode 1 commands").
 local CMD = { pitch = 2013, roll = 2014, pedals = 2015, collective = 2087 }
+-- The module calls 2013-2015 "Delta" commands; the common axis commands are tried if they move nothing.
+local OTHER_CMD = { pitch = 2001, roll = 2002, pedals = 2003 }
 -- Unproven (BL-22 roadmap "Known gaps"; gauge table B.2/B.3): the gauge args are commented out in
 -- mainpanel_init.lua, the per-seat set is named in arg_int.lua but read by no shipped cockpit script.
 local CANDIDATES = {
@@ -71,16 +73,17 @@ local TRIM_ARGS = { pitch_trim_p = 399, roll_trim_p = 431, pitch_trim_c = 436, r
     pedal_trim_p = 448, pedal_trim_c = 449 }
 
 local SCAN_MIN, SCAN_MAX, SCAN_EPS = 0, 600, 0.01
+-- Instruments that may follow a control without being one: never taken as a control's position.
+local NOT_A_CONTROL = { [14] = true, [15] = true, [16] = true, [20] = true, [24] = true, [26] = true,
+    [27] = true, [28] = true, [37] = true, [38] = true, [39] = true, [51] = true, [52] = true, [135] = true }
 
 local ARG_BALL = 20
 local ARG_ROTOR, ARG_TURBINE, ARG_TORQUE = 52, 135, 16
--- Which lamp is the low-rotor-rpm warning is not known from the module: TA_LIM (12, alarm panel
--- "limiter") and Voyant_ALARME (303, master alarm) are the candidates. The climb backs off when
--- either comes on (off -> on during the climb, so a lamp already lit at its start does not count).
--- The whole alarm panel (1-13), torque limit lamp (17) and master alarm are logged every sample, so
--- the flight shows which one follows the rotor.
-local ROTOR_LAMP_CANDIDATES = { 12, 303 }
-local LOGGED_LAMPS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17, 303 }
+-- RLT (301) is lit below 41500 turbine rpm (flight manual), about 369 rotor rpm as the two turn together
+-- (43500 and 387 regulated): the likely low-rpm lamp. The climb backs off when it comes on. LIM (12) is
+-- not simulated and the alarm lamp (303) means turbine overspeed; the whole panel is logged regardless.
+local ARG_RLT, ARG_TORQUE_LAMP = 301, 17
+local LOGGED_LAMPS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17, 300, 301, 302, 303, 320, 321 }
 local ARG_PA = { master = 31, pitch = 32, roll = 33, yaw = 34, mode = 35, trim = 60, fault = 8 }
 
 -- Piecewise calibration, physical value <-> gauge argument (2026-12-30 gauge table). The probe only
@@ -92,12 +95,13 @@ local TURBINE_ARG = { 0.095, 0.181, 0.263, 0.346, 0.424, 0.505, 0.572, 0.665, 0.
 local TORQUE_PCT = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110 }
 local TORQUE_ARG = { 0.085, 0.172, 0.253, 0.326, 0.395, 0.466, 0.537, 0.607, 0.676, 0.746, 0.826, 0.908 }
 
--- 387 rpm is taken as nominal (the gauge table's calibration point between 361.05 and 400). The
--- climb backs off below 361.05 rpm (93 %), the next calibration point down; any air stage stops
--- below 340 rpm (88 %, the Mi-8's manual minimum). Probe thresholds, not Mode 1 design values.
+-- 387 rpm is the regulated speed (flight manual). The climb backs off below 361 rpm (93 %); any air
+-- stage stops below 340 rpm (88 %, the Mi-8 manual's minimum). Probe thresholds, not Mode 1 values.
 local ROTOR_WARN_RPM = 361
 local ROTOR_ABORT_RPM = 340
 local ROTOR_RECOVER_MARGIN = 20
+-- The torque lamp blinks at 95 % and the engine breaks after 8 to 12 s at 100 % (flight manual).
+local TORQUE_BACK_OFF_PCT = 92
 
 -- Ground sweep: small levels with the rotor turning, as the Mi-8's (2026-12-29), the collective
 -- kept to its lower third until the real bottom end is known -- lighter, so an even smaller margin
@@ -107,7 +111,8 @@ local LEVELS = {
     collective = { 0.0, 0.15, 0.3, 0.15, 0.0 },
 }
 local LEVEL_S, READ_S = 1.5, 0.3
-local FIT_MIN_SLOPE, FIT_MAX_ERROR = 0.2, 0.02
+local RUNAWAY_ARG, TORQUE_RISE_PCT = 0.35, 8
+local FIT_MIN_SLOPE, FIT_MAX_ERROR, FOUND_MAX_ERROR = 0.2, 0.02, 0.005
 local COLLECTIVE_BOTTOM_GUESS = 1.0
 local COLLECTIVE_DOWN_ARG, COLLECTIVE_WRONG_WAY_ARG, COLLECTIVE_MAX_ARG = 0.05, 0.08, 0.3
 local GROUND_LIFT_M, GROUND_TILT_DEG, GROUND_TURN_DEG = 0.4, 3, 5
@@ -121,7 +126,7 @@ local CATCH_MAX, OFFSET_MAX, CATCH_RATE_PER_S, MAX_TRIES = 0.15, 0.6, 3.0, 3
 local GUARD_BANK_DEG, GUARD_NOSE_DEG, GUARD_AGL_M, GUARD_IAS_KMH, GUARD_VS_MPS = 25, 12, 120, 35, 6
 local SETTLE_S, SETTLE_IAS_KMH, SETTLE_VS_MPS, SETTLE_BANK_DEG = 3.0, 8, 1.2, 6
 
-local CLIMB_TARGET_ARG = 0.7
+local CLIMB_TARGET_ARG, CLIMB_RAISE_PER_S = 0.7, 0.1
 local CLIMB_WATCH_S, CLIMB_RECOVER_TIMEOUT_S = 8.0, 15.0
 
 local logFile, messageSocket
@@ -255,7 +260,7 @@ end
 
 local function bestFit(axis)
     local f = fit[axis]
-    return f and (f.gauge or f.pilot or f.copilot)
+    return f and (f.gauge or f.pilot or f.copilot or f.found)
 end
 
 local function sample(now)
@@ -311,6 +316,9 @@ local function stopWriting()
     if collectiveWritten then
         collectiveWritten = false
         LoSetCommand(CMD.collective, collectiveBottom)
+    elseif state and state.collectiveBefore then
+        LoSetCommand(CMD.collective, state.collectiveBefore)
+        state.collectiveBefore = nil
     end
     if state then
         state.writeAxis, state.written, state.phase = nil, nil, nil
@@ -321,9 +329,18 @@ end
 
 local finish
 
+-- Which of the collective's named arguments works is not known yet: the highest counts.
+local function leverArg()
+    local lever = 0
+    for _, arg in pairs(CANDIDATES.collective) do
+        lever = math.max(lever, readArg(arg) or 0)
+    end
+    return lever
+end
+
 local function groundReason()
     local f = flight()
-    local lever = readArg(CANDIDATES.collective.gauge)
+    local lever = leverArg()
     if not (f.agl and f.nose and f.bank and f.yaw) then
         return "no flight data"
     elseif f.agl - ground.agl > GROUND_LIFT_M then
@@ -332,8 +349,73 @@ local function groundReason()
         return "the aircraft tilted"
     elseif math.abs((f.yaw - ground.yaw + 180) % 360 - 180) > GROUND_TURN_DEG then
         return "the aircraft turned"
-    elseif lever and lever > COLLECTIVE_MAX_ARG then
+    elseif lever > COLLECTIVE_MAX_ARG then
         return "collective too high"
+    end
+    return nil
+end
+
+local function fitArg(arg)
+    local n, sx, sy, sxx, sxy = #state.commands, 0, 0, 0, 0
+    for i, command in ipairs(state.commands) do
+        local y = state.scans[i] and state.scans[i][arg]
+        if not y then
+            return nil
+        end
+        sx, sy, sxx, sxy = sx + command, sy + y, sxx + command * command, sxy + command * y
+    end
+    local d = n * sxx - sx * sx
+    if d <= 0 then
+        return nil
+    end
+    local k = (n * sxy - sx * sy) / d
+    local b, worst = (sy - k * sx) / n, 0
+    for i, command in ipairs(state.commands) do
+        worst = math.max(worst, math.abs(state.scans[i][arg] - k * command - b))
+    end
+    return k, b, worst
+end
+
+local function roleOf(axis, arg)
+    for role, candidate in pairs(CANDIDATES[axis]) do
+        if candidate == arg then
+            return role
+        end
+    end
+    return "found"
+end
+
+local function evaluate(axis)
+    local kept = {}
+    for arg = SCAN_MIN, SCAN_MAX do
+        local role, lowest, highest, values = roleOf(axis, arg), math.huge, -math.huge, {}
+        for i in ipairs(state.commands) do
+            local y = state.scans[i] and state.scans[i][arg]
+            values[i] = num(y)
+            lowest, highest = math.min(lowest, y or lowest), math.max(highest, y or highest)
+        end
+        if role ~= "found" or highest - lowest >= SCAN_EPS then
+            local k, b, worst = fitArg(arg)
+            local good = k and math.abs(k) >= FIT_MIN_SLOPE
+                and worst <= (role == "found" and FOUND_MAX_ERROR or FIT_MAX_ERROR)
+                and not (role == "found" and NOT_A_CONTROL[arg])
+            logLine(string.format("FIT %s %s(%d) cmd=%d k=%s b=%s worst=%s %s values=%s", axis, role, arg,
+                CMD[axis], num(k), num(b), num(worst), good and "ok" or "no", table.concat(values, ",")))
+            if good and not (kept[role] and kept[role].worst <= worst) then
+                kept[role] = { arg = arg, k = k, b = b, worst = worst }
+            end
+        end
+    end
+    return next(kept) and kept or nil
+end
+
+-- A command that adds up instead of setting a position would run the control to its stop.
+local function runaway(axis)
+    for _, arg in pairs(CANDIDATES[axis]) do
+        local base, value = state.scanBase[arg], readArg(arg)
+        if base and value and math.abs(value - base) > RUNAWAY_ARG then
+            return arg
+        end
     end
     return nil
 end
@@ -342,66 +424,35 @@ local function sweep(axis)
     return function(now, t)
         local levels = LEVELS[axis]
         ground = ground or flight()
-        local cands = CANDIDATES[axis]
-        if t < 0.02 and not state.scanBase then
-            state.scanBase = wideScan()
+        if not state.scanBase then
+            state.scanBase, state.torqueBase = wideScan(), torquePct() or 0
+            logLine("SWEEP " .. axis .. " cmd=" .. CMD[axis])
         end
-        local leverCand = readArg(cands.gauge)
-        if axis == "collective" and collectiveWritten and not state.flipped and t < 1.0
-            and leverCand and leverCand > COLLECTIVE_WRONG_WAY_ARG then
+        local reason = not (state.flipped and t < 1.0) and groundReason()
+        if axis == "collective" and collectiveWritten and not state.flipped and (reason == "the aircraft lifted"
+            or (t < 1.0 and (leverArg() > COLLECTIVE_WRONG_WAY_ARG
+                or (torquePct() or 0) - state.torqueBase > TORQUE_RISE_PCT))) then
             state.flipped, collectiveBottom = true, -collectiveBottom
             write("collective", collectiveBottom)
             logLine("COLLECTIVE bottom is command " .. num(collectiveBottom))
-            return false
+            if not reason or t < 1.0 then
+                return false
+            end
         end
-        local reason = not (state.flipped and t < 1.0) and groundReason()
         if reason then
             finish("stopped: " .. reason .. ". You have the controls")
             return false
         end
+        local away = axis ~= "collective" and runaway(axis)
+        if away then
+            logLine(string.format("RUNAWAY %s cmd=%d arg=%d value=%s", axis, CMD[axis], away, num(readArg(away))))
+            write(axis, 0.0)
+            show(axis .. ": moved too far, not measured", 4)
+            return true
+        end
         local i = math.floor(t / LEVEL_S) + 1
         if i > #levels then
-            for role, arg in pairs(cands) do
-                local n, sx, sy, sxx, sxy = 0, 0, 0, 0, 0
-                for j, level in ipairs(levels) do
-                    local r = state.reads[role] and state.reads[role][j]
-                    local cmdLevel = state.commands[j] or level
-                    if r and r.n > 0 then
-                        local y = r.sum / r.n
-                        logLine(string.format("SWEEP %s %s(%d) command=%.2f arg=%.5f", axis, role, arg, cmdLevel, y))
-                        n, sx, sy = n + 1, sx + cmdLevel, sy + y
-                        sxx, sxy = sxx + cmdLevel * cmdLevel, sxy + cmdLevel * y
-                    end
-                end
-                local d = n * sxx - sx * sx
-                if n == #levels and d > 0 then
-                    local k = (n * sxy - sx * sy) / d
-                    local b = (sy - k * sx) / n
-                    local worst = 0
-                    for j in ipairs(levels) do
-                        local cmdLevel = state.commands[j]
-                        worst = math.max(worst, math.abs(state.reads[role][j].sum / state.reads[role][j].n - k * cmdLevel - b))
-                    end
-                    local good = math.abs(k) >= FIT_MIN_SLOPE and worst <= FIT_MAX_ERROR
-                    logLine(string.format("FIT %s %s(%d) k=%.5f b=%.5f worst=%.5f %s", axis, role, arg, k, b, worst,
-                        good and "ok" or "NOT SETTLED"))
-                    if good then
-                        fit[axis] = fit[axis] or {}
-                        fit[axis][role] = { arg = arg, k = k, b = b }
-                    end
-                end
-            end
-            local after = wideScan()
-            if state.scanBase then
-                for n = SCAN_MIN, SCAN_MAX do
-                    local a, c = state.scanBase[n], after[n]
-                    if a and c and math.abs(c - a) >= SCAN_EPS then
-                        logLine(string.format("WIDESCAN %s arg=%d base=%.5f end=%.5f diff=%.5f", axis, n, a, c, c - a))
-                    elseif DEBUG and a and c then
-                        logLine(string.format("WIDESCAN %s arg=%d unchanged %.5f", axis, n, a))
-                    end
-                end
-            end
+            fit[axis] = evaluate(axis)
             show(axis .. (fit[axis] and ": measured" or ": no argument followed"), 4)
             return true
         end
@@ -412,19 +463,32 @@ local function sweep(axis)
         end
         state.commands[i] = command
         write(axis, command)
-        if t - (i - 1) * LEVEL_S >= LEVEL_S - READ_S then
-            for role, arg in pairs(cands) do
-                local value = readArg(arg)
-                if value then
-                    state.reads[role] = state.reads[role] or {}
-                    state.reads[role][i] = state.reads[role][i] or { sum = 0, n = 0 }
-                    state.reads[role][i].sum = state.reads[role][i].sum + value
-                    state.reads[role][i].n = state.reads[role][i].n + 1
-                end
-            end
+        if not state.scans[i] and t - (i - 1) * LEVEL_S >= LEVEL_S - READ_S then
+            state.scans[i] = wideScan()
         end
         return false
     end
+end
+
+local function sweepOther(axis)
+    local run = sweep(axis)
+    return { name = "SWEEP_" .. string.upper(axis) .. "_OTHER", unless = axis,
+        text = axis .. ": trying another command. Hands and feet off",
+        run = function(now, t)
+            if not state.firstCmd then
+                state.firstCmd, CMD[axis] = CMD[axis], OTHER_CMD[axis]
+            end
+            -- The first command may have left the control displaced: centre it before measuring.
+            if t < 1.0 then
+                write(axis, 0.0)
+                return false
+            end
+            local done = run(now, t - 1.0)
+            if done and not fit[axis] then
+                CMD[axis] = state.firstCmd
+            end
+            return done
+        end }
 end
 
 local function heldFor(now, ok, seconds)
@@ -437,8 +501,7 @@ local function heldFor(now, ok, seconds)
 end
 
 local function ready(now)
-    local lever = readArg(CANDIDATES.collective.gauge)
-    local down = lever == nil or lever <= COLLECTIVE_DOWN_ARG
+    local down = leverArg() <= COLLECTIVE_DOWN_ARG
     if not down and now >= (state.hintAt or 0) then
         state.hintAt = now + 10
         show("waiting: lower the collective fully", 10)
@@ -464,11 +527,14 @@ end
 
 local GROUND = {
     { name = "HANDS_OFF", run = ready, must = true,
-        text = "wheel brake ON, PA master OFF, collective fully DOWN. Then hands and feet OFF: in 12 s the "
-            .. "probe moves the controls a little for a while" },
+        text = "parked, PA master OFF, gyro test switch cover OPEN, collective fully DOWN. "
+            .. "Then hands and feet OFF: in 12 s the probe moves the controls a little for a while" },
     { name = "SWEEP_PITCH", text = "stick moves forward and back a little. Hands off", run = sweep("pitch") },
+    sweepOther("pitch"),
     { name = "SWEEP_ROLL", text = "stick moves left and right a little. Hands off", run = sweep("roll") },
+    sweepOther("roll"),
     { name = "SWEEP_PEDALS", text = "pedals move a little. Feet off", run = sweep("pedals") },
+    sweepOther("pedals"),
     { name = "SWEEP_COLLECTIVE", text = "collective rises a little and goes back down. Hands off",
         run = sweep("collective") },
     { name = "SEAT_LEFT", text = "controls are yours. Sit in the PILOT seat (key 1), look ahead for 8 s",
@@ -571,8 +637,9 @@ local function nudge(axis, ias)
 end
 
 local function trim(label, ias)
-    return { name = "TRIM_" .. label, limit = 90,
-        text = (ias <= 5 and "hold a steady hover" or ("hold level at " .. ias .. " km/h")) .. " for 8 s",
+    return { name = "TRIM_" .. label, limit = 120,
+        text = (ias <= 5 and "slow down to a steady hover above 150 m" or ("hold level at " .. ias .. " km/h"))
+            .. " for 8 s",
         run = function(now, t)
             local f = flight()
             local minIas = ias <= 5 and 0 or GUARD_IAS_KMH
@@ -584,60 +651,58 @@ local function trim(label, ias)
         end }
 end
 
-local function climbRun(now, t)
+local function climbRun(now)
     local chosen = bestFit("collective")
     if not chosen then
         logLine("CLIMB skipped: no ground fit for collective")
         return true
     end
-    local f = flight()
-    if not state.climbing then
-        if not heldFor(now, levelAt(f, 150, 20) and not guardReason(f), SETTLE_S) then
+    local f, value = flight(), readArg(chosen.arg)
+    local function put(arg)
+        write("collective", (arg + (airOffset.collective or 0) - chosen.b) / chosen.k)
+    end
+    if not state.climbAt then
+        if not value or not heldFor(now, levelAt(f, 150, 20) and not guardReason(f), SETTLE_S) then
             return false
         end
-        state.climbing, state.base = true, readArg(chosen.arg) or chosen.b
-        state.lampsAtStart = {}
-        for _, arg in ipairs(ROTOR_LAMP_CANDIDATES) do
-            local v = readArg(arg)
-            state.lampsAtStart[arg] = v ~= nil and v > 0.5
-        end
-        write("collective", (CLIMB_TARGET_ARG - chosen.b) / chosen.k)
-        logLine("CLIMB raising collective toward arg " .. num(CLIMB_TARGET_ARG))
-        show("climbing: the probe holds the collective up for up to " .. CLIMB_WATCH_S .. " s, and backs off "
-            .. "itself if the rotor sags", 20)
+        state.climbAt, state.base, state.rltBefore = now, value, (readArg(ARG_RLT) or 0) > 0.5
+        put(value)
+        state.collectiveBefore = state.written
+        logLine("CLIMB raising collective from arg " .. num(value) .. " toward " .. num(CLIMB_TARGET_ARG))
+        show("climbing: the probe raises the collective, then lowers it again. Hold 150 km/h with the stick", 20)
         return false
     end
-    local rpm, lit = rotorRpm(), nil
-    for _, arg in ipairs(ROTOR_LAMP_CANDIDATES) do
-        local v = readArg(arg)
-        if v ~= nil and v > 0.5 and not state.lampsAtStart[arg] then
-            lit = arg
+    local rpm, torque = rotorRpm(), torquePct()
+    local rlt = (readArg(ARG_RLT) or 0) > 0.5 and not state.rltBefore
+    if not state.recoverAt then
+        local reason = (rpm and rpm < ROTOR_WARN_RPM and "rotor low") or (rlt and "RLT lamp on")
+            or (torque and torque > TORQUE_BACK_OFF_PCT and "torque high")
+            or ((readArg(ARG_TORQUE_LAMP) or 0) > 0.5 and "torque lamp on")
+            or (not (f.bank and f.nose) and "no flight data")
+            or (math.abs(f.bank) > GUARD_BANK_DEG and "bank") or (math.abs(f.nose) > GUARD_NOSE_DEG and "nose")
+        local since = now - state.climbAt
+        local target = math.max(state.base, math.min(CLIMB_TARGET_ARG, state.base + CLIMB_RAISE_PER_S * since))
+        if target >= CLIMB_TARGET_ARG or target == state.base then
+            state.topAt = state.topAt or now
         end
-    end
-    if not state.recovering then
-        if (rpm and rpm < ROTOR_WARN_RPM) or lit then
-            state.recovering, state.recoverAt = true, now
-            write("collective", (state.base - chosen.b) / chosen.k)
-            logLine(string.format("ROTOR_GUARD t=%.2f rotor_rpm=%s lamp_lit=%s -- lowering collective",
-                now, num(rpm), tostring(lit)))
-            show("rotor low: the probe is lowering the collective", 10)
+        if not reason and not (state.topAt and now - state.topAt >= CLIMB_WATCH_S) then
+            put(target)
             return false
         end
-        if t >= CLIMB_WATCH_S then
-            stopWriting()
-            logLine(string.format("CLIMB done, no rotor sag seen in %.0f s", CLIMB_WATCH_S))
-            return true
-        end
+        state.recoverAt = now
+        put(state.base)
+        logLine(string.format("CLIMB lowering: %s arg=%s rotor_rpm=%s torque_pct=%s rlt=%s", reason or "time",
+            num(value), num(rpm), num(torque), tostring(rlt)))
+        show("lowering the collective (" .. (reason or "done") .. ")", 6)
         return false
     end
-    if rpm and rpm >= ROTOR_WARN_RPM + ROTOR_RECOVER_MARGIN and not lit then
-        logLine(string.format("ROTOR_GUARD recovered after %.2f s", now - state.recoverAt))
-        stopWriting()
+    if rpm and rpm >= ROTOR_WARN_RPM + ROTOR_RECOVER_MARGIN and not rlt then
+        logLine(string.format("CLIMB rotor at %s rpm %.2f s after lowering", num(rpm), now - state.recoverAt))
+        show("climb done, you have the controls", 6)
         return true
     end
     if now - state.recoverAt > CLIMB_RECOVER_TIMEOUT_S then
-        logLine("ROTOR_GUARD did not recover in time, stopping the probe")
-        finish("stopped: rotor did not recover, you have the controls")
+        finish("stopped: the rotor did not recover, you have the controls")
     end
     return false
 end
@@ -659,7 +724,7 @@ local AIR = {
     { name = "SLIP_BALL", limit = 40,
         text = "gently push right pedal to hold a little sideslip for 5 s, centre it, then left pedal the same",
         run = function(now, t) return t >= 20 end },
-    trim("HOVER", 0), trim("50", 50), trim("100", 100), trim("150", 150), trim("200", 200),
+    trim("150", 150), trim("180", 180), trim("100", 100), trim("50", 50), trim("HOVER", 0),
 }
 local function addSpeed(ias)
     for _, axis in ipairs(AXES) do
@@ -668,11 +733,11 @@ local function addSpeed(ias)
             run = nudge(axis, ias) }
     end
 end
-addSpeed(150)
-addSpeed(200)
 addSpeed(100)
-AIR[#AIR + 1] = { name = "CLIMB", limit = 40, nudges = "collective",
-    text = "level around 150 km/h, above 300 m. The probe raises the collective and watches the rotor",
+addSpeed(150)
+addSpeed(180)
+AIR[#AIR + 1] = { name = "CLIMB", limit = 120, nudges = "collective",
+    text = "level around 150 km/h, above 300 m. The probe raises the collective and watches the rotor and torque",
     run = climbRun }
 
 -- ---- The run
@@ -688,9 +753,14 @@ function finish(text)
     end
 end
 
-local function enter(newIndex, now)
+local enter
+function enter(newIndex, now)
     index, stageAt = newIndex, now
     local stage = stages[index]
+    if stage and ((stage.unless and fit[stage.unless]) or (stage.nudges and not fit[stage.nudges])) then
+        logLine("SKIP " .. stage.name .. (stage.nudges and ": no ground fit" or ": not needed"))
+        return enter(index + 1, now)
+    end
     if stage == nil then
         if part == "ground" then
             local missing = {}
@@ -709,7 +779,7 @@ local function enter(newIndex, now)
         end
         return
     end
-    state = { name = stage.name, reads = {}, commands = {} }
+    state = { name = stage.name, scans = {}, commands = {} }
     logLine(string.format("STAGE t=%.2f %s", now, stage.name))
     show(string.format("%d/%d: %s", index, #stages, stage.text), stage.limit or 20)
 end
