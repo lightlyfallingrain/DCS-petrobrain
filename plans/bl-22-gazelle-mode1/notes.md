@@ -70,6 +70,7 @@ Until `PROFILES[type].one_law` exists a take is refused.
 - **Slowing down (2027-01-01):** *"Slowing down should use higher pitch angles, similar to acceleration
   but up."* Shown 14° and 16 to 17°: *"use firmer"* (3.0).
 - **Descent (2027-01-01):** *"Descend rate could be doubled"* (flown at 5 m/s).
+- **Verdict after flight 4 (2027-01-01):** *"I'm very satisfied with Petrobrain SA342 flight"*.
 - **How it flies (user):** light, small, nimble, responds fast, a bit underpowered. So shorter lags and
   higher bandwidths than either Mi.
 - Not asked, assumed from the Mi-8 (common code): entering the hover keeps a commanded barometric
