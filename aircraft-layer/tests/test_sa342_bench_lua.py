@@ -4,8 +4,8 @@
 
 DCS World video game add-on; nothing here controls real hardware.
 
-Finds gross faults only: the plant is built from the probe flight's rough fits, so no value is
-tuned to it. The yaw plant's numbers are not measured at all.
+Finds gross faults only: the plant is built from the probe flight's and the first flight's rough
+fits, so no value is tuned to it. Under 15 km/h nothing is measured.
 """
 
 from __future__ import annotations
@@ -235,7 +235,7 @@ def test_the_autopilot_goes_off_at_the_take_and_on_at_the_hand_back() -> None:
 
 #: `gazelle(v_kmh, cells, extra)` is a plant whose true effects are the measured ones, flown by a
 #: law whose own cells are `cells` times the truth. `PITCH`/`ROLL` in deg/s^2 and `LIFT` in
-#: m/s^2, each per 1.0 of command; the damping the probe fitted goes in as `settle` (the toy
+#: m/s^2, each per 1.0 of command; the damping the flights gave goes in as `settle` (the toy
 #: carries 2.5 /s of roll damping of its own). In the trace a control stands where it was
 #: commanded one 0.022 s sample later; the toy steps at 0.038 s. `torque` is the trace's map, with
 #: the longest lag the plan allows it.
@@ -251,7 +251,8 @@ T = dofile("{(_TESTS_DIR / "one_law_toy.lua").as_posix()}")
 LIMITS = {{}}
 for k, v in pairs(T.LIMITS) do LIMITS[k] = v end
 {"".join(f"LIMITS.{k} = {v}{chr(10)}" for k, v in _LIMITS.items())}
-PITCH, LIFT = 155.0, 4.0
+LIFT = 4.0
+PITCH = {{ {{ 100.0, 123.0 }}, {{ 120.0, 108.0 }}, {{ 150.0, 73.0 }} }}
 ROLL = {{ {{ 100.0, 596.0 }}, {{ 150.0, 573.0 }}, {{ 180.0, 355.0 }} }}
 RPM = {{ {{ -1.0, 100.3 }}, {{ -0.2, 99.5 }}, {{ 0.2, 98.2 }}, {{ 1.0, 97.0 }} }}
 function torque(extra)
@@ -269,8 +270,8 @@ function profile_at(cells)
 end
 function gazelle(v_kmh, extra)
     local o = {{ v_kmh = v_kmh, c = -0.2, h_m = 1000.0, limits = LIMITS, rpm_by_c = RPM,
-        true_gp_table = {{ {{ 0.0, PITCH }}, {{ 999.0, PITCH }} }}, true_gr_table = ROLL,
-        true_lift_cell = LIFT, settle = {{ d_p = -3.5, h_p = 0.0, d_r = -2.5, h_r = 0.0 }},
+        true_gp_table = PITCH, true_gr_table = ROLL,
+        true_lift_cell = LIFT, settle = {{ d_p = -1.2, h_p = 0.0, d_r = -2.5, h_r = 0.0 }},
         delay_s = 0.038, act_tau_s = 0.02, torque = torque() }}
     for k, v in pairs(extra or {{}}) do o[k] = v end
     return o
@@ -322,6 +323,66 @@ function settle_watch(value, target, tol, sign)
     end
 end
 function wrap(d) return (d + 180.0) % 360.0 - 180.0 end
+-- Under 100 km/h, off the probe flight's rough slow trims: right pedal and level collective by
+-- speed. Nothing was flown under 15 km/h, so the 0 rows are guesses.
+NEED_D = {{ {{ 0.0, 0.56 }}, {{ 30.0, 0.57 }}, {{ 46.0, 0.55 }}, {{ 60.0, 0.38 }}, {{ 73.0, 0.25 }},
+    {{ 88.0, 0.18 }}, {{ 100.0, 0.10 }}, {{ 120.0, 0.02 }}, {{ 150.0, -0.05 }} }}
+NEED_C = {{ {{ 0.0, 0.40 }}, {{ 21.0, 0.26 }}, {{ 30.0, 0.18 }}, {{ 38.0, 0.08 }}, {{ 50.0, -0.04 }},
+    {{ 80.0, -0.20 }}, {{ 120.0, -0.20 }}, {{ 150.0, -0.14 }} }}
+-- The slow plant; `slow` overrides its yaw numbers and wind. The pedal's effect is the probe's,
+-- the fin's from its pedal at 25 deg of slip either way (0.002 per deg).
+function slowly(v_kmh, slow)
+    local o = gazelle(v_kmh, {{ h_m = 500.0 }})
+    o.c = nil
+    o.slow = {{ stop = 1.0, n_d = 30.0, n_r = 0.6, kap = 0.28, n_b = 0.15, learnt = false,
+        need_d = NEED_D, need_c = NEED_C }}
+    for k, v in pairs(slow or {{}}) do o.slow[k] = v end
+    return o
+end
+-- Flies `legs`, {{ from_s, goal }} each (`turn_by`: a heading change), to `seconds`. Prints for
+-- leg i as `<i>_<name>`: most right pedal, torque, sink, sink over the test tool's limit, nose
+-- either way and bank; the height lost or gained since the start; and at its end the speed over
+-- the ground, its swing in the last 5 s and the heading error.
+function fly_legs(cells, opts, legs, seconds)
+    local P = profile_at(cells)
+    local i, m, h0, psi_goal = 0, nil, nil, nil
+    local function flush()
+        if m == nil then return end
+        m.v_swing, m.v_hi, m.v_lo = m.v_hi - m.v_lo, nil, nil
+        for k, v in pairs(m) do print(string.format("%d_%s %.6f", i, k, v)) end
+    end
+    local r = T.run_case(L, S, P, opts, nil, seconds, function(p, state)
+        h0, psi_goal = h0 or p.h, psi_goal or p.psi
+        local leg = legs[i + 1]
+        if leg ~= nil and p.t >= leg[1] then
+            flush()
+            i = i + 1
+            m = {{ pedal = -1.0, tq = 0.0, sink = 0.0, over = -99.0, nose = 0.0, bank = 0.0,
+                dh = 0.0, v_hi = -1.0, v_lo = 999.0 }}
+            local goal = leg[2]
+            if goal.turn_by ~= nil then
+                psi_goal = (p.psi + goal.turn_by) % 360.0
+                goal = {{ heading_deg = psi_goal }}
+            end
+            for k, v in pairs(flight_control.law_apply_goal(state, goal, LIMITS, P)) do
+                state[k] = v
+            end
+        end
+        if m == nil then return end
+        local v_f, v_r = T.ground_speeds(p)
+        m.v = math.sqrt(v_f * v_f + v_r * v_r) * 3.6
+        m.pedal, m.tq = math.max(m.pedal, -p.ck.d), math.max(m.tq, p.torque.now)
+        m.sink = math.max(m.sink, -p.w)
+        m.over = math.max(m.over, -p.w - (2.5 + 1.5 * math.min(1.0, p.V * 3.6 / 50.0)))
+        m.nose, m.bank = math.max(m.nose, math.abs(p.theta)), math.max(m.bank, math.abs(p.phi))
+        m.dh, m.psi_err = math.max(m.dh, math.abs(p.h - h0)), wrap(p.psi - psi_goal)
+        if p.t > (legs[i + 1] and legs[i + 1][1] or seconds) - 5.0 then
+            m.v_hi, m.v_lo = math.max(m.v_hi, m.v), math.min(m.v_lo, m.v)
+        end
+    end)
+    flush()
+    print("handback " .. tostring(r.handback))
+end
 """
 
 
@@ -355,6 +416,21 @@ def _still(res: dict[str, float]) -> None:
     assert res["swing_bank"] < 0.5, res
     assert res["swing_nose"] < 0.5, res
     assert res["swing_c"] < 0.02, res
+
+
+def test_the_pitch_effect_is_the_flown_one() -> None:
+    res = _fly(
+        """
+for _, v in ipairs({ 60, 100, 120, 150, 180 }) do
+    print("v" .. v .. " " .. (L.cyclic_cells(v, 1.0, profile_at(1.0).one_law)))
+end
+print("handback nil")
+"""
+    )
+    assert res == pytest.approx(
+        {"v60": 123.0, "v100": 123.0, "v120": 108.0, "v150": 73.0, "v180": 73.0},
+        abs=1.0,
+    )
 
 
 @_CELLS
@@ -514,3 +590,55 @@ def test_a_blinking_lamp_brings_the_collective_down_through_the_dark_halves() ->
 def test_a_missing_gauge_allows_no_raise() -> None:
     res = _full_climb("{ missing_from_s = 0.0 }")
     assert res["tq"] <= 56.5, res
+
+
+# ---- Slow flight (calm air unless `slow` says otherwise), inside the test tool's limits.
+
+
+def _slow_ok(res: dict[str, float], legs: int) -> None:
+    for i in range(1, legs + 1):
+        assert res[f"{i}_over"] < -1.0, res
+        assert res[f"{i}_tq"] < 94.0, res
+        assert res[f"{i}_nose"] < 15.0, res
+        assert res[f"{i}_bank"] < 15.0, res
+        assert res[f"{i}_pedal"] < 0.9, res
+        assert res[f"{i}_dh"] < 5.0, res
+
+
+_SLOWING = """{ { 1.0, { ias_kmh = 80.0 } }, { 20.0, { ias_kmh = 60.0 } }, { 50.0, { ias_kmh = 40.0 } },
+    { 80.0, { ias_kmh = 20.0 } }, { 110.0, { ias_kmh = 0.0 } }, { 145.0, { turn_by = -30.0 } },
+    { 170.0, { turn_by = 30.0 } } }"""
+
+
+@_CELLS
+@pytest.mark.parametrize(
+    "slow",
+    [
+        "{}",
+        "{ n_d = 16.0, n_r = 0.3 }",
+        "{ n_d = 60.0, n_r = 3.0 }",
+        "{ wind_e = 5.0 }",
+        "{ wind_e = -5.0 }",
+    ],
+)
+def test_slowing_to_the_hover_and_turning_there(cells: float, slow: str) -> None:
+    res = _fly(f"fly_legs({cells}, slowly(80.0, {slow}), {_SLOWING}, 195.0)\n")
+    _slow_ok(res, 7)
+    for i, v_kmh in enumerate((80.0, 60.0, 40.0, 20.0, 0.0, 0.0, 0.0), start=1):
+        assert res[f"{i}_v"] == pytest.approx(v_kmh, abs=3.0), res
+        assert res[f"{i}_v_swing"] < 1.0, res
+    assert abs(res["6_psi_err"]) < 2.0, res
+    assert abs(res["7_psi_err"]) < 2.0, res
+
+
+@_CELLS
+@pytest.mark.parametrize("v_kmh", [80.0, 60.0, 40.0, 20.0, 0.0])
+def test_a_slow_hold_and_the_way_back_to_100(v_kmh: float, cells: float) -> None:
+    res = _fly(
+        f"fly_legs({cells}, slowly({v_kmh}), {{ {{ 1.0, {{ ias_kmh = {v_kmh} }} }},"
+        f" {{ 21.0, {{ ias_kmh = 100.0 }} }} }}, 85.0)\n"
+    )
+    _slow_ok(res, 2)
+    assert res["1_v"] == pytest.approx(v_kmh, abs=0.5), res
+    assert res["2_v"] == pytest.approx(100.0, abs=3.0), res
+    assert abs(res["2_psi_err"]) < 2.0, res

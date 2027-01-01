@@ -135,7 +135,11 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   the collective moved, less the fin's `relief`), the fin turns it toward
   the air by its effect, and
   the pedal cannot pass `stop`. No growth term (`sigma_const` 0 unless
-  given). The law is handed lambda, the ground speeds, the nose's heading and
+  given). Two tables by km/h of air along the nose replace `relief` and the
+  level collective that does not move with speed: `need_d` (the right pedal
+  that holds the nose at the level collective) and `need_c` (that collective);
+  the start's pedal and collective are read from them unless given.
+  The law is handed lambda, the ground speeds, the nose's heading and
   rate, the sideslip and `stop` as the learnt right stop (unless `learnt` is
   false).
 --]]
@@ -285,6 +289,9 @@ function T.new(opts)
     }
     p.theta = opts.nose_deg or interp(cfg.alpha_level_table, p.V * 3.6)
     local c = opts.c or 0.4
+    if opts.c == nil and opts.slow ~= nil and opts.slow.need_c ~= nil then
+        c = interp(opts.slow.need_c, p.V * 3.6)
+    end
     p.ck = { s = opts.s or 0.0, l = opts.l or 0.0, c = c, d = opts.d or 0.0 }
     p.ref = { s = opts.s_ref or p.ck.s, l = p.ck.l, c = opts.c_ref or c, d = p.ck.d }
     p.n0 = opts.n0 or 1.0 / (math.cos(p.phi * RAD) * math.cos(p.theta * RAD))
@@ -327,8 +334,13 @@ function T.new(opts)
             wind_n = o.wind_n or 0.0, wind_e = o.wind_e or 0.0, stop = o.stop or 0.678,
             n_d = o.n_d or 35.0, n_r = o.n_r or 0.5, kap = o.kap or 0.37, n_b = o.n_b or 1.0,
             fin_kmh = o.fin_kmh or 60.0, side_drag = o.side_drag or 0.1, relief = o.relief or 0.25,
-            learnt = o.learnt ~= false,
+            learnt = o.learnt ~= false, need_d = o.need_d, need_c = o.need_c,
         }
+        if p.slow.need_d ~= nil and opts.d == nil then
+            p.ck.d = -interp(p.slow.need_d, p.V * 3.6)
+            p.ref.d = p.ck.d
+            for i = 1, 40 do p.ck_hist[i].d = p.ck.d end
+        end
         -- The start's speed is the ground speed along the nose.
         p.vn = p.V * math.cos(p.psi * RAD)
         p.ve = p.V * math.sin(p.psi * RAD)
@@ -407,6 +419,12 @@ end
 -- The steady torque, %, at collective `c`.
 function T.torque_at(tq, c)
     return tq.at_0 + tq.per_arg * (c + 1.0) / 2.0
+end
+
+local function step_torque(p, dt)
+    local tq = p.torque
+    if tq == nil then return end
+    tq.now = tq.now + (T.torque_at(tq, p.ck.c) - tq.now) * (1.0 - math.exp(-dt / tq.lag_s))
 end
 
 -- What the torque gauge and the lamp show: percent (nil: no reading), 0 or 1.
@@ -605,10 +623,7 @@ function T.step(p, written)
         local rpm_target = interp(p.rpm_by_c, ce)
         p.rpm = p.rpm + (rpm_target - p.rpm) * math.min(1.0, h / 1.0)
     end
-    if p.torque ~= nil then
-        local tq = p.torque
-        tq.now = tq.now + (T.torque_at(tq, p.ck.c) - tq.now) * (1.0 - math.exp(-dt / tq.lag_s))
-    end
+    step_torque(p, dt)
     p.t = p.t + dt
     p.steps = p.steps + 1
     if p.nose ~= nil then
@@ -680,8 +695,10 @@ step_slow = function(p, written)
         local ce = p.ck_hist[ef.c + 1].c
         local de = p.ck_hist[ef.d + 1].d
         local c_nose = p.c_hist[8]
-        local n = p.n0 + (p.true_lift_cell or cfg.lift_cell) / G * (ce - p.c0)
         local u, v = T.slow_air(p)
+        local c_level = p.c0
+        if sl.need_c ~= nil then c_level = interp(sl.need_c, math.max(u, 0.0) * 3.6) end
+        local n = p.n0 + (p.true_lift_cell or cfg.lift_cell) / G * (ce - c_level)
         p.V = math.max(u, 0.0)
         local gp, gr = cells(p, n)
         local cosphi, sinphi = math.cos(p.phi * RAD), math.sin(p.phi * RAD)
@@ -701,7 +718,9 @@ step_slow = function(p, written)
         local a_u = G * (n * cosphi * costh - 1.0) - p.lift_per_vs * p.w
         local beta = (u * u + v * v > 0.01) and math.atan2(v, u) * DEG or 0.0
         local fin = math.max(0.0, math.min(1.0, p.V * 3.6 / sl.fin_kmh))
-        local r_dot = sl.n_d * ((-de) - sl.d0 + fin * sl.relief) - sl.kap * sl.n_d * (ce - p.c0)
+        local spare = (-de) - sl.d0 + fin * sl.relief
+        if sl.need_d ~= nil then spare = (-de) - interp(sl.need_d, p.V * 3.6) end
+        local r_dot = sl.n_d * spare - sl.kap * sl.n_d * (ce - c_level)
             - sl.n_r * r + fin * sl.n_b * beta
         local c, s = math.cos(p.psi * RAD), math.sin(p.psi * RAD)
         p.vn = p.vn + (a_f * c - a_r * s) * h
@@ -726,6 +745,7 @@ step_slow = function(p, written)
     end
     local u = T.slow_air(p)
     p.V = math.max(u, 0.0)
+    step_torque(p, dt)
     p.t = p.t + dt
     p.steps = p.steps + 1
     if p.ground ~= nil then

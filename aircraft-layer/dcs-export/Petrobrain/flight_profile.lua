@@ -1259,10 +1259,11 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         -- Roll, deg/s^2 per 1.0 of stick: measured 596 at 100 and 573 at 150
         -- km/h at 1 g, less the carried `b_r` of 92.
         a_r = 493.0,
-        -- Pitch: measured 155 at 100 km/h at 1 g (one rough fit), less the
-        -- carried `b_p` of 30.
-        a_p = 125.0,
-        k_v_table = { { 100.0, 1.0 }, { 150.0, 1.0 } },
+        -- Pitch: measured 123, 108 and 73 at 100, 120 and 150 km/h at 1 g
+        -- (nudges of the first flight, `-first-flight.md`), as `k_v_table` x
+        -- (`a_p` + the carried `b_p` of 30).
+        a_p = 78.0,
+        k_v_table = { { 100.0, 1.14 }, { 120.0, 1.0 }, { 150.0, 0.68 } },
         -- m/s^2 per 1.0 of command: measured 7.9 and 8.2 per 1.0 of
         -- argument, which is two of command.
         lift_cell = 4.0,
@@ -1276,6 +1277,12 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         -- Pedal and stick per collective, rough fits over the flight.
         rho_d_table = { { 50.0, 0.25 }, { 100.0, 0.30 }, { 150.0, 0.22 } },
         rho_s_table = { { 100.0, 0.0 }, { 150.0, 0.03 } },
+        -- Left pedal per km/h, from the flown trims 0.10, 0.02 and -0.05 at
+        -- 100, 120 and 150 km/h, each slope at the middle of its step: twice
+        -- the Mi-24P's. Held flat below, where the probe's rough trims ask
+        -- for more.
+        k_dv_table = { { 110.0, 0.004 }, { 135.0, 0.0023 } },
+        k_dv_bound_per_kmh = 0.004,
         -- Not measured, so none assumed.
         pitch_from_roll_stick = 0.0,
         roll_from_stick = 0.0,
