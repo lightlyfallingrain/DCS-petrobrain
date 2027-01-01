@@ -18,49 +18,48 @@ F1 (release and take in one frame): ignored by user decision.
 
 ## Departures from the plan
 
-- `tq_zero_pct` 93.5, `k_tq` 0.03, `lead_speed_mps` 4.0 (at 3.0 the nose stops at -14.7°).
-- A new speed order enters its direction with the ordinary jerk; gaps under 0.5 m/s are left alone.
-- R3's bench case runs at 120 km/h: at 70 nothing shows.
-- `slow_end_accel_mps2` only softens, under about 1.2.
+- `tq_zero_pct` 93.5, `k_tq` 0.03, `lead_speed_mps` 4.0.
 
-## Rising ground (lowest clearance, m: before/slow start/now, worst cell)
+## Rising ground (not flown; lowest clearance, m: before/now, worst cell)
 
 | "Speed 100" over | from 15 m | from 50 m |
 |---|---|---|
-| 20 % from 60 m | -6.7/8.8/14.2 | 26.5/39.2/47.4 |
-| 20 % from 20 m | -4.9/14.9/**11.8** | 23.1/41.7/**43.9** |
-| 20 % from 150 m | 1.3/9.3/14.8 | 34.8/42.7/49.8 |
-| 10 % from 60 m | 7.8/12.5/14.8 | 41.6/43.6/49.8 |
-| 35 % from 60 m | -63/-27/14.8 | -31/-0.3/49.8 |
-| 20 % to a 30 m ridge | -6.0/7.3/7.4 | 28.6/39.2/41.7 |
-| 30 % to a 45 m ridge | -7.1/4.6/7.3 | 25.9/38.9/40.7 |
+| 20 % from 60 m | -6.7/14.2 | 26.5/47.4 |
+| 20 % from 20 m | -4.9/**11.8** | 23.1/**43.9** |
+| 35 % from 60 m | -63/14.8 | -31/49.8 |
+| 20 % to a 30 m ridge | -6.0/7.4 | 28.6/41.7 |
+| 30 % to a 45 m ridge | -7.1/7.3 | 25.9/40.7 |
 
-Flat ground: same to 0.1.
-
-Bold: strict xfails, 3.1 m under the slow start (3 allowed) and under 45 m.
-
-**Hover at 92 %, from 15 m:** 25/30/35 % slope 14.6/14.6/7.2 m, 60 km/h after 20/23/24 s.
+Bold: strict xfails. Hover at 92 %, 35 % slope: 7.2 m.
 
 **Accepted limits** (strict xfails):
 
 - **Hover at 93 % (U17):** 20 % leaves 4.2 m, 30 % reaches him (-5.1 m), and 10 % from
   10 to 35 m (R4). Over 92.5 % no start toward rising ground within 300 m.
-- 30 m ridge at 92 %: 5.1 m, 7.5 without the start.
+- 30 m ridge at 92 %: 5.1 m.
 
-**Cost:** climbing from 15 m, 60 km/h up to 2.2 s later.
+## Values after the fourth flight
 
-**Seen:** holding 100 km/h up 15 to 20 %, torque ripples by 1.5 %; not new.
+| | Was | Now |
+|---|---|---|
+| `slow_run_accel_mps2` | 2.4 | 3.0 (user; flown) |
+| Turn bank | 20° | 30°; flight tool trips at 38° |
+| `routine_descent_rate_mps` | 5.0 | **5.0: the doubling is deferred** |
 
-## Slowing, turn-round, speed before climb (worst cell)
+**Descent.** At 10 m/s, level-offs and rising ground are clean. "Speed 0" in the descent hands the
+controls back: sink at 50 km/h 8.3 m/s (his own limit 3.0), 3.9 at today's rate. First hand-back at 6.
+The sink is bounded by the present speed only and recovers at 1 m/s² while the speed falls at 3: for
+the architect. The collective also reaches its stop, from 150 km/h already
+at 5.5 m/s.
 
-- 150/100/50 to the hover: 21.9/16.4/11.3 s, nose up to +14.4°, height -3.2 m (xfail over 3).
-- "Speed 0" at 50 in the start: peak 82 km/h. Climb, then speed: 60 km/h in 10.8 s, 18.9 at 92 %
-  (xfail over 12).
+**Turns.** 90° at 100 / 150 km/h: torque 75 / 76 % (63 / 66), height within 1.2 m, overshoot up to
+5.7° (2.7). At 60 km/h the bank stays under 6°. `break_max_bank_deg` is 30 too: a break flies as an
+ordinary turn.
 
 ## Checks
 
-- **Identity** against `6162199cc`, every commit: 1206 shared tests, **0 differing**.
-- Flight control set 1318 passed; bench and debug API 330, 14 xfails.
+- **Identity** against `6162199cc`: 1206 shared tests, **0 differing**.
+- Flight control set 1318 passed; bench and debug API 354, 18 xfails; body-layer flight tests 400.
 - Full suites: outstanding (user).
 
 ## Limits
