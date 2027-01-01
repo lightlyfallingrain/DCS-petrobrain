@@ -54,7 +54,12 @@ from perception.emitters import is_burning
 from perception.motion import Vec3
 from perception.naked_eye_source import _resolve_velocity_by_object_id
 from perception.source import OwnshipState
-from perception.wingman_source import SightlineGate, WingmanPerception
+from perception.wingman_source import (
+    ModeledFlare,
+    PointSightlineGate,
+    SightlineGate,
+    WingmanPerception,
+)
 from wingbrain.commands import (
     MAX_ALTITUDE_M,
     MAX_COORD_ABS_M,
@@ -420,7 +425,7 @@ class Wingbrain:
             message["heading_deg"] = (
                 round(goal.heading_deg + math.degrees(grid_north or 0.0)) % 360
             )
-        if goal.kind in ("fly", "fly_to"):
+        if goal.kind in ("fly", "fly_to", "recover_to", "rendezvous"):
             message.update(
                 speed_kmh=goal.speed_kmh, altitude_m=goal.altitude_m, ref=goal.ref
             )
@@ -464,6 +469,10 @@ class Wingbrain:
         candidates: tuple[WorldObjectCandidate, ...] | None = None,
         belief_time: float | None = None,
         sightline: SightlineGate | None = None,
+        lead_ids: frozenset[int] = frozenset(),
+        lead_sightline: SightlineGate | None = None,
+        flares: tuple[ModeledFlare, ...] = (),
+        point_sightline: PointSightlineGate | None = None,
         attitude_rad: tuple[float, float] | None = None,
         detached: bool = False,
     ) -> None:
@@ -511,11 +520,16 @@ class Wingbrain:
                 time.time(),
                 sightline,
                 sight_stable=sight_stable,
+                lead_ids=lead_ids,
+                lead_sightline=lead_sightline,
+                flares=flares,
+                point_sightline=point_sightline,
             )
             if observations:
                 self.belief.ingest(observations, ownship.t_sim)
         else:
             self._sight_attitudes.clear()
+            self.perception.invalidate_lead_sightings()
         if belief_time is not None and (
             self._belief_time is None or belief_time > self._belief_time
         ):

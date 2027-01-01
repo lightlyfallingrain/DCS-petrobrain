@@ -9,6 +9,8 @@ from typing import Final
 
 #: Its wingbrain started: at mission start, or when the wingman appears later.
 WINGMAN_START: Final = "wingman-start"
+WINGMAN_NO_VISUAL: Final = "wingman-no-visual"
+WINGMAN_RECOVERY_UPDATE: Final = "wingman-recovery-update"
 #: It reached a fly-to point; its goal has switched to hold or rejoin.
 WINGMAN_ARRIVED: Final = "wingman-arrived"
 #: Its DCS `life` dropped since the last known reading.
@@ -25,6 +27,8 @@ WINGMAN_TARGET_LOST: Final = "wingman-target-lost"
 WINGMAN_TRIGGER_NAMES: Final[frozenset[str]] = frozenset(
     {
         WINGMAN_START,
+        WINGMAN_NO_VISUAL,
+        WINGMAN_RECOVERY_UPDATE,
         WINGMAN_ARRIVED,
         WINGMAN_DAMAGED,
         WINGMAN_SEPARATED,

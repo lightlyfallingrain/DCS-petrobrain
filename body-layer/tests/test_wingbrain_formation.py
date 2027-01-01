@@ -502,7 +502,7 @@ def test_lua_flight_lead_identity_cycle_and_recipient_scope(
         row["unit_id"] = 100 + row["number"]
     feeds.roster = roster
     feeds.units = {"Two": (12, 40.0), "Four": (14, 40.0)}
-    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus")
+    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus", visual_rejoin=False)
     now = _poll(manager, 0, ticks=2)
     assert _lua_do(
         tmp_path,

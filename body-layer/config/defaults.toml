@@ -865,10 +865,25 @@ ANGLE_HALF_RANGE_DEG = 60.0
 # source: perception/wingman_source.py:BROAD_LOOKS
 BROAD_LOOKS = 4
 
+# Maximum observation window after a modeled flare release.
+# status: judgement | range: 4.0 .. 30.0
+# source: perception/wingman_source.py:FLARE_LIFETIME_S
+FLARE_LIFETIME_S = 12.0
+
+# Conservative modeled flare visibility when mission weather is unknown.
+# status: judgement | range: 250.0 .. 6000.0
+# source: perception/wingman_source.py:FLARE_UNKNOWN_VISIBILITY_M
+FLARE_UNKNOWN_VISIBILITY_M = 2200.0
+
 # Maximum age of an estimate used to direct a closer look.
 # status: judgement | range: 5.0 .. 90.0
 # source: perception/wingman_source.py:FOLLOW_UP_MAX_AGE_S
 FOLLOW_UP_MAX_AGE_S = 18.0
+
+# Maximum age of a qualifying aircraft sighting for formation.
+# status: judgement | range: 1.0 .. 10.0
+# source: perception/wingman_source.py:LEAD_SIGHT_MAX_AGE_S
+LEAD_SIGHT_MAX_AGE_S = 4.0
 
 # Maximum exposure credited to a single scan after a polling gap.
 # status: judgement | range: 1.0 .. 10.0
@@ -916,6 +931,33 @@ CONTROLLER = 0
 # status: judgement | range: 150.0 .. 500.0
 # source: wingbrain/formation.py:SEPARATION_M
 SEPARATION_M = 300
+
+[wingbrain.formation_recovery]
+# Time of stable relative motion needed to establish formation.
+# status: judgement | range: 1.0 .. 12.0
+# source: wingbrain/formation_recovery.py:CAPTURE_DWELL_S
+CAPTURE_DWELL_S = 3.0
+
+# Maximum estimated horizontal slot error while capturing formation.
+# status: judgement | range: 40.0 .. 400.0
+# source: wingbrain/formation_recovery.py:CAPTURE_RADIUS_M
+CAPTURE_RADIUS_M = 150.0
+
+# Maximum estimated relative drift while capturing formation.
+# status: judgement | range: 5.0 .. 60.0
+# source: wingbrain/formation_recovery.py:CAPTURE_RATE_MPS
+CAPTURE_RATE_MPS = 30.0
+
+[wingbrain.lead_vision]
+# Growth rate of the association envelope after a visual sighting.
+# status: judgement | range: 10.0 .. 200.0
+# source: wingbrain/lead_vision.py:CONTINUITY_DRIFT_MPS
+CONTINUITY_DRIFT_MPS = 65.0
+
+# Minimum search radius around a known lead position estimate.
+# status: judgement | range: 10.0 .. 500.0
+# source: wingbrain/lead_vision.py:CUE_RADIUS_M
+CUE_RADIUS_M = 125.0
 
 [wingbrain.manager]
 # How long the aircraft layer may be unreachable before every wingbrain stops.

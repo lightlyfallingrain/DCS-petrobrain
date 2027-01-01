@@ -12,6 +12,7 @@ from perception.wingman_source import (
     WingmanPerception,
 )
 
+#: Minimum search radius around a known lead position estimate.
 CUE_RADIUS_M: Final[float] = tuning.real(
     "wingbrain.lead_vision.CUE_RADIUS_M",
     125.0,
@@ -19,6 +20,7 @@ CUE_RADIUS_M: Final[float] = tuning.real(
     hi=500.0,
     status="judgement",
 )
+#: Growth rate of the association envelope after a visual sighting.
 CONTINUITY_DRIFT_MPS: Final[float] = tuning.real(
     "wingbrain.lead_vision.CONTINUITY_DRIFT_MPS",
     65.0,

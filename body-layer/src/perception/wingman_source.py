@@ -118,6 +118,7 @@ FOLLOW_UP_MAX_AGE_S: Final[float] = tuning.real(
 
 _PROVENANCE = "world_objects/wingman_statistical_visual"
 
+#: Maximum age of a qualifying aircraft sighting for formation.
 LEAD_SIGHT_MAX_AGE_S: Final[float] = tuning.real(
     "perception.wingman_source.LEAD_SIGHT_MAX_AGE_S",
     4.0,
@@ -125,6 +126,7 @@ LEAD_SIGHT_MAX_AGE_S: Final[float] = tuning.real(
     hi=10.0,
     status="judgement",
 )
+#: Maximum observation window after a modeled flare release.
 FLARE_LIFETIME_S: Final[float] = tuning.real(
     "perception.wingman_source.FLARE_LIFETIME_S",
     12.0,
@@ -132,6 +134,7 @@ FLARE_LIFETIME_S: Final[float] = tuning.real(
     hi=30.0,
     status="judgement",
 )
+#: Conservative modeled flare visibility when mission weather is unknown.
 FLARE_UNKNOWN_VISIBILITY_M: Final[float] = tuning.real(
     "perception.wingman_source.FLARE_UNKNOWN_VISIBILITY_M",
     2200.0,
