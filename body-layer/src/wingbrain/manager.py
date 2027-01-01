@@ -244,7 +244,7 @@ class WingbrainManager:
         self._command_lock = RLock()
         self._preset_lock = Lock()
         self._published = _PublishedFlight()
-        self._candidate_key: tuple[str, float] | None = None
+        self._candidate_key: tuple[str, float, float | None] | None = None
         self._candidates: tuple[WorldObjectCandidate, ...] = ()
         self._roster_started_at: float | None = None
         self.player_number: int | None = None
@@ -879,7 +879,7 @@ class WingbrainManager:
                 or (received_at is not None and received_at >= self._roster_started_at)
             )
         ):
-            key = (theatre, world_time)
+            key = (theatre, world_time, received_at)
             if self._candidate_key != key:
                 self._candidates = _decode_candidates(world_objects, theatre)
                 self._candidate_key = key
@@ -914,6 +914,7 @@ class WingbrainManager:
                     self._roster_started_at,
                     self.wingbrains,
                     due,
+                    mission_ids=mission_ids,
                 )
             else:
                 sightlines.reset()
@@ -1027,9 +1028,7 @@ class WingbrainManager:
             own_id, ownship, has_attitude = pose
             detected = brain.perception.retain_current_detections(targets, mission_ids)
             visible = (
-                sightlines.rule_visible_units(
-                    brain, ownship, own_id, targets, mission_ids
-                )
+                sightlines.rule_visible_units(brain, ownship, own_id, targets)
                 if sightlines is not None
                 and has_attitude
                 and self._attitude_for(brain.unit_name, world_time) is not None

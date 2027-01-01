@@ -24,7 +24,9 @@ Exercise real Lua dispatch for both observers and both spellings. Cover same-uni
 
 ## Decisions Requiring User Input
 
-- **U1 — Answered.** Use the current scoped actor.
-- **U2 — Answered.** Return current visual detection.
+- **U1.** Which observer should the queries use?
+- **U2.** When should detection return true?
+
+**Answered.** U1 uses the current scoped actor. U2 reports current visual detection.
 
 Next action — Align the amended LOS priority rules, then implement.

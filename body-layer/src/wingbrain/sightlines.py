@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import math
 import secrets
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Final, Protocol
+from typing import Any, Final, NamedTuple, Protocol
 
 import tuning
 from aircraft_client import AircraftLayerError
@@ -38,7 +38,14 @@ CACHE_LIFETIME_S: Final[float] = tuning.real(
 MAX_RAYS: Final[int] = 12
 
 _Ray = tuple[float, float, float, float, float, float]
-_Identity = tuple[int, str | None, str, bool | None]
+
+
+class _Identity(NamedTuple):
+    object_id: int
+    unit_name: str | None
+    object_type: str
+    is_ownship: bool | None
+    mission_unit_id: int | None
 
 
 @dataclass(frozen=True)
@@ -126,6 +133,8 @@ class WingmanSightlines:
         roster_started_at: float | None,
         active: Sequence[object],
         due: Sequence[object],
+        *,
+        mission_ids: Mapping[int, int] | None = None,
     ) -> None:
         raw = world.get("objects")
         objects = (
@@ -139,17 +148,28 @@ class WingmanSightlines:
             if type(item.get("object_id")) is int
             and isinstance(item.get("unit_name"), str)
         }
+        ids = mission_ids or {}
         self._identities = {
-            candidate.object_id: (
+            candidate.object_id: _Identity(
                 candidate.object_id,
                 names.get(candidate.object_id),
                 candidate.object_type,
                 candidate.is_ownship,
+                ids.get(candidate.object_id),
             )
             for candidate in candidates
         }
         identities = set(self._identities.values())
         active_set = set(active)
+
+        def current_key(key: _Key) -> bool:
+            target = key.target_identity
+            return (
+                key.observer in active_set
+                and key.own_identity in identities
+                and (isinstance(target, _Point) or target in identities)
+            )
+
         self._warm_cursor = {
             observer: cursor
             for observer, cursor in self._warm_cursor.items()
@@ -166,13 +186,7 @@ class WingmanSightlines:
         self._cache = {
             key: value
             for key, value in self._cache.items()
-            if key.observer in active_set
-            and key.own_identity in identities
-            and (
-                isinstance(key.target_identity, _Point)
-                or key.target_identity in identities
-            )
-            and _fresh(t_sim, value[0])
+            if current_key(key) and _fresh(t_sim, value[0])
         }
 
         try:
@@ -198,12 +212,7 @@ class WingmanSightlines:
             current_requests = tuple(
                 request
                 if request is not None
-                and request.key.observer in active_set
-                and request.key.own_identity in identities
-                and (
-                    isinstance(request.key.target_identity, _Point)
-                    or request.key.target_identity in identities
-                )
+                and current_key(request.key)
                 and _fresh(t_sim, request.t_sim)
                 else None
                 for request in batch.requests
@@ -300,7 +309,6 @@ class WingmanSightlines:
         ownship: OwnshipState,
         own_object_id: int,
         candidates: tuple[WorldObjectCandidate, ...],
-        mission_ids: dict[int, int],
     ) -> frozenset[int]:
         """Read direct LOS evidence and use leftover slots for mask-admitted units."""
         own_identity = self._identities.get(own_object_id)
@@ -317,7 +325,11 @@ class WingmanSightlines:
             item = (cursor + index) % len(candidates)
             candidate = candidates[item]
             target = self._identities.get(candidate.object_id)
-            if target is None or candidate.object_id == own_object_id:
+            if (
+                target is None
+                or target.mission_unit_id is None
+                or candidate.object_id == own_object_id
+            ):
                 continue
             key = _Key(observer, own_identity, target)
             warm_key = replace(key, warm=True)
@@ -329,7 +341,7 @@ class WingmanSightlines:
             if not within_mask(ownship, candidate, mask):
                 continue
             if evidence is not None:
-                visible.add(mission_ids[candidate.object_id])
+                visible.add(target.mission_unit_id)
             elif (
                 self._check(
                     warm_key,

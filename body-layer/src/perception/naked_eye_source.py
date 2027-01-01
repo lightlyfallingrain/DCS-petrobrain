@@ -448,6 +448,13 @@ _PROVENANCE_BY_EMITTER_KIND: Final[dict[str, str]] = {
 _DERIVED_POSITION_METHOD: Final[str] = "visibility_filter"
 
 
+@dataclass(frozen=True, slots=True)
+class _LosAssociation:
+    unit_id: int
+    seen_at: float
+    cutover: tuple[float, float] | None = None
+
+
 @dataclass
 class NakedEyePerceptionSource:
     """See module docstring. `world_model_conn` is a read-only world-model
@@ -591,6 +598,9 @@ class NakedEyePerceptionSource:
     #: point 5); unused under `emit_mode="on_change"`. Same `object_id ->
     #: last-seen t_sim` shape and eviction rule as `_previously_seen_at`.
     _acquired_at: dict[int, float] = field(default_factory=dict, init=False, repr=False)
+    _acquisition_unit_ids: dict[int, int] = field(
+        default_factory=dict, init=False, repr=False
+    )
     #: Object-permanence correlation state (module docstring point 6) --
     #: deliberately a third, independent piece of state from
     #: `_previously_seen_at`/`_acquired_at` above: never cleared,
@@ -602,6 +612,9 @@ class NakedEyePerceptionSource:
 
     mission_receipt: float | None = None
     unit_sight: UnitSight = field(default_factory=UnitSight, init=False)
+    _los_associations: dict[str, _LosAssociation] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def reset_for_new_mission(self) -> None:
         """Clear this source's own dedup/acquisition/counter state on a
@@ -631,6 +644,8 @@ class NakedEyePerceptionSource:
         self.unit_sight = UnitSight()
         self._previously_seen_at.clear()
         self._acquired_at.clear()
+        self._acquisition_unit_ids.clear()
+        self._los_associations.clear()
         self._object_id_to_last_observation_id.clear()
         self._observation_count = 0
         self.live_los_coverage = LiveLosCoverage()
@@ -646,6 +661,59 @@ class NakedEyePerceptionSource:
             for object_id, observation_id in self._object_id_to_last_observation_id.items()
             if observation_id in wanted
         )
+
+    def _stale_replacement_los(
+        self,
+        objects: list[dict[str, Any]],
+        mission_ids: dict[int, int],
+        association_clock: tuple[float, float] | None,
+        los_sample: dict[str, Any] | None,
+        now_sim: float,
+    ) -> set[int]:
+        """A name-only LOS sample predating a known replacement cannot see it."""
+        if not self._los_associations and not mission_ids:
+            return set()
+        names = {
+            name for obj in objects if isinstance(name := obj.get("unit_name"), str)
+        }
+        verdicts = los_sample.get("verdicts") if los_sample is not None else None
+        if isinstance(verdicts, dict):
+            names.update(verdicts)
+        los_clock = (
+            (los_sample["dcs_model_time_s"], los_sample["received_wall_clock_s"])
+            if los_sample is not None
+            else None
+        )
+        self._los_associations = {
+            name: row
+            for name, row in self._los_associations.items()
+            if name in names or 0 <= now_sim - row.seen_at <= LOS_MAX_AGE_S
+        }
+        blocked: set[int] = set()
+        for obj in objects:
+            name, key = obj.get("unit_name"), obj.get("object_id")
+            if not isinstance(name, str) or type(key) is not int:
+                continue
+            previous = self._los_associations.get(name)
+            unit_id = mission_ids.get(key)
+            cutover = previous.cutover if previous is not None else None
+            if unit_id is not None:
+                if (
+                    association_clock is not None
+                    and previous is not None
+                    and previous.unit_id != unit_id
+                ):
+                    cutover = association_clock
+                self._los_associations[name] = _LosAssociation(
+                    unit_id, now_sim, cutover
+                )
+            if cutover is not None and (
+                los_clock is None
+                or los_clock[0] < cutover[0]
+                or los_clock[1] <= cutover[1]
+            ):
+                blocked.add(key)
+        return blocked
 
     def poll(self, now_sim: float, ownship_state: OwnshipState) -> list[Observation]:
         self.unit_sight = UnitSight()
@@ -667,6 +735,7 @@ class NakedEyePerceptionSource:
             # middle_list_text (see that module's poll() docstring).
             self._previously_seen_at = {}
             self._acquired_at = {}
+            self._acquisition_unit_ids.clear()
             return []
 
         raw_objects = world_objects.get("objects", [])
@@ -746,6 +815,22 @@ class NakedEyePerceptionSource:
         live_sight = current_sample(
             line_of_sight, self.mission_receipt, now_sim, LOS_MAX_AGE_S
         )
+        association_clock = (
+            (
+                unit_velocity["dcs_model_time_s"],
+                unit_velocity["received_wall_clock_s"],
+            )
+            if mission_ids and unit_velocity is not None
+            else None
+        )
+        for key in self._stale_replacement_los(
+            raw_objects,
+            mission_ids,
+            association_clock,
+            line_of_sight if live_sight else None,
+            now_sim,
+        ):
+            los_by_object_id.pop(key, None)
         # `[[BL-B67]]` -- our own in-flight ATGM/rocket, dropped before
         # `filter_ownship`/clustering ever see it (own missiles must not
         # become contacts). Cheap and unconditional:
@@ -939,18 +1024,31 @@ class NakedEyePerceptionSource:
             UNAIDED_OPTIC.presence_range_mult,
         )
 
+        # A recycled export key must compete for acquisition as a new unit.
+        for key, unit_id in mission_ids.items():
+            previous = self._acquisition_unit_ids.get(key)
+            if unit_id != previous:
+                self._previously_seen_at.pop(key, None)
+                self._acquired_at.pop(key, None)
+                if previous is not None:
+                    self._object_id_to_last_observation_id.pop(key, None)
         if self.emit_mode == "every_poll":
             to_emit = self._acquire_every_poll(now_sim, clusters, currently_visible_ids)
+            known = self._acquired_at
         else:
             to_emit = self._acquire_on_change(now_sim, clusters, currently_visible_ids)
+            known = self._previously_seen_at
 
+        self._acquisition_unit_ids = {
+            key: unit_id
+            for key, unit_id in self._acquisition_unit_ids.items()
+            if key in known
+        }
+        self._acquisition_unit_ids.update(
+            (key, unit_id) for key, unit_id in mission_ids.items() if key in known
+        )
         if mission_ids and live_sight:
             mask = mask_for(self.station)
-            known = (
-                self._acquired_at
-                if self.emit_mode == "every_poll"
-                else self._previously_seen_at
-            )
             self.unit_sight = UnitSight(
                 visible=frozenset(
                     mission_ids[candidate.object_id]
@@ -962,7 +1060,8 @@ class NakedEyePerceptionSource:
                 detected=frozenset(
                     mission_ids[key]
                     for key in currently_visible_ids
-                    if key in mission_ids and key in known
+                    if key in mission_ids
+                    and mission_ids[key] == self._acquisition_unit_ids.get(key)
                 ),
             )
 

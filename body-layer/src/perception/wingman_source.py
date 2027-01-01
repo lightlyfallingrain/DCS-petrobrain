@@ -437,6 +437,8 @@ class WingmanPerception:
                     or gate is None
                     or _candidate_identity(candidate)
                     != _candidate_identity(draw.candidate)
+                    or draw.mission_unit_id
+                    != (mission_ids.get(object_id) if mission_ids else None)
                     or (
                         draw.independent
                         and (

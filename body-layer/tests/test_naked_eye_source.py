@@ -2409,6 +2409,8 @@ _RESET_FIELDS: frozenset[str] = frozenset(
     {
         "_previously_seen_at",
         "_acquired_at",
+        "_acquisition_unit_ids",
+        "_los_associations",
         "_object_id_to_last_observation_id",
         "_observation_count",
         "live_los_coverage",
@@ -2486,3 +2488,97 @@ def test_unit_sight_reports_geometry_before_acquisition_and_drops_lost_detection
     client._world_objects = None
     source.poll(ownship.t_sim, ownship)
     assert source.unit_sight.visible == source.unit_sight.detected == frozenset()
+
+
+@pytest.mark.parametrize("emit_mode", ["on_change", "every_poll"])
+@pytest.mark.parametrize("replacement_name", ["unit_1", "replacement"])
+def test_acquisition_does_not_transfer_to_a_replacement_with_the_same_export_key(
+    emit_mode: Literal["on_change", "every_poll"],
+    replacement_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(naked_eye_source, "NAKED_EYE_MAX_NEW_GROUPS_PER_POLL", 1)
+    ownship = dataclasses.replace(_ownship(), t_sim=0.0)
+    world = {
+        "dcs_model_time_s": 0.0,
+        "received_wall_clock_s": 200.0,
+        "objects": [_world_object(1, "Infantry", lat_deg=250, lon_deg=0)],
+    }
+    unit_ids = {"unit_1": 101}
+    source, _ = _source(
+        world,
+        unit_velocity={
+            "dcs_model_time_s": 0.0,
+            "received_wall_clock_s": 200.0,
+            "unit_ids": unit_ids,
+        },
+    )
+    source.mission_receipt = 199.0
+    source.emit_mode = emit_mode
+    [original] = source.poll(ownship.t_sim, ownship)
+    assert source.unit_sight.detected == {101}
+    settled = source.poll(ownship.t_sim, ownship)
+    assert len(settled) == (0 if emit_mode == "on_change" else 1)
+    assert source.unit_sight.detected == {101}
+
+    world["objects"] = [
+        _world_object(
+            1, "Infantry", lat_deg=275, lon_deg=0, unit_name=replacement_name
+        ),
+        _world_object(2, "Infantry", lat_deg=60, lon_deg=12),
+    ]
+    unit_ids.clear()
+    unit_ids.update({replacement_name: 500, "unit_2": 102})
+    world["received_wall_clock_s"] = 201.0
+
+    [nearer] = source.poll(ownship.t_sim, ownship)
+    assert source.unit_sight.visible == {500, 102}
+    assert source.unit_sight.detected == {102}
+    assert source.object_ids_for([nearer.id]) == {2}
+    assert not source.object_ids_for([original.id])
+
+    source.poll(ownship.t_sim, ownship)
+    assert source.unit_sight.detected == {500, 102}
+
+
+@pytest.mark.parametrize(("los_time", "los_receipt"), [(0.0, 202.0), (1.0, 200.0)])
+def test_player_los_must_be_sampled_after_a_known_name_replacement(
+    los_time: float, los_receipt: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ownship = dataclasses.replace(_ownship(), t_sim=0.0)
+    world = {
+        "dcs_model_time_s": 0.0,
+        "received_wall_clock_s": 200.0,
+        "objects": [_world_object(1, "T-72B", lat_deg=250, lon_deg=0)],
+    }
+    velocity = {
+        "dcs_model_time_s": 0.0,
+        "received_wall_clock_s": 200.0,
+        "unit_ids": {"unit_1": 101},
+    }
+    source, client = _source(world, unit_velocity=velocity)
+    source.mission_receipt = 199.0
+    source.poll(ownship.t_sim, ownship)
+    assert source.unit_sight.visible == source.unit_sight.detected == {101}
+    old_los = client.get_line_of_sight_latest()
+    assert old_los is not None
+
+    ownship = dataclasses.replace(ownship, t_sim=1.0)
+    world.update(
+        dcs_model_time_s=1.0,
+        received_wall_clock_s=202.0,
+        objects=[_world_object(1, "T-72B", lat_deg=275, lon_deg=0)],
+    )
+    velocity.update(
+        dcs_model_time_s=1.0, received_wall_clock_s=201.0, unit_ids={"unit_1": 500}
+    )
+    old_los.update(dcs_model_time_s=los_time, received_wall_clock_s=los_receipt)
+    with monkeypatch.context() as stale_feed:
+        stale_feed.setattr(client, "get_line_of_sight_latest", lambda: old_los)
+        assert not source.poll(ownship.t_sim, ownship)
+        assert not source.unit_sight.visible
+        assert not source.unit_sight.detected
+
+    [fresh] = source.poll(ownship.t_sim, ownship)
+    assert source.object_ids_for([fresh.id]) == {1}
+    assert source.unit_sight.visible == source.unit_sight.detected == {500}

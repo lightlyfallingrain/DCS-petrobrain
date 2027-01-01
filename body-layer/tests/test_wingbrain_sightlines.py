@@ -440,13 +440,17 @@ def test_ordinary_ray_supersedes_a_delayed_warm_only_batch() -> None:
     def pose(t_sim: float) -> OwnshipState:
         return OwnshipState(t_sim, 0.0, 0.0, 500.0, 0.0, aircraft_type="Mi-24P")
 
-    service.begin(world, candidates, 100.0, 0.0, (actor, other), (actor,))
-    assert not service.rule_visible_units(actor, pose(100.0), 1, (target,), ids)
+    service.begin(
+        world, candidates, 100.0, 0.0, (actor, other), (actor,), mission_ids=ids
+    )
+    assert not service.rule_visible_units(actor, pose(100.0), 1, (target,))
     service.send()
     [(warm_id, warm_rays)] = feeds.requests
     assert len(warm_rays) == 1
 
-    service.begin(world, candidates, 101.0, 0.0, (actor, other), (other,))
+    service.begin(
+        world, candidates, 101.0, 0.0, (actor, other), (other,), mission_ids=ids
+    )
     assert service.check(other, pose(101.0), 1, target, None) is Sightline.WAITING
     service.send()
     ordinary_id, rays = feeds.requests[-1]
@@ -456,12 +460,12 @@ def test_ordinary_ray_supersedes_a_delayed_warm_only_batch() -> None:
     assert feeds.sightlines is not None
     feeds.sightlines["wingman_sightlines"]["fog_visibility_m"] = 100.0
 
-    service.begin(world, candidates, 102.0, 0.0, (actor, other), ())
-    assert not service.rule_visible_units(actor, pose(102.0), 1, (target,), ids)
+    service.begin(world, candidates, 102.0, 0.0, (actor, other), (), mission_ids=ids)
+    assert not service.rule_visible_units(actor, pose(102.0), 1, (target,))
     assert service.flare_visibility(102.0) is None
     assert service.check(other, pose(102.0), 1, target, 101.0) is Sightline.WAITING
     feeds.answer(result=(ordinary_id, [True]), t_sim=103.0)
-    service.begin(world, candidates, 103.0, 0.0, (actor, other), ())
+    service.begin(world, candidates, 103.0, 0.0, (actor, other), (), mission_ids=ids)
     assert service.check(other, pose(103.0), 1, target, 101.0) is Sightline.CLEAR
 
 
@@ -480,18 +484,113 @@ def test_rule_sight_warm_rays_rotate_within_the_existing_batch_budget() -> None:
     }
     ids = {candidate.object_id: 100 + candidate.object_id for candidate in targets}
 
-    service.begin(world, candidates, 100.0, 0.0, (actor,), (actor,))
+    service.begin(world, candidates, 100.0, 0.0, (actor,), (actor,), mission_ids=ids)
     pose = OwnshipState(100.0, 0.0, 0.0, 500.0, 0.0, aircraft_type="Mi-24P")
-    assert not service.rule_visible_units(actor, pose, 1, targets, ids)
+    assert not service.rule_visible_units(actor, pose, 1, targets)
     service.send()
     [(request_id, first)] = feeds.requests
     assert len(first) == MAX_RAYS
 
     feeds.answer(result=(request_id, [None] * MAX_RAYS), t_sim=101.0)
-    service.begin(world, candidates, 101.0, 0.0, (actor,), (actor,))
+    service.begin(world, candidates, 101.0, 0.0, (actor,), (actor,), mission_ids=ids)
     pose = OwnshipState(101.0, 0.0, 0.0, 500.0, 0.0, aircraft_type="Mi-24P")
-    assert not service.rule_visible_units(actor, pose, 1, targets, ids)
+    assert not service.rule_visible_units(actor, pose, 1, targets)
     service.send()
     _, second = feeds.requests[-1]
     assert len(second) == MAX_RAYS
     assert set(first).isdisjoint(second)
+
+
+@pytest.mark.parametrize("warm", [True, False])
+@pytest.mark.parametrize("reply_before_replacement", [True, False])
+def test_unit_sight_cannot_reuse_a_ray_for_the_replaced_mission_id(
+    warm: bool, reply_before_replacement: bool
+) -> None:
+    feeds = _SightlineFlight()
+    service = WingmanSightlines(feeds)
+    actor = object()
+    own = WorldObjectCandidate(1, "Mi-24P", 0.0, 0.0, 500.0, False)
+    first = WorldObjectCandidate(
+        2, "T-72B", 300.0, 0.0, 500.0, False, unit_name="Target"
+    )
+    replacement = WorldObjectCandidate(
+        2, "T-72B", 325.0, 0.0, 550.0, False, unit_name="Target"
+    )
+    world = {"objects": [{"object_id": 1}, {"object_id": 2, "unit_name": "Target"}]}
+
+    def pose(t_sim: float) -> OwnshipState:
+        return OwnshipState(t_sim, 0.0, 0.0, 500.0, 0.0, aircraft_type="Mi-24P")
+
+    service.begin(
+        world, (own, first), 100.0, 0.0, (actor,), (actor,), mission_ids={2: 4321}
+    )
+    if warm:
+        assert not service.rule_visible_units(actor, pose(100.0), 1, (first,))
+    else:
+        assert service.check(actor, pose(100.0), 1, first, None) is Sightline.WAITING
+    service.send()
+    [(old_id, old_rays)] = feeds.requests
+
+    feeds.answer(result=(old_id, [True]), t_sim=101.0)
+    if reply_before_replacement:
+        service.begin(
+            world, (own, first), 101.0, 0.0, (actor,), (), mission_ids={2: 4321}
+        )
+        assert service.rule_visible_units(actor, pose(101.0), 1, (first,)) == {4321}
+
+    service.begin(
+        world, (own, replacement), 102.0, 0.0, (actor,), (actor,), mission_ids={2: 8765}
+    )
+    assert not service.rule_visible_units(actor, pose(102.0), 1, (replacement,))
+    service.send()
+    new_id, new_rays = feeds.requests[-1]
+    assert new_id != old_id
+    assert old_rays[0][3:] == (300.0, 0.0, 500.0)
+    assert new_rays[0][3:] == (325.0, 0.0, 550.0)
+    feeds.answer(result=(new_id, [True]), t_sim=103.0)
+    service.begin(
+        world, (own, replacement), 103.0, 0.0, (actor,), (), mission_ids={2: 8765}
+    )
+    assert service.rule_visible_units(actor, pose(103.0), 1, (replacement,)) == {8765}
+
+
+@pytest.mark.parametrize("observer_id", [None, 42])
+def test_unit_sight_drops_pending_ray_when_the_observer_association_changes(
+    observer_id: int | None,
+) -> None:
+    feeds = _SightlineFlight()
+    service = WingmanSightlines(feeds)
+    actor = object()
+    own = WorldObjectCandidate(1, "Mi-24P", 0.0, 0.0, 500.0, False)
+    moved = WorldObjectCandidate(1, "Mi-24P", 10.0, 0.0, 510.0, False)
+    target = WorldObjectCandidate(2, "T-72B", 300.0, 0.0, 500.0, False)
+    world = {"objects": [{"object_id": 1}, {"object_id": 2}]}
+    original_ids = {1: 41, 2: 4321}
+    replacement_ids = {2: 4321}
+    if observer_id is not None:
+        replacement_ids[1] = observer_id
+
+    service.begin(
+        world, (own, target), 100.0, 0.0, (actor,), (actor,), mission_ids=original_ids
+    )
+    old_pose = OwnshipState(100.0, 0.0, 0.0, 500.0, 0.0, aircraft_type="Mi-24P")
+    assert service.check(actor, old_pose, 1, target, None) is Sightline.WAITING
+    service.send()
+    [(old_request, _)] = feeds.requests
+
+    feeds.answer(result=(old_request, [True]), t_sim=101.0)
+    service.begin(
+        world,
+        (moved, target),
+        101.0,
+        0.0,
+        (actor,),
+        (actor,),
+        mission_ids=replacement_ids,
+    )
+    new_pose = OwnshipState(101.0, 10.0, 0.0, 510.0, 0.0, aircraft_type="Mi-24P")
+    assert not service.rule_visible_units(actor, new_pose, 1, (target,))
+    service.send()
+    new_request, rays = feeds.requests[-1]
+    assert new_request != old_request
+    assert rays[0][:3] == (10.0, 0.0, 510.0)
