@@ -398,6 +398,7 @@ from perception.optics import (
 )
 from perception.own_weapons import OwnWeaponTracker
 from perception.source import Observation, OwnshipState, PerceptionSource
+from perception.unit_sight import UnitSight
 from perception.visibility import tier_ranges
 from pov_view import DEFAULT_MAX_LINES as POV_DEFAULT_MAX_LINES
 from pov_view import (
@@ -773,6 +774,7 @@ class ConsolePerceptionRunner:
     scan_plan: ScanPlan = field(default_factory=lambda: FREE_SCAN_PLAN)
     #: Replaced as one snapshot so rule handlers cannot mix poll directions and optics.
     rule_look: dict[str, str | float] | None = None
+    rule_unit_sight: tuple[float, float, UnitSight] | None = None
 
     #: The binocular cycle's own state, carried across polls because the
     #: cycle spans them -- a glass phase begins at the end of one scan and
@@ -1417,6 +1419,18 @@ class ConsolePerceptionRunner:
                 self.aircraft_config.type_name,
             )
 
+    def player_unit_sight(self) -> UnitSight:
+        snapshot = self.rule_unit_sight
+        ownship = self.last_ownship_state
+        if (
+            snapshot is not None
+            and ownship is not None
+            and snapshot[0] == self.last_mission_start_receipt
+            and snapshot[1] == ownship.t_sim
+        ):
+            return snapshot[2]
+        return UnitSight()
+
     def run_once(
         self, *, flying: bool = False, seat: Literal["pilot", "copilot"] = "copilot"
     ) -> list[Observation]:
@@ -1457,6 +1471,7 @@ class ConsolePerceptionRunner:
         `"copilot"`, a true no-op for a caller that does not pass it."""
         telemetry = self.aircraft_client.get_telemetry_latest()
         if telemetry is None:
+            self.rule_unit_sight = None
             return []
         ownship = OwnshipState.from_telemetry_dict(telemetry)
         self.ownship_pair = (self.last_ownship_state, ownship)
@@ -1926,6 +1941,17 @@ class ConsolePerceptionRunner:
         # existing belief keeps decaying/aging normally -- he just stops
         # adding anything new to it, he does not forget what he already
         # believed.
+        rule_sight_source = next(
+            (
+                source
+                for source in self.sources
+                if isinstance(source, NakedEyePerceptionSource)
+            ),
+            None,
+        )
+        receipt = self.last_mission_start_receipt
+        if rule_sight_source is not None:
+            rule_sight_source.mission_receipt = receipt
         observations = (
             [
                 observation
@@ -1963,6 +1989,13 @@ class ConsolePerceptionRunner:
         # in this method.
         _resolve_expected_area_checks(self, ownship)
         self.last_t_sim = ownship.t_sim
+        self.rule_unit_sight = (
+            (receipt, ownship.t_sim, rule_sight_source.unit_sight)
+            if receipt is not None
+            and rule_sight_source is not None
+            and ownship.alt_agl_m > ON_GROUND_AGL_THRESHOLD_M
+            else None
+        )
         self.rule_look = (
             _rule_look_snapshot(self.sources, ownship.t_sim)
             if ownship.alt_agl_m > ON_GROUND_AGL_THRESHOLD_M
@@ -4443,6 +4476,7 @@ def _enter_refusal_mode(
     # `conn` to the connection just closed.
     runner.area_forest_occlusion = None
     runner.sources = []
+    runner.rule_unit_sight = None
     if crew_console is not None:
         crew_console.refused = True
 
@@ -10720,6 +10754,13 @@ def main() -> None:
         theatre=lambda: crew_runner.theatre,
         mission_phase=lambda: _mission_phase_name(crew_runner),
         look=lambda: crew_runner.rule_look,
+        player_unit_sight=crew_runner.player_unit_sight,
+        wingman_unit_sight=lambda number: wingbrain_manager.rule_unit_sight(
+            number,
+            crew_runner.last_mission_start_sequence,
+            crew_runner.last_mission_start_receipt,
+            crew_runner.last_t_sim,
+        ),
         ownship_pair=lambda: crew_runner.ownship_pair,
         waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
         sun_elevation_deg=lambda: (

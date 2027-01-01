@@ -218,6 +218,7 @@ class Wingbrain:
         # The poll thread writes; typed crew rules can read from the REPL thread.
         self.contact_state_lock = Lock()
         self.perception = WingmanPerception()
+        self.rule_sight_pose: tuple[int, OwnshipState, bool] | None = None
         self._sight_attitudes: deque[tuple[float, float, float, float]] = deque(
             maxlen=2
         )
@@ -479,10 +480,12 @@ class Wingbrain:
         point_sightline: PointSightlineGate | None = None,
         attitude_rad: tuple[float, float] | None = None,
         detached: bool = False,
+        mission_ids: dict[int, int] | None = None,
     ) -> None:
         """Update the wingman's state from this poll's snapshots, decide
         whether it is gone, and switch a fly-to at its point. `now` is
         `time.monotonic()`."""
+        self.rule_sight_pose = None
         own_object_id = self._update_state(world_objects, unit_velocity, theatre, now)
         state = self.state
         if (
@@ -506,6 +509,7 @@ class Wingbrain:
                 bank_deg=math.degrees(bank),
                 aircraft_type=self.unit_type,
             )
+            self.rule_sight_pose = (own_object_id, ownship, attitude_rad is not None)
             velocity = state.velocity
             sight_stable = (
                 self._sight_attitude_is_steady(
@@ -529,6 +533,7 @@ class Wingbrain:
                 flares=flares,
                 flare_visibility_m=flare_visibility_m,
                 point_sightline=point_sightline,
+                mission_ids=mission_ids,
             )
             if observations:
                 self.belief.ingest(observations, ownship.t_sim)

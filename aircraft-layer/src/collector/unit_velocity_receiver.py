@@ -126,6 +126,7 @@ class UnitVelocityReceiver:
                 wingman_status=envelope.get("wingman_status"),
                 wingman_attitude=envelope.get("wingman_attitude"),
                 wingman_ammo_groups=envelope.get("wingman_ammo_groups"),
+                unit_ids=envelope.get("unit_ids"),
             )
         except UnitVelocityParseError:
             logger.debug("dropping malformed unit velocity payload: %r", payload)

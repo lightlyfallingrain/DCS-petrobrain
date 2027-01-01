@@ -46,6 +46,7 @@ from mission_memory.mark_geometry import translate_grid
 from perception.gaze import ScanAzimuth, ScanBox
 from perception.geometry import GeoPosition
 from perception.light_level import light_period
+from perception.unit_sight import UnitSight
 from rules.sandbox import RuleRuntimeError
 from wingbrain.commands import (
     MAX_FLIGHT_NUMBER,
@@ -289,6 +290,9 @@ class ActionContext:
     #: reading. `None` here (a bare context) reads `nil`.
     sun_elevation_deg: Callable[[], float | None] | None = None
     look: Callable[[], dict[str, str | float] | None] | None = None
+    player_unit_sight: Callable[[], UnitSight] = UnitSight
+    wingman_unit_sight: Callable[[int], UnitSight] = lambda _: UnitSight()
+
     #: `param.ownship_attitude()` / `param.ownship_velocity()`: `(previous, latest)`
     #: ownship poll snapshots, read together. `None` (a bare context) reads `nil`.
     ownship_pair: (
@@ -324,6 +328,14 @@ class ActionContext:
     flight_unit_ids: Callable[[], tuple[int | None, tuple[tuple[int, int], ...]]] = (
         lambda: (None, ())
     )
+
+    def unit_sight(self, *, wingman_role: bool) -> UnitSight:
+        scope = self.wingman_scope
+        if scope.lost:
+            return UnitSight()
+        if scope.number is not None:
+            return self.wingman_unit_sight(scope.number)
+        return UnitSight() if wingman_role else self.player_unit_sight()
 
 
 @dataclass(frozen=True)

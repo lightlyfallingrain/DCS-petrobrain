@@ -227,7 +227,7 @@ from perception.association import (
     filter_player_bubble,
 )
 from perception.clustering import Cluster, ClusterCandidate, cluster_candidates
-from perception.cockpit_mask import STATION_CO_PILOT
+from perception.cockpit_mask import STATION_CO_PILOT, mask_for
 from perception.detection_trace import (
     DetectionTrace,
     DetectionTraceCollector,
@@ -273,6 +273,12 @@ from perception.source import (
     OwnshipState,
     PositionUncertainty,
     RelativeDirection,
+)
+from perception.unit_sight import (
+    UnitSight,
+    current_sample,
+    mission_ids_by_object,
+    within_mask,
 )
 from perception.visibility import LiveLosCoverage, VisibilityResult, check_visibility
 
@@ -594,6 +600,9 @@ class NakedEyePerceptionSource:
     )
     _observation_count: int = field(default=0, init=False, repr=False)
 
+    mission_receipt: float | None = None
+    unit_sight: UnitSight = field(default_factory=UnitSight, init=False)
+
     def reset_for_new_mission(self) -> None:
         """Clear this source's own dedup/acquisition/counter state on a
         genuine DCS mission (re)start. Cannot re-invoke `__init__` wholesale like
@@ -618,6 +627,8 @@ class NakedEyePerceptionSource:
         evaluations into one end-of-run summary line that no longer
         corresponds to any single log file. A fresh `LiveLosCoverage()` per
         mission is what makes the counter match what it is logged beside."""
+        self.mission_receipt = None
+        self.unit_sight = UnitSight()
         self._previously_seen_at.clear()
         self._acquired_at.clear()
         self._object_id_to_last_observation_id.clear()
@@ -637,6 +648,7 @@ class NakedEyePerceptionSource:
         )
 
     def poll(self, now_sim: float, ownship_state: OwnshipState) -> list[Observation]:
+        self.unit_sight = UnitSight()
         if (
             self.suppressed_until_sim is not None
             and now_sim < self.suppressed_until_sim
@@ -722,6 +734,17 @@ class NakedEyePerceptionSource:
             _resolve_los_by_unit_name(
                 raw_objects, world_objects.get("dcs_model_time_s"), line_of_sight
             )
+        )
+        mission_ids = mission_ids_by_object(
+            world_objects,
+            unit_velocity,
+            self.mission_receipt,
+            now_sim,
+            LOS_MAX_AGE_S,
+            MOTION_VELOCITY_MAX_SKEW_S,
+        )
+        live_sight = current_sample(
+            line_of_sight, self.mission_receipt, now_sim, LOS_MAX_AGE_S
         )
         # `[[BL-B67]]` -- our own in-flight ATGM/rocket, dropped before
         # `filter_ownship`/clustering ever see it (own missiles must not
@@ -920,6 +943,28 @@ class NakedEyePerceptionSource:
             to_emit = self._acquire_every_poll(now_sim, clusters, currently_visible_ids)
         else:
             to_emit = self._acquire_on_change(now_sim, clusters, currently_visible_ids)
+
+        if mission_ids and live_sight:
+            mask = mask_for(self.station)
+            known = (
+                self._acquired_at
+                if self.emit_mode == "every_poll"
+                else self._previously_seen_at
+            )
+            self.unit_sight = UnitSight(
+                visible=frozenset(
+                    mission_ids[candidate.object_id]
+                    for candidate in all_candidates
+                    if candidate.object_id in mission_ids
+                    and candidate.live_los_clear
+                    and within_mask(ownship_state, candidate, mask)
+                ),
+                detected=frozenset(
+                    mission_ids[key]
+                    for key in currently_visible_ids
+                    if key in mission_ids and key in known
+                ),
+            )
 
         # One more per-candidate verdict carried alongside motion into the cluster-level fold,
         # same shape/timing as `motion_by_object_id` above.

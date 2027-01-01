@@ -20,11 +20,11 @@ from __future__ import annotations
 
 import dataclasses
 import sqlite3
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import pytest
 
-from perception import association, object_model
+from perception import association, naked_eye_source, object_model
 from perception.association import SightCone
 from perception.detection_trace import DetectionTraceCollector, GateOutcome
 from perception.estimation import look_sigma_m
@@ -202,6 +202,7 @@ class FakeAircraftClient:
             verdicts[name] = verdict
         return {
             "dcs_model_time_s": self._world_objects.get("dcs_model_time_s", 0.0),
+            "received_wall_clock_s": self._world_objects.get("received_wall_clock_s"),
             "hour_used": None,
             "fov_half_deg_used": None,
             "verdicts": verdicts,
@@ -2411,6 +2412,8 @@ _RESET_FIELDS: frozenset[str] = frozenset(
         "_object_id_to_last_observation_id",
         "_observation_count",
         "live_los_coverage",
+        "mission_receipt",
+        "unit_sight",
     }
 )
 
@@ -2428,3 +2431,58 @@ def test_reset_for_new_mission_field_coverage_is_complete() -> None:
     assert _PRESERVED_FIELDS.isdisjoint(_PER_POLL_OVERWRITTEN_FIELDS)
     assert _PRESERVED_FIELDS.isdisjoint(_RESET_FIELDS)
     assert _PER_POLL_OVERWRITTEN_FIELDS.isdisjoint(_RESET_FIELDS)
+
+
+@pytest.mark.parametrize("emit_mode", ["on_change", "every_poll"])
+def test_unit_sight_reports_geometry_before_acquisition_and_drops_lost_detection(
+    emit_mode: Literal["on_change", "every_poll"],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap = 3
+    monkeypatch.setattr(naked_eye_source, "NAKED_EYE_MAX_NEW_GROUPS_PER_POLL", cap)
+    ownship = dataclasses.replace(_ownship(), t_sim=0.0)
+    candidates = [
+        _world_object(i, "Infantry", lat_deg=x, lon_deg=z)
+        for i, (x, z) in enumerate(
+            zip(_CAP_TEST_RANGES_M, _CAP_TEST_CROSS_OFFSETS_M), start=1
+        )
+    ]
+    behind = _world_object(10, "T-72B", lat_deg=-200, lon_deg=0)
+    blocked = _world_object(11, "T-72B", lat_deg=200, lon_deg=0)
+    unrelated = _world_object(101, "T-72B", lat_deg=100, lon_deg=200)
+    world = {
+        "dcs_model_time_s": ownship.t_sim,
+        "received_wall_clock_s": 200.0,
+        "objects": [*candidates, behind, blocked, unrelated],
+    }
+    source, client = _source(
+        world,
+        unit_velocity={
+            "dcs_model_time_s": ownship.t_sim,
+            "received_wall_clock_s": 200.0,
+            "unit_ids": {
+                **{f"unit_{i}": 100 + i for i in range(1, 6)},
+                "unit_10": 110,
+                "unit_11": 111,
+            },
+        },
+        blocked_unit_names=frozenset({"unit_11"}),
+    )
+    source.mission_receipt = 199.0
+    source.emit_mode = emit_mode
+    source.poll(ownship.t_sim, ownship)
+    assert source.unit_sight.visible == frozenset(range(101, 106))
+    assert source.unit_sight.detected == frozenset(range(101, 101 + cap))
+    source.poll(ownship.t_sim, ownship)
+    assert source.unit_sight.detected == source.unit_sight.visible
+    source.poll(ownship.t_sim, dataclasses.replace(ownship, heading_true_deg=180))
+    assert source.unit_sight.detected == source.unit_sight.visible == {110}
+    assert source._previously_seen_at or source._acquired_at
+
+    source.mission_receipt = 201.0
+    source.poll(ownship.t_sim, ownship)
+    assert source.unit_sight.visible == source.unit_sight.detected == frozenset()
+    source.mission_receipt = 199.0
+    client._world_objects = None
+    source.poll(ownship.t_sim, ownship)
+    assert source.unit_sight.visible == source.unit_sight.detected == frozenset()

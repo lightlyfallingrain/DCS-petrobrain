@@ -10,9 +10,12 @@ from test_wingbrain_belief import THEATRE, CertainDetection
 from test_wingbrain_lifecycle import FakeFeeds, _roster
 
 from dcs_coords import dcs_to_wgs84, wgs84_to_dcs
+from perception.association import WorldObjectCandidate
 from perception.cockpit_mask import COCKPIT_MASKS, OcclusionMask, cockpit_station
-from perception.wingman_source import WingmanPerception
+from perception.source import OwnshipState
+from perception.wingman_source import Sightline, WingmanPerception
 from wingbrain.manager import WingbrainManager
+from wingbrain.sightlines import MAX_RAYS, WingmanSightlines
 
 _Ray = tuple[float, float, float, float, float, float]
 
@@ -369,3 +372,126 @@ def test_retained_reply_uses_its_own_timestamps(reply_in_current_mission: bool) 
     assert [item.t_sim for item in observations.values()] == (
         [101.0] if reply_in_current_mission else []
     )
+
+
+def test_scoped_wingman_geometry_can_pass_before_detection() -> None:
+    class MissionIds(_SightlineFlight):
+        def get_unit_velocity_latest(self) -> dict[str, Any]:
+            payload = super().get_unit_velocity_latest()
+            assert payload is not None
+            payload["unit_ids"] = {"Contact": 4321}
+            payload["wingman_attitude"] = {
+                "sequence": 1,
+                "wingmen": {"Two": {"pitch_rad": 0.0, "bank_rad": 0.0}},
+            }
+            return payload
+
+    feeds = MissionIds()
+    feeds.lead_altitude = 900.0
+    manager = WingbrainManager(feeds, theatre=lambda: THEATRE, sightline_feeds=feeds)
+    manager.poll(1, 0.0, now_sim=0.0, mission_receipt=0.0)
+    brain = manager.wingbrains[0]
+    brain.perception = WingmanPerception(_Miss())
+
+    def poll(tick: int) -> None:
+        feeds.t_sim = 100.0 + tick
+        manager.poll(1, float(tick), now_sim=feeds.t_sim, mission_receipt=0.0)
+
+    def read() -> tuple[frozenset[int], frozenset[int]]:
+        sight = manager.rule_unit_sight(2, 1, 0.0, feeds.t_sim)
+        return sight.visible, sight.detected
+
+    poll(1)
+    [(warm_id, warm_rays)] = feeds.requests
+    assert len(warm_rays) == 1
+    assert read() == (set(), set())
+    feeds.answer(result=(warm_id, [True]), t_sim=102.0)
+    brain.perception._rng = CertainDetection()
+    poll(2)
+    assert read() == ({4321}, set())
+    assert len(feeds.requests) == 2  # A warm reply cannot release a normal visual draw.
+    assert not brain.belief.observations
+
+    ordinary_id, ordinary_rays = feeds.requests[-1]
+    feeds.answer(result=(ordinary_id, [True] * len(ordinary_rays)), t_sim=103.0)
+    brain.perception._rng = _Miss()
+    poll(3)
+    assert read() == ({4321}, {4321})
+    assert brain.belief.observations
+    poll(4)
+    assert read() == ({4321}, set())
+    assert brain.belief.observations
+    assert not manager.rule_unit_sight(2, 2, 0.0, feeds.t_sim).visible
+    assert not manager.rule_unit_sight(2, 1, 0.0, 999.0).visible
+    manager.stop_all("test retirement")
+    assert read() == (set(), set())
+
+
+def test_ordinary_ray_supersedes_a_delayed_warm_only_batch() -> None:
+    feeds = _SightlineFlight()
+    service = WingmanSightlines(feeds)
+    actor, other = object(), object()
+    own = WorldObjectCandidate(1, "Mi-24P", 0.0, 0.0, 500.0, False)
+    target = WorldObjectCandidate(2, "T-72B", 300.0, 0.0, 500.0, False)
+    candidates = (own, target)
+    world = {"objects": [{"object_id": 1}, {"object_id": 2}]}
+    ids = {2: 4321}
+
+    def pose(t_sim: float) -> OwnshipState:
+        return OwnshipState(t_sim, 0.0, 0.0, 500.0, 0.0, aircraft_type="Mi-24P")
+
+    service.begin(world, candidates, 100.0, 0.0, (actor, other), (actor,))
+    assert not service.rule_visible_units(actor, pose(100.0), 1, (target,), ids)
+    service.send()
+    [(warm_id, warm_rays)] = feeds.requests
+    assert len(warm_rays) == 1
+
+    service.begin(world, candidates, 101.0, 0.0, (actor, other), (other,))
+    assert service.check(other, pose(101.0), 1, target, None) is Sightline.WAITING
+    service.send()
+    ordinary_id, rays = feeds.requests[-1]
+    assert ordinary_id != warm_id
+    assert 1 <= len(rays) <= MAX_RAYS
+    feeds.answer(result=(warm_id, [True]), t_sim=102.0)
+    assert feeds.sightlines is not None
+    feeds.sightlines["wingman_sightlines"]["fog_visibility_m"] = 100.0
+
+    service.begin(world, candidates, 102.0, 0.0, (actor, other), ())
+    assert not service.rule_visible_units(actor, pose(102.0), 1, (target,), ids)
+    assert service.flare_visibility(102.0) is None
+    assert service.check(other, pose(102.0), 1, target, 101.0) is Sightline.WAITING
+    feeds.answer(result=(ordinary_id, [True]), t_sim=103.0)
+    service.begin(world, candidates, 103.0, 0.0, (actor, other), ())
+    assert service.check(other, pose(103.0), 1, target, 101.0) is Sightline.CLEAR
+
+
+def test_rule_sight_warm_rays_rotate_within_the_existing_batch_budget() -> None:
+    feeds = _SightlineFlight()
+    service = WingmanSightlines(feeds)
+    actor = object()
+    own = WorldObjectCandidate(1, "Mi-24P", 0.0, 0.0, 500.0, False)
+    targets = tuple(
+        WorldObjectCandidate(key, "T-72B", 300.0 + key, 0.0, 500.0, False)
+        for key in range(2, 2 * MAX_RAYS + 2)
+    )
+    candidates = (own, *targets)
+    world = {
+        "objects": [{"object_id": candidate.object_id} for candidate in candidates]
+    }
+    ids = {candidate.object_id: 100 + candidate.object_id for candidate in targets}
+
+    service.begin(world, candidates, 100.0, 0.0, (actor,), (actor,))
+    pose = OwnshipState(100.0, 0.0, 0.0, 500.0, 0.0, aircraft_type="Mi-24P")
+    assert not service.rule_visible_units(actor, pose, 1, targets, ids)
+    service.send()
+    [(request_id, first)] = feeds.requests
+    assert len(first) == MAX_RAYS
+
+    feeds.answer(result=(request_id, [None] * MAX_RAYS), t_sim=101.0)
+    service.begin(world, candidates, 101.0, 0.0, (actor,), (actor,))
+    pose = OwnshipState(101.0, 0.0, 0.0, 500.0, 0.0, aircraft_type="Mi-24P")
+    assert not service.rule_visible_units(actor, pose, 1, targets, ids)
+    service.send()
+    _, second = feeds.requests[-1]
+    assert len(second) == MAX_RAYS
+    assert set(first).isdisjoint(second)

@@ -35,6 +35,7 @@ from typing import Any, Final, NoReturn
 from belief.crew_console import ACTION_FILE_ERROR_LINE, CrewConsole
 from belief.effector_sequences import EffectorTrigger
 from belief.speech import render_unable
+from perception.unit_sight import mission_unit_id
 from rules.actions import (
     COORD_CONVERSIONS,
     MAX_SAY_LEN,
@@ -188,6 +189,7 @@ class _CustomDispatch:
     exhausted: bool = False
     schedule: Callable[[list[tuple[str, float]]], None] | None = None
     radio_actions: RadioRuleActions | None = None
+    role: str | None = None
 
     def charge(self) -> None:
         if not self.remaining:
@@ -300,7 +302,7 @@ class RuleSet:
             )
             raise RuleBudgetExceeded("delayed custom trigger queue is full")
 
-        return _CustomDispatch(self._custom_triggers, schedule=schedule)
+        return _CustomDispatch(self._custom_triggers, schedule=schedule, role=role)
 
     def advance_delayed_triggers(
         self, now_sim: float, sandbox: RuleSandbox, aircraft_type: str | None
@@ -1182,7 +1184,21 @@ def _make_env_builder(
     sink_holder: _SinkHolder,
     known_aircraft: frozenset[str] | None = None,
 ) -> Any:
+    def unit_sight_query(detection: bool, args: tuple[object, ...]) -> bool:
+        active = sink_holder.active.get()
+        unit_id = mission_unit_id(args[0]) if len(args) == 1 else None
+        if active is None or unit_id is None:
+            return False
+        sight = ctx.unit_sight(wingman_role=active.events.role == "wingman")
+        return unit_id in (sight.detected if detection else sight.visible)
+
+    def detect(*args: object) -> bool:
+        return unit_sight_query(True, args)
+
     shared: dict[str, object] = {
+        "can_see_unit": lambda *args: unit_sight_query(False, args),
+        "is_detected": detect,
+        "is_deteceted": detect,
         "say": sink_holder.say,
         "unable": lambda reason: render_unable(reason).text,
         "digits": _digits_readback,
