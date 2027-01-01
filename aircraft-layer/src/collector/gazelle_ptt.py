@@ -134,7 +134,7 @@ class GazelleState:
         *,
         intercom: bool = False,
         radio: bool = False,
-        interrupted: bool = False,
+        continuity_changed: bool = False,
     ) -> None:
         with self._lock:
             now = self._monotonic()
@@ -145,7 +145,7 @@ class GazelleState:
                 or now - sampled >= _POLL_TIMEOUT_S
             ):
                 return
-            if interrupted:
+            if continuity_changed:
                 self._capture_counter += 1
             self._buttons = _ButtonObservation(intercom, radio, sampled)
 
@@ -218,6 +218,7 @@ class GazellePoller:
         self._mappings: tuple[_Mapping, ...] = ()
         self._armed: set[_Mapping] = set()
         self._pressed: set[_Mapping] = set()
+        self._present: set[_Mapping] = set()
         self._discover_at = 0.0
         self._status: tuple[int, int] | None = None
         self._focused = False
@@ -263,6 +264,7 @@ class GazellePoller:
             self._mappings = ()
             self._armed.clear()
             self._pressed.clear()
+            self._present.clear()
             self._discover_at = 0.0
             self._status = None
             self._focused = False
@@ -272,10 +274,11 @@ class GazellePoller:
         context, generation = current
         started = self._monotonic()
         if not self._hardware.focused():
-            self._state.publish(generation, started, interrupted=self._focused)
+            self._state.publish(generation, started, continuity_changed=self._focused)
             self._focused = False
             self._armed.clear()
             self._pressed.clear()
+            self._present.clear()
             self._discover_at = 0.0
             return
 
@@ -325,7 +328,9 @@ class GazellePoller:
                 raw_pressed.intersection_update(present)
                 pressed.intersection_update(present)
                 self._armed.intersection_update(present)
-        interrupted = not self._pressed <= present
+        # A release still has an audio tail. Device loss must invalidate
+        # continuity even after the buttons have returned to neutral.
+        interrupted = not self._present <= present
         channels = {mapping.saved.channel for mapping in pressed}
         physical_channels = {mapping.saved.channel for mapping in raw_pressed}
         previous = {mapping.saved.channel for mapping in self._pressed}
@@ -342,11 +347,15 @@ class GazellePoller:
             self._armed.clear()
             pressed.clear()
             channels.clear()
+            present.clear()
         self._pressed = pressed
+        self._present = present
         self._state.publish(
             generation,
             sampled,
             intercom="ics" in channels,
             radio="radio" in channels,
-            interrupted=interrupted,
+            # A second press may occur entirely inside the first clip's
+            # release tail. Each press needs its own continuity ID.
+            continuity_changed=interrupted or (bool(channels) and not previous),
         )

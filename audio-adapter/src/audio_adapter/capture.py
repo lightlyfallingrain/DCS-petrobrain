@@ -234,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     key_ptt: KeyTogglePTT | None = None
     channel_of: Callable[[], str] | None = None
     discard_if: Callable[[], bool] | None = None
+    release_is_current: Callable[[], bool] | None = None
     ptt: PTTSource
     if args.ptt == "dcs":
         dcs_ptt = DcsPTT(args.collector_url)
@@ -242,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         # branch wires the hook.
         channel_of = dcs_ptt.take_channel
         discard_if = dcs_ptt.take_interruption
+        release_is_current = dcs_ptt.release_is_current
         print(
             f"PTT: the aircraft's intercom trigger, via {args.collector_url}/ptt/state.\n"
             "  Use the intercom trigger to talk to the crew and the radio trigger "
@@ -287,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
         tail_s=args.tail_s,
         channel_of=channel_of,
         discard_if=discard_if,
+        release_is_current=release_is_current,
     )
     poll_hz = _resolve_poll_hz(args.ptt, args.poll_hz)
     interval = 1.0 / poll_hz if poll_hz > 0 else 0.0

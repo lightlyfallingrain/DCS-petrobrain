@@ -7,6 +7,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from itertools import islice
+from os import scandir
 from pathlib import Path
 from typing import Literal, TypeAlias
 
@@ -196,7 +197,10 @@ def load_buttons(root: Path, seat: Seat) -> tuple[SavedButton, ...]:
         ).resolve(strict=True)
         if not directory.is_relative_to(root):
             return ()
-        files = list(islice(directory.iterdir(), _MAX_ENTRIES + 1))
+        with scandir(directory) as entries:
+            files = [
+                directory / entry.name for entry in islice(entries, _MAX_ENTRIES + 1)
+            ]
     except (OSError, RuntimeError):
         return ()
     if len(files) > _MAX_ENTRIES:

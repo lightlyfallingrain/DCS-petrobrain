@@ -551,6 +551,22 @@ class DcsPTT:
         interrupted, self._interrupted = self._interrupted, False
         return interrupted
 
+    def release_is_current(self) -> bool:
+        """Check the Gazelle recording's continuity without polling a new press."""
+        capture_id = self._gazelle_capture_id
+        if capture_id is None:
+            return True
+        try:
+            payload = self._read()
+        except PTTError:
+            return False
+        return (
+            payload is not None
+            and payload.get("capture_id") == capture_id
+            and payload.get("intercom") is False
+            and payload.get("radio") is False
+        )
+
     def take_channel(self) -> str:
         """`"radio"` once if the trigger reached the radio stop since the
         last call, else `"ics"`. Consumed by reading it -- the capture loop

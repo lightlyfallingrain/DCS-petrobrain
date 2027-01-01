@@ -108,6 +108,7 @@ class CaptureLoop:
         discard_if: Callable[[], bool] | None = None,
         max_hold_s: float = DEFAULT_MAX_CLIP_S + 3.0,
         monotonic: Callable[[], float] = time.monotonic,
+        release_is_current: Callable[[], bool] | None = None,
     ) -> None:
         self._ptt = ptt
         self._recorder = recorder
@@ -124,6 +125,7 @@ class CaptureLoop:
         # that always answers "ics".
         self._channel_of = channel_of
         self._discard_if = discard_if
+        self._release_is_current = release_is_current
         # The guard for a release that never arrives (user).
         # sox stops itself at `max_clip_s` via its own `trim`, so the audio
         # device is never held open forever -- but this loop would still
@@ -209,6 +211,15 @@ class CaptureLoop:
                     CaptureEvent(
                         "dropped",
                         verdict.reason or "rejected",
+                        correlation_id=correlation_id,
+                        t_ptt_release_wall=t_ptt_release_wall,
+                    )
+                ]
+            if self._release_is_current is not None and not self._release_is_current():
+                return [
+                    CaptureEvent(
+                        "dropped",
+                        "talk control changed during recording",
                         correlation_id=correlation_id,
                         t_ptt_release_wall=t_ptt_release_wall,
                     )

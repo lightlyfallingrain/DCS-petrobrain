@@ -6,10 +6,15 @@ import json
 import socket
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.request import urlopen
 
+import pytest
+
 from api.server import TelemetryAPIServer
+from collector import gazelle_bindings
 from collector.audio_sender import AudioPlaybackSender
 from collector.cache import (
     PetrovichIndicationCache,
@@ -36,10 +41,10 @@ def _diff(ics: int, radio: int) -> str:
             ["key"] = "JOY_X", ["filter"] = {{["deadzone"] = 0.05, ["slider"] = false}},
         }},}},}},}},
         ["keyDiffs"] = {{
-            ["d1757pnilu1757cd49vd1vpnilvu0"] = {{
+            ["d1757pnilu1757cdnilvd1vpnilvu0"] = {{
                 ["added"] = {{[1] = {{["key"] = "JOY_BTN{ics}"}},}},
             }},
-            ["d1731p1731u1731cd49vd1vp1vu0"] = {{
+            ["d1731pnilu1731cdnilvd1vpnilvu0"] = {{
                 ["added"] = {{[1] = {{["key"] = "JOY_BTN{radio}"}},}},
             }},
         }},
@@ -61,12 +66,13 @@ def _write_profile(
 def test_binding_parser_ignores_chords_removed_mismatch_and_conflicting_buttons() -> (
     None
 ):
+    assert parse_buttons(_diff(1, 2)) == {1: "ics", 2: "radio"}
     assert parse_buttons(_diff(1, 32)) == {1: "ics", 32: "radio"}
     assert parse_buttons(_diff(1, 1)) == {}
     assert parse_buttons(_diff(0, 33)) == {}
     assert parse_buttons(_diff(1, 32).replace("d1757p", "d17570p")) == {32: "radio"}
     named = _diff(1, 32).replace(
-        '["d1757pnilu1757cd49vd1vpnilvu0"] = {',
+        '["d1757pnilu1757cdnilvd1vpnilvu0"] = {',
         '["new-signature"] = {["name"] = "SA342 Intercom1 PTT (VOIP Intercom)",',
     )
     assert parse_buttons(named) == {1: "ics", 32: "radio"}
@@ -80,8 +86,8 @@ def test_binding_parser_ignores_chords_removed_mismatch_and_conflicting_buttons(
     ) == {32: "radio"}
     assert parse_buttons(
         _diff(1, 32).replace(
-            '["d1757pnilu1757cd49vd1vpnilvu0"] = {',
-            '["d1757pnilu1757cd49vd1vpnilvu0"] = {'
+            '["d1757pnilu1757cdnilvd1vpnilvu0"] = {',
+            '["d1757pnilu1757cdnilvd1vpnilvu0"] = {'
             '["removed"] = {[1] = {["key"] = "JOY_BTN1"}},',
         )
     ) == {32: "radio"}
@@ -106,6 +112,29 @@ def test_file_reader_rejects_non_data_escape_and_ambiguous_instances(
         ("other stick", 4),
         ("other stick", 5),
     ]
+
+
+def test_profile_scan_stops_at_the_first_excess_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seat_dir = _write_profile(tmp_path, 0, _diff(1, 32)).parent
+    scanned = 0
+
+    @contextmanager
+    def scandir(path: Path):
+        assert path == seat_dir
+
+        def entries():
+            nonlocal scanned
+            for index in range(400):
+                scanned += 1
+                yield SimpleNamespace(name=f"unused-{index}")
+
+        yield entries()
+
+    monkeypatch.setattr(gazelle_bindings, "scandir", scandir)
+    assert load_buttons(tmp_path, 0) == ()
+    assert scanned == 257
 
 
 class _Hardware:
@@ -363,7 +392,9 @@ def test_stale_poll_releases_and_duplicate_added_before_press_stays_inactive(
     hardware.connected += (Device(1, "test stick", 32),)
     hardware.mask = 1
     poller.poll()
-    assert state.latest() == expired
+    ambiguous = state.latest()
+    assert ambiguous is not None and not ambiguous.intercom and not ambiguous.radio
+    assert ambiguous.capture_id != expired.capture_id
 
 
 def test_overlapping_buttons_disarm_both_until_neutral(tmp_path: Path) -> None:
@@ -392,3 +423,48 @@ def test_overlapping_buttons_disarm_both_until_neutral(tmp_path: Path) -> None:
     poller.poll()
     released = state.latest()
     assert released is not None and released.radio
+
+
+@pytest.mark.parametrize("change", ["focus", "seat", "device", "next-press"])
+def test_worker_invalidates_continuity_after_release(
+    tmp_path: Path, change: str
+) -> None:
+    state = GazelleState()
+    _write_profile(tmp_path / "DCS", 0, _diff(1, 32))
+    hardware = _Hardware()
+    hardware.active = True
+    poller = GazellePoller(state, hardware, lambda: tmp_path)
+    state.observe("SA342M", 0, "DCS", 1.0)
+    poller.poll()
+    hardware.mask = 1
+    poller.poll()
+    held = state.latest()
+    assert held is not None and held.intercom
+    hardware.mask = 0
+    poller.poll()
+    released = state.latest()
+    assert released is not None and not released.intercom and not released.radio
+    assert released.capture_id == held.capture_id
+
+    if change == "focus":
+        hardware.active = False
+    elif change == "seat":
+        state.clear()
+    elif change == "device":
+        hardware.mask = None
+    else:
+        # Even a complete second press between audio polls changes the ID.
+        hardware.mask = 1 << 31
+        poller.poll()
+        hardware.mask = 0
+    poller.poll()
+    interrupted = state.latest()
+    if change == "seat":
+        assert interrupted is None
+    else:
+        assert (
+            interrupted is not None
+            and not interrupted.intercom
+            and not interrupted.radio
+        )
+        assert interrupted.capture_id != released.capture_id
