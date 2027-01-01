@@ -1,0 +1,1286 @@
+<!doctype html>
+<!-- Generated from API.md by body-layer/tools/render_rule_api.py. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lua rule API reference | Petrobrain</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #fff;
+      --ink: #17292c;
+      --muted: #4b6064;
+      --border: #ccdada;
+      --panel: #f0f6f5;
+      --accent: #006258;
+      font: 16px/1.55 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); }
+    a { color: var(--accent); text-underline-offset: .18em; }
+    a:focus-visible, input:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+    .skip { position: absolute; top: .5rem; left: .75rem; }
+    .skip:not(:focus) { clip-path: inset(50%); }
+    header { background: #153739; color: white; }
+    header div { max-width: 90rem; margin: auto; padding: 1rem clamp(1rem, 4vw, 3rem); }
+    .layout {
+      max-width: 90rem;
+      margin: auto;
+      padding: 1.5rem clamp(1rem, 4vw, 3rem) 4rem;
+      display: grid;
+      grid-template-columns: 13rem minmax(0, 1fr);
+      gap: clamp(1.5rem, 4vw, 3.75rem);
+      align-items: start;
+    }
+    nav {
+      position: sticky;
+      top: 1rem;
+      max-height: calc(100vh - 2rem);
+      overflow: auto;
+      padding: .8rem 1rem;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: .5rem;
+    }
+    nav h2 { margin: 0 0 .4rem; font-size: 1rem; }
+    nav a { display: block; padding: .24rem .12rem; }
+    main { min-width: 0; }
+    h1 { margin: 0 0 .75rem; font-size: clamp(1.9rem, 4vw, 2.8rem); line-height: 1.15; }
+    article h2 {
+      margin: 2.5rem 0 1rem;
+      padding-bottom: .35rem;
+      border-bottom: 1px solid var(--border);
+      font-size: 1.55rem;
+    }
+    article h3, article h4 {
+      margin: 1.65rem 0 .7rem;
+      padding: .65rem .8rem;
+      background: var(--panel);
+      border-left: .25rem solid var(--accent);
+      font-size: 1rem;
+    }
+    article h3 a, article h4 a { text-decoration: none; }
+    article h3 a:hover, article h4 a:hover { text-decoration: underline; }
+    article li { margin-block: .2rem; }
+    code { font: .94em ui-monospace, monospace; overflow-wrap: anywhere; }
+    [id] { scroll-margin-block-start: 1rem; }
+    article :target { background: #dcf2ea; outline: 2px solid #639e8f; }
+    pre { overflow: auto; padding: 1rem; background: var(--panel); border: 1px solid var(--border); }
+    table { border-collapse: collapse; }
+    th, td { padding: .4rem .65rem; border: 1px solid var(--border); text-align: left; }
+    th { background: var(--panel); }
+    .index {
+      margin: 1.5rem 0 2rem;
+      padding: .8rem 1rem;
+      border: 1px solid var(--border);
+      border-radius: .5rem;
+    }
+    summary { font-weight: 650; cursor: pointer; }
+    .filter { margin: .7rem 0; }
+    .filter label { display: block; font-size: .9rem; color: var(--muted); }
+    .filter input {
+      width: min(100%, 24rem);
+      padding: .35rem .55rem;
+      border: 1px solid var(--muted);
+      border-radius: .25rem;
+      font: inherit;
+    }
+    .members {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+      gap: .25rem .75rem;
+      max-height: 13rem;
+      overflow: auto;
+      padding: .25rem;
+      margin: .4rem 0;
+      list-style: none;
+      font: .88rem/1.5 ui-monospace, monospace;
+    }
+    .members a { overflow-wrap: anywhere; }
+    @media (max-width: 55rem) {
+      .layout { grid-template-columns: 1fr; }
+      nav { position: static; max-height: none; }
+      nav a { display: inline-block; margin-right: .7rem; }
+    }
+  </style>
+</head>
+<body>
+  <header><div>Petrobrain</div></header>
+  <a class="skip" href="#lua-rule-api-reference">Skip to API reference</a>
+  <div class="layout">
+    <nav aria-label="API sections">
+      <h2>Sections</h2>
+      <a href="#function-index">Function index</a>
+      <a href="#registration">Registration</a>
+      <a href="#speech-helpers">Speech helpers</a>
+      <a href="#parameters">Parameters</a>
+      <a href="#unit-sight">Unit sight</a>
+      <a href="#effectors">Effectors</a>
+      <a href="#indicators">Indicators</a>
+      <a href="#coordinates">Coordinates</a>
+      <a href="#vectors">Vectors</a>
+      <a href="#marks-and-waypoints">Marks and waypoints</a>
+      <a href="#flight">Flight</a>
+      <a href="#crew">Crew</a>
+      <a href="#scans-and-reports">Scans and reports</a>
+      <a href="#targeting-and-tasks">Targeting and tasks</a>
+      <a href="#wingmen">Wingmen</a>
+      <a href="#migrating-older-custom-rules">Migrating older custom rules</a>
+    </nav>
+    <main aria-labelledby="lua-rule-api-reference">
+<h1 id="lua-rule-api-reference">Lua rule API reference</h1>
+<p>See the <a href="README.md">authoring guide</a> for rule structure, speech patterns and examples.</p>
+<p>Square brackets indicate optional arguments. Pass <code>nil</code> to skip an optional argument before a later one.</p>
+<ul>
+<li><strong>Action result</strong> means a Lua table with <code>ok = true</code> and any fields listed for the call. A failed action normally ends the handler and speaks the refusal. Invalid argument types, counts or ranges cause an action file error.</li>
+<li><strong>Line result</strong> means an action result with <code>count</code> (integer) and one string per readback line at keys <code>&quot;1&quot;</code>, <code>&quot;2&quot;</code>, and so on. Use <code>say(r[tostring(i)])</code> to speak each line. A result can contain refusal wording.</li>
+</ul>
+
+      <details class="index" id="function-index" open>
+        <summary>Function index</summary>
+        <div class="filter" hidden>
+          <label for="member-filter">Filter by function name</label>
+          <input id="member-filter" type="search" autocomplete="off" spellcheck="false">
+        </div>
+        <ul class="members">
+          <li><a href="#c:dcs">c:dcs</a></li>
+          <li><a href="#c:latlon">c:latlon</a></li>
+          <li><a href="#c:mgrs">c:mgrs</a></li>
+          <li><a href="#c:snail">c:snail</a></li>
+          <li><a href="#c:translate">c:translate</a></li>
+          <li><a href="#can_see_unit">can_see_unit</a></li>
+          <li><a href="#coord.dcs">coord.dcs</a></li>
+          <li><a href="#coord.latlon">coord.latlon</a></li>
+          <li><a href="#coord.mgrs">coord.mgrs</a></li>
+          <li><a href="#coord.snail">coord.snail</a></li>
+          <li><a href="#crew.launch">crew.launch</a></li>
+          <li><a href="#crew.observ_off">crew.observ_off</a></li>
+          <li><a href="#crew.observ_on">crew.observ_on</a></li>
+          <li><a href="#crew.silence">crew.silence</a></li>
+          <li><a href="#crew.stop_talking">crew.stop_talking</a></li>
+          <li><a href="#crew.weapons_armed">crew.weapons_armed</a></li>
+          <li><a href="#crew.weapons_safe">crew.weapons_safe</a></li>
+          <li><a href="#digits">digits</a></li>
+          <li><a href="#effector.execute">effector.execute</a></li>
+          <li><a href="#effector.read">effector.read</a></li>
+          <li><a href="#effector.sequence">effector.sequence</a></li>
+          <li><a href="#effector.write">effector.write</a></li>
+          <li><a href="#flight.cbtm_align">flight.cbtm_align</a></li>
+          <li><a href="#flight.cbtm_align_for_launch">flight.cbtm_align_for_launch</a></li>
+          <li><a href="#flight.cbtm_break">flight.cbtm_break</a></li>
+          <li><a href="#flight.cbtm_break_away">flight.cbtm_break_away</a></li>
+          <li><a href="#flight.fly_to">flight.fly_to</a></li>
+          <li><a href="#flight.hold_altitude">flight.hold_altitude</a></li>
+          <li><a href="#flight.hover_hold">flight.hover_hold</a></li>
+          <li><a href="#flight.hover_move">flight.hover_move</a></li>
+          <li><a href="#flight.hover_vertical">flight.hover_vertical</a></li>
+          <li><a href="#flight.hvrt_hold">flight.hvrt_hold</a></li>
+          <li><a href="#flight.hvrt_step_down">flight.hvrt_step_down</a></li>
+          <li><a href="#flight.hvrt_step_up">flight.hvrt_step_up</a></li>
+          <li><a href="#flight.hvrt_translate_back">flight.hvrt_translate_back</a></li>
+          <li><a href="#flight.hvrt_translate_forward">flight.hvrt_translate_forward</a></li>
+          <li><a href="#flight.hvrt_translate_left">flight.hvrt_translate_left</a></li>
+          <li><a href="#flight.hvrt_translate_right">flight.hvrt_translate_right</a></li>
+          <li><a href="#flight.increment_heading">flight.increment_heading</a></li>
+          <li><a href="#flight.level_flight">flight.level_flight</a></li>
+          <li><a href="#flight.level_off">flight.level_off</a></li>
+          <li><a href="#flight.release_controls">flight.release_controls</a></li>
+          <li><a href="#flight.set_altitude">flight.set_altitude</a></li>
+          <li><a href="#flight.set_heading">flight.set_heading</a></li>
+          <li><a href="#flight.set_speed">flight.set_speed</a></li>
+          <li><a href="#flight.set_speed_max">flight.set_speed_max</a></li>
+          <li><a href="#flight.step_altitude">flight.step_altitude</a></li>
+          <li><a href="#flight.step_speed">flight.step_speed</a></li>
+          <li><a href="#flight.take_controls">flight.take_controls</a></li>
+          <li><a href="#flight.turn_continuous">flight.turn_continuous</a></li>
+          <li><a href="#indicator.read">indicator.read</a></li>
+          <li><a href="#is_detected">is_detected</a></li>
+          <li><a href="#mark.add">mark.add</a></li>
+          <li><a href="#mark.count">mark.count</a></li>
+          <li><a href="#mark.exists">mark.exists</a></li>
+          <li><a href="#mark.from_here">mark.from_here</a></li>
+          <li><a href="#mark.get">mark.get</a></li>
+          <li><a href="#mark.here">mark.here</a></li>
+          <li><a href="#mark.snail">mark.snail</a></li>
+          <li><a href="#mark.target">mark.target</a></li>
+          <li><a href="#mark.target_referent">mark.target_referent</a></li>
+          <li><a href="#param.flight_mode">param.flight_mode</a></li>
+          <li><a href="#param.flying">param.flying</a></li>
+          <li><a href="#param.ground_speed_kmh">param.ground_speed_kmh</a></li>
+          <li><a href="#param.hover">param.hover</a></li>
+          <li><a href="#param.hover_end">param.hover_end</a></li>
+          <li><a href="#param.light">param.light</a></li>
+          <li><a href="#param.look">param.look</a></li>
+          <li><a href="#param.mission_phase">param.mission_phase</a></li>
+          <li><a href="#param.observ">param.observ</a></li>
+          <li><a href="#param.observ_available">param.observ_available</a></li>
+          <li><a href="#param.ownship_attitude">param.ownship_attitude</a></li>
+          <li><a href="#param.ownship_velocity">param.ownship_velocity</a></li>
+          <li><a href="#param.pedal_margin_blocked">param.pedal_margin_blocked</a></li>
+          <li><a href="#param.player_seat">param.player_seat</a></li>
+          <li><a href="#param.player_unit_id">param.player_unit_id</a></li>
+          <li><a href="#param.waypoint_reached">param.waypoint_reached</a></li>
+          <li><a href="#param.wingbrain_unit_ids">param.wingbrain_unit_ids</a></li>
+          <li><a href="#param.wingman">param.wingman</a></li>
+          <li><a href="#param.wingman_flight">param.wingman_flight</a></li>
+          <li><a href="#point.look">point.look</a></li>
+          <li><a href="#point.scan">point.scan</a></li>
+          <li><a href="#point.scan_from_here">point.scan_from_here</a></li>
+          <li><a href="#point.scan_line">point.scan_line</a></li>
+          <li><a href="#point.sight">point.sight</a></li>
+          <li><a href="#radio.after_readback">radio.after_readback</a></li>
+          <li><a href="#radio.channel_frequency">radio.channel_frequency</a></li>
+          <li><a href="#radio.mark_address">radio.mark_address</a></li>
+          <li><a href="#radio.mark_grid">radio.mark_grid</a></li>
+          <li><a href="#radio.reception">radio.reception</a></li>
+          <li><a href="#radio.send_command">radio.send_command</a></li>
+          <li><a href="#radio.set_frequency">radio.set_frequency</a></li>
+          <li><a href="#radio.transmit">radio.transmit</a></li>
+          <li><a href="#report.bearing">report.bearing</a></li>
+          <li><a href="#report.contacts">report.contacts</a></li>
+          <li><a href="#say">say</a></li>
+          <li><a href="#scan.azimuth">scan.azimuth</a></li>
+          <li><a href="#scan.box">scan.box</a></li>
+          <li><a href="#scan.hud_bounds">scan.hud_bounds</a></li>
+          <li><a href="#t.row">t.row</a></li>
+          <li><a href="#t.wait">t.wait</a></li>
+          <li><a href="#target.choose_group">target.choose_group</a></li>
+          <li><a href="#target.disengage">target.disengage</a></li>
+          <li><a href="#target.drop_target">target.drop_target</a></li>
+          <li><a href="#target.engage">target.engage</a></li>
+          <li><a href="#target.follow">target.follow</a></li>
+          <li><a href="#target.select_target">target.select_target</a></li>
+          <li><a href="#target.set_identification">target.set_identification</a></li>
+          <li><a href="#target.share_wingman_contact">target.share_wingman_contact</a></li>
+          <li><a href="#target.step">target.step</a></li>
+          <li><a href="#target.watch_nearest">target.watch_nearest</a></li>
+          <li><a href="#target.watch_nearest_air_defence">target.watch_nearest_air_defence</a></li>
+          <li><a href="#target.where_is_it">target.where_is_it</a></li>
+          <li><a href="#task.cancel_scan">task.cancel_scan</a></li>
+          <li><a href="#task.cancel_task">task.cancel_task</a></li>
+          <li><a href="#task.cancel_watch">task.cancel_watch</a></li>
+          <li><a href="#trigger.fire">trigger.fire</a></li>
+          <li><a href="#trigger.register">trigger.register</a></li>
+          <li><a href="#unable">unable</a></li>
+          <li><a href="#v:add">v:add</a></li>
+          <li><a href="#v:angle_to">v:angle_to</a></li>
+          <li><a href="#v:dot">v:dot</a></li>
+          <li><a href="#v:horizontal_length">v:horizontal_length</a></li>
+          <li><a href="#v:length">v:length</a></li>
+          <li><a href="#v:normalize">v:normalize</a></li>
+          <li><a href="#v:scale">v:scale</a></li>
+          <li><a href="#v:sub">v:sub</a></li>
+          <li><a href="#vec.between">vec.between</a></li>
+          <li><a href="#vec.boresight">vec.boresight</a></li>
+          <li><a href="#vec.from_bearing">vec.from_bearing</a></li>
+          <li><a href="#vec.new">vec.new</a></li>
+          <li><a href="#vec.speed">vec.speed</a></li>
+          <li><a href="#waypoint.count">waypoint.count</a></li>
+          <li><a href="#waypoint.get">waypoint.get</a></li>
+          <li><a href="#when.speech">when.speech</a></li>
+          <li><a href="#when.trigger">when.trigger</a></li>
+          <li><a href="#wingman.break_turn">wingman.break_turn</a></li>
+          <li><a href="#wingman.detach">wingman.detach</a></li>
+          <li><a href="#wingman.engage">wingman.engage</a></li>
+          <li><a href="#wingman.fly">wingman.fly</a></li>
+          <li><a href="#wingman.fly_to">wingman.fly_to</a></li>
+          <li><a href="#wingman.formation_layout">wingman.formation_layout</a></li>
+          <li><a href="#wingman.get_contacts">wingman.get_contacts</a></li>
+          <li><a href="#wingman.get_formation">wingman.get_formation</a></li>
+          <li><a href="#wingman.get_lead">wingman.get_lead</a></li>
+          <li><a href="#wingman.get_position">wingman.get_position</a></li>
+          <li><a href="#wingman.hold">wingman.hold</a></li>
+          <li><a href="#wingman.hold_position">wingman.hold_position</a></li>
+          <li><a href="#wingman.rejoin">wingman.rejoin</a></li>
+          <li><a href="#wingman.set_formation">wingman.set_formation</a></li>
+          <li><a href="#wingman.set_formation_offset">wingman.set_formation_offset</a></li>
+          <li><a href="#wingman.set_lead">wingman.set_lead</a></li>
+          <li><a href="#wingman.set_position">wingman.set_position</a></li>
+          <li><a href="#wingman.set_target">wingman.set_target</a></li>
+        </ul>
+        <p id="no-matches" role="status" hidden>No matching functions.</p>
+      </details>
+      <article aria-label="API details">
+<h2 id="registration">Registration</h2>
+<h3 id="whenspeechid-patterns-category-handler--options"><a id="when.speech" href="#when.speech"><code>when.speech(id, patterns, category, handler [, options])</code></a></h3>
+<p>Registers a spoken or brain-dispatched rule.</p>
+<ul>
+<li><code>id</code> — unique command ID (string).</li>
+<li><code>patterns</code> — pattern string or array of pattern strings.</li>
+<li><code>category</code> — gate name from the <a href="README.md#categories">categories list</a>.</li>
+<li><code>handler</code> — function called with a table of named slots.</li>
+<li><code>options</code> — optional table with an aircraft list in <code>aircraft</code>.</li>
+</ul>
+<p><strong>Returns</strong> No values.</p>
+<h3 id="whentriggertrigger-role-handler--options"><a id="when.trigger" href="#when.trigger"><code>when.trigger(trigger, role, handler [, options])</code></a></h3>
+<p>Registers a handler for a built-in or custom trigger. Handlers run in filename order, then declaration order.</p>
+<ul>
+<li><code>trigger</code> — an exact name from the <a href="triggers.md">effector trigger list</a>, the <a href="README.md#trigger-rules-and-effector-tables">wingman trigger list</a>, <code>firing-events</code>, or a name declared with <code>trigger.register</code>.</li>
+<li><code>role</code> — <code>&quot;pilot&quot;</code> or <code>&quot;copilot&quot;</code> for Petrovich's current seat, <code>&quot;any&quot;</code> for either seat, or <code>&quot;wingman&quot;</code> for a wingman. Built-in wingman triggers require <code>&quot;wingman&quot;</code>. Custom triggers can use any of these roles.</li>
+<li><code>handler</code> — function called without arguments. For <code>firing-events</code>, the handler receives one Lua array of firing records.</li>
+<li><code>options</code> — optional table with an aircraft list in <code>aircraft</code>.</li>
+</ul>
+<p><strong>Returns</strong> No values.</p>
+<p><code>firing-events</code> runs once per non-empty page read by the body layer. Each record has
+<code>initiator</code>, <code>initiator_class</code>, <code>initiator_position</code>, <code>target</code>, <code>target_class</code>,
+<code>target_position</code>, <code>start_time</code>, <code>end_time</code>, <code>weapon</code>, and <code>hit</code>. Positions use
+horizontal DCS coordinates <code>{x, y}</code>, and times are mission seconds. Unknown fields
+are <code>nil</code>. Pending records may appear in multiple reads. A false <code>hit</code> means no
+correlated hit has been observed. The payload is raw simulator telemetry.</p>
+<h3 id="triggerregistername"><a id="trigger.register" href="#trigger.register"><code>trigger.register(name)</code></a></h3>
+<p>Declares a custom trigger at file load time. Declare the name once anywhere in the loaded rule files. Listeners can appear before the declaration or in another file. Repeated declarations of the same name are harmless. Built-in names are reserved.</p>
+<ul>
+<li><code>name</code> — nonempty, case-sensitive string.</li>
+</ul>
+<p><strong>Returns</strong> No values.</p>
+<h3 id="triggerfirename-delay_s"><a id="trigger.fire" href="#trigger.fire"><code>trigger.fire(name, delay_s?)</code></a></h3>
+<p>Queues a custom trigger from inside a speech or trigger handler. After that handler finishes, eligible listeners run with the firing handler's actor and aircraft. If a listener fires another trigger, it joins the end of the current event queue. A handler that errors drops the events it queued. Each dispatch limits the total emissions and listener calls, so cycles end with an action file error.</p>
+<ul>
+<li><code>name</code> — a previously registered custom trigger name.</li>
+<li><code>delay_s</code> — optional finite, nonnegative simulation seconds. Omit it or pass zero for immediate delivery after the handler. A positive delay delivers on the first body-layer tick at or after the deadline, keeping the original actor and aircraft. If the simulation clock is unavailable, the delay starts on the first tick with simulation time. Pending events are cleared on mission reload or aircraft change. A full pending queue reports an action file error. If several events are due together, any remaining after the tick reaches its work limit stay queued for the next tick. Both overflow cases are logged to stdout.</li>
+</ul>
+<p><strong>Returns</strong> No values.</p>
+<h2 id="speech-helpers">Speech helpers</h2>
+<h3 id="saytext"><a id="say" href="#say"><code>say(text)</code></a></h3>
+<p>Adds a readback line. Calls are heard in order. Flight-control rules can defer readback until the aircraft layer acknowledges the action.</p>
+<ul>
+<li><code>text</code> — string, up to 500 characters.</li>
+</ul>
+<p><strong>Returns</strong> No useful value.</p>
+<h3 id="unablereason"><a id="unable" href="#unable"><code>unable(reason)</code></a></h3>
+<p>Looks up standard refusal wording. Pass the result to <code>say</code> to speak it.</p>
+<ul>
+<li><code>reason</code> — reason key such as <code>&quot;NOT_READY&quot;</code>.</li>
+</ul>
+<p><strong>Returns</strong> A string, or <code>&quot;Unable.&quot;</code> for an unknown key.</p>
+<h3 id="digitsn"><a id="digits" href="#digits"><code>digits(n)</code></a></h3>
+<p>Formats a number for digit-by-digit readback, e.g. <code>315</code> becomes <code>&quot;3 1 5&quot;</code>.</p>
+<ul>
+<li><code>n</code> — finite number.</li>
+</ul>
+<p><strong>Returns</strong> A string. Fractions are truncated toward zero before formatting.</p>
+<h2 id="parameters">Parameters</h2>
+<p>Each reader takes zero arguments and reports the simulated crew’s current state.</p>
+<h3 id="paramflying"><a id="param.flying" href="#param.flying"><code>param.flying()</code></a></h3>
+<p><strong>Returns</strong> <code>&quot;petrovich&quot;</code> while Petrovich flies (mode 1 or mode 2), else <code>&quot;player&quot;</code>. A take still in progress reads <code>&quot;player&quot;</code>.</p>
+<h3 id="paramflight_mode"><a id="param.flight_mode" href="#param.flight_mode"><code>param.flight_mode()</code></a></h3>
+<p><strong>Returns</strong> <code>1</code>, <code>2</code>, or <code>nil</code> when Petrovich is not flying.</p>
+<h3 id="paramplayer_seat"><a id="param.player_seat" href="#param.player_seat"><code>param.player_seat()</code></a></h3>
+<p><strong>Returns</strong> <code>&quot;pilot&quot;</code> or <code>&quot;operator&quot;</code>. Every mission starts with you in the pilot seat.</p>
+<h3 id="paramobserv_available"><a id="param.observ_available" href="#param.observ_available"><code>param.observ_available()</code></a></h3>
+<p><strong>Returns</strong> Whether the current aircraft is a Mi-24P equipped with the 9K113.</p>
+<h3 id="paramobserv"><a id="param.observ" href="#param.observ"><code>param.observ()</code></a></h3>
+<p><strong>Returns</strong> <code>&quot;off&quot;</code>, <code>&quot;aligning&quot;</code> (OBSERV on or just commanded, gyros still aligning — about 10–13 s) or <code>&quot;ready&quot;</code> (the 9K113 can be used). Calling this reader without the Mi-24P's 9K113 raises a rule error.</p>
+<h3 id="paramground_speed_kmh"><a id="param.ground_speed_kmh" href="#param.ground_speed_kmh"><code>param.ground_speed_kmh()</code></a></h3>
+<p><strong>Returns</strong> ground speed in whole km/h, or <code>nil</code> before the first reading.</p>
+<h3 id="paramhover"><a id="param.hover" href="#param.hover"><code>param.hover()</code></a></h3>
+<p><strong>Returns</strong> <code>&quot;moving&quot;</code> while a mode-1 slide or move up/down runs, <code>&quot;holding&quot;</code> while he keeps a spot after &quot;hold&quot;, else <code>nil</code>.</p>
+<h3 id="paramhover_end"><a id="param.hover_end" href="#param.hover_end"><code>param.hover_end()</code></a></h3>
+<p><strong>Returns</strong> The most recent hover end reason as a string, or <code>nil</code>. Values are <code>&quot;floor&quot;</code> (descent reached its stop height), <code>&quot;hold&quot;</code> (hold command), <code>&quot;speed&quot;</code> (speed goal above the hover boundary), <code>&quot;pedal&quot;</code> (speed-up for control) and <code>&quot;mode&quot;</code> (park, unpark or handover).</p>
+<h3 id="parammission_phase"><a id="param.mission_phase" href="#param.mission_phase"><code>param.mission_phase()</code></a></h3>
+<p><strong>Returns</strong> <code>&quot;departure&quot;</code> (reached the takeoff waypoint) or <code>&quot;return&quot;</code> (reached the landing waypoint after leaving the start), from the mission file's route. <code>nil</code> before the first phase, and always on an air start or adopted mission: those load the route only, without phases. Fires <code>mission-phase-change</code> on each new value.</p>
+<h3 id="paramlight"><a id="param.light" href="#param.light"><code>param.light()</code></a></h3>
+<p><strong>Returns</strong> <code>&quot;day&quot;</code>, <code>&quot;dusk&quot;</code> (dawn too) or <code>&quot;night&quot;</code>, from the sun's elevation: day from +6° up, night from −12° down (the tuning <code>EYE_FULL_DAYLIGHT_SUN_ELEV_DEG</code> / <code>SIGHT_FULL_DARK_SUN_ELEV_DEG</code>, the same limits his eyes and optics use). <code>nil</code> until the mission clock has been read, and while it is lost.</p>
+<h3 id="paramlook"><a id="param.look" href="#param.look"><code>param.look()</code></a></h3>
+<p><strong>Returns</strong> A table with Petrovich's look direction and active optic from the
+latest visual poll, or <code>nil</code> before a look is available, on the ground, or
+while he briefly pauses scanning to operate a switch.</p>
+<ul>
+<li><code>azimuth_deg</code> — aircraft-relative degrees, positive right.</li>
+<li><code>elevation_deg</code> — aircraft-relative degrees, positive up.</li>
+<li><code>optic</code> — <code>&quot;eye&quot;</code>, <code>&quot;binoculars&quot;</code>, or <code>&quot;9k113&quot;</code> (either sight magnification).</li>
+</ul>
+<h3 id="paramownship_attitude"><a id="param.ownship_attitude" href="#param.ownship_attitude"><code>param.ownship_attitude()</code></a></h3>
+<p><strong>Returns</strong> <code>{heading_deg, pitch_deg, bank_deg}</code> from the latest ownship snapshot (true heading; nose up and right bank positive), or <code>nil</code> before the first one. Prefer <code>vec.boresight()</code> for direction maths.</p>
+<h3 id="paramownship_velocity"><a id="param.ownship_velocity" href="#param.ownship_velocity"><code>param.ownship_velocity()</code></a></h3>
+<p><strong>Returns</strong> <code>{x, y, z}</code> in m/s (DCS frame: x north, z east, y up): the position change between the two latest ownship snapshots over their sim-time gap. Not smoothed, so one step is noisy. <code>nil</code> before two snapshots or when sim time has not advanced. Prefer <code>vec.speed()</code>.</p>
+<h3 id="paramwingman"><a id="param.wingman" href="#param.wingman"><code>param.wingman()</code></a></h3>
+<p><strong>Returns</strong> in a <code>wingman</code>-role trigger, that wingman's flight number; else <code>nil</code>.</p>
+<h3 id="paramwingman_flight"><a id="param.wingman_flight" href="#param.wingman_flight"><code>param.wingman_flight()</code></a></h3>
+<p><strong>Returns</strong> A fresh table for the currently scoped living wingman, or <code>nil</code>
+without a current actor. Unavailable readings are <code>nil</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Reading</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>heading_deg</code>, <code>lead_heading_deg</code></td>
+<td>True headings in degrees, clockwise from north.</td>
+</tr>
+<tr>
+<td><code>altitude_m</code>, <code>lead_altitude_m</code></td>
+<td>Altitudes in metres MSL.</td>
+</tr>
+<tr>
+<td><code>ground_speed_kmh</code>, <code>lead_ground_speed_kmh</code></td>
+<td>Horizontal ground speeds in km/h.</td>
+</tr>
+<tr>
+<td><code>right_m</code></td>
+<td>Configured formation right offset, or live offset to the right of flight lead in native formation.</td>
+</tr>
+<tr>
+<td><code>actor_generation</code></td>
+<td>Opaque local value that changes when this wingman's actor is replaced.</td>
+</tr>
+</tbody>
+</table>
+<p>During the roster feed's reconnect grace period, a retained actor's table
+contains only <code>actor_generation</code> and <code>roster_pending = true</code>. The zigzag retries
+the pending leg while the same actor is retained.</p>
+<p>Lead readings refer to flight slot 1. Call <code>trigger.fire(&quot;fly-zigzag&quot;)</code> from
+an existing wingman-scoped handler to start the shipped manoeuvre for that
+wingman. The sequence uses current headings and altitudes and retains its
+speed goal.</p>
+<h3 id="paramplayer_unit_id"><a id="param.player_unit_id" href="#param.player_unit_id"><code>param.player_unit_id()</code></a></h3>
+<p><strong>Returns</strong> The player's DCS mission-scripting unit ID (<code>Unit:getID()</code>) from the current mission's accepted flight roster, or <code>nil</code> when unavailable. Works in a solo flight.</p>
+<h3 id="paramwingbrain_unit_ids"><a id="param.wingbrain_unit_ids" href="#param.wingbrain_unit_ids"><code>param.wingbrain_unit_ids()</code></a></h3>
+<p><strong>Returns</strong> A fresh Lua table mapping each active wingbrain's numeric flight number to its DCS mission-scripting unit ID (<code>Unit:getID()</code>). Slots with no active wingbrain or with an unknown ID are absent. Use <code>pairs</code> to iterate sparse slots. For example, <code>param.wingbrain_unit_ids()[4]</code> reads Four's ID.</p>
+<p>These readers use mission unit IDs. Export telemetry uses a separate runtime object ID. Unit IDs require the updated mission-start hook and aircraft collector.</p>
+<h3 id="paramwaypoint_reached"><a id="param.waypoint_reached" href="#param.waypoint_reached"><code>param.waypoint_reached()</code></a></h3>
+<p><strong>Returns</strong> last index reached on the waypoint list he holds (<code>waypoint.get</code>'s numbering), or <code>nil</code>. Reached = within <code>WAYPOINT_CAPTURE_RADIUS_M</code> (tuning); later points count only after leaving WP0's radius. Resets to <code>nil</code> when a Send replaces the list. Fires <code>waypoint-reached</code> on each new value.</p>
+<h3 id="parampedal_margin_blocked"><a id="param.pedal_margin_blocked" href="#param.pedal_margin_blocked"><code>param.pedal_margin_blocked()</code></a></h3>
+<p>Reads the current pedal margin gate.</p>
+<p><strong>Returns</strong> A boolean indicating whether the right pedal has stayed at or below its margin while Petrovich is outside an active climb. Defaults to <code>false</code> before the first reading.</p>
+<h2 id="unit-sight">Unit sight</h2>
+<p>Use a DCS mission unit ID (<code>Unit:getID()</code>) from a firing record or the flight roster. <code>param.player_unit_id()</code> and <code>param.wingbrain_unit_ids()</code> return IDs in this namespace. Each query returns a Lua boolean for Petrovich in crew rules or the individual actor in a scoped wingman rule. A wingman rule without a living scoped actor returns <code>false</code>.</p>
+<h3 id="can_see_unitunitdcsid"><a id="can_see_unit" href="#can_see_unit"><code>can_see_unit(unitDcsId)</code></a></h3>
+<p>Returns <code>true</code> when the actor's cockpit mask admits the direction and a current DCS terrain and building line-of-sight result is clear. A unit can pass this check before the actor detects it. Petrovich uses the LOS feed's sampled wedge. Wingman coverage depends on the available independent ray budget.</p>
+<h3 id="is_detectedunitdcsid"><a id="is_detected" href="#is_detected"><code>is_detected(unitDcsId)</code></a></h3>
+<p>Returns <code>true</code> when the actor's current perception has acquired the unit. This reading updates at the actor's perception cadence. A retained contact can outlast detection. <code>is_deteceted(unitDcsId)</code> is an alias.</p>
+<p>Both queries return <code>false</code> for invalid IDs, unknown units, or unavailable, stale or ambiguous evidence. Reading them uses the latest published results. The mission unit ID feed requires the updated mission telemetry Hook and aircraft collector.</p>
+<h2 id="effectors">Effectors</h2>
+<h3 id="effectorreadname"><a id="effector.read" href="#effector.read"><code>effector.read(name)</code></a></h3>
+<p>Reads a switch by its name in the current aircraft's <code>effectors.toml</code>. Register the switch under <code>effectors</code> in <code>polled.toml</code> for continuous readback. Unsupported names raise a rule error.</p>
+<p><strong>Returns</strong> The observed named position, such as <code>&quot;off&quot;</code>, or <code>nil</code> if no position can be read. Pending writes appear only after cockpit readback confirms their position.</p>
+<h3 id="effectorwritename-value--says"><a id="effector.write" href="#effector.write"><code>effector.write(name, value [, says])</code></a></h3>
+<p>Queues a switch write. A pending write for the same switch and value is reused, and a different value replaces it. Unknown names or values refuse with <code>UNKNOWN_EFFECTOR</code>.</p>
+<ul>
+<li><code>name</code> — effector registry key (string).</li>
+<li><code>value</code> — registered switch value (string).</li>
+<li><code>says</code> — optional string spoken after the write lands.</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="effectorsequenceoptions"><a id="effector.sequence" href="#effector.sequence"><code>effector.sequence([options])</code></a></h3>
+<p>Creates an empty effector sequence.</p>
+<ul>
+<li><code>options</code> — optional table with <code>step_delay_s</code>, a number from 0 to 10 seconds (defaults to the configured step delay).</li>
+</ul>
+<p><strong>Returns</strong> A sequence table <code>t</code> with <code>t.row</code> and <code>t.wait</code> methods.</p>
+<h3 id="trowname-value--says"><a id="t.row" href="#t.row"><code>t.row(name, value [, says])</code></a></h3>
+<p>Appends a validated switch write to <code>t</code>. Call with a dot.</p>
+<ul>
+<li><code>name</code> — effector registry key (string).</li>
+<li><code>value</code> — registered switch value (string).</li>
+<li><code>says</code> — optional readback string.</li>
+</ul>
+<p><strong>Returns</strong> No values.</p>
+<h3 id="twaitseconds"><a id="t.wait" href="#t.wait"><code>t.wait(seconds)</code></a></h3>
+<p>Appends a wait to <code>t</code>. Call with a dot.</p>
+<ul>
+<li><code>seconds</code> — number from 0 to 60.</li>
+</ul>
+<p><strong>Returns</strong> No values.</p>
+<h3 id="effectorexecutet"><a id="effector.execute" href="#effector.execute"><code>effector.execute(t)</code></a></h3>
+<p>Queues the current rows in order. Sequences run one at a time. An empty table does nothing.</p>
+<ul>
+<li><code>t</code> — sequence table from <code>effector.sequence</code> in the same file.</li>
+</ul>
+<p><strong>Returns</strong> No values.</p>
+<h2 id="indicators">Indicators</h2>
+<h3 id="indicatorreadname"><a id="indicator.read" href="#indicator.read"><code>indicator.read(name)</code></a></h3>
+<p>Reads a named indicator from the current aircraft's <code>polled.toml</code>. Unsupported names raise a rule error.</p>
+<p><strong>Returns</strong> <code>true</code> for lit and <code>false</code> for unlit with <code>kind = &quot;lamp&quot;</code>. A gauge (<code>kind = &quot;gauge&quot;</code>, the default) returns its numeric reading. A supported indicator without a reading returns <code>nil</code>.</p>
+<h2 id="coordinates">Coordinates</h2>
+<p>Coordinate objects store DCS <code>x</code> and <code>z</code> in metres. Theatre conversions need a loaded theatre. Invalid grid references can refuse with <code>NOT_ON_MAP</code>.</p>
+<h3 id="coorddcsx-z"><a id="coord.dcs" href="#coord.dcs"><code>coord.dcs(x, z)</code></a></h3>
+<p>Wraps DCS coordinates.</p>
+<ul>
+<li><code>x</code> — DCS x in metres (number).</li>
+<li><code>z</code> — DCS z in metres (number).</li>
+</ul>
+<p><strong>Returns</strong> A coordinate object.</p>
+<h3 id="coordlatlonlat-lon"><a id="coord.latlon" href="#coord.latlon"><code>coord.latlon(lat, lon)</code></a></h3>
+<p>Converts WGS84 latitude and longitude.</p>
+<ul>
+<li><code>lat</code> — latitude in degrees, −90 to 90 (number).</li>
+<li><code>lon</code> — longitude in degrees, −180 to 180 (number).</li>
+</ul>
+<p><strong>Returns</strong> A coordinate object.</p>
+<h3 id="coordmgrsref"><a id="coord.mgrs" href="#coord.mgrs"><code>coord.mgrs(ref)</code></a></h3>
+<p>Converts an MGRS grid cell.</p>
+<ul>
+<li><code>ref</code> — MGRS string with 1 to 5 digit pairs, e.g. <code>&quot;37S CU 12345 67890&quot;</code>.</li>
+</ul>
+<p><strong>Returns</strong> A coordinate object.</p>
+<h3 id="coordsnailref"><a id="coord.snail" href="#coord.snail"><code>coord.snail(ref)</code></a></h3>
+<p>Converts a full snail grid reference.</p>
+<ul>
+<li><code>ref</code> — string with zone and band, e.g. <code>&quot;37S CU 5-8-2&quot;</code>.</li>
+</ul>
+<p><strong>Returns</strong> A coordinate object.</p>
+<h3 id="cdcs"><a id="c:dcs" href="#c:dcs"><code>c:dcs()</code></a></h3>
+<p>Reads the DCS position.</p>
+<p><strong>Returns</strong> Two numbers, <code>x, z</code>, in metres.</p>
+<h3 id="ctranslatebearing_deg-distance_m"><a id="c:translate" href="#c:translate"><code>c:translate(bearing_deg, distance_m)</code></a></h3>
+<p>Computes a coordinate offset using grid north in the origin’s UTM zone. Requires the
+loaded theatre. Map bounds are checked by the operation that uses the result.</p>
+<ul>
+<li><code>bearing_deg</code> — grid bearing (integer 0–359).</li>
+<li><code>distance_m</code> — offset in metres (integer 0–1,000,000).</li>
+</ul>
+<p><strong>Returns</strong> A coordinate object at full precision.</p>
+<h3 id="clatlon"><a id="c:latlon" href="#c:latlon"><code>c:latlon()</code></a></h3>
+<p>Converts the position to WGS84.</p>
+<p><strong>Returns</strong> Two numbers, <code>lat, lon</code>, in degrees.</p>
+<h3 id="cmgrs"><a id="c:mgrs" href="#c:mgrs"><code>c:mgrs()</code></a></h3>
+<p>Formats the position as MGRS.</p>
+<p><strong>Returns</strong> A string at 1 m precision.</p>
+<h3 id="csnaildepth--allow_missing"><a id="c:snail" href="#c:snail"><code>c:snail(depth [, allow_missing])</code></a></h3>
+<p>Formats the position as a snail reference.</p>
+<ul>
+<li><code>depth</code> — integer 1–10 (3 gives a cell about 3.7 km wide).</li>
+<li><code>allow_missing</code> — pass <code>true</code> to handle unavailable conversion in the rule.</li>
+</ul>
+<p><strong>Returns</strong> A string including zone and band, or <code>nil</code> for an unavailable conversion when allowed.</p>
+<h2 id="vectors">Vectors</h2>
+<p><code>vec</code> is a global, like <code>coord</code>; no <code>require</code>. Pure Lua maths, no theatre needed. DCS frame: <code>x</code> north, <code>z</code> east, <code>y</code> up, metres. Bearings are true, clockwise from north. A vec has plain fields <code>v.x</code>, <code>v.y</code>, <code>v.z</code>. Any non-finite (<code>NaN</code>/<code>inf</code>) component, a wrong argument type or a zero-length <code>normalize()</code> is a rule error at the calling line.</p>
+<h3 id="vecnewx-y-z"><a id="vec.new" href="#vec.new"><code>vec.new(x, y, z)</code></a></h3>
+<p><strong>Returns</strong> a vec.</p>
+<h3 id="vecbetweenfrom_coord-to_coord--vertical_m"><a id="vec.between" href="#vec.between"><code>vec.between(from_coord, to_coord [, vertical_m])</code></a></h3>
+<p><strong>Returns</strong> the vec from one <code>coord</code> to another. A <code>coord</code> has no height, so <code>vertical_m</code> (default 0) is the height difference you supply.</p>
+<h3 id="vecfrom_bearingbearing_deg-distance_m--vertical_m"><a id="vec.from_bearing" href="#vec.from_bearing"><code>vec.from_bearing(bearing_deg, distance_m [, vertical_m])</code></a></h3>
+<p><strong>Returns</strong> the vec <code>distance_m</code> along a true bearing, with optional height (default 0).</p>
+<h3 id="vecboresight"><a id="vec.boresight" href="#vec.boresight"><code>vec.boresight()</code></a></h3>
+<p><strong>Returns</strong> the unit vector along ownship's nose, from the latest heading and pitch (bank does not move the nose), or <code>nil</code> before the first ownship snapshot.</p>
+<h3 id="vecspeed"><a id="vec.speed" href="#vec.speed"><code>vec.speed()</code></a></h3>
+<p><strong>Returns</strong> ownship's ground velocity in m/s from the two latest snapshots (see <code>param.ownship_velocity()</code>), unsmoothed, or <code>nil</code> before two snapshots. At hover it is a zero vector.</p>
+<h3 id="methods">Methods</h3>
+<h4 id="vaddo-and-vsubo"><a id="v:add" href="#v:add"><code>v:add(o)</code></a> and <a id="v:sub" href="#v:sub"><code>v:sub(o)</code></a></h4>
+<p>Component-wise operations. Each returns a vec.</p>
+<h4 id="vscalek"><a id="v:scale" href="#v:scale"><code>v:scale(k)</code></a></h4>
+<p>Multiplies by a number and returns a vec.</p>
+<h4 id="vdoto"><a id="v:dot" href="#v:dot"><code>v:dot(o)</code></a></h4>
+<p>Returns a number.</p>
+<h4 id="vlength-and-vhorizontal_length"><a id="v:length" href="#v:length"><code>v:length()</code></a> and <a id="v:horizontal_length" href="#v:horizontal_length"><code>v:horizontal_length()</code></a></h4>
+<p>Return metres (or m/s).</p>
+<h4 id="vnormalize"><a id="v:normalize" href="#v:normalize"><code>v:normalize()</code></a></h4>
+<p>Returns a unit vec. Errors on a zero-length vec.</p>
+<h4 id="vangle_too"><a id="v:angle_to" href="#v:angle_to"><code>v:angle_to(o)</code></a></h4>
+<p><strong>Returns</strong> <code>horizontal_deg, vertical_deg</code>. Horizontal is in (−180, 180], positive when <code>o</code> points clockwise of <code>v</code> (seen from above). Vertical is positive when <code>o</code> points higher. Horizontal is <code>nil</code> when either vec points straight up or down. Errors on a zero-length vec.</p>
+<h2 id="marks-and-waypoints">Marks and waypoints</h2>
+<h3 id="markhere"><a id="mark.here" href="#mark.here"><code>mark.here()</code></a></h3>
+<p>Marks ownship at PTT release when available, otherwise at its current position.</p>
+<p><strong>Returns</strong> An action result with <code>index</code> (integer), the new mark number.</p>
+<h3 id="marktarget"><a id="mark.target" href="#mark.target"><code>mark.target()</code></a></h3>
+<p>Marks the selected attack-run target’s believed position.</p>
+<p><strong>Returns</strong> An action result with <code>index</code> (integer), the new mark number.</p>
+<h3 id="marktarget_referentdescriptor--clock"><a id="mark.target_referent" href="#mark.target_referent"><code>mark.target_referent([descriptor [, clock]])</code></a></h3>
+<p>Marks the referenced contact. Refuses with <code>NO_REFERENT</code> if it cannot resolve the contact.</p>
+<ul>
+<li><code>descriptor</code> — optional contact description (string).</li>
+<li><code>clock</code> — optional clock hour (integer 1–12).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>index</code> (integer), the new mark number.</p>
+<h3 id="markexistsindex"><a id="mark.exists" href="#mark.exists"><code>mark.exists(index)</code></a></h3>
+<p>Checks whether a mark record exists, even before a position is available.</p>
+<ul>
+<li><code>index</code> — mark number (integer 1–9999).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>found</code> (boolean).</p>
+<h3 id="markfrom_herebearing_deg-distance_m"><a id="mark.from_here" href="#mark.from_here"><code>mark.from_here(bearing_deg, distance_m)</code></a></h3>
+<p>Marks a point offset from ownship at PTT release, or its current position if unavailable.</p>
+<ul>
+<li><code>bearing_deg</code> — grid bearing (integer 0–359).</li>
+<li><code>distance_m</code> — offset in metres (integer 0–1,000,000).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>index</code> (integer), the new mark number.</p>
+<h3 id="marksnailletter1-letter2-digits"><a id="mark.snail" href="#mark.snail"><code>mark.snail(letter1, letter2, digits)</code></a></h3>
+<p>Marks a snail cell’s centre, resolving the zone within the theatre.</p>
+<ul>
+<li><code>letter1</code> — first square letter (string A–Z).</li>
+<li><code>letter2</code> — second square letter (string A–Z).</li>
+<li><code>digits</code> — dash-joined cell digits (string).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>index</code> (integer), the new mark number.</p>
+<h3 id="markaddcoord--label--anchor"><a id="mark.add" href="#mark.add"><code>mark.add(coord [, label [, anchor]])</code></a></h3>
+<p>Adds a mark inside the built map region and requests its ground height.</p>
+<ul>
+<li><code>coord</code> — coordinate object from <code>coord.*</code>.</li>
+<li><code>label</code> — optional label (string).</li>
+<li><code>anchor</code> — <code>&quot;rule&quot;</code> (default, using whole metres) or <code>&quot;offset&quot;</code> (keeping the coordinate’s full precision).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>index</code> (integer), the new mark number.</p>
+<h3 id="markgetindex"><a id="mark.get" href="#mark.get"><code>mark.get(index)</code></a></h3>
+<p>Looks up a mark.</p>
+<ul>
+<li><code>index</code> — mark number (integer 1–9999).</li>
+</ul>
+<p><strong>Returns</strong> <code>nil</code> if no position is available, otherwise <code>{index, coord, altitude, label, anchor}</code> where <code>coord</code> is a coordinate object, <code>altitude</code> is the ground height in metres MSL or <code>nil</code> pending terrain data, and <code>label</code> and <code>anchor</code> are text fields.</p>
+<h3 id="markcount"><a id="mark.count" href="#mark.count"><code>mark.count()</code></a></h3>
+<p>Counts current mission marks.</p>
+<p><strong>Returns</strong> An integer.</p>
+<h3 id="waypointgetindex"><a id="waypoint.get" href="#waypoint.get"><code>waypoint.get(index)</code></a></h3>
+<p>Looks up a mission waypoint.</p>
+<ul>
+<li><code>index</code> — waypoint number (integer 0–9999, with WP0 the mission start).</li>
+</ul>
+<p><strong>Returns</strong> <code>nil</code> if missing, otherwise <code>{index, coord, altitude, label, planned_altitude_m, planned_altitude_ref, speed_mps, tot, notes, action}</code>. <code>coord</code> is a coordinate object and <code>altitude</code> is terrain height in metres MSL or <code>nil</code>. Plan fields can be absent.</p>
+<h3 id="waypointcount"><a id="waypoint.count" href="#waypoint.count"><code>waypoint.count()</code></a></h3>
+<p>Counts the loaded mission waypoints.</p>
+<p><strong>Returns</strong> An integer.</p>
+<h2 id="flight">Flight</h2>
+<p>Mode 1 uses the simulated controls. Mode 2 uses the AI-pilot wheel. The engine selects the mode for actions that support both.</p>
+<h3 id="flightfly_tocoord--label"><a id="flight.fly_to" href="#flight.fly_to"><code>flight.fly_to(coord [, label])</code></a></h3>
+<p>Steers toward the coordinate until overflight, then holds heading. Use the <code>flight_control</code>
+category. The goal captures the horizontal position when called.</p>
+<ul>
+<li><code>coord</code> — coordinate object with finite DCS <code>x</code> and <code>z</code> in metres.</li>
+<li><code>label</code> — optional target name for the arrival call (string, defaults to <code>&quot;point&quot;</code>).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>already_there</code> (boolean) and <code>heading_deg</code> (integer, 0 when already there).</p>
+<h3 id="flightincrement_headingdelta_deg"><a id="flight.increment_heading" href="#flight.increment_heading"><code>flight.increment_heading(delta_deg)</code></a></h3>
+<p>Turns relative to the currently held heading.</p>
+<ul>
+<li><code>delta_deg</code> — signed change in degrees (integer −359–359).</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flightset_headingdeg"><a id="flight.set_heading" href="#flight.set_heading"><code>flight.set_heading(deg)</code></a></h3>
+<p>Sets the absolute heading hold.</p>
+<ul>
+<li><code>deg</code> — heading in degrees (integer 0–359).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>heading_deg</code> (integer), the requested heading.</p>
+<h3 id="flightlevel_flight"><a id="flight.level_flight" href="#flight.level_flight"><code>flight.level_flight()</code></a></h3>
+<p>Holds the current heading, altitude and speed.</p>
+<p><strong>Returns</strong> An action result, with <code>leveling_off</code> true when leveling out of a launch alignment.</p>
+<h3 id="flightset_speedvalue"><a id="flight.set_speed" href="#flight.set_speed"><code>flight.set_speed(value)</code></a></h3>
+<p>Sets the speed hold.</p>
+<ul>
+<li><code>value</code> — requested speed in km/h (integer 0–9999).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>is_max</code> (boolean) and <code>speed_kmh</code> (integer).</p>
+<h3 id="flightset_speed_max"><a id="flight.set_speed_max" href="#flight.set_speed_max"><code>flight.set_speed_max()</code></a></h3>
+<p>Sets the maximum speed hold.</p>
+<p><strong>Returns</strong> An action result. In mode 1 it also contains <code>is_max = true</code> and <code>speed_kmh</code> (integer IAS in km/h).</p>
+<h3 id="flightstep_speedsign"><a id="flight.step_speed" href="#flight.step_speed"><code>flight.step_speed(sign)</code></a></h3>
+<p>Steps the held speed up or down.</p>
+<ul>
+<li><code>sign</code> — integer −1 for down or 1 for up.</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>is_max</code> (boolean) and <code>speed_kmh</code> (integer).</p>
+<h3 id="flightset_altitudem-reference_code"><a id="flight.set_altitude" href="#flight.set_altitude"><code>flight.set_altitude(m, reference_code)</code></a></h3>
+<p>Sets the altitude hold.</p>
+<ul>
+<li><code>m</code> — requested altitude in metres (integer 0–9999).</li>
+<li><code>reference_code</code> — integer 0 for automatic, 1 for radar, or 2 for barometric.</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>altitude_m</code> (number) and <code>barometric</code> (boolean).</p>
+<h3 id="flightstep_altitudedelta_m"><a id="flight.step_altitude" href="#flight.step_altitude"><code>flight.step_altitude(delta_m)</code></a></h3>
+<p>Changes the held altitude.</p>
+<ul>
+<li><code>delta_m</code> — signed change in metres (integer −9999–9999).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>altitude_m</code> (number) and <code>barometric</code> (boolean).</p>
+<h3 id="flighthold_altitude"><a id="flight.hold_altitude" href="#flight.hold_altitude"><code>flight.hold_altitude()</code></a></h3>
+<p>Freezes the altitude hold.</p>
+<p><strong>Returns</strong> An action result with <code>altitude_m</code> (number), the held altitude.</p>
+<h3 id="flightlevel_off"><a id="flight.level_off" href="#flight.level_off"><code>flight.level_off()</code></a></h3>
+<p>Stops turning and holds the current heading.</p>
+<p><strong>Returns</strong> An action result with <code>heading_deg</code> (integer).</p>
+<h3 id="flightturn_continuoussign"><a id="flight.turn_continuous" href="#flight.turn_continuous"><code>flight.turn_continuous(sign)</code></a></h3>
+<p>Starts a continuous turn in mode 1.</p>
+<ul>
+<li><code>sign</code> — integer −1 for left or 1 for right.</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flightcbtm_align"><a id="flight.cbtm_align" href="#flight.cbtm_align"><code>flight.cbtm_align()</code></a></h3>
+<p>Aligns with the attack target using the AI-pilot wheel (mode 2).</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flightcbtm_align_for_launch"><a id="flight.cbtm_align_for_launch" href="#flight.cbtm_align_for_launch"><code>flight.cbtm_align_for_launch()</code></a></h3>
+<p>Starts launch alignment using the AI-pilot wheel (mode 2).</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flightcbtm_breaksign-rate_deg_s"><a id="flight.cbtm_break" href="#flight.cbtm_break"><code>flight.cbtm_break(sign, rate_deg_s)</code></a></h3>
+<p>Starts a combat break turn.</p>
+<ul>
+<li><code>sign</code> — integer −1 for left or 1 for right.</li>
+<li><code>rate_deg_s</code> — turn rate in mode 1 (integer 1–90 degrees per second).</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flightcbtm_break_awayrate_deg_s"><a id="flight.cbtm_break_away" href="#flight.cbtm_break_away"><code>flight.cbtm_break_away(rate_deg_s)</code></a></h3>
+<p>Starts a break away from the attack target.</p>
+<ul>
+<li><code>rate_deg_s</code> — turn rate in mode 1 (integer 1–90 degrees per second).</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighthvrt_translate_left"><a id="flight.hvrt_translate_left" href="#flight.hvrt_translate_left"><code>flight.hvrt_translate_left()</code></a></h3>
+<p>Commands a left HVRT translation in mode 2.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighthvrt_translate_right"><a id="flight.hvrt_translate_right" href="#flight.hvrt_translate_right"><code>flight.hvrt_translate_right()</code></a></h3>
+<p>Commands a right HVRT translation in mode 2.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighthvrt_translate_forward"><a id="flight.hvrt_translate_forward" href="#flight.hvrt_translate_forward"><code>flight.hvrt_translate_forward()</code></a></h3>
+<p>Commands a forward HVRT translation in mode 2.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighthvrt_translate_back"><a id="flight.hvrt_translate_back" href="#flight.hvrt_translate_back"><code>flight.hvrt_translate_back()</code></a></h3>
+<p>Commands a back HVRT translation in mode 2.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighthvrt_hold"><a id="flight.hvrt_hold" href="#flight.hvrt_hold"><code>flight.hvrt_hold()</code></a></h3>
+<p>Clears a translation press in mode 2.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighthvrt_step_up"><a id="flight.hvrt_step_up" href="#flight.hvrt_step_up"><code>flight.hvrt_step_up()</code></a></h3>
+<p>Commands a 2 m HVRT step up in mode 2.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighthvrt_step_down"><a id="flight.hvrt_step_down" href="#flight.hvrt_step_down"><code>flight.hvrt_step_down()</code></a></h3>
+<p>Commands a 2 m HVRT step down in mode 2.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighthover_movedirection-kmh"><a id="flight.hover_move" href="#flight.hover_move"><code>flight.hover_move(direction, kmh)</code></a></h3>
+<p>Slides in hover in mode 1, holding heading and height.</p>
+<ul>
+<li><code>direction</code> — <code>&quot;left&quot;</code>, <code>&quot;right&quot;</code>, <code>&quot;forward&quot;</code> or <code>&quot;back&quot;</code>.</li>
+<li><code>kmh</code> — ground speed in km/h (integer 1–25).</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighthover_verticaldirection-mps--stop_m"><a id="flight.hover_vertical" href="#flight.hover_vertical"><code>flight.hover_vertical(direction, mps [, stop_m])</code></a></h3>
+<p>Moves vertically in hover in mode 1. Reaching the optional descent floor fires <code>hover-stop</code>.</p>
+<ul>
+<li><code>direction</code> — <code>&quot;up&quot;</code> or <code>&quot;down&quot;</code>.</li>
+<li><code>mps</code> — speed in m/s (integer 1–5).</li>
+<li><code>stop_m</code> — optional descent stop height in metres AGL (integer 0–1000).</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighthover_hold"><a id="flight.hover_hold" href="#flight.hover_hold"><code>flight.hover_hold()</code></a></h3>
+<p>Stops hover motion and holds position, heading and height in mode 1.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="flighttake_controlssays"><a id="flight.take_controls" href="#flight.take_controls"><code>flight.take_controls(says)</code></a></h3>
+<p>Requests a handover to Petrovich on the simulated controls.</p>
+<ul>
+<li><code>says</code> — string spoken after confirmation.</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>acted</code> (boolean) indicating whether a handover was requested.</p>
+<h3 id="flightrelease_controls"><a id="flight.release_controls" href="#flight.release_controls"><code>flight.release_controls()</code></a></h3>
+<p>Hands the simulated controls back to the player. Refuses with <code>AI_OVERLAY</code> in mode 2.</p>
+<p><strong>Returns</strong> An action result with <code>acted</code> (boolean) indicating whether a handover was made.</p>
+<h2 id="crew">Crew</h2>
+<h3 id="crewstop_talking"><a id="crew.stop_talking" href="#crew.stop_talking"><code>crew.stop_talking()</code></a></h3>
+<p>Interrupts current speech.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="crewsilence"><a id="crew.silence" href="#crew.silence"><code>crew.silence()</code></a></h3>
+<p>Acknowledges and suppresses further speech until the next command.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="crewobserv_on"><a id="crew.observ_on" href="#crew.observ_on"><code>crew.observ_on()</code></a></h3>
+<p>Queues the OBSERV-on transition. The speech rule checks aircraft, seat and guidance readiness before calling this action. The sequence handles readback. Calling this action without the Mi-24P's 9K113 raises a rule error.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="crewobserv_off"><a id="crew.observ_off" href="#crew.observ_off"><code>crew.observ_off()</code></a></h3>
+<p>Queues the OBSERV-off transition and cancels any deferred sight look. The speech rule checks aircraft and seat before calling this action. The sequence handles readback. Calling this action without the Mi-24P's 9K113 raises a rule error.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="crewweapons_armed"><a id="crew.weapons_armed" href="#crew.weapons_armed"><code>crew.weapons_armed()</code></a></h3>
+<p>Requests the armed safety-switch state. The sequence handles readback.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="crewweapons_safe"><a id="crew.weapons_safe" href="#crew.weapons_safe"><code>crew.weapons_safe()</code></a></h3>
+<p>Requests the safe safety-switch state. The sequence handles readback.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="crewlaunch"><a id="crew.launch" href="#crew.launch"><code>crew.launch()</code></a></h3>
+<p>Presses the operator’s Fire Shturm button. Requires speech rule ID <code>launch</code>.</p>
+<p><strong>Returns</strong> <code>{ ok = true, count = 1, [&quot;1&quot;] = readback }</code> in the <code>launch</code> speech rule.
+The readback is stored under the string key <code>&quot;1&quot;</code>. <code>ok = true</code> indicates that the
+action produced a readback, including when the request was refused.</p>
+<table>
+<thead>
+<tr>
+<th><code>readback</code></th>
+<th>Condition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&quot;Launching.&quot;</code></td>
+<td>The simulated button press was started asynchronously.</td>
+</tr>
+<tr>
+<td><code>&quot;Unable.&quot;</code></td>
+<td>Required equipment is missing or the current seat is the pilot seat.</td>
+</tr>
+<tr>
+<td><code>&quot;Unable, no aircraft link.&quot;</code></td>
+<td>The aircraft link is unavailable.</td>
+</tr>
+</tbody>
+</table>
+<p>Outside the <code>launch</code> speech rule, the action refuses with <code>NOT_READY</code> and stops the handler.</p>
+<h2 id="scans-and-reports">Scans and reports</h2>
+<p>Scan actions in this section supersede the previous scan or sight look. Scans can refuse with <code>ON_GROUND</code>. For a point scan plus sight look, call the scan first.</p>
+<h3 id="scanazimuthframe-left_deg-right_deg--callout--glass_search--sight_left_deg-sight_right_deg--alternate_left_deg-alternate_right_deg"><a id="scan.azimuth" href="#scan.azimuth"><code>scan.azimuth(frame, left_deg, right_deg [, callout [, glass_search [, sight_left_deg, sight_right_deg [, alternate_left_deg, alternate_right_deg]]]])</code></a></h3>
+<p>Starts a standing scan over an azimuth span.</p>
+<ul>
+<li><code>frame</code> — <code>&quot;aircraft&quot;</code> for signed angles from the nose (−180 to 180°), or <code>&quot;world&quot;</code> for true compass bearings (0 to less than 360°). The sweep runs clockwise from left to right and can wrap through north in the world frame. The span must be greater than 0° and at most 180°.</li>
+<li><code>callout</code> — optional short label for cancellation replies. The rule speaks its own opening readback.</li>
+<li><code>glass_search</code> — boolean, defaults to true. Enables the existing binocular search band. Optic readiness and reach still govern the sweep.</li>
+<li><code>sight_left_deg, sight_right_deg</code> — optional 9K113 window for an aircraft-relative scan. Provide both bounds. An additional pair alternates with the first at the usual sight cadence.</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="scanboxleft_deg-right_deg-down_deg-up_deg--callout"><a id="scan.box" href="#scan.box"><code>scan.box(left_deg, right_deg, down_deg, up_deg [, callout])</code></a></h3>
+<p>Starts a standing scan of an aircraft-relative angular rectangle. Azimuth must be within −15 to 15° and elevation within −40 to 15°. Both pairs must increase. Optics use their existing raster spacing and limits.</p>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="scanhud_bounds"><a id="scan.hud_bounds" href="#scan.hud_bounds"><code>scan.hud_bounds()</code></a></h3>
+<p>Reads the calibrated HUD field. Pass these values to <code>scan.box</code> for a boresight scan.</p>
+<p><strong>Returns</strong> An action result with <code>left_deg</code>, <code>right_deg</code>, <code>down_deg</code> and <code>up_deg</code>.</p>
+<p>For example, <code>scan.azimuth(&quot;world&quot;, 305, 335, &quot;bearing 3 2 0&quot;)</code> centers one 30° sector on true bearing 320°. Ground locations use <a href="#pointscanx-z-alt_m-radius_m"><code>point.scan</code></a>.</p>
+<h3 id="reportcontactsdescriptor--clock--sector--relative--band"><a id="report.contacts" href="#report.contacts"><code>report.contacts([descriptor [, clock [, sector [, relative [, band]]]]])</code></a></h3>
+<p>Summarizes current contact belief. A busy channel defers the query and speaks the updated answer later.</p>
+<ul>
+<li><code>descriptor</code> — optional contact description (string).</li>
+<li><code>clock</code> — optional clock hour (integer 1–12).</li>
+<li><code>sector</code> — optional compass word (string).</li>
+<li><code>relative</code> — optional relative direction (string).</li>
+<li><code>band</code> — optional range band (string).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>text</code> (string) when a reply is available immediately.</p>
+<h3 id="reportbearingbearing_degrees"><a id="report.bearing" href="#report.bearing"><code>report.bearing(bearing_degrees)</code></a></h3>
+<p>Reports contacts in the closest compass sector.</p>
+<ul>
+<li><code>bearing_degrees</code> — bearing in degrees (integer 0–359).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>text</code> (string) when a reply is available immediately.</p>
+<h3 id="pointscanx-z-alt_m-radius_m"><a id="point.scan" href="#point.scan"><code>point.scan(x, z, alt_m, radius_m)</code></a></h3>
+<p>Starts a standing scan around a ground point.</p>
+<ul>
+<li><code>x, z</code> — DCS coordinates from crew knowledge (integers ±2,000,000 m).</li>
+<li><code>alt_m</code> — point elevation MSL (integer −500–9000 m).</li>
+<li><code>radius_m</code> — box half-width and half-length (integer 1–50,000 m).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>task_id</code> (string).</p>
+<h3 id="pointscan_linex1-z1-alt1_m-x2-z2-alt2_m--half_width_m"><a id="point.scan_line" href="#point.scan_line"><code>point.scan_line(x1, z1, alt1_m, x2, z2, alt2_m [, half_width_m])</code></a></h3>
+<p>Starts a standing scan along a corridor between two ground points.</p>
+<ul>
+<li><code>x1, z1, alt1_m</code> — first point, same types and ranges as <code>point.scan</code>.</li>
+<li><code>x2, z2, alt2_m</code> — second point, same types and ranges as <code>point.scan</code>.</li>
+<li><code>half_width_m</code> — optional corridor half-width (integer 1–50,000 m, defaults to configured value).</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>task_id</code> (string).</p>
+<h3 id="pointscan_from_herex-z-alt_m--half_width_m"><a id="point.scan_from_here" href="#point.scan_from_here"><code>point.scan_from_here(x, z, alt_m [, half_width_m])</code></a></h3>
+<p>Scans the corridor from ownship to the ground point, updating the start as ownship moves.</p>
+<ul>
+<li><code>x, z, alt_m</code> — point, same types and ranges as <code>point.scan</code>.</li>
+<li><code>half_width_m</code> — optional corridor half-width as in <code>point.scan_line</code>.</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>task_id</code> (string).</p>
+<h3 id="pointsightx-z-alt_m-radius_m--label"><a id="point.sight" href="#point.sight"><code>point.sight(x, z, alt_m, radius_m [, label])</code></a></h3>
+<p>Runs a bounded 9K113 look from the operator seat with OBSERV ready.</p>
+<ul>
+<li><code>x, z, alt_m, radius_m</code> — ground box as in <code>point.scan</code>.</li>
+<li><code>label</code> — optional string used in the clear readback (defaults to <code>&quot;point&quot;</code>).</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="pointlookrelative-clock-sector-distance_km"><a id="point.look" href="#point.look"><code>point.look(relative, clock, sector, distance_km)</code></a></h3>
+<p>Runs a 9K113 look using the utterance’s direction and range. Requires speech rule ID <code>point</code>.</p>
+<ul>
+<li><code>relative</code> — optional relative direction (string).</li>
+<li><code>clock</code> — optional clock hour (integer).</li>
+<li><code>sector</code> — optional compass word (string).</li>
+<li><code>distance_km</code> — optional range (integer km).</li>
+</ul>
+<p><strong>Returns</strong> A line result.</p>
+<h2 id="targeting-and-tasks">Targeting and tasks</h2>
+<p>These actions require the speech rule ID that matches the function name, without the namespace. Filter values normally come from the corresponding speech slots.</p>
+<h3 id="targetwatch_nearest"><a id="target.watch_nearest" href="#target.watch_nearest"><code>target.watch_nearest()</code></a></h3>
+<p>Watches the nearest contact.</p>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetwatch_nearest_air_defence"><a id="target.watch_nearest_air_defence" href="#target.watch_nearest_air_defence"><code>target.watch_nearest_air_defence()</code></a></h3>
+<p>Watches the nearest air-defence contact.</p>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetfollowdescriptor-clock-range_km-referent"><a id="target.follow" href="#target.follow"><code>target.follow(descriptor, clock, range_km, referent)</code></a></h3>
+<p>Tracks a matching contact.</p>
+<ul>
+<li><code>descriptor</code> — optional contact description (string).</li>
+<li><code>clock</code> — optional clock hour (integer).</li>
+<li><code>range_km</code> — optional range (integer km).</li>
+<li><code>referent</code> — optional integer flag (1 uses the current referent, 0 clears the flag).</li>
+</ul>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetselect_targetdescriptor-clock-sector-relative-band-referent-boresight-range_km-mark-mark_sector-unheard"><a id="target.select_target" href="#target.select_target"><code>target.select_target(descriptor, clock, sector, relative, band, referent, boresight, range_km, mark, mark_sector, unheard)</code></a></h3>
+<p>Selects a target using the supplied filters.</p>
+<ul>
+<li><code>descriptor</code> — optional contact description (string).</li>
+<li><code>clock</code> — optional clock hour (integer).</li>
+<li><code>sector</code> — optional compass direction (string).</li>
+<li><code>relative</code> — optional relative direction (string).</li>
+<li><code>band</code> — optional range band (string).</li>
+<li><code>referent</code> — optional integer flag (1 uses the current referent, 0 clears the flag).</li>
+<li><code>boresight</code> — optional integer flag (1 selects boresight, 0 clears the flag).</li>
+<li><code>range_km</code> — optional range (integer km).</li>
+<li><code>mark</code> — optional mark number (integer).</li>
+<li><code>mark_sector</code> — optional compass direction from the mark (string).</li>
+<li><code>unheard</code> — optional unrecognized filter text (string).</li>
+</ul>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetchoose_groupoption"><a id="target.choose_group" href="#target.choose_group"><code>target.choose_group(option)</code></a></h3>
+<p>Chooses from the previously offered groups.</p>
+<ul>
+<li><code>option</code> — group option (integer 1–3).</li>
+</ul>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetset_identificationidentification-descriptor-clock-referent"><a id="target.set_identification" href="#target.set_identification"><code>target.set_identification(identification, descriptor, clock, referent)</code></a></h3>
+<p>Sets the matching contact’s identification.</p>
+<ul>
+<li><code>identification</code> — optional identification (string).</li>
+<li><code>descriptor</code> — optional contact description (string).</li>
+<li><code>clock</code> — optional clock hour (integer).</li>
+<li><code>referent</code> — optional integer flag (1 uses the current referent, 0 clears the flag).</li>
+</ul>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetdrop_target"><a id="target.drop_target" href="#target.drop_target"><code>target.drop_target()</code></a></h3>
+<p>Clears the selected target.</p>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetstepdirection-count"><a id="target.step" href="#target.step"><code>target.step(direction, count)</code></a></h3>
+<p>Steps through targets.</p>
+<ul>
+<li><code>direction</code> — optional step direction (string).</li>
+<li><code>count</code> — optional step count (integer).</li>
+</ul>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetengagedescriptor-clock-sector-relative-band-referent-boresight-weapon"><a id="target.engage" href="#target.engage"><code>target.engage(descriptor, clock, sector, relative, band, referent, boresight, weapon)</code></a></h3>
+<p>Engages a matching target.</p>
+<ul>
+<li><code>descriptor</code> — optional contact description (string).</li>
+<li><code>clock</code> — optional clock hour (integer).</li>
+<li><code>sector</code> — optional compass direction (string).</li>
+<li><code>relative</code> — optional relative direction (string).</li>
+<li><code>band</code> — optional range band (string).</li>
+<li><code>referent</code> — optional integer flag (1 uses the current referent, 0 clears the flag).</li>
+<li><code>boresight</code> — optional integer flag (1 selects boresight, 0 clears the flag).</li>
+<li><code>weapon</code> — optional weapon name (string).</li>
+</ul>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetdisengage"><a id="target.disengage" href="#target.disengage"><code>target.disengage()</code></a></h3>
+<p>Ends the attack.</p>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetshare_wingman_contactdescriptor-clock-sector-relative-band-referent-range_km-mark-mark_sector-unheard"><a id="target.share_wingman_contact" href="#target.share_wingman_contact"><code>target.share_wingman_contact(descriptor, clock, sector, relative, band, referent, range_km, mark, mark_sector, unheard)</code></a></h3>
+<p>Transmits a matching contact to the flight.</p>
+<ul>
+<li><code>descriptor</code> — optional contact description (string).</li>
+<li><code>clock</code> — optional clock hour (integer).</li>
+<li><code>sector</code> — optional compass direction (string).</li>
+<li><code>relative</code> — optional relative direction (string).</li>
+<li><code>band</code> — optional range band (string).</li>
+<li><code>referent</code> — optional integer flag (1 uses the current referent, 0 clears the flag).</li>
+<li><code>range_km</code> — optional range (integer km).</li>
+<li><code>mark</code> — optional mark number (integer).</li>
+<li><code>mark_sector</code> — optional compass direction from the mark (string).</li>
+<li><code>unheard</code> — optional unrecognized filter text (string).</li>
+</ul>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="targetwhere_is_itdescriptor-clock-referent"><a id="target.where_is_it" href="#target.where_is_it"><code>target.where_is_it(descriptor, clock, referent)</code></a></h3>
+<p>Requests a position readback. The scheduler speaks when the position is ready.</p>
+<ul>
+<li><code>descriptor</code> — optional contact description (string).</li>
+<li><code>clock</code> — optional clock hour (integer).</li>
+<li><code>referent</code> — optional integer flag (1 uses the current referent, 0 clears the flag).</li>
+</ul>
+<p><strong>Returns</strong> A line result with <code>count = 0</code>.</p>
+<h3 id="taskcancel_task"><a id="task.cancel_task" href="#task.cancel_task"><code>task.cancel_task()</code></a></h3>
+<p>Ends standing tasks.</p>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="taskcancel_scan"><a id="task.cancel_scan" href="#task.cancel_scan"><code>task.cancel_scan()</code></a></h3>
+<p>Ends standing scans.</p>
+<p><strong>Returns</strong> A line result.</p>
+<h3 id="taskcancel_watch"><a id="task.cancel_watch" href="#task.cancel_watch"><code>task.cancel_watch()</code></a></h3>
+<p>Ends standing contact watches.</p>
+<p><strong>Returns</strong> A line result.</p>
+<h2 id="wingmen">Wingmen</h2>
+<p>A received radio rule can command the addressed wingmen that heard the call.
+For actions with an optional <code>wingman</code> argument, omit it to use those recipients
+or pass a flight number from 1 to 16. In a live wingman's own trigger, direct
+actions apply only to that wingman and default to it when the number is optional.
+Petrovich, including in <code>wingman-lost</code>, and wingmen addressing other aircraft
+issue commands through <code>radio.send_command</code>.</p>
+<p>For flight goals, omitted heading, speed and altitude retain existing goals or
+fall back to current flight values. Use <code>nil</code> for gaps.</p>
+<h3 id="wingmanget_contactswingman"><a id="wingman.get_contacts" href="#wingman.get_contacts"><code>wingman.get_contacts([wingman])</code></a></h3>
+<p>Reads one active Wingbrain's own contact belief. Pass its flight number in a
+crew rule. A Wingbrain's trigger or per-actor radio handler can omit the
+number or pass its own. Radio handlers with only a recipient list and
+<code>wingman-lost</code> handlers receive no contact data.</p>
+<ul>
+<li><code>selected_targets</code> is an array of applied selections. A queued selection
+appears after it is applied. Each entry has a <code>belief_id</code>, a <code>group</code> of
+resolved unit rows, and a <code>unit</code> row when the selection is an individually
+resolved unit. A Wingbrain currently has at most one applied selection.
+Its group's resolved members are available at any range.</li>
+<li><code>groups</code> is an array of groups with at least one resolved member within
+5 km horizontally of the queried Wingbrain. Each group is an array of all
+its resolved unit rows. An ungrouped unit appears as a group of one.
+<code>groups</code> is <code>nil</code> without a fresh Wingbrain position.</li>
+<li>A unit row has <code>belief_id</code>, <code>x</code> and <code>z</code> in DCS grid metres, plus
+<code>altitude_m</code> in metres MSL, <code>iff</code>, <code>unit_class</code>, <code>unit_type</code>, and boolean
+<code>destroyed</code> where known. Belief IDs are local to the individual Wingbrain.
+Unknown fields are <code>nil</code>. Direct visual altitudes are estimates. An
+airborne radio report alone currently supplies no altitude estimate, and
+Wingbrain belief currently supplies no per-unit destruction verdict.</li>
+</ul>
+<p>The result always has <code>ok = true</code>. If the actor or mission is unavailable, the
+other fields are <code>nil</code>. Available arrays can be empty, and their tables are
+fresh on each call. Editing them leaves Wingbrain belief and selections intact.</p>
+<h3 id="radiomark_addressrecipient"><a id="radio.mark_address" href="#radio.mark_address"><code>radio.mark_address(recipient)</code></a></h3>
+<p>Resolves a spoken mark recipient such as <code>&quot;flight&quot;</code>, <code>&quot;2&quot;</code>, or <code>&quot;dragonfly12&quot;</code>.
+Returns <code>name</code> and <code>sender</code> as spoken callsigns, or refusal <code>text</code>.</p>
+<h3 id="radiomark_gridsnail"><a id="radio.mark_grid" href="#radio.mark_grid"><code>radio.mark_grid(snail)</code></a></h3>
+<p>Returns <code>speech</code> for a depth-3 snail reference as phonetic square letters and
+three digits. An invalid reference has no <code>speech</code>.</p>
+<h3 id="radiotransmitmessage"><a id="radio.transmit" href="#radio.transmit"><code>radio.transmit(message)</code></a></h3>
+<p>Stages a mark call in the send-mark speech dispatch. Pass <code>speech</code> and a data table
+with <code>kind = &quot;mark&quot;</code>, <code>index</code>, <code>snail</code>, and the spoken <code>addressee</code>.
+The result provides <code>text</code> if staging is refused. On success, the rule says
+“Copy.” and the call goes out on the selected radio after that intercom acknowledgment.</p>
+<h3 id="radiosend_commandspeech-token-slots-recipient"><a id="radio.send_command" href="#radio.send_command"><code>radio.send_command(speech, token, slots, recipient)</code></a></h3>
+<p>Queues a loaded wingman speech rule over radio from Petrovich or the
+wingman running its own trigger. In <code>wingman-lost</code>, Petrovich is the sender.
+Pass <code>nil</code> or a table of string and integer slot values. Address a flight number or <code>&quot;flight&quot;</code>. The result
+reports <code>queued</code>. Actual recipients depend on radio reception.</p>
+<h3 id="radioreception"><a id="radio.reception" href="#radio.reception"><code>radio.reception()</code></a></h3>
+<p>Returns the current radio call's <code>addressee</code> (a flight number, <code>&quot;flight&quot;</code>,
+or nil) and an array of the flight numbers that received it. A readback
+continuation sees only its own sender in that array. Outside a radio call
+the array is empty.</p>
+<h3 id="radioafter_readbackhandler"><a id="radio.after_readback" href="#radio.after_readback"><code>radio.after_readback(handler)</code></a></h3>
+<p>Registers one Lua function for the live player radio call. It receives
+<code>(number, aircraft_type)</code> for each replying wingman after its radio transmission
+is accepted and any queued local playback settles. Use <code>say(...)</code> in the speech rule for the readback.
+A handler can also use <code>say(...)</code> for a follow-up while still tuned to the
+original frequency. Pending handlers expire with the call and are discarded
+on replacement, mission change or rule reload. Returns an action result with
+<code>queued</code>.</p>
+<h3 id="radiochannel_frequencyradio-channel-and-radioset_frequencyfrequency_hz"><a id="radio.channel_frequency" href="#radio.channel_frequency"><code>radio.channel_frequency(radio, channel)</code></a> and <a id="radio.set_frequency" href="#radio.set_frequency"><code>radio.set_frequency(frequency_hz)</code></a></h3>
+<p>In a readback handler, look up a named radio's whole channel number in the
+current mission briefing. The result has <code>frequency_hz</code> when the preset is
+available. Set a positive whole frequency in Hz for the replying wingman
+only. The setter returns an action result with <code>queued</code>. Tuning is applied
+when the handler succeeds and the wingman is still on the original frequency.</p>
+<h3 id="wingmanformation_layoutshape-and-wingmanset_formation_offsetwingman-lead-forward_m-right_m"><a id="wingman.formation_layout" href="#wingman.formation_layout"><code>wingman.formation_layout(shape)</code></a> and <a id="wingman.set_formation_offset" href="#wingman.set_formation_offset"><code>wingman.set_formation_offset(wingman, lead, forward_m, right_m)</code></a></h3>
+<p>Formation queries are available outside radio reception. The layout result
+reports the current <code>controller</code> mode. In Mode 1 it
+includes <code>slots</code> for supported shapes, indexed by flight numbers 2 through
+4, and the <code>spacing</code> factors for tight, normal and spread. Each slot contains
+<code>lead</code>, <code>forward_m</code> and <code>right_m</code> at normal spacing. Two and Three use One
+as their lead. Four uses Three.</p>
+<p>The offset setter accepts new assignments for the Mode 1 wingmen who
+received an explicit Flight call. Scale a slot by the desired spacing and
+pass signed forward and right distances within 3,000 metres of its lead.
+Distances are rounded to whole metres. The result reports <code>applied</code>.
+<code>wingman.get_position</code> and <code>wingman.get_lead</code> report the resulting assignment.</p>
+<h3 id="wingmanset_formationshape--spacing--delivery-and-wingmanget_formation"><a id="wingman.set_formation" href="#wingman.set_formation"><code>wingman.set_formation(shape [, spacing [, delivery]])</code></a> and <a id="wingman.get_formation" href="#wingman.get_formation"><code>wingman.get_formation()</code></a></h3>
+<p>The setter requires a radio rule whose call reached the whole flight. It
+selects the shared flight preset. Mode 1 spoken formation changes update
+individual assignments visible through <code>wingman.get_position</code>. Use a <a href="../../../docs/help/formation.md">formation
+name supported by the aircraft category</a>.
+Spacing defaults to <code>&quot;normal&quot;</code>. The Mode 1 four-ship also accepts <code>&quot;tight&quot;</code>
+and <code>&quot;spread&quot;</code>. Selecting a preset restores its offsets, retaining explicit
+lead assignments and detach state.</p>
+<p>With <code>delivery</code> omitted or <code>&quot;queued&quot;</code>, the setter returns an action result
+when the request is accepted. For native formation, the crew poll sends the
+latest pending Lua preset. The getter can be called outside radio reception
+and reports the requested <code>shape</code> and <code>spacing</code> as soon as the setter accepts them.</p>
+<p>Use <code>&quot;immediate&quot;</code> when a live radio rule needs delivery confirmed before
+choosing its reply. The unaddressed or Flight command must reach every AI
+wingman. At most one formation request is sent per exchange. The action
+result has <code>requested</code> and, on refusal, one of <code>NO_RADIO_CALL</code>,
+<code>NO_RECIPIENTS</code>, <code>WHOLE_FLIGHT_REQUIRED</code>, <code>INVALID_FORMATION</code> or
+<code>FORMATION_UNAVAILABLE</code>. The last includes a native transmission failure.</p>
+<h3 id="wingmanset_positionwingman-forward_m-right_m--up_m-and-wingmanget_positionwingman"><a id="wingman.set_position" href="#wingman.set_position"><code>wingman.set_position(wingman, forward_m, right_m [, up_m])</code></a> and <a id="wingman.get_position" href="#wingman.get_position"><code>wingman.get_position(wingman)</code></a></h3>
+<p>Sets one AI wingman's goal relative to its lead. The wingman must be in the
+current radio audience, or be the actor running its own trigger. Positive
+offsets mean ahead, right and above. Each offset is an integer from −3,000 to 3,000
+metres. Omit <code>up_m</code> for zero. Heading changes by the lead rotate forward
+and right offsets with it.</p>
+<p>The setter returns an action result. The getter can be called outside radio
+reception and returns a table with <code>forward_m</code>, <code>right_m</code> and <code>up_m</code> when
+Wingbrain has a slot goal. Native DCS slot geometry is unavailable to the getter.</p>
+<h3 id="wingmanset_leadwingman-kind-id-and-wingmanget_leadwingman"><a id="wingman.set_lead" href="#wingman.set_lead"><code>wingman.set_lead(wingman, kind, id)</code></a> and <a id="wingman.get_lead" href="#wingman.get_lead"><code>wingman.get_lead(wingman)</code></a></h3>
+<p>Assigns one AI wingman to follow an aircraft. The wingman must be in the
+current radio audience, or be the actor running its own trigger. Use
+<code>&quot;flight_number&quot;</code> with a current flight slot or <code>&quot;unit_id&quot;</code> with a positive DCS Mission Scripting
+unit ID below 2⁵³. The lead can be a human-controlled aircraft or an aircraft
+from another flight. Self-follow and cycles within the roster are rejected.</p>
+<p>The setter returns an action result. The getter can be called outside radio
+reception and returns a table with <code>flight_number</code> and <code>unit_id</code> where known
+for the assigned lead or Wingbrain's default reference. A lead outside the flight has only <code>unit_id</code>.</p>
+<p>Setting a lead or a position enables Wingbrain guidance for the addressed
+wingman in any formation mode. The controller uses the existing lead or
+preset-derived slot for any part you leave unspecified. Independent flight
+tasks take precedence until they finish or you issue a rejoin. These
+functions report requests and configured goals. DCS needs an airborne lead
+and usable flight geometry before it can steer the wingman.</p>
+<pre><code class="language-lua">-- Inside a live wingman's trigger, position itself behind a known aircraft.
+local number = param.wingman()
+wingman.set_lead(number, &quot;unit_id&quot;, other_flight_unit_id)
+wingman.set_position(number, -300, 150, 25)
+wingman.rejoin(number)
+</code></pre>
+<h3 id="wingmanflyheading_deg-speed_kmh-altitude_m-ref-wingman"><a id="wingman.fly" href="#wingman.fly"><code>wingman.fly(heading_deg, speed_kmh, altitude_m, ref, wingman)</code></a></h3>
+<p>Leaves formation to fly a heading, speed or altitude goal.</p>
+<ul>
+<li><code>heading_deg</code> — optional true heading (integer 0–359 degrees).</li>
+<li><code>speed_kmh</code> — optional speed (integer 0–2000 km/h).</li>
+<li><code>altitude_m</code> — optional altitude (integer 0–20,000 m).</li>
+<li><code>ref</code> — optional altitude reference <code>&quot;agl&quot;</code> or <code>&quot;msl&quot;</code>, requires altitude when supplied.</li>
+<li><code>wingman</code> — optional flight number.</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>barometric</code> (boolean) when altitude was supplied.</p>
+<h3 id="wingmanfly_tox-z-then-speed_kmh-altitude_m-ref-wingman"><a id="wingman.fly_to" href="#wingman.fly_to"><code>wingman.fly_to(x, z, then, speed_kmh, altitude_m, ref, wingman)</code></a></h3>
+<p>Flies to a point, then holds or rejoins.</p>
+<ul>
+<li><code>x, z</code> — DCS position (integers ±2,000,000 m).</li>
+<li><code>then</code> — optional arrival action <code>&quot;hold&quot;</code> or <code>&quot;rejoin&quot;</code> (default).</li>
+<li><code>speed_kmh</code> — optional speed (integer 0–2000 km/h).</li>
+<li><code>altitude_m</code> — optional altitude (integer 0–20,000 m).</li>
+<li><code>ref</code> — optional altitude reference <code>&quot;agl&quot;</code> or <code>&quot;msl&quot;</code>, requires altitude when supplied.</li>
+<li><code>wingman</code> — optional flight number.</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>barometric</code> (boolean) when altitude was supplied.</p>
+<h3 id="wingmanholdx-z-wingman"><a id="wingman.hold" href="#wingman.hold"><code>wingman.hold(x, z, wingman)</code></a></h3>
+<p>Hovers or circles at the specified point or current position.</p>
+<ul>
+<li><code>x, z</code> — optional DCS position (integers ±2,000,000 m), supply both or omit both.</li>
+<li><code>wingman</code> — optional flight number.</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="formation-recovery-over-radio">Formation recovery over radio</h3>
+<p>Use “rendezvous mark N”, “rendezvous waypoint N”, or “rejoin here” with an
+individual callsign or the flight. Rendezvous and recall transmit a position
+resolved at the sender. A receiving Wingbrain must acquire visual before
+joining. A wingman accepts recall coordinates only from its effective lead.
+An aircraft that missed the call continues its own assignment.</p>
+<p><code>wingman.recall_follower(follower)</code> is available in a wingman’s own trigger.
+It radios that wingman’s current position to one intended follower and
+returns whether the call was queued. The follower must hear it on the radio.</p>
+<p><code>wingman.recovery_state()</code> reads the current wingman’s recovery episode.
+<code>wingman.recovery(action [, episode])</code> lets the rule act on that episode.
+Use <code>search</code>, <code>request</code>, <code>flare</code>, <code>fallback</code>, <code>fallback_two</code>, <code>handoff</code>, and <code>flare_cue</code>
+from wingman triggers. <code>receive</code> and <code>respond</code> require the currently
+dispatched radio receipt. A cockpit <code>cockpit-recovery-request</code> trigger can
+call <code>respond</code> for the aircraft Petrovich is aboard. Read <code>accepted</code> on
+the recovery action’s result to check whether the operation was accepted.
+Four’s shipped rule uses <code>fallback</code> to follow One temporarily after Three
+misses a position reply. Four’s own rule can select <code>fallback_two</code> instead
+when Two is live in the current roster. Both actions require the same
+unanswered recovery episode. A deliberate lead assignment uses
+<code>wingman.set_lead</code>.</p>
+<h3 id="wingmanhold_positionwingman"><a id="wingman.hold_position" href="#wingman.hold_position"><code>wingman.hold_position([wingman])</code></a></h3>
+<p>Circles a temporary steering waypoint at each addressed wingman's current
+position. Rejoin cancels the circle.</p>
+<ul>
+<li><code>wingman</code> — optional flight number.</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="wingmandetachwingman"><a id="wingman.detach" href="#wingman.detach"><code>wingman.detach([wingman])</code></a></h3>
+<p>Leaves formation while retaining the assigned lead and slot. A free wingman
+maintains its current heading, speed and altitude. A wingman already flying an
+independent task continues it and remains detached when it ends. Issue
+<code>wingman.rejoin()</code> to resume formation.</p>
+<ul>
+<li><code>wingman</code> — optional flight number.</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="wingmanrejoinwingman"><a id="wingman.rejoin" href="#wingman.rejoin"><code>wingman.rejoin([wingman])</code></a></h3>
+<p>Clears detach, cancels the independent task or attack, and returns to the
+wingman's assigned lead and slot or the selected controller's default.</p>
+<ul>
+<li><code>wingman</code> — optional flight number.</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="wingmanbreak_turndirection--wingman"><a id="wingman.break_turn" href="#wingman.break_turn"><code>wingman.break_turn(direction [, wingman])</code></a></h3>
+<p>Orders a break turn.</p>
+<ul>
+<li><code>direction</code> — <code>&quot;left&quot;</code> or <code>&quot;right&quot;</code>.</li>
+<li><code>wingman</code> — optional flight number.</li>
+</ul>
+<p><strong>Returns</strong> An action result.</p>
+<h3 id="wingmanset_targetdescriptor-clock-sector-relative-band-referent-range_km-mark-mark_sector-unheard-wingman"><a id="wingman.set_target" href="#wingman.set_target"><code>wingman.set_target(descriptor, clock, sector, relative, band, referent, range_km, mark, mark_sector, unheard, wingman)</code></a></h3>
+<p>Resolves a contact in the addressed wingman’s belief. Targeting requires a single recipient.</p>
+<ul>
+<li><code>descriptor</code> — optional contact description (string).</li>
+<li><code>clock</code> — optional clock hour (integer).</li>
+<li><code>sector</code> — optional compass direction (string).</li>
+<li><code>relative</code> — optional relative direction (string).</li>
+<li><code>band</code> — optional range band (string).</li>
+<li><code>referent</code> — optional integer flag (1 uses the current referent, 0 clears the flag).</li>
+<li><code>range_km</code> — optional range (integer km).</li>
+<li><code>mark</code> — optional mark number (integer).</li>
+<li><code>mark_sector</code> — optional compass direction from the mark (string).</li>
+<li><code>unheard</code> — optional unrecognized filter text (string).</li>
+<li><code>wingman</code> — optional flight number.</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>queued</code> (boolean), optional <code>text</code> (string readback), and <code>reason</code> (string code) when targeting is refused.</p>
+<h3 id="wingmanengageweapon-wingman"><a id="wingman.engage" href="#wingman.engage"><code>wingman.engage(weapon, wingman)</code></a></h3>
+<p>Engages the addressed wingman’s selected contact. Targeting requires a single recipient.</p>
+<ul>
+<li><code>weapon</code> — optional string. Accepted values are <code>&quot;missiles&quot;</code> (anti-tank guided missiles),
+<code>&quot;guns&quot;</code> (cannon), and <code>&quot;rockets&quot;</code>. An explicit choice requests only that weapon type.
+Omit <code>weapon</code> or pass <code>nil</code> to use the first carried type in that order. If none are carried,
+the simulator receives a missile request.</li>
+<li><code>wingman</code> — optional flight number.</li>
+</ul>
+<p><strong>Returns</strong> An action result with <code>queued</code> (boolean) and <code>reason</code> (string code) when targeting is refused.</p>
+<h2 id="migrating-older-custom-rules">Migrating older custom rules</h2>
+<ul>
+<li>For <code>mark.from_mark</code> or <code>mark.from_waypoint</code>, retrieve the origin with
+<code>mark.get(index)</code> or <code>waypoint.get(index)</code>. If found, call
+<code>mark.add(origin.coord:translate(bearing, distance), nil, &quot;offset&quot;)</code>.</li>
+<li>For <code>mark.fly_to</code> or <code>waypoint.fly_to</code>, retrieve the point the same way
+and call <code>flight.fly_to(point.coord, label)</code> from a <code>flight_control</code> rule.</li>
+<li>Replace <code>wingman.request_formation(shape, spacing)</code> with
+<code>wingman.set_formation(shape, spacing, &quot;immediate&quot;)</code> in a radio rule.</li>
+</ul>
+<p>To replace <code>wingman.set_radio_channel</code>, tune the replying wingman inside
+the readback handler:</p>
+<pre><code class="language-lua">when.speech(&quot;wingman_switch_to_backup&quot;, &quot;switch to backup&quot;, &quot;wingman&quot;, function()
+  local continuation = radio.after_readback(function()
+    local preset = radio.channel_frequency(&quot;R-863&quot;, 3)
+    if preset.frequency_hz then
+      radio.set_frequency(preset.frequency_hz)
+    else
+      say(&quot;petrobrain error - no radio channel data&quot;)
+    end
+  end)
+  if continuation.queued then
+    say(&quot;Switching to backup.&quot;)
+  end
+end)
+</code></pre>
+
+      </article>
+    </main>
+  </div>
+  <script>
+    const index = document.querySelector("#function-index");
+    const filter = index.querySelector("input");
+    const members = index.querySelectorAll("li");
+    const noMatches = index.querySelector("#no-matches");
+
+    function filterMembers() {
+      const query = filter.value.trim().toLowerCase();
+      let count = 0;
+      for (const member of members) {
+        member.hidden = !member.textContent.toLowerCase().includes(query);
+        if (!member.hidden) count++;
+      }
+      noMatches.hidden = count !== 0;
+    }
+
+    filter.addEventListener("input", filterMembers);
+    filterMembers();
+    filter.parentElement.hidden = false;
+    document.querySelector('nav a[href="#function-index"]').addEventListener("click", () => {
+      index.open = true;
+    });
+  </script>
+</body>
+</html>

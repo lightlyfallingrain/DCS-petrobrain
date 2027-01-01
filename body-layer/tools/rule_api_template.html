@@ -1,0 +1,162 @@
+<!doctype html>
+<!-- Generated from API.md by body-layer/tools/render_rule_api.py. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lua rule API reference | Petrobrain</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #fff;
+      --ink: #17292c;
+      --muted: #4b6064;
+      --border: #ccdada;
+      --panel: #f0f6f5;
+      --accent: #006258;
+      font: 16px/1.55 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); }
+    a { color: var(--accent); text-underline-offset: .18em; }
+    a:focus-visible, input:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+    .skip { position: absolute; top: .5rem; left: .75rem; }
+    .skip:not(:focus) { clip-path: inset(50%); }
+    header { background: #153739; color: white; }
+    header div { max-width: 90rem; margin: auto; padding: 1rem clamp(1rem, 4vw, 3rem); }
+    .layout {
+      max-width: 90rem;
+      margin: auto;
+      padding: 1.5rem clamp(1rem, 4vw, 3rem) 4rem;
+      display: grid;
+      grid-template-columns: 13rem minmax(0, 1fr);
+      gap: clamp(1.5rem, 4vw, 3.75rem);
+      align-items: start;
+    }
+    nav {
+      position: sticky;
+      top: 1rem;
+      max-height: calc(100vh - 2rem);
+      overflow: auto;
+      padding: .8rem 1rem;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: .5rem;
+    }
+    nav h2 { margin: 0 0 .4rem; font-size: 1rem; }
+    nav a { display: block; padding: .24rem .12rem; }
+    main { min-width: 0; }
+    h1 { margin: 0 0 .75rem; font-size: clamp(1.9rem, 4vw, 2.8rem); line-height: 1.15; }
+    article h2 {
+      margin: 2.5rem 0 1rem;
+      padding-bottom: .35rem;
+      border-bottom: 1px solid var(--border);
+      font-size: 1.55rem;
+    }
+    article h3, article h4 {
+      margin: 1.65rem 0 .7rem;
+      padding: .65rem .8rem;
+      background: var(--panel);
+      border-left: .25rem solid var(--accent);
+      font-size: 1rem;
+    }
+    article h3 a, article h4 a { text-decoration: none; }
+    article h3 a:hover, article h4 a:hover { text-decoration: underline; }
+    article li { margin-block: .2rem; }
+    code { font: .94em ui-monospace, monospace; overflow-wrap: anywhere; }
+    [id] { scroll-margin-block-start: 1rem; }
+    article :target { background: #dcf2ea; outline: 2px solid #639e8f; }
+    pre { overflow: auto; padding: 1rem; background: var(--panel); border: 1px solid var(--border); }
+    table { border-collapse: collapse; }
+    th, td { padding: .4rem .65rem; border: 1px solid var(--border); text-align: left; }
+    th { background: var(--panel); }
+    .index {
+      margin: 1.5rem 0 2rem;
+      padding: .8rem 1rem;
+      border: 1px solid var(--border);
+      border-radius: .5rem;
+    }
+    summary { font-weight: 650; cursor: pointer; }
+    .filter { margin: .7rem 0; }
+    .filter label { display: block; font-size: .9rem; color: var(--muted); }
+    .filter input {
+      width: min(100%, 24rem);
+      padding: .35rem .55rem;
+      border: 1px solid var(--muted);
+      border-radius: .25rem;
+      font: inherit;
+    }
+    .members {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+      gap: .25rem .75rem;
+      max-height: 13rem;
+      overflow: auto;
+      padding: .25rem;
+      margin: .4rem 0;
+      list-style: none;
+      font: .88rem/1.5 ui-monospace, monospace;
+    }
+    .members a { overflow-wrap: anywhere; }
+    @media (max-width: 55rem) {
+      .layout { grid-template-columns: 1fr; }
+      nav { position: static; max-height: none; }
+      nav a { display: inline-block; margin-right: .7rem; }
+    }
+  </style>
+</head>
+<body>
+  <header><div>Petrobrain</div></header>
+  <a class="skip" href="#lua-rule-api-reference">Skip to API reference</a>
+  <div class="layout">
+    <nav aria-label="API sections">
+      <h2>Sections</h2>
+      <a href="#function-index">Function index</a>
+$sections
+    </nav>
+    <main aria-labelledby="lua-rule-api-reference">
+$intro
+      <details class="index" id="function-index" open>
+        <summary>Function index</summary>
+        <div class="filter" hidden>
+          <label for="member-filter">Filter by function name</label>
+          <input id="member-filter" type="search" autocomplete="off" spellcheck="false">
+        </div>
+        <ul class="members">
+$members
+        </ul>
+        <p id="no-matches" role="status" hidden>No matching functions.</p>
+      </details>
+      <article aria-label="API details">
+$content
+      </article>
+    </main>
+  </div>
+  <script>
+    const index = document.querySelector("#function-index");
+    const filter = index.querySelector("input");
+    const members = index.querySelectorAll("li");
+    const noMatches = index.querySelector("#no-matches");
+
+    function filterMembers() {
+      const query = filter.value.trim().toLowerCase();
+      let count = 0;
+      for (const member of members) {
+        member.hidden = !member.textContent.toLowerCase().includes(query);
+        if (!member.hidden) count++;
+      }
+      noMatches.hidden = count !== 0;
+    }
+
+    filter.addEventListener("input", filterMembers);
+    filterMembers();
+    filter.parentElement.hidden = false;
+    document.querySelector('nav a[href="#function-index"]').addEventListener("click", () => {
+      index.open = true;
+    });
+  </script>
+</body>
+</html>
