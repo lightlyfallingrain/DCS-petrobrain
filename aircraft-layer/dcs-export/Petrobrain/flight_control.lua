@@ -2844,7 +2844,7 @@ local function request_take(seq, t, until_t)
         return { refused = "precondition" }
     end
     fc_mode = "taking"
-    fc_ap.until_t, fc_ap.wait_t = until_t, nil
+    fc_ap.until_t = until_t
     fc_pending_take_seq = seq
     fc_take_origin = "voice"
     return "pending"
@@ -3456,13 +3456,9 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- the just-seeded rate override above).
         if type(desired_at_take) == "table" then
             fc_applied_stamp_hdg = desired_at_take.stamp_hdg
-            -- A turn or a break given since a voice take was asked for is
-            -- not in the seed: the next frame applies it like any other.
-            -- One from before (a release and a take within one frame leave
-            -- the old goals standing) stays as applied.
-            if fc_take_origin ~= "unpark" and fc_take_seq ~= nil
-                and desired_at_take.stamp_hdg ~= nil and desired_at_take.stamp_hdg > fc_take_seq
-                and (desired_at_take.hdg_mode ~= "heading"
+            -- A turn or a break given during a voice take is not in the
+            -- seed: the next frame applies it like any other.
+            if fc_take_origin ~= "unpark" and (desired_at_take.hdg_mode ~= "heading"
                 or desired_at_take.turn_rate_deg_s ~= nil)
             then
                 fc_applied_stamp_hdg = nil
@@ -4245,8 +4241,6 @@ M.reset = reset
 M.mode_info = function()
     return {
         mode = fc_mode,
-        -- The first request of a take still waiting.
-        pending_take_seq = fc_pending_take_seq,
         release_reason = fc_release_reason,
         refuse_cause = fc_refuse_cause,
     }

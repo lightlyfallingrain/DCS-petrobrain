@@ -8,7 +8,6 @@ from itertools import groupby, pairwise
 
 import pytest
 import test_flight_control_lua as fc
-from test_flight_control_retake_lua import OLD_GOALS
 
 #: Needle argument to percent: 387 rotor rpm and 43500 turbine rpm are 100 %
 #: (`research/2026-12-30-bl22-gazelle-gauge-table.md`).
@@ -956,61 +955,6 @@ class TestTheTakeDeadline:
         assert again[-1] == "MODE active"
 
 
-class TestReleaseAndTakeWithinOneFrame:
-    """F1: the goals given before the take are not flown, those given after it are."""
-
-    _RETAKE = """
-heading_rad = 0.0
-both(0.5)
-send('take')
-both(0.5)
-{old}
-both(0.1)
-ARGS[31] = {pa}
-send('release')
-send('take')
-{new}
-both(0.5)
-status()
-law("turn_mode", "rate_override_deg_s", "heading_goal_deg", "alt_goal_m", "speed_goal_mps")
-"""
-
-    def _out(self, old: str, new: str, pa: float) -> tuple[str, list[str]]:
-        out = fc._run(_CHANNEL + self._RETAKE.format(old=old, new=new, pa=pa))
-        _ap_writes(out)
-        assert fc._field(out[-2], "fd_mode") == "m1"
-        return out[-2], out[-1].split()[1:]
-
-    @pytest.mark.parametrize("pa", [0.0, 1.0], ids=["PA off", "PA on"])
-    @pytest.mark.parametrize("old", list(OLD_GOALS))
-    def test_old_goals_are_dropped(self, old: str, pa: float) -> None:
-        _, flown = self._out(OLD_GOALS[old], "", pa)
-        _, clean = self._out("", "", pa)
-        assert flown[:2] == clean[:2] == ["false", "nil"]
-        assert [float(v) for v in flown[2:]] == pytest.approx(
-            [float(v) for v in clean[2:]], abs=0.5
-        )
-
-    @pytest.mark.parametrize("pa", [0.0, 1.0], ids=["PA off", "PA on"])
-    def test_new_goals_are_kept_over_old_ones(self, pa: float) -> None:
-        status, flown = self._out(
-            OLD_GOALS["break"],
-            'send(\'set\', \'"heading_deg":45,"alt_m":250,"alt_ref":"agl"\')\n'
-            "send('set', '\"ias_kmh\":150')",
-            pa,
-        )
-        assert flown[:2] == ["false", "nil"]
-        assert [float(v) for v in flown[2:]] == pytest.approx([45.0, 250.0, 150 / 3.6])
-        assert float(fc._field(status, "fd_heading")) == 45.0
-        assert float(fc._field(status, "fd_ias")) == 150.0
-
-    @pytest.mark.parametrize("pa", [0.0, 1.0], ids=["PA off", "PA on"])
-    def test_a_new_turn_is_flown(self, pa: float) -> None:
-        status, flown = self._out(OLD_GOALS["heading"], OLD_GOALS["turn"], pa)
-        assert flown[0] == "true"
-        assert fc._field(status, "fd_hdg_mode") == "turn"
-
-
 class TestTheWaitCountsRunningTime:
     """R3: a long frame, wherever it falls, is not the switch's fault."""
 
@@ -1057,15 +1001,6 @@ class TestTheWaitCountsRunningTime:
             + "frames(0.02)\nmode()\nframes(0.2)\nmode()\nprint('PA', ARGS[31])\n"
         )
         assert out[-3:] == ["MODE active", "MODE active", "PA\t0"]
-
-    def test_a_wait_in_flight_is_not_passed_on_to_the_next_take(self) -> None:
-        out = fc._run(
-            _AP_FLYING
-            + "AP_LAG = 0.3\nAP_STUCK = true\nARGS[31] = 1.0\nframes(0.4)\n"
-            + "flight_control.request_release(2)\nflight_control.request_take(3, T)\n"
-            + "frames(0.4)\nmode()\n"
-        )
-        assert out[-1] == "MODE taking"
 
 
 class TestLinkLostWhileTaking:
