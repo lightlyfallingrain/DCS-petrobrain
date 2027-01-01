@@ -7,8 +7,6 @@ Square brackets indicate optional arguments. Pass `nil` to skip an optional argu
 - **Action result** means a Lua table with `ok = true` and any fields listed for the call. A failed action normally ends the handler and speaks the refusal. Invalid argument types, counts or ranges cause an action file error.
 - **Line result** means an action result with `count` (integer) and one string per readback line at keys `"1"`, `"2"`, and so on. Use `say(r[tostring(i)])` to speak each line. A result can contain refusal wording.
 
-[Registration](#registration) · [Speech helpers](#speech-helpers) · [Parameters](#parameters) · [Unit sight](#unit-sight) · [Effectors](#effectors) · [Coordinates](#coordinates) · [Marks and waypoints](#marks-and-waypoints) · [Flight](#flight) · [Crew](#crew) · [Scans and reports](#scans-and-reports) · [Targeting and tasks](#targeting-and-tasks) · [Wingmen](#wingmen)
-
 ## Registration
 
 ### `when.speech(id, patterns, category, handler [, options])`
@@ -367,12 +365,29 @@ Formats the position as a snail reference.
 
 ### Methods
 
-- `v:add(o)`, `v:sub(o)` — component-wise; return a vec.
-- `v:scale(k)` — multiply by a number; returns a vec.
-- `v:dot(o)` — returns a number.
-- `v:length()`, `v:horizontal_length()` — metres (or m/s).
-- `v:normalize()` — unit vec; errors on a zero-length vec.
-- `v:angle_to(o)` — **Returns** `horizontal_deg, vertical_deg`. Horizontal is in (−180, 180], positive when `o` points clockwise of `v` (seen from above). Vertical is positive when `o` points higher. Horizontal is `nil` when either vec points straight up or down. Errors on a zero-length vec.
+#### `v:add(o)` and `v:sub(o)`
+
+Component-wise operations. Each returns a vec.
+
+#### `v:scale(k)`
+
+Multiplies by a number and returns a vec.
+
+#### `v:dot(o)`
+
+Returns a number.
+
+#### `v:length()` and `v:horizontal_length()`
+
+Return metres (or m/s).
+
+#### `v:normalize()`
+
+Returns a unit vec. Errors on a zero-length vec.
+
+#### `v:angle_to(o)`
+
+**Returns** `horizontal_deg, vertical_deg`. Horizontal is in (−180, 180], positive when `o` points clockwise of `v` (seen from above). Vertical is positive when `o` points higher. Horizontal is `nil` when either vec points straight up or down. Errors on a zero-length vec.
 
 ## Marks and waypoints
 

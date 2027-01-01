@@ -4,8 +4,17 @@ Every spoken command is a Lua rule: a fixed-wording pattern with typed slots, pl
 that calls exposed actions and writes its own readback. `plans/speech-rules/plan.md` has the
 full design; this guide covers writing and checking rules.
 
-See the [Lua rule API reference](API.md) for function signatures, parameters
-and return values.
+Open the [Lua rule API reference](API.html) in a browser from your local checkout.
+It includes a searchable function index and direct links to each signature.
+[Markdown source](API.md).
+
+When editing `API.md`, regenerate the browser reference from the repository root.
+The renderer uses `markdown-it-py==4.0.0` in your documentation environment.
+
+```sh
+python3 body-layer/tools/render_rule_api.py
+python3 body-layer/tools/render_rule_api.py --check
+```
 
 ## Reloading
 
