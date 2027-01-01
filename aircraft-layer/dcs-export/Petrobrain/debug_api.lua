@@ -376,10 +376,13 @@ local ONE_LAW_KEYS = {
     speed_turn_jerk_mps3 = { 1.0, 3.0 },
     -- The climb kept while the speed comes first; the same.
     speed_first_climb_mps = { 0.5, 3.0 },
+    -- How far ahead of the speed flown the ground is read; the same.
+    ground_speed_ahead_s = { 0.0, 20.0 },
     k_slip_pedal = { 0.0, 0.03 },
     k_slip_pedal_p = { 0.0, 0.03 },
-    -- The best-climb speed and the lift's span, each in its in-flight range.
-    best_climb_kmh = { 120.0, 150.0 },
+    -- The best-climb speed (the slowest the ground holds him to) and the
+    -- lift's span, each in its in-flight range.
+    best_climb_kmh = { 60.0, 150.0 },
     lift_span_mps = { 0.5, 4.0 },
     -- Slow flight: the pedal line, the speed-up for control, the hover
     -- turn's acceleration, and the testing aid `ped_stop_test` (the right
