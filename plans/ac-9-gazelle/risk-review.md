@@ -1,0 +1,10 @@
+# AC-9 Gazelle performance and security review
+
+**Performance & Security · NEEDS REVISION · 18fa51223c6fc082ddda152f5671a55801ed1e80**
+
+- **Security · Needs revision.** The Gazelle continuity check runs before release processing. The microphone stays open during the normal 0.4-second tail, and the clip is submitted even if DCS loses foreground during that interval. A scripted Gazelle PTT source changed its continuity ID in the tail callback and the real capture loop reported `sent` on intercom. Ensure Gazelle capture continuity covers the entire recording, including the tail. Verify that focus or seat loss during the tail drops the clip, an ordinary release retains its channel, and the legacy release path retains its behavior. [Capture loop](../../audio-adapter/src/capture_loop.py#L183) · [DCS PTT](../../audio-adapter/src/ptt_source.py#L476)
+- **Performance · Needs revision.** The 256-entry profile scan cap wraps `Path.iterdir()`, which uses eager `os.listdir()` in the checked Python runtime. The full directory is listed before the cap takes effect. Use incremental enumeration so the cap bounds the scan itself, and retain the existing file size, depth and path checks. [Profile loader](../../aircraft-layer/src/collector/gazelle_bindings.py#L190)
+- The new collector input uses the existing telemetry listener and restricts seat events to IPv4 loopback. Paths are confined to the selected Saved Games profile and fixed seat directories. Saved binding files are parsed as data. Device reads and file work run on the Windows poll worker, with bounded slot discovery and freshness checks. Windows process handles and Known Folder allocations have cleanup paths.
+- Independently passed 22 aircraft tests, 36 audio tests, 54 body tests, Lua 5.1 syntax, the accepted-items ledger and whitespace checks. A 54,591-byte synthetic profile averaged 10.26 ms per load over 50 trials on Linux. Native Windows input cost, VR focus and live DCS timing remain unverified.
+
+Next action is implementation and independent re-review of both findings.
