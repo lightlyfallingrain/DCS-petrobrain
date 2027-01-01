@@ -271,7 +271,9 @@ end
 -- -- this is the shadow mirror the status line reports; mode 1's own
 -- law seeds itself independently, from the same `desired` table, in
 -- `law_init_at_take`.
-local function reseed_from_measured()
+-- With `keep` (the end of a "taking" that lasted more than a frame), a part
+-- with a stamp is a goal accepted meanwhile and stays as commanded.
+local function reseed_from_measured(keep)
     local self_data = safe_call(LoGetSelfData)
     local true_heading_deg = nil
     if type(self_data) == "table" and type(self_data.Heading) == "number" then
@@ -311,7 +313,14 @@ local function reseed_from_measured()
     if type(lambda) ~= "number" then
         lambda = nil
     end
-    if phi_bar ~= nil and threshold ~= nil and math.abs(phi_bar) >= threshold
+    local stamp = fd_last_seq
+    if keep and fd_stamp_hdg ~= nil then
+        -- A break brings its own height and speed (`law_break_goal`): the
+        -- measured ones go unstamped, or they would count as commanded.
+        if desired.turn_rate_deg_s ~= nil then
+            stamp = nil
+        end
+    elseif phi_bar ~= nil and threshold ~= nil and math.abs(phi_bar) >= threshold
         and not (lambda ~= nil and lambda <= 0.0)
     then
         desired.hdg_mode = "bank"
@@ -320,6 +329,7 @@ local function reseed_from_measured()
         desired.turn_dir = nil
         desired.turn_rate_deg_s = nil
         desired.turn_style = "normal"
+        fd_stamp_hdg = fd_last_seq
     else
         desired.hdg_mode = "heading"
         desired.heading_deg = from_true_heading(true_heading_deg, true_heading_deg)
@@ -327,9 +337,13 @@ local function reseed_from_measured()
         desired.turn_rate_deg_s = nil
         desired.turn_style = "normal"
         desired.bank_hold_deg = nil
+        fd_stamp_hdg = fd_last_seq
     end
-    desired.alt_m = agl
-    desired.alt_ref = "agl"
+    if not (keep and fd_stamp_alt ~= nil) then
+        desired.alt_m = agl
+        desired.alt_ref = "agl"
+        fd_stamp_alt = stamp
+    end
     -- `V_m` (the blended measured speed) replaces bare IAS when the getter
     -- is available and primed, so a reseed near hover mirrors "speed 0
     -- means stopped over the ground" rather than reporting an IAS that may
@@ -338,18 +352,18 @@ local function reseed_from_measured()
     if flight_control ~= nil then
         take_speed_kmh = safe_call(flight_control.get_take_speed_kmh)
     end
-    if type(take_speed_kmh) == "number" then
-        desired.ias_kmh = take_speed_kmh
-    elseif type(ias_mps) == "number" then
-        desired.ias_kmh = ias_mps * 3.6
-    else
-        desired.ias_kmh = nil
+    if not (keep and fd_stamp_spd ~= nil) then
+        if type(take_speed_kmh) == "number" then
+            desired.ias_kmh = take_speed_kmh
+        elseif type(ias_mps) == "number" then
+            desired.ias_kmh = ias_mps * 3.6
+        else
+            desired.ias_kmh = nil
+        end
+        fd_stamp_spd = stamp
     end
     desired.manoeuvre = "none"
     desired.manoeuvre_seq = 0
-    fd_stamp_hdg = fd_last_seq
-    fd_stamp_alt = fd_last_seq
-    fd_stamp_spd = fd_last_seq
 end
 
 -- Reseed from the AI-pilot wheel's own set values, once readable (HOLD
@@ -450,13 +464,14 @@ end
 -- a forced hand-back, no less urgent than the one law's own)/
 -- `handback_trim` (BL-21 stage 3, the take with the stick far off -- a
 -- fast-axis write-bias fit distrusted outright, `flight_control.lua`'s
--- own `command_for`). Any reason not passed through here reads as
+-- own `command_for`)/`handback_pa` (the autopilot master stays on, so he may
+-- not write a control). Any reason not passed through here reads as
 -- `release`, which body-layer keeps silent (stage 2f review: this table
 -- missed `sau_lost`, which collapsed to the silent `release` and so
 -- U7's "he hands back with a callout" never fired on the Mi-8).
 local HANDBACK_REASONS = {
     handback_nose = true, handback_bank = true, handback_vrs = true, handback_yaw = true,
-    sau_lost = true, handback_trim = true,
+    sau_lost = true, handback_trim = true, handback_pa = true,
 }
 local function derive_cause(prev_mode, new_mode)
     if new_mode == "off" then
@@ -508,7 +523,8 @@ local function tick(t)
         -- A hover goal is mode 1's own and ends with any change of mode.
         clear_hover("mode")
 
-        if new_mode == "off" then
+        if new_mode == "off" or new_mode == "taking" then
+            -- "taking" too: every stamp seen at its end is a goal of its own.
             clear_desired()
         elseif new_mode == "m1" then
             if prev_mode == "m2" then
@@ -516,7 +532,7 @@ local function tick(t)
                 -- is left exactly as it stood; `law_init_at_take`
                 -- (`flight_control.lua`) reads it as the unpark seed.
             else
-                reseed_from_measured()
+                reseed_from_measured(prev_mode == "taking")
             end
         elseif new_mode == "m2" then
             if prev_mode == "off" then
@@ -824,7 +840,7 @@ local function handle_flight_command(data, t)
             push_ack(seq, "r", "wrong_mode")
             return
         end
-        local result = flight_control.request_take(seq, t)
+        local result = flight_control.request_take(seq, t, until_t)
         if result == "accepted_active" then
             push_ack(seq, "a", "m1")
         elseif result == "pending" then

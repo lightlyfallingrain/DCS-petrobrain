@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -258,6 +260,7 @@ class TestDecideFlightSpeech:
             # hands_back_after_the_debounce` in `test_flight_control_
             # lua.py` is the first, the real 0.5 s lamp debounce).
             "sau_lost",
+            "handback_pa",
         ],
     )
     def test_a_forced_handover_into_off_is_urgent(self, cause: str) -> None:
@@ -923,6 +926,21 @@ def test_handover_ack_timeout_exceeds_accept_window_with_margin() -> None:
     `Export.lua`'s own push cadence (0.2 s) -- tuning one constant must
     not silently break the other."""
     assert HANDOVER_ACK_TIMEOUT_S >= FLIGHT_REQUEST_ACCEPT_WINDOW_S + 1.0 + 0.2
+
+
+def test_a_take_waiting_for_the_autopilot_ends_within_the_same_margin() -> None:
+    """Lua may still accept a take `late_s` after the request's deadline, while it waits for the
+    autopilot master to go off: that too must be read back before "Unable, not ready."."""
+    lua = (
+        Path(__file__).resolve().parents[2]
+        / "aircraft-layer/dcs-export/Petrobrain/flight_control.lua"
+    )
+    if not lua.is_file():
+        pytest.skip("aircraft-layer not in this checkout")
+    late = re.search(r"\blate_s = ([0-9.]+)", lua.read_text(encoding="utf-8"))
+    assert late is not None
+    last_accept = FLIGHT_REQUEST_ACCEPT_WINDOW_S + float(late.group(1))
+    assert HANDOVER_ACK_TIMEOUT_S >= last_accept + 1.0 + 0.2
 
 
 class TestSpeedUpForControlSpeech:

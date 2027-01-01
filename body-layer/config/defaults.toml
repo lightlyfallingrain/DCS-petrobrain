@@ -329,7 +329,7 @@ MAX_IAS_KMH = 280.0
 # BL-21 stage 3, point 5: the wire's own `max_ias_kmh` field (consumed by `Export.lua`'s law, `flight_control_limits` below), keyed by DCS type name, its "Mi-24P" default deliberately mirroring `MAX_IAS_KMH` above (kept separate, bare, for `clamp_speed`'s own type-agnostic Python-side pre-clamp) rather than importing it, so the two can never silently diverge unseen.
 # status: judgement | range: 100.0 .. 500.0
 # source: belief/flight_control.py:MAX_IAS_KMH_BY_TYPE
-MAX_IAS_KMH_BY_TYPE = { "Mi-24P" = 280.0, "Mi-8MT" = 220.0 }
+MAX_IAS_KMH_BY_TYPE = { "Mi-24P" = 280.0, "Mi-8MT" = 220.0, "SA342" = 180.0 }
 
 # The bank for a commanded continuous turn ("turn left/right") and for the heading channel's own rate-limit while converging to a spoken heading -- `Export.lua`'s `law_turn_rate_at_bank(this, V_t)` is the turn rate either channel's shaper rate-limits to.
 # status: judgement | range: 5.0 .. 45.0
@@ -339,7 +339,7 @@ MAX_TURN_BANK_DEG = 20.0
 # BL-21 stage 3, point 6: the wire's own `max_turn_bank_deg` (consumed by the continuous law's own bank solve), keyed by DCS type name like `MAX_IAS_KMH_BY_TYPE` above -- "Mi-24P" kept equal to `MAX_TURN_BANK_DEG` (unchanged) so the two never silently diverge; "Mi-8MT" lowered to 22 (flown at that bank with a 23.5 deg peak), the owner's own figure for normal turns on this aircraft ("Mi-8 could aim for 20-25 degree bank in normal turns") -- a flown choice, not a measurement.
 # status: judgement | range: 5.0 .. 45.0
 # source: belief/flight_control.py:MAX_TURN_BANK_DEG_BY_TYPE
-MAX_TURN_BANK_DEG_BY_TYPE = { "Mi-24P" = 20.0, "Mi-8MT" = 22.0 }
+MAX_TURN_BANK_DEG_BY_TYPE = { "Mi-24P" = 20.0, "Mi-8MT" = 22.0, "SA342" = 30.0 }
 
 # At or above this IAS, the same collective-rate guard caps a further increase, to stay clear of retreating blade stall.
 # status: derived | range: 100.0 .. 400.0
@@ -349,7 +349,7 @@ RETREATING_BLADE_STALL_IAS_KMH = 335.0
 # BL-21 stage 3, point 5: per-type (same posture as `MAX_IAS_KMH_BY_TYPE` above, including the "Mi-24P" fallback for an unrecognised or not-yet-latched type and the deliberate, non-imported mirroring of the bare constant's own default).
 # status: derived | range: 100.0 .. 400.0
 # source: belief/flight_control.py:RETREATING_BLADE_STALL_IAS_KMH_BY_TYPE
-RETREATING_BLADE_STALL_IAS_KMH_BY_TYPE = { "Mi-24P" = 335.0, "Mi-8MT" = 250.0 }
+RETREATING_BLADE_STALL_IAS_KMH_BY_TYPE = { "Mi-24P" = 335.0, "Mi-8MT" = 250.0, "SA342" = 210.0 }
 
 # Tolerance band for the speed channel: what "good enough" means as a fraction of the commanded IAS, used by `Export.lua` only for the status feed's `in_band_speed` and the settle test before a Trimmer press -- never a deadband.
 # status: judgement
@@ -384,7 +384,7 @@ VRS_MAX_DESCENT_MPS = 4.0
 # BL-21 stage 3, point 5: per-type, same posture as `MAX_IAS_KMH_BY_TYPE` above.
 # status: agreed-guess | range: 1.0 .. 10.0
 # source: belief/flight_control.py:VRS_MAX_DESCENT_MPS_BY_TYPE
-VRS_MAX_DESCENT_MPS_BY_TYPE = { "Mi-24P" = 4.0, "Mi-8MT" = 3.0 }
+VRS_MAX_DESCENT_MPS_BY_TYPE = { "Mi-24P" = 4.0, "Mi-8MT" = 3.0, "SA342" = 3.0 }
 
 # The vortex-ring descent-rate ceiling at 0 km/h IAS, m/s: higher lets him sink faster in a slow descent or the hover; 2 rises linearly to `VRS_MAX_DESCENT_MPS` at `VRS_IAS_THRESHOLD_KMH`.
 # status: agreed-guess | range: 0.5 .. 10.0
@@ -394,7 +394,7 @@ VRS_TIGHT_MAX_DESCENT_MPS = 2.0
 # BL-21 stage 3, point 5: per-type, same posture as `MAX_IAS_KMH_BY_TYPE` above.
 # status: agreed-guess | range: 0.5 .. 10.0
 # source: belief/flight_control.py:VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE
-VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE = { "Mi-24P" = 2.0, "Mi-8MT" = 1.5 }
+VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE = { "Mi-24P" = 2.0, "Mi-8MT" = 1.5, "SA342" = 1.5 }
 
 [belief.iff]
 # How close to a briefed friendly ground position a contact must be for Petrovich to call it friendly, in metres -- larger risks calling an enemy next to a friendly position friendly, the costly mistake.

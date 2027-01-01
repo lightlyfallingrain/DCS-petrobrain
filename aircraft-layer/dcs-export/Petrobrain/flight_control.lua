@@ -276,6 +276,48 @@ local ROTOR_RPM_SOURCE = "arg_proxy" -- "dummy" | "arg_proxy"
 local ROTOR_RPM_ARG_PILOT = nil
 local ROTOR_RPM_DUMMY_PCT = 90.0
 local ROTOR_RPM_ARG_SCALE_MAX_PCT = nil
+-- For a dial that is not linear: `{argument, percent}` points in place of
+-- the scale above, straight lines between them (`mode1_axes.
+-- rotor_rpm_table`/`engine_rpm_table`); `nil` with a linear dial.
+local ROTOR_RPM_TABLE = nil
+local ENGINE_RPM_TABLE = nil
+
+-- A usable calibration: two or more points of finite numbers, arguments
+-- rising.
+local function is_gauge_table(points)
+    if type(points) ~= "table" or #points < 2 then
+        return false
+    end
+    local last = -math.huge
+    for _, p in ipairs(points) do
+        local arg, value = p[1], p[2]
+        if type(arg) ~= "number" or type(value) ~= "number" or not (arg > last)
+            or arg == math.huge or value ~= value or math.abs(value) == math.huge then
+            return false
+        end
+        last = arg
+    end
+    return true
+end
+
+-- A gauge argument's value: through `points` (held at the ends), or
+-- `raw * scale` without them.
+local function gauge_value(raw, points, scale)
+    if points == nil then
+        return raw * scale
+    end
+    if raw <= points[1][1] then
+        return points[1][2]
+    end
+    for i = 2, #points do
+        local x1, y1 = points[i][1], points[i][2]
+        if raw <= x1 then
+            local x0, y0 = points[i - 1][1], points[i - 1][2]
+            return y0 + (y1 - y0) * (raw - x0) / (x1 - x0)
+        end
+    end
+    return points[#points][2]
+end
 
 local function read_rotor_rpm_pct()
     if ROTOR_RPM_SOURCE == "dummy" then
@@ -285,7 +327,7 @@ local function read_rotor_rpm_pct()
     if type(raw) ~= "number" or raw ~= raw or math.abs(raw) == math.huge then
         return ROTOR_RPM_DUMMY_PCT, false
     end
-    return raw * ROTOR_RPM_ARG_SCALE_MAX_PCT, true -- gauge % = arg x 110, calibrated
+    return gauge_value(raw, ROTOR_RPM_TABLE, ROTOR_RPM_ARG_SCALE_MAX_PCT), true
 end
 
 -- Engine RPM, not rotor RPM, gates the collective-rate schedule: the two
@@ -343,6 +385,126 @@ local function read_sau_lamp_raw()
     return raw
 end
 
+-- The torque gauge and its limit lamp (`mode1_axes.torque_arg`,
+-- `torque_table`, `torque_lamp_arg`) as `{ arg, points, lamp_arg }`; `nil`
+-- on an aircraft without them, and nothing is read.
+local TORQUE = nil
+-- How far under the dial's lowest point, in argument units, still reads as
+-- the needle at rest; further down is a gauge that is not running, whose
+-- "no torque" would let the collective rise.
+local TORQUE_REST_TOLERANCE = 0.01
+
+-- Torque in percent and the lamp's raw reading, each `nil` when missing.
+local function read_torque()
+    local raw = safe_call(function() return GetDevice(0):get_argument_value(TORQUE.arg) end)
+    local pct = nil
+    if type(raw) == "number" and raw == raw and math.abs(raw) ~= math.huge
+        and raw >= TORQUE.points[1][1] - TORQUE_REST_TOLERANCE
+    then
+        pct = gauge_value(raw, TORQUE.points, nil)
+    end
+    local lamp = nil
+    if TORQUE.lamp_arg ~= nil then
+        lamp = safe_call(function() return GetDevice(0):get_argument_value(TORQUE.lamp_arg) end)
+    end
+    return pct, lamp
+end
+
+-- The autopilot's master switch (`mode1_axes.ap_master`: the `device` and
+-- `command` that set it to 1 on / 0 off, the `argument` that shows it), for
+-- an aircraft whose autopilot must be off while Petrovich flies; `nil`
+-- elsewhere, and nothing of this step runs. He never writes an axis while
+-- the switch reads on.
+local AP_MASTER = nil
+-- - `wait_s`: a switch still not off after this long has failed: a take is
+--   refused, a flying Petrovich hands back. One frame counts for at most
+--   `wait_frame_s`, for a long frame gives the switch no chance to move.
+-- - `late_s`: a take not through this long after its request's own `until`
+--   is refused, because body-layer says "Unable" soon after
+--   (`HANDOVER_ACK_TIMEOUT_S`; `test_flight_authority.py` pins the margin).
+-- - `rewrite_s`: a switch that does not follow is written again this often.
+-- - `restore_s`: the restore ends this long after its first write.
+local AP_TIMES = {
+    wait_s = 0.5, wait_frame_s = 0.1, late_s = 0.25, rewrite_s = 1.0, restore_s = 3.0,
+}
+
+-- `was_on`: it was on at this take, so a hand-back owes the restore.
+-- `wait_t`, `waited_s`: the last frame of the present wait for "off" and the
+-- time it has counted. `until_t`: the take request's deadline. `off_t`: the
+-- last write off that has not shown yet.
+-- `restore`: the restore owed or running, `{ cause, first_t, last_t }`.
+local fc_ap = {}
+
+-- Whether the switch reads on; `nil` when the reading is missing.
+local function ap_reads_on()
+    local raw = safe_call(function() return GetDevice(0):get_argument_value(AP_MASTER.argument) end)
+    if type(raw) ~= "number" or raw ~= raw then
+        return nil
+    end
+    return raw >= 0.5
+end
+
+local function ap_write(value)
+    safe_call(function()
+        GetDevice(AP_MASTER.device):performClickableAction(AP_MASTER.command, value)
+    end)
+end
+
+-- Switches it off unless the last write is still on its way.
+local function ap_switch_off(t)
+    if fc_ap.off_t == nil or t - fc_ap.off_t >= AP_TIMES.rewrite_s then
+        fc_ap.off_t = t
+        ap_write(0.0)
+    end
+end
+
+-- Called on every frame the switch does not read off: whether it has had its
+-- time. A paused frame (the same `t`) adds nothing.
+local function ap_waited(t)
+    if fc_ap.wait_t == nil then
+        fc_ap.waited_s = 0.0
+    else
+        fc_ap.waited_s = fc_ap.waited_s + math.min(t - fc_ap.wait_t, AP_TIMES.wait_frame_s)
+    end
+    fc_ap.wait_t = t
+    return fc_ap.waited_s >= AP_TIMES.wait_s - 1e-6
+end
+
+-- Called every frame of a take before any control is captured: "ready" once
+-- the switch reads off, "wait", or the cause of a refusal ("pa_on", "late").
+-- A missing reading is not off.
+local function ap_take_gate(t)
+    -- A restore that has not shown yet passes its debt to this take.
+    if fc_ap.restore ~= nil then
+        fc_ap.restore = nil
+        fc_ap.was_on = true
+    end
+    if fc_ap.until_t ~= nil and t > fc_ap.until_t + AP_TIMES.late_s then
+        return "late"
+    end
+    local on = ap_reads_on()
+    if on == false then
+        fc_ap.wait_t, fc_ap.off_t = nil, nil
+        return "ready"
+    end
+    if on then
+        fc_ap.was_on = true
+        ap_switch_off(t)
+    end
+    return ap_waited(t) and "pa_on" or "wait"
+end
+
+-- While he flies: "on" while the switch reads on (the player's own doing),
+-- switching it off again, "stuck" once it does not go off, else `nil`.
+local function ap_on_in_flight(t)
+    if ap_reads_on() then
+        ap_switch_off(t)
+        return ap_waited(t) and "stuck" or "on"
+    end
+    fc_ap.wait_t, fc_ap.off_t = nil, nil
+    return nil
+end
+
 -- Binds this aircraft's Mode 1 axis mapping from its profile
 -- (`profiles/<type>.lua` `mode1_axes`), called by `aircraft.lua` on
 -- resolve and reset (BL-18). Without one every axis-mapping local is
@@ -364,12 +526,31 @@ local function configure(profile)
     ROTOR_RPM_ARG_PILOT = ax.rotor_rpm_arg
     ROTOR_RPM_ARG_SCALE_MAX_PCT = ax.rpm_arg_scale_max_pct
     ENGINE_RPM_ARG_PILOT_L = engine.left
-    ENGINE_RPM_ARG_PILOT_R = engine.right
+    -- One engine: its one gauge is both sides.
+    ENGINE_RPM_ARG_PILOT_R = engine.right or engine.left
     ENGINE_RPM_ARG_SCALE_MAX_PCT = ax.rpm_arg_scale_max_pct
+    ROTOR_RPM_TABLE = ax.rotor_rpm_table
+    ENGINE_RPM_TABLE = ax.engine_rpm_table
+    AP_MASTER = ax.ap_master
+    fc_ap = {}
+    TORQUE = nil
+    if ax.torque_arg ~= nil then
+        TORQUE = { arg = ax.torque_arg, points = ax.torque_table, lamp_arg = ax.torque_lamp_arg }
+    end
+    local function calibrated(points, scale)
+        if points == nil then
+            return scale ~= nil
+        end
+        return is_gauge_table(points)
+    end
     if SEAT_ARGS == nil or SLIP_BALL_ARGS == nil or CMD == nil or SIGN == nil
         or LAW_DIR == nil or FC_AXES_ENABLED == nil or ROTOR_RPM_ARG_PILOT == nil
         or ENGINE_RPM_ARG_PILOT_L == nil or ENGINE_RPM_ARG_PILOT_R == nil
-        or ROTOR_RPM_ARG_SCALE_MAX_PCT == nil then
+        or not calibrated(ROTOR_RPM_TABLE, ROTOR_RPM_ARG_SCALE_MAX_PCT)
+        or not calibrated(ENGINE_RPM_TABLE, ENGINE_RPM_ARG_SCALE_MAX_PCT)
+        or (TORQUE ~= nil and not is_gauge_table(TORQUE.points))
+        or (AP_MASTER ~= nil and (AP_MASTER.device == nil or AP_MASTER.command == nil
+            or AP_MASTER.argument == nil)) then
         if profile ~= nil and profile.mode1_axes ~= nil then
             debug_log("flight_control: incomplete mode1_axes in the "
                 .. tostring(profile.type) .. " profile; Mode 1 off")
@@ -379,6 +560,9 @@ local function configure(profile)
         SAME_SEAT_ARGS = nil
         ROTOR_RPM_ARG_PILOT, ROTOR_RPM_ARG_SCALE_MAX_PCT = nil, nil
         ENGINE_RPM_ARG_PILOT_L, ENGINE_RPM_ARG_PILOT_R, ENGINE_RPM_ARG_SCALE_MAX_PCT = nil, nil, nil
+        ROTOR_RPM_TABLE, ENGINE_RPM_TABLE = nil, nil
+        TORQUE = nil
+        AP_MASTER = nil
         SAU_LOSS_ARG = nil
         SAU_BRIGHTNESS_ARG = nil
         return
@@ -428,7 +612,7 @@ local function read_engine_rpm_pct()
     end
     -- "the lower of the two" (correction box) -- the engine further from
     -- normal output is the one that matters for the gate.
-    return math.min(raw_l, raw_r) * ENGINE_RPM_ARG_SCALE_MAX_PCT, true
+    return gauge_value(math.min(raw_l, raw_r), ENGINE_RPM_TABLE, ENGINE_RPM_ARG_SCALE_MAX_PCT), true
 end
 
 
@@ -1962,6 +2146,9 @@ local function read_estimator_raw(t, velocity_source)
     raw.aoa = safe_call(LoGetAngleOfAttack)
     raw.rotor_rpm_pct, raw.rotor_rpm_valid = read_rotor_rpm_pct()
     raw.engine_rpm_pct, raw.engine_rpm_valid = read_engine_rpm_pct()
+    if TORQUE ~= nil then
+        raw.torque_pct, raw.torque_lamp = read_torque()
+    end
     -- While active the seat follows the live set; during a cross-fade
     -- the axis is where it was last written (pre-wobble, minus the write
     -- bias: the same command domain as the affine read above), since
@@ -2119,6 +2306,17 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
             or nil
         line = line .. " " .. string.format(
             "sau_lamp=%s sau_bright=%s", num(read_sau_lamp_raw()), num(bright))
+    end
+    -- The same rule for the torque gauge: its read, its lamp, the boxed
+    -- value and latched lamp the law uses, and the law's torque line.
+    if TORQUE ~= nil then
+        line = line .. " " .. string.format(
+            "tq=%s tq_lamp=%s tq_hat=%s tq_lit=%s ol_line_tq=%s",
+            num(raw.torque_pct), num(raw.torque_lamp), num(sig.torque), tostring(sig.tq_lit),
+            num(l.dbg_lines and l.dbg_lines.torque))
+    end
+    if AP_MASTER ~= nil then
+        line = line .. " ap_master=" .. tostring(ap_reads_on())
     end
     return line
 end
@@ -2605,13 +2803,16 @@ end
 -- `flight_desired.tick` sees this module report `active`), or
 -- `{refused = <reason>}` (a closed-vocabulary reason, acked immediately,
 -- nothing changed).
-local function request_take(seq, t)
+-- `until_t` is the request's own deadline.
+local function request_take(seq, t, until_t)
     if fc_mode == "active" then
         fc_take_seq = seq
         return "accepted_active"
     end
     if fc_mode == "taking" then
-        fc_pending_take_seq = seq
+        -- The first request's seq stays: a goal accepted since is this
+        -- take's (`build_take_seed`).
+        fc_ap.until_t = until_t
         return "pending"
     end
     if fc_mode ~= "off" then
@@ -2635,6 +2836,7 @@ local function request_take(seq, t)
         return { refused = "precondition" }
     end
     fc_mode = "taking"
+    fc_ap.until_t = until_t
     fc_pending_take_seq = seq
     fc_take_origin = "voice"
     return "pending"
@@ -3020,6 +3222,8 @@ end
 -- uses it only to decide whether the law's step (`flight_law_one.update`)
 -- may run this frame; the `just_took`/paused branches never step the law.
 local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
+    -- A take frame is past `ap_take_gate` already.
+    local ap_on = AP_MASTER ~= nil and not just_took and ap_on_in_flight(t)
     if not just_took and (dt <= 0 or dt > DT_CAP) then
         -- Paused frame (or a huge jump): rewrite unchanged with wobble,
         -- freezing every shaper reference and integrator.
@@ -3030,7 +3234,9 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- treated as paused -- `dt` there measures time since the last
         -- frame `run_flight_control` ran at all, which says nothing about
         -- this take.
-        write_outputs(fc_last_command, nil)
+        if not ap_on then
+            write_outputs(fc_last_command, nil)
+        end
         return
     end
     local measured = read_measured()
@@ -3120,6 +3326,20 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     -- agnostic.
     if check_sau_loss(t) then
         release_take("sau_lost")
+        return
+    end
+    -- No write, and the law waits: its next step is a fresh start, and
+    -- where the controls went meanwhile says nothing about the write bias.
+    if ap_on then
+        if ap_on == "stuck" then
+            -- On again whatever it was at the take: nobody steers, and a
+            -- late write off may still land.
+            fc_ap.was_on = true
+            release_take("handback_pa")
+            return
+        end
+        fc_law_last_update_t = nil
+        fc_write_bias_anchor = {}
         return
     end
     if just_took then
@@ -3228,6 +3448,13 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- the just-seeded rate override above).
         if type(desired_at_take) == "table" then
             fc_applied_stamp_hdg = desired_at_take.stamp_hdg
+            -- A turn or a break given during a voice take is not in the
+            -- seed: the next frame applies it like any other.
+            if fc_take_origin ~= "unpark" and (desired_at_take.hdg_mode ~= "heading"
+                or desired_at_take.turn_rate_deg_s ~= nil)
+            then
+                fc_applied_stamp_hdg = nil
+            end
             fc_applied_stamp_alt = desired_at_take.stamp_alt
             fc_applied_stamp_spd = desired_at_take.stamp_spd
             -- A take never starts a hover goal (mode changes clear them).
@@ -3437,11 +3664,42 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     end
 end
 
--- Every frame, from `LuaExportBeforeNextFrame`.
-local function run_flight_control(t)
-    if CMD == nil then
-        return -- no Mode 1 axis mapping on this aircraft (`configure`)
+-- Ends every frame on an aircraft with `AP_MASTER`: whatever took him out
+-- of Mode 1, a switch that was on at the take is switched on again.
+local function ap_end_frame(t)
+    if fc_mode == "taking" or fc_mode == "active" then
+        return
     end
+    fc_ap.wait_t, fc_ap.off_t = nil, nil
+    if fc_ap.was_on then
+        fc_ap.was_on = nil
+        -- `reset(epoch)` is the one end that leaves no release reason.
+        fc_ap.restore = { cause = fc_mode == "armed" and "park" or fc_release_reason or "reset" }
+    end
+    local r = fc_ap.restore
+    if r == nil then
+        return
+    end
+    if r.first_t == nil then
+        r.first_t, r.last_t = t, t
+        ap_write(1.0)
+    elseif ap_reads_on() then
+        -- After "handback_pa" an "on" may be the old one, with a write off
+        -- still to land: watched to the end.
+        if r.cause ~= "handback_pa" or t - r.first_t >= AP_TIMES.restore_s then
+            fc_ap.restore = nil
+        end
+    elseif t - r.first_t >= AP_TIMES.restore_s then
+        fc_ap.restore = nil
+        debug_log("flight_control: the autopilot still reads off " .. tostring(AP_TIMES.restore_s)
+            .. " s after the restore (hand-back: " .. tostring(r.cause) .. ")")
+    elseif t - r.last_t >= AP_TIMES.rewrite_s then
+        r.last_t = t
+        ap_write(1.0)
+    end
+end
+
+local function run_frame(t)
     local dt = 0.0
     if fc_last_frame_t ~= nil then
         dt = t - fc_last_frame_t
@@ -3595,6 +3853,11 @@ local function run_flight_control(t)
             return
         end
         local ok, cause = check_unpark_preconditions()
+        -- An unpark takes in this one frame, so there is no time to switch
+        -- the autopilot off: it must read off, with no restore under way.
+        if ok and AP_MASTER ~= nil and (fc_ap.restore ~= nil or ap_reads_on() ~= false) then
+            ok, cause = false, "pa_on"
+        end
         if not ok then
             fc_mode = "off"
             fc_release_reason = "refused"
@@ -3638,9 +3901,28 @@ local function run_flight_control(t)
         return
     end
 
+    -- The lease is the take's precondition for the whole take. Lost,
+    -- the Mac can neither change a goal nor send a hand-back, so the
+    -- rule lives here. Model time keeps running in a pause, and so
+    -- does the lease channel, so a pause does not age the lease.
+    local link_lost = fc_arm_last_t == nil or (t - fc_arm_last_t) > fc_limits.link_lost_handback_s
+
     if fc_mode == "taking" then
-        local values, source, seat = resolve_capture_values()
+        local gate = AP_MASTER == nil and "ready" or ap_take_gate(t)
+        local values, source, seat
+        if gate == "ready" then
+            values, source, seat = resolve_capture_values()
+        end
         if values == nil then
+            if gate ~= "ready" and gate ~= "wait" then
+                fc_mode = "off"
+                fc_pending_take_seq = nil
+                fc_release_reason = "refused"
+                fc_refuse_cause = gate
+            elseif link_lost then
+                fc_pending_take_seq = nil
+                release_take("link_lost")
+            end
             -- else: stays "taking", retries next frame.
             return
         end
@@ -3658,11 +3940,7 @@ local function run_flight_control(t)
     end
 
     if fc_mode == "active" then
-        -- The lease is the take's precondition for the whole take. Lost,
-        -- the Mac can neither change a goal nor send a hand-back, so the
-        -- rule lives here. Model time keeps running in a pause, and so
-        -- does the lease channel, so a pause does not age the lease.
-        if fc_arm_last_t == nil or (t - fc_arm_last_t) > fc_limits.link_lost_handback_s then
+        if link_lost then
             release_take("link_lost")
             return
         end
@@ -3671,6 +3949,23 @@ local function run_flight_control(t)
     end
 
     -- "off" or "armed" with no edge this frame: nothing to write.
+end
+
+-- Every frame, from `LuaExportBeforeNextFrame`.
+local function run_flight_control(t)
+    if CMD == nil then
+        return -- no Mode 1 axis mapping on this aircraft (`configure`)
+    end
+    if AP_MASTER == nil then
+        run_frame(t)
+        return
+    end
+    -- An error in the frame must not keep a hand-back from its restore.
+    local ok, err = pcall(run_frame, t)
+    ap_end_frame(t)
+    if not ok then
+        error(err, 0)
+    end
 end
 
 -- 5 Hz status push, same cadence as every other per-frame feed
@@ -3890,6 +4185,8 @@ local function on_stop()
     -- BL-21 stage 3, point 6: live detector state only, same reset
     -- edge as every other per-session local above.
     fc_sau_dark_since_t = nil
+    -- A stopped mission's autopilot is not switched any more.
+    fc_ap = {}
     -- The estimator lives outside `fc_law` and is never reset by an
     -- ordinary mode change (it runs in every mode), but a mission
     -- stop/restart is a genuine discontinuity the same way a model-time
@@ -3910,7 +4207,11 @@ end
 -- diagnostic echo. Idempotent and safely re-sendable, same posture as
 -- every other `reset(epoch)`.
 local function reset(epoch)
+    -- The mission goes on and the player has the controls: the restore is
+    -- still owed.
+    local ap = fc_ap
     on_stop()
+    fc_ap = ap
     fc_reset_epoch = epoch
 end
 

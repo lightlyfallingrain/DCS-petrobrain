@@ -21,7 +21,12 @@ Petrovich's normal command path (typed through the voice matcher):
     take | handback         "you have controls" / "I have controls"
     goal [--hdg H] [--agl A] [--speed S] [--wait]
                             absolute goals only; checks the matcher's slots and
-                            his readback; --wait waits until settled there
+                            his readback; --wait waits until settled there;
+                            --hold S then holds it that long under a watch and
+                            marks the window (a trip says "speed one zero zero");
+                            --brisk for a hard speed-up: no lower torque limit
+                            in slow flight, 5 m of height loss trips, and a trip
+                            asks for the speed flown instead
 
 Manoeuvres (each: a settled start with collective headroom, a guard while it
 runs, a marker with metrics; axes in physical terms):
@@ -53,6 +58,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Self
@@ -64,6 +70,8 @@ AXES = ("pitch", "roll", "pedals", "collective")
 STICK = ("pitch", "roll", "pedals")
 #: Guard limits while a manoeuvre runs: the abnormal attitude (nose +-30
 #: deg, bank 60 deg), a sink and a floor. Crossing one releases every hold.
+READ_TIMEOUT_S = 0.5
+READ_TRIES = 8
 GUARD_PITCH_DEG = 30.0
 GUARD_BANK_DEG = 60.0
 GUARD_SINK_MPS = 15.0
@@ -79,6 +87,30 @@ GUARD_SINK_MPS = 15.0
 GUARD_SINK_MARGIN_MPS = 2.0
 GUARD_SINK_FULL_KMH = 120.0
 GUARD_YAW_DEG_S = 30.0
+#: The SA342's limits, set by the top-level `--gazelle` (its first profile turns
+#: with 30 deg of bank and hands back at 45 deg of bank, 30 deg of nose or 4.5 m/s
+#: of sink in slow flight; these trip before that).
+GAZELLE_PITCH_DEG = 25.0
+GAZELLE_BANK_DEG = 38.0
+GAZELLE_SLOW_KMH = 50.0
+GAZELLE_SINK_HOVER_MPS = 2.5
+GAZELLE_SINK_SLOW_MPS = 4.0
+#: A held collective bypasses the law's torque line, and the engine breaks after
+#: 8 to 12 s at 100 %. The line rests at 93.5 %, the lamp blinks from about 95 %.
+GAZELLE_TORQUE_PCT = 94.5
+#: A hard slow-down takes the collective near its bottom, where the rotor can
+#: run away upwards and no law line holds it. Highest flown: 100.2 %.
+GAZELLE_ROTOR_HIGH_PCT = 103.0
+#: In slow flight, short of lift at the torque line, the law gives up speed first
+#: and would not follow the recovery speed: trip with room left.
+GAZELLE_SLOW_TORQUE_PCT = 90.0
+GAZELLE_SLOW_TORQUE_KMH = 80.0
+_gazelle = False
+#: The speed a tripped goal watch asks for: back into the range flown first.
+WATCH_RECOVERY_KMH = 100
+#: `goal --brisk`: the least speed a trip asks for, and the height loss that trips.
+BRISK_RECOVERY_MIN_KMH = 60
+BRISK_HEIGHT_LOSS_M = 5.0
 GUARD_YAW_S = 1.0
 GUARD_PEDAL_S = 3.0
 #: Control left under this ends the row and the card (the break cards'
@@ -143,8 +175,25 @@ def append(path: Path, rows: list[dict[str, Any]]) -> None:
                 f.write(json.dumps(row) + "\n")
 
 
+def _newest_rows() -> list[dict[str, Any]]:
+    """A connection now and then hangs while the collector answers the next one
+    at once. Short tries: waiting one out would leave the guard blind."""
+    for _ in range(READ_TRIES - 1):
+        try:
+            return _read_newest()
+        except SystemExit:
+            continue
+    return _read_newest()
+
+
+def _read_newest() -> list[dict[str, Any]]:
+    url = f"{_collector()}/debug/trace?limit=1"
+    rows: list[dict[str, Any]] = _call(url, timeout=READ_TIMEOUT_S)["rows"]
+    return rows
+
+
 def latest() -> dict[str, Any]:
-    rows = _call(f"{_collector()}/debug/trace?limit=1")["rows"]
+    rows = _newest_rows()
     if not rows:
         raise Aborted(
             "no trace rows: is the collector running with --debug-api, and is the debug API's"
@@ -351,15 +400,34 @@ def said_count() -> int:
     return int(said[-1]["n"]) if said else 0
 
 
-def say(
-    text: str, token: str | None = None, slot: tuple[str, float] | None = None
-) -> list[str]:
-    """Through the voice matcher; checks the token and slot, then returns his
-    readback (new said lines within 4 s)."""
-    n0 = said_count()
-    res = _call(f"{_adapter()}/debug/say", {"text": text})
+_say_lock = threading.Lock()
+
+
+def send(
+    text: str, token: str | None = None, check: Callable[[], None] | None = None
+) -> dict[str, Any]:
+    """Through the voice matcher, nothing read before it. `check` runs under the
+    send lock, so once a watch has tripped nothing is sent after its recovery
+    speed."""
+    with _say_lock:
+        if check is not None:
+            check()
+        res: dict[str, Any] = _call(f"{_adapter()}/debug/say", {"text": text})
     if token is not None and res.get("token") != token:
         raise Aborted(f"{text!r} matched {res.get('token')!r}, not {token!r}")
+    return res
+
+
+def say(
+    text: str,
+    token: str | None = None,
+    slot: tuple[str, float] | None = None,
+    check: Callable[[], None] | None = None,
+) -> list[str]:
+    """`send`, checks the token and slot, then returns his readback (new said
+    lines within 4 s)."""
+    n0 = said_count()
+    res = send(text, token, check)
     if slot is not None:
         got = (res.get("slots") or {}).get(slot[0])
         if not isinstance(got, (int, float)) or abs(float(got) - slot[1]) > 0.5:
@@ -384,12 +452,47 @@ def cmd_handback(_: argparse.Namespace) -> None:
 
 
 def cmd_goal(args: argparse.Namespace) -> None:
+    if args.hold > 0:
+        goal_held(args)
+    else:
+        send_goal(args)
+        if args.wait:
+            settle(args.timeout, speed=args.speed, agl=args.agl)
+
+
+def goal_held(args: argparse.Namespace) -> None:
+    start = latest()
+    t0 = float(start["t"])
+    result = "ok"
+    try:
+        with GoalWatch(GUARD_FLOOR_M, start if args.brisk else None) as watch:
+            send_goal(args, watch.check)
+            start = settle(
+                args.timeout, speed=args.speed, agl=args.agl, check=watch.check
+            )
+            t0 = float(start["t"])
+            sleep_guarded(watch, args.hold)
+    except Aborted as exc:
+        result = f"aborted: {exc}"
+    t1 = float(latest()["t"])
+    params = {k: getattr(args, k) for k in ("hdg", "agl", "speed", "hold", "brisk")}
+    label = args.label or f"hold {args.speed or 0:.0f} km/h"
+    event(label, "goal", params, t0, t1, start, result)
+    print(f"[{label}] t {t0:.1f}-{t1:.1f}: {result}", flush=True)
+    if result != "ok":
+        sys.exit(3)
+
+
+def send_goal(
+    args: argparse.Namespace, check: Callable[[], None] | None = None
+) -> None:
     if args.hdg is not None:
         hdg = int(args.hdg) % 360
         say(
             f"fly heading {' '.join(_ONES[int(c)] for c in f'{hdg:03d}')}",
             "turn_heading",
             ("heading_deg", float(hdg)),
+            check,
         )
     if args.agl is not None:
         if not 1 <= args.agl <= 999:
@@ -400,11 +503,10 @@ def cmd_goal(args: argparse.Namespace) -> None:
             f"altitude {words(int(args.agl))}",
             "set_altitude",
             ("altitude_m", float(int(args.agl))),
+            check,
         )
     if args.speed is not None:
-        say(f"speed {digits(int(args.speed))}", "set_speed")
-    if args.wait:
-        settle(args.timeout, speed=args.speed, agl=args.agl)
+        say(f"speed {digits(int(args.speed))}", "set_speed", check=check)
 
 
 # -- settle, guard ------------------------------------------------------------------
@@ -415,10 +517,13 @@ def settle(
     speed: float | None = None,
     agl: float | None = None,
     need_headroom: bool = True,
+    check: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     end, good_since = time.time() + timeout, None
     why = "no data"
     while time.time() < end:
+        if check is not None:
+            check()
         r = latest()
         checks = {
             "flying": r.get("mode") == "active",
@@ -446,6 +551,10 @@ def guard_sink_mps(speed_kmh: float) -> float:
     IAS is missing): the old law's sink limit by speed plus the margin,
     ramping to `GUARD_SINK_MPS` at speed. Continuous, no step."""
     v = max(0.0, speed_kmh)
+    if _gazelle and v < GAZELLE_SLOW_KMH:
+        return GAZELLE_SINK_HOVER_MPS + v / GAZELLE_SLOW_KMH * (
+            GAZELLE_SINK_SLOW_MPS - GAZELLE_SINK_HOVER_MPS
+        )
     if v >= 80.0:
         f = min(1.0, (v - 80.0) / (GUARD_SINK_FULL_KMH - 80.0))
         lim = 8.0 + GUARD_SINK_MARGIN_MPS
@@ -459,6 +568,25 @@ def guard_sink_mps(speed_kmh: float) -> float:
     return law + GUARD_SINK_MARGIN_MPS
 
 
+def gazelle_power_trip(row: dict[str, Any], brisk: bool = False) -> str | None:
+    tq = row.get("tq")
+    vg = row.get("vg")
+    slow = (
+        not brisk
+        and isinstance(vg, (int, float))
+        and vg * 3.6 < GAZELLE_SLOW_TORQUE_KMH
+    )
+    limit = GAZELLE_SLOW_TORQUE_PCT if slow else GAZELLE_TORQUE_PCT
+    if isinstance(tq, (int, float)) and tq >= limit:
+        return f"torque {tq:.1f} %"
+    if row.get("tq_lit") in (True, "true"):
+        return "torque lamp"
+    rpm = row.get("rpm")
+    if isinstance(rpm, (int, float)) and rpm >= GAZELLE_ROTOR_HIGH_PCT:
+        return f"rotor {rpm:.1f} %"
+    return None
+
+
 class Guard:
     """Polls the trace while a manoeuvre runs; on a limit, hands every hold
     back to the law and records why."""
@@ -467,6 +595,8 @@ class Guard:
         self.floor = floor
         self.min_ias = 60.0 if start_ias > 100.0 else 0.0
         self.tripped: str | None = None
+        self.brisk = False
+        self.min_alt: float | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -482,6 +612,10 @@ class Guard:
         if self.tripped:
             raise Aborted(self.tripped)
 
+    def _on_trip(self, _row: dict[str, Any]) -> None:
+        _call(f"{_collector()}/debug/release", {})
+        print(f"!!! {self.tripped} -- holds handed back, sequence stopped", flush=True)
+
     def _run(self) -> None:
         yaw_since: float | None = None
         pedal_since: float | None = None
@@ -491,10 +625,14 @@ class Guard:
                 why = None
                 now = time.time()
                 ias = r.get("ias")
-                speed = (
-                    ias if isinstance(ias, (int, float)) else (r.get("vg") or 1e9) * 3.6
-                )
+                vg = r.get("vg")
+                if _gazelle and isinstance(vg, (int, float)):
+                    # Airspeed counts the sink itself in slow flight.
+                    speed = float(vg) * 3.6
+                else:
+                    speed = ias if isinstance(ias, (int, float)) else (vg or 1e9) * 3.6
                 sink = guard_sink_mps(speed)
+                torque = gazelle_power_trip(r, self.brisk) if _gazelle else None
                 yaw = abs(r.get("psidot") or 0.0) > GUARD_YAW_DEG_S
                 yaw_since = (yaw_since or now) if yaw else None
                 pedal_since = (pedal_since or now) if r.get("pedal_binding") else None
@@ -502,6 +640,8 @@ class Guard:
                     why = f"nose {r['pitch']:+.0f} deg"
                 elif abs(r["bank"]) > GUARD_BANK_DEG:
                     why = f"bank {r['bank']:+.0f} deg"
+                elif torque is not None:
+                    why = torque
                 elif r["v_u"] < -sink:
                     why = f"sinking {r['v_u']:.1f} m/s"
                 elif yaw_since is not None and now - yaw_since >= GUARD_YAW_S:
@@ -515,19 +655,47 @@ class Guard:
                     why = f"control left {r['ol_left']:.2f}"
                 elif (r.get("m_agl") or 1e9) < self.floor:
                     why = f"{r['m_agl']:.0f} m AGL"
+                elif self.min_alt is not None and (
+                    (r.get("m_alt") or 1e9) < self.min_alt
+                ):
+                    why = f"{BRISK_HEIGHT_LOSS_M:.0f} m of height lost"
                 elif (r.get("ias") or 1e9) < self.min_ias:
                     why = f"{r['ias']:.0f} km/h"
                 if why:
                     self.tripped = f"guard at t={r['t']:.1f}: {why}"
-                    _call(f"{_collector()}/debug/release", {})
-                    print(
-                        f"!!! {self.tripped} -- holds handed back, sequence stopped",
-                        flush=True,
-                    )
+                    self._on_trip(r)
                     return
             except (SystemExit, Aborted):
                 pass
             time.sleep(0.25)
+
+
+class GoalWatch(Guard):
+    """The guard for a goal the law itself flies, where there is no hold to hand
+    back: on a limit it asks him for `WATCH_RECOVERY_KMH`, and he keeps flying.
+    `brisk` takes the row the speed-up starts from: see `goal --brisk`."""
+
+    def __init__(self, floor: float, brisk: dict[str, Any] | None = None) -> None:
+        super().__init__(floor, 0.0)
+        self.brisk = brisk is not None
+        if brisk is not None and isinstance(brisk.get("m_alt"), (int, float)):
+            self.min_alt = float(brisk["m_alt"]) - BRISK_HEIGHT_LOSS_M
+
+    def __exit__(self, *_: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=20)  # the recovery speed must be out first
+
+    def _on_trip(self, row: dict[str, Any]) -> None:
+        kmh = WATCH_RECOVERY_KMH
+        if self.brisk:
+            vg = row.get("vg")
+            flown = vg * 3.6 if isinstance(vg, (int, float)) else 0.0
+            kmh = max(BRISK_RECOVERY_MIN_KMH, round(flown / 10.0) * 10)
+        print(f"!!! {self.tripped} -- asking for {kmh} km/h", flush=True)
+        try:
+            send(f"speed {digits(kmh)}", "set_speed")
+        except (Aborted, SystemExit) as exc:
+            print(f"!!! NOT SENT ({exc}): take the controls", flush=True)
 
 
 def sleep_guarded(guard: Guard, seconds: float) -> None:
@@ -908,6 +1076,12 @@ def _set_floor(floor_m: float) -> None:
     START_MIN_AGL_M = GUARD_FLOOR_M + 100.0 if GUARD_FLOOR_M > 0.0 else 0.0
 
 
+def _set_gazelle() -> None:
+    global _gazelle, GUARD_PITCH_DEG, GUARD_BANK_DEG
+    _gazelle = True
+    GUARD_PITCH_DEG, GUARD_BANK_DEG = GAZELLE_PITCH_DEG, GAZELLE_BANK_DEG
+
+
 def main() -> None:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -917,6 +1091,9 @@ def main() -> None:
         type=float,
         default=300.0,
         help="guard floor, m AGL (0 = none); manoeuvres start from floor + 100",
+    )
+    p.add_argument(
+        "--gazelle", action="store_true", help="the SA342's tighter guard limits"
     )
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("record")
@@ -930,6 +1107,9 @@ def main() -> None:
     s.add_argument("--agl", type=float)
     s.add_argument("--speed", type=float)
     s.add_argument("--wait", action="store_true")
+    s.add_argument("--hold", type=float, default=0.0, help="s, under the goal watch")
+    s.add_argument("--brisk", action="store_true", help="with --hold: a hard speed-up")
+    s.add_argument("--label")
     s.add_argument("--timeout", type=float, default=120.0)
     s = sub.add_parser("settle")
     s.add_argument("--speed", type=float)
@@ -981,6 +1161,8 @@ def main() -> None:
     s.add_argument("value", type=float, nargs="?")
     args = p.parse_args()
     _set_floor(float(args.floor))
+    if args.gazelle:
+        _set_gazelle()
     handlers = {
         "record": cmd_record,
         "status": cmd_status,

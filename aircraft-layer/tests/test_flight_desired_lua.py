@@ -522,6 +522,7 @@ print(sent_lines[#sent_lines])
             # collapsed this to the silent `release`, so U7's callout
             # never fired.
             "sau_lost",
+            "handback_pa",
         ],
     )
     def test_m1_to_off_on_a_one_law_hand_back_reports_the_cause(

@@ -207,6 +207,8 @@ local function read_inputs(measured, cfg)
     inp.rpm = finite(sig.rpm) and sig.rpm or nil
     inp.rpm_rate = finite(sig.rpm_rate) and sig.rpm_rate or nil
     inp.eng = finite(sig.eng) and sig.eng or nil
+    inp.torque = finite(sig.torque) and sig.torque or nil
+    inp.tq_lit = sig.tq_lit == true
     inp.theta = valid(measured, "pitch_deg", "pitch_valid")
     inp.phi = valid(measured, "bank_deg", "bank_valid")
     inp.phi_bar = valid(measured, "phi_bar") or inp.phi
@@ -335,6 +337,25 @@ function M.line_rpm(rpm, rpm_rate, eng, cfg)
             return 0.0
         end
         return line / factor
+    end
+    return line
+end
+
+-- The engine torque line, for an aircraft whose torque runs out before its
+-- rotor; nil (no line) without its keys. The gauge sets the collective's
+-- rate, 0 at `tq_zero_pct`; a missing reading allows no raise. The limit
+-- lamp (`lit`, latched by `flight_signals.lua`) backs up a gauge that reads
+-- low: while lit the collective comes down at `tq_lamp_rate` or faster.
+function M.line_torque(torque, lit, cfg)
+    if not finite(cfg.k_tq) or not finite(cfg.tq_zero_pct) then
+        return nil
+    end
+    local line = 0.0
+    if finite(torque) then
+        line = clamp(cfg.k_tq * (cfg.tq_zero_pct - torque), -cfg.c_pace, cfg.c_pace)
+    end
+    if lit and finite(cfg.tq_lamp_rate) then
+        line = math.min(line, -cfg.tq_lamp_rate)
     end
     return line
 end
@@ -519,12 +540,13 @@ function M.collective_rates(left, inp, limits, profile, ped)
         stall = M.line_stall(inp.ias_kmh, v_line, cfg),
         ped = ped,
         top = top_line,
+        torque = M.line_torque(inp.torque, inp.tq_lit, cfg),
     }
     if lines.rpm == nil then
         return 0.0, 0.0, "rpm_missing", lines, top
     end
     local up, reason = cfg.c_pace, "pace"
-    for _, name in ipairs({ "left", "rpm", "stall", "ped", "top" }) do
+    for _, name in ipairs({ "left", "rpm", "stall", "ped", "top", "torque" }) do
         if lines[name] ~= nil and lines[name] < up then
             up, reason = lines[name], name
         end
@@ -1083,6 +1105,17 @@ local function slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f, sp
     elseif inp.ias ~= nil and speed_goal > 0.0 then
         t.f = 1.0 - clamp(math.abs(inp.ias - speed_goal) / (band * speed_goal), 0.0, 1.0)
     end
+    -- Optional `speed_first_climb_mps`: below the best climb speed a speed-up
+    -- keeps what it asks for while an ordered climb runs faster than this,
+    -- over the climb the ground needs (`climb_ground_mps`). The climb rate
+    -- costs the torque but is no acceleration, so the sharing alone never
+    -- takes it back.
+    local most_w = cfg.speed_first_climb_mps
+    if finite(most_w) and not in_break and finite(inp.w) and finite(nx.plan_goal_h)
+            and nx.plan_goal_h - nx.ref_h.x > 2.0 and speed_goal - nx.ref_spd.x > 0.5
+            and nx.ref_spd.x * 3.6 < cfg.best_climb_kmh then
+        t.f = 1.0 - clamp((inp.w - nx.climb_ground_mps) / most_w, 0.0, 1.0)
+    end
     if in_break then
         t.f = 0.0
     end
@@ -1564,6 +1597,11 @@ local function height_row(inp, limits, profile, g_s)
     if key_kmh == nil then
         key_kmh = vrs_speed_kmh(inp, cfg)
     end
+    -- The lower of the speed flown and the speed ordered (`sink_goal_kmh`,
+    -- set by `step_references` with `sink_speed_tol_mps` only).
+    if key_kmh ~= nil and inp.sink_goal_kmh ~= nil then
+        key_kmh = math.min(key_kmh, inp.sink_goal_kmh)
+    end
     if key_kmh ~= nil and key_kmh < profile.routine_descent_full_ias_kmh then
         local lo_kmh = limits.vrs_ias_threshold_kmh
         local vrs = limits.vrs_max_descent_mps
@@ -1580,6 +1618,27 @@ local function height_row(inp, limits, profile, g_s)
         v_lo = -sink, v_hi = profile.routine_climb_rate_mps,
         a_max = a_max, j_max = cfg.jerk_height_mps3 * g_s,
     }
+end
+
+-- `height_row`'s sink bound read backwards: the speed, km/h, whose bound is
+-- `sink` m/s. 0 for a sink allowed at rest; no more than the speed from
+-- which the routine rate is allowed.
+function M.speed_for_sink(sink, limits, profile)
+    local knots = {
+        { 0.0, limits.vrs_tight_max_descent_mps },
+        { limits.vrs_ias_threshold_kmh, limits.vrs_max_descent_mps },
+        { profile.routine_descent_full_ias_kmh, profile.routine_descent_rate_mps },
+    }
+    if sink <= knots[1][2] then
+        return 0.0
+    end
+    for i = 2, #knots do
+        local lo, hi = knots[i - 1], knots[i]
+        if sink < hi[2] then
+            return lo[1] + (hi[1] - lo[1]) * (sink - lo[2]) / (hi[2] - lo[2])
+        end
+    end
+    return profile.routine_descent_full_ias_kmh
 end
 
 -- The height plan's bounds at a speed, outside a step: what the replay tool
@@ -1599,7 +1658,17 @@ end
 -- λ 0, not scheduled down, blending by λ into the routine one, and the jerk
 -- and snap blend from unscheduled the same way. Slowing keeps the routine
 -- bounds; a profile without the value keeps them both ways.
-local function speed_row(profile, g_s, lam, speed_up, gaining)
+-- With `run_out_accel_mps2` and `run_out_kmh` = { k1, k2, k3, k4 } as well,
+-- the forward bound is, at any λ, `hover_out_accel_mps2` up to k1, linear to
+-- `run_out_accel_mps2` at k2, held to k3 and linear to 0 at k4, never under
+-- the routine one. Read at the plan's own speed `v_plan` (m/s), nothing
+-- measured, so the bound cannot hunt.
+-- With `slow_run_accel_mps2`, `slow_end_accel_mps2` and `slow_kmh` = { k1,
+-- k2 } the slowing bound is likewise never under the end value up to k1,
+-- linear to the run value at k2 and held above; the row then carries it as
+-- `slow`, which the ground's slowing pace may not undercut. Jerk and snap
+-- stay scheduled: they are what releases the nose into the hover.
+local function speed_row(profile, g_s, lam, speed_up, gaining, v_plan)
     local cfg = profile.one_law
     local cap = cfg.speed_accel_cap_mps2
     if lam < 1.0 then
@@ -1613,16 +1682,32 @@ local function speed_row(profile, g_s, lam, speed_up, gaining)
         }
     end
     local v_max = cap * g_s
+    local slow = nil
+    local s_run, s_end, s_k = cfg.slow_run_accel_mps2, cfg.slow_end_accel_mps2, cfg.slow_kmh
+    if finite(s_run) and finite(s_end) and s_k ~= nil then
+        slow = math.max(v_max, interp({ { s_k[1], s_end }, { s_k[2], s_run } }, v_plan * 3.6))
+    end
+    local v_slow = slow or v_max
     local out = cfg.hover_out_accel_mps2
+    local run, k = cfg.run_out_accel_mps2, cfg.run_out_kmh
+    if gaining and finite(out) and finite(run) and k ~= nil then
+        local g_out = lam < 1.0 and lam * g_s + (1.0 - lam) or g_s
+        local shape = interp({ { k[1], out }, { k[2], run }, { k[3], run }, { k[4], 0.0 } },
+            v_plan * 3.6)
+        return {
+            v_lo = -v_slow, v_hi = math.max(v_max, shape), slow = slow,
+            a_max = cfg.jerk_speed_mps3 * g_out, j_max = cfg.snap_speed_mps4 * g_out,
+        }
+    end
     if gaining and lam < 1.0 and finite(out) then
         local g_out = lam * g_s + (1.0 - lam)
         return {
-            v_lo = -v_max, v_hi = math.max(v_max, lam * v_max + (1.0 - lam) * out),
+            v_lo = -v_slow, v_hi = math.max(v_max, lam * v_max + (1.0 - lam) * out), slow = slow,
             a_max = cfg.jerk_speed_mps3 * g_out, j_max = cfg.snap_speed_mps4 * g_out,
         }
     end
     return {
-        v_lo = -v_max, v_hi = v_max,
+        v_lo = -v_slow, v_hi = v_max, slow = slow,
         a_max = cfg.jerk_speed_mps3 * g_s, j_max = cfg.snap_speed_mps4 * g_s,
     }
 end
@@ -2215,8 +2300,14 @@ end
 -- a non-finite point leaves only the ground under him (`g0`): plain
 -- radar-altitude following. "Ahead" is along the direction of flight: the
 -- grid, laid along the nose, is turned by the measured sideslip (the nose
--- itself when the sideslip is missing). Writes the trace fields; stores
--- nothing the next step reads.
+-- itself when the sideslip is missing). `g.v`, the speed every reading of it
+-- takes, is the speed flown; with the optional `ground_speed_ahead_s` it is
+-- the speed the acceleration asked (the plan's rate x its clock of the step
+-- before, `spd_clock`) gives that much later, never past the commanded one:
+-- a brisk start reaches a rise long before the speed flown says. Without the
+-- clock a plan that waits, short of torque, would read the ground at a speed
+-- he never gets, whose need takes the lift he would gain speed with. Writes
+-- the trace fields; stores nothing the next step reads.
 local function step_ground(nx, inp, measured, limits, profile)
     local cfg = profile.one_law
     local g = { ok = false }
@@ -2225,6 +2316,12 @@ local function step_ground(nx, inp, measured, limits, profile)
     local v = valid(measured, "v_g")
     if inp.asl == nil or inp.h == nil or v == nil or v < profile.terrain_min_speed_mps then
         return g
+    end
+    local look = cfg.ground_speed_ahead_s
+    if finite(look) and finite(inp.v_m) then
+        local goal = finite(nx.dbg_hover_f) and nx.dbg_hover_f
+            or M.speed_goal_bounded(nx.speed_goal_mps, cfg, limits) or nx.ref_spd.x
+        v = v + math.max(math.min(look * nx.ref_spd.v * (nx.spd_clock or 1.0), goal - inp.v_m), 0.0)
     end
     g.g0, g.v = inp.asl - inp.h, v
     local alpha = 0.0
@@ -2288,6 +2385,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
     nx.ground_slowing = false
     nx.dbg_slow_pace, nx.dbg_perf_v, nx.dbg_climb_top, nx.dbg_perf_h = nil, nil, nil, nil
     nx.dbg_lift_w, nx.dbg_lift, nx.dbg_open = nil, nil, nil
+    local ground_ask = 0.0
     if g.ok then
         -- The speed the ground allows: the floor's line over every point,
         -- and for an AGL goal the set height's line over the track, the
@@ -2341,11 +2439,26 @@ local function step_references(nx, inp, dt, limits, profile, g)
                 speed_goal = math.max(speed_goal, lifted)
             end
             nx.dbg_lift_w, nx.dbg_lift = ask, lift
+            ground_ask = ask or 0.0
+        end
+    end
+    -- Optional `sink_speed_tol_mps`: the height plan may sink only as fast as
+    -- the ordered speed allows, and a slowing waits for the sink, the real
+    -- one or the plan's: no slower than the speed that allows it less this
+    -- tolerance. Bounded by the plan's present speed, so it holds the speed
+    -- and never raises it.
+    local sink_tol = cfg.sink_speed_tol_mps
+    if finite(sink_tol) then
+        inp.sink_goal_kmh = commanded * 3.6
+        local sink = math.max(-nx.ref_h.v, finite(inp.w) and -inp.w or 0.0) - sink_tol
+        local hold = M.speed_for_sink(sink, limits, profile) / 3.6
+        if hold > 0.0 and speed_goal < nx.ref_spd.x then
+            speed_goal = math.max(speed_goal, math.min(hold, nx.ref_spd.x))
         end
     end
     nx.speed_goal_flown_mps = speed_goal
     local s_row = speed_row(profile, g_s, inp.lam, nx.pedal_binding == true,
-        speed_goal > nx.ref_spd.x or nx.ref_spd.v > 0.0)
+        speed_goal > nx.ref_spd.x or nx.ref_spd.v > 0.0, nx.ref_spd.x)
     if perf then
         -- Slowing for ground has its own pace, while the ground holds the
         -- speed goal flown under the commanded one and under the speed
@@ -2357,20 +2470,38 @@ local function step_references(nx, inp, dt, limits, profile, g)
             nx.dbg_perf_v = inp.ias - speed_goal
             nx.dbg_slow_pace = M.slow_pace(inp.ias, speed_goal, cfg)
             s_row = copy(s_row)
-            s_row.v_lo = -nx.dbg_slow_pace * g_s
+            s_row.v_lo = -math.max(nx.dbg_slow_pace * g_s, s_row.slow or 0.0)
         end
     end
     local prev_spd = nx.ref_spd.x
     local e_spd = speed_goal - nx.ref_spd.x
     wait.spd = M.wait_factor(ahead_of(nx.ref_spd.x, inp.v_m, nx.ref_spd.v, e_spd, false),
         cfg.lead_speed_mps, wait_from)
+    local own = nil
     -- Nor while its own rate points away from its goal. Card 12: stopped
     -- going down after "speed 25", the plan kept that sign under
     -- "speed 100" and never ran again.
     if nx.ref_spd.v * e_spd < 0.0 then
         wait.spd = 1.0
+        -- Optional `speed_turn_jerk_mps3`: a rate pointing away from its
+        -- goal is shed at least this fast, the snap in the plan's own ratio;
+        -- not for the corrections around a held speed (0.5 m/s, as in
+        -- `slack_targets`).
+        -- The plan enters its new direction with no more than its ordinary
+        -- jerk (`own`): near the hover it could not unwind more in time and
+        -- would run past the goal, backward.
+        local turn = cfg.speed_turn_jerk_mps3
+        if finite(turn) and math.abs(e_spd) > 0.5 then
+            own = s_row.a_max
+            s_row = copy(s_row)
+            s_row.a_max = math.max(s_row.a_max, turn)
+            s_row.j_max = math.max(s_row.j_max, turn * cfg.snap_speed_mps4 / cfg.jerk_speed_mps3)
+        end
     end
     nx.ref_spd = M.advance_reference(nx.ref_spd, e_spd, 0.0, s_row, dt, pace * wait.spd, k_end)
+    if own ~= nil and nx.ref_spd.v * e_spd >= 0.0 then
+        nx.ref_spd.a = clamp(nx.ref_spd.a, -own, own)
+    end
     nx.d_v_ref_kmh = (nx.ref_spd.x - prev_spd) * 3.6
 
     -- Height, in the frame wanted: the goal's, except that an AGL goal with a
@@ -2460,6 +2591,11 @@ local function step_references(nx, inp, dt, limits, profile, g)
         end
     end
     nx.plan_goal_h, nx.plan_meas_h = plan_goal, h_meas
+    -- The part of the climb that is the ground's, not the order's: the
+    -- line's own rate or, at his real height, the climb the ground ahead
+    -- asks, the larger; all of it under a height the ground has raised.
+    nx.climb_ground_mps = finite(plan_goal) and finite(goal_h) and not ground_goal
+        and plan_goal > goal_h and math.huge or math.max(goal_rate, ground_ask)
     nx.dbg_grate = ground_goal and goal_rate or nil
     goal_rate = goal_rate + hover_rate
     if goal_rate ~= 0.0 then
@@ -2510,6 +2646,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
         pace * wait.hdg, k_end)
     ref.x = wrap360(ref.x)
     nx.ref_hdg = ref
+    nx.spd_clock = wait.spd
     nx.dbg_wait, nx.dbg_wait_spd, nx.dbg_wait_h = wait.hdg, wait.spd, wait.h
     if nx.turn_mode and math.abs(nx.turn_goal_deg_s or 0.0) < 1e-6
         and math.abs(ref.v) < profile.turn_settle_deg_s

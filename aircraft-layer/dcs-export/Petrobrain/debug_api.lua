@@ -54,9 +54,9 @@ endpoints:
   changed key. Changed keys are restored at `LuaExportStop` too, so a
   change never outlives the mission it was made in. A key `one_law__NAME`
   sets `NAME` in the one law's own block: only the names in
-  `ONE_LAW_KEYS`, each inside its bounds; and the one name in
-  `ONE_LAW_SHARED_KEYS` (`routine_climb_rate_mps`), which is the
-  profile's own top-level value, bounded the same way.
+  `ONE_LAW_KEYS`, each inside its bounds; and the names in
+  `ONE_LAW_SHARED_KEYS`, which are the profile's own top-level values,
+  bounded the same way.
 
 Every op answers on the collector feed as `{"dbg_ack": "<text>"}` so the
 caller can see whether it was taken and why not.
@@ -368,10 +368,24 @@ local ONE_LAW_KEYS = {
     ground_slow_time_s = { 5.0, 20.0 },
     -- The start out of the hover; a profile without the value refuses it.
     hover_out_accel_mps2 = { 0.8, 3.0 },
+    run_out_accel_mps2 = { 1.0, 3.5 },
+    -- Firm slowing; the same. The end's value only softens it: over about
+    -- 1.2 the jerk limit shapes the end.
+    slow_run_accel_mps2 = { 0.8, 3.5 },
+    slow_end_accel_mps2 = { 0.5, 1.7 },
+    -- How fast a speed run is shed when the order turns round; the same.
+    speed_turn_jerk_mps3 = { 1.0, 3.0 },
+    -- The climb kept while the speed comes first; the same.
+    speed_first_climb_mps = { 0.5, 3.0 },
+    -- How far ahead of the speed flown the ground is read; the same.
+    ground_speed_ahead_s = { 0.0, 20.0 },
+    -- The sink a slowing may have over its bound by speed; the same.
+    sink_speed_tol_mps = { 0.0, 1.0 },
     k_slip_pedal = { 0.0, 0.03 },
     k_slip_pedal_p = { 0.0, 0.03 },
-    -- The best-climb speed and the lift's span, each in its in-flight range.
-    best_climb_kmh = { 120.0, 150.0 },
+    -- The best-climb speed (the slowest the ground holds him to) and the
+    -- lift's span, each in its in-flight range.
+    best_climb_kmh = { 60.0, 150.0 },
     lift_span_mps = { 0.5, 4.0 },
     -- Slow flight: the pedal line, the speed-up for control, the hover
     -- turn's acceleration, and the testing aid `ped_stop_test` (the right
@@ -394,10 +408,14 @@ local ONE_LAW_KEYS = {
     break_arrest_mps2 = { 0.5, 3.0 },
     break_spare = { 0, 1 },
     lift_short_test = { 0.0, 0.4 },
+    -- The torque line; a profile without one refuses both. `k_tq` tops out
+    -- before the gauge's 0.2 s lag makes the collective hunt.
+    tq_zero_pct = { 80.0, 99.0 },
+    k_tq = { 0.01, 0.06 },
 }
 
--- The one value the one law reads from the profile's own top level that a
--- card sets in flight (the height row's climb):
+-- The values the one law reads from the profile's own top level that a
+-- card sets in flight. The height row's climb:
 -- `one_law__routine_climb_rate_mps` names `profile.routine_climb_rate_mps`.
 -- It is one number with several readers: the height plan's climb, the
 -- ground line and the floor's line, the speed the ground allows and the
@@ -406,6 +424,8 @@ local ONE_LAW_KEYS = {
 -- (sortie 10) and under `climb_sane_max_mps` 25.
 local ONE_LAW_SHARED_KEYS = {
     routine_climb_rate_mps = { 4.0, 15.0 },
+    -- The height row's sink from `routine_descent_full_ias_kmh` up.
+    routine_descent_rate_mps = { 3.0, 10.0 },
     -- The hover yaw loop and drift hold, which the one law reads near
     -- hover. Bounds, first cuts: a third to three times the shipped 0.03
     -- and 0.3.

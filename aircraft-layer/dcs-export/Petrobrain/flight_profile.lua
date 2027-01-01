@@ -21,8 +21,8 @@ are not enforced on this table at all (unlike `flight_control.lua`'s own
 loop constant. "Range" in a comment is the sane span for that value, not
 an enforced bound.
 
-**Selection** (BL-18): `M.PROFILES` is keyed by DCS type name
-(`LoGetSelfData().Name`); `configure`, called by `aircraft.lua` on resolve
+**Selection** (BL-18): `M.PROFILES` is keyed by the aircraft profile's own
+`type` (`aircraft.lua`); `configure`, called by `aircraft.lua` on resolve
 and reset, sets `M.ACTIVE` to the flown aircraft's table, `nil` for a type
 without one (no Mode 1 take, `flight_control.lua`'s "no_aircraft").
 --]]
@@ -382,7 +382,7 @@ M.PROFILES["Mi-24P"] = {
     -- Routine sink target, m/s, from `routine_descent_full_ias_kmh` up
     -- (below it the ramp, and below 50 km/h the VRS caps, rule). The user:
     -- "8 m/s in general unless slow speed regime rules override it." Range
-    -- 2-10; never above `routine_descent_rate_max_mps`.
+    -- 2-10, by choice: nothing in the code bounds it.
     routine_descent_rate_mps = 8.0,
     -- IAS, km/h, at which the routine sink limit reaches
     -- `routine_descent_rate_mps`; from the VRS threshold (50 km/h,
@@ -1234,6 +1234,122 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
         -- user's own figure). Higher drops the nose further. Fades to the
         -- routine pace at 80 km/h.
         hover_out_accel_mps2 = 2.2,
+    },
+})
+
+-- The Gazelle (SA342M, SA342L and SA342Minigun, one model), from the Mi-24P's
+-- as the Mi-8's is; a field not named here is carried, unmeasured. Flown with
+-- the autopilot off. "Measured" is the probe flight, 100 to 180 km/h
+-- (`research/2027-01-01-bl22-gazelle-mode1-probe-findings.md`); cells and the
+-- level nose stay flat below 100, where nothing has been measured. A cell set
+-- too high makes him sluggish, one set too low raises the loop's gain.
+M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
+    -- Writes land on the command: no trim to start from.
+    write_bias_seed = {},
+    ball_centre = 0.0,
+    break_max_bank_deg = 30.0,
+    -- Flown at 76 % torque at 150 km/h.
+    routine_climb_rate_mps = 5.0,
+    -- The collective is the limit: flown at 0.24 of its travel at 5 m/s and
+    -- 100 km/h, so about 0.17 here and 0.10 at 10, less as he noses over into
+    -- the descent, and nothing in the law guards a rotor overspeed. Over 5 it
+    -- needs `sink_speed_tol_mps`: without, "speed 0" on the way down hands
+    -- back.
+    routine_descent_rate_mps = 7.5,
+    -- No stop has been found: the largest pedal flown is 0.78.
+    pedal_ceiling_seed_positive = 1.0,
+    pedal_ceiling_seed_negative = -1.0,
+
+    one_law = {
+        -- Roll, deg/s^2 per 1.0 of stick: measured 596 at 100 and 573 at 150
+        -- km/h at 1 g, less the carried `b_r` of 92.
+        a_r = 493.0,
+        -- Pitch: measured 123, 108 and 73 at 100, 120 and 150 km/h at 1 g
+        -- (nudges of the first flight, `-first-flight.md`), as `k_v_table` x
+        -- (`a_p` + the carried `b_p` of 30).
+        a_p = 78.0,
+        k_v_table = { { 100.0, 1.14 }, { 120.0, 1.0 }, { 150.0, 0.68 } },
+        -- m/s^2 per 1.0 of command: measured 7.9 and 8.2 per 1.0 of
+        -- argument, which is two of command.
+        lift_cell = 4.0,
+        -- Measured level nose, deg.
+        alpha_level_table = { { 100.0, -0.6 }, { 151.0, -1.9 }, { 177.0, -5.2 } },
+        -- Ball per degree of sideslip per (km/h)^2, measured.
+        ball_per_deg_k = 2.0e-6,
+        -- The sideslip at rest is learnt from the ball, from 0.
+        beta_rest_a = 0.0,
+        beta_rest_b = 0.0,
+        -- Pedal and stick per collective, rough fits over the flight.
+        rho_d_table = { { 50.0, 0.25 }, { 100.0, 0.30 }, { 150.0, 0.22 } },
+        rho_s_table = { { 100.0, 0.0 }, { 150.0, 0.03 } },
+        -- Left pedal per km/h, from the flown trims 0.10, 0.02 and -0.05 at
+        -- 100, 120 and 150 km/h, each slope at the middle of its step: twice
+        -- the Mi-24P's. Held flat below, where the probe's rough trims ask
+        -- for more.
+        k_dv_table = { { 110.0, 0.004 }, { 135.0, 0.0023 } },
+        k_dv_bound_per_kmh = 0.004,
+        -- Not measured, so none assumed.
+        pitch_from_roll_stick = 0.0,
+        roll_from_stick = 0.0,
+        roll_from_pedal_left = 0.0,
+        turn_ped_scale = 0.0,
+
+        -- Torque, %: the gauge line closes here. The lamp starts to blink at
+        -- 94.9 to 95.3 on the gauge; 93.5 keeps even a gauge that reads 1 %
+        -- low clear of it, so the lamp does not cut in and out at full power.
+        tq_zero_pct = 93.5,
+        -- /s of command per %: the raise eases off from 13 % below the line.
+        -- Larger overshoots into the lamp when the torque lags by 0.2 s.
+        k_tq = 0.03,
+        -- Two periods of the blink, then /s of command while lit.
+        tq_lamp_hold_s = 0.5,
+        tq_lamp_rate = 0.1,
+        -- Just above the dial's 361 rpm mark (93.3 %); the lowest measured
+        -- rotor speed in flight is 97.6 %.
+        rpm_zero_pct = 94.0,
+        -- Rising ground may hold him down to this speed: at full torque he
+        -- climbs 5 to 7 m/s, which a steep slope outruns any faster. Not the
+        -- aircraft's best climb speed.
+        best_climb_kmh = 70.0,
+        -- The start gains 3 m/s^2, so the ground ahead is read at the speed
+        -- he is going to, s of the plan's acceleration.
+        ground_speed_ahead_s = 12.0,
+
+        -- The start out of the hover as the user flies it: nose about -10
+        -- deg (g x tan), then -15 to -20 from about 25 km/h flown, which
+        -- the plan's speed leads by about 6; the fade is where the power
+        -- for it reaches the torque line.
+        hover_out_accel_mps2 = 1.7,
+        run_out_accel_mps2 = 3.0,
+        run_out_kmh = { 30.0, 40.0, 90.0, 130.0 },
+        -- At 3.0 m/s^2 he trails the plan by 2.5 m/s, where a lead of 3.0
+        -- already slows the plan's clock and holds the nose at -14.7.
+        lead_speed_mps = 4.0,
+        -- Slowing, the mirror of it: flown at 3.0 m/s^2 from 150 km/h with
+        -- the nose at +16 deg and the collective at 0.12 of its travel;
+        -- near the hover g x tan 10 deg, a value that only softens the end:
+        -- over about 1.2 the jerk limit shapes it. By the plan's speed,
+        -- which he is about 9 km/h above.
+        slow_run_accel_mps2 = 3.0,
+        slow_end_accel_mps2 = 1.7,
+        slow_kmh = { 15.0, 30.0 },
+        -- A new speed order while the speed still runs the other way (a stop
+        -- during the start) sheds that run this fast.
+        speed_turn_jerk_mps3 = 2.0,
+        -- "Speed 0" in a descent: the speed waits for the sink. A level stop
+        -- sinks by about 0.5 m/s, which the slow limits allow without it.
+        sink_speed_tol_mps = 0.2,
+        -- Short of torque below `best_climb_kmh` the speed comes first; the
+        -- climb keeps up to this.
+        speed_first_climb_mps = 1.0,
+
+        -- The player cannot hold this aircraft steady by hand, so the
+        -- hand-back is a last resort: half as much again as the turn bank.
+        handback_bank_deg = 45.0,
+        handback_nose_deg = 30.0,
+        -- The Mi-8's sink bound and speed key.
+        handback_vrs_sink_mps = 4.5,
+        vrs_speed_source = "horizontal",
     },
 })
 

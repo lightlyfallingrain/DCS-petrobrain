@@ -8,8 +8,9 @@ The type is DCS's own `LoGetSelfData().Name` (e.g. "Mi-24P"), resolved
 once per mission: at the first sample that carries it after
 `LuaExportStart`, then held until `LuaExportStop` (a type change inside
 one mission is not followed). The profile is
-`Petrobrain/profiles/<lower-cased type>.lua`, the same key body-layer uses
-for `config/rules/<dir>/`. A type without a profile file is a known,
+`Petrobrain/profiles/<lower-cased key>.lua`, the same key body-layer uses
+for `config/rules/<dir>/`: the type itself, or `PROFILE_KEYS`' entry for a
+type that shares one. A type without a profile file is a known,
 valid state: no profile, no equipment -- the components that need one stay
 off and the crew works with naked eye and binoculars.
 
@@ -30,6 +31,15 @@ local M = {}
 -- (every DCS type name seen so far: "Mi-24P", "Mi-8MT", "UH-1H",
 -- "AH-64D_BLK_II", "SA342M").
 local TYPE_NAME_PATTERN = "^[%w%-_]+$"
+
+-- Types that fly one shared definition, by the key that names it; any other
+-- type is its own key. Equal to body-layer's `belief.effector_registry.
+-- AIRCRAFT_KEYS` (parity test there).
+local PROFILE_KEYS = {
+    ["SA342M"] = "SA342",
+    ["SA342L"] = "SA342",
+    ["SA342Minigun"] = "SA342",
+}
 
 -- Modules with a `configure(profile)`, read as bare globals at call time
 -- (all are loaded by then; one that failed to load is skipped).
@@ -62,7 +72,8 @@ local function load_profile(name)
             .. " is not a plain identifier; no profile")
         return nil
     end
-    local path = profile_path(string.lower(name))
+    local key = PROFILE_KEYS[name] or name
+    local path = profile_path(string.lower(key))
     local f = io.open(path, "r")
     if f == nil then
         debug_log("aircraft: no profile for " .. name .. "; naked eye and binoculars only")
@@ -74,7 +85,7 @@ local function load_profile(name)
         debug_log("aircraft: profile for " .. name .. " failed to load: " .. tostring(result))
         return nil
     end
-    if result.type ~= name then
+    if result.type ~= key then
         debug_log("aircraft: profile file for " .. name .. " names type "
             .. tostring(result.type) .. "; ignored")
         return nil

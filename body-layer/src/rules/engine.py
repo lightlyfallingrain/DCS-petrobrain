@@ -33,6 +33,7 @@ from threading import Lock
 from typing import Any, Final, NoReturn
 
 from belief.crew_console import ACTION_FILE_ERROR_LINE, CrewConsole
+from belief.effector_registry import aircraft_key
 from belief.effector_sequences import EffectorTrigger
 from belief.speech import render_unable
 from perception.unit_sight import mission_unit_id
@@ -129,9 +130,11 @@ class CompiledTriggerHandler:
 def serves(aircraft: frozenset[str] | None, aircraft_type: str | None) -> bool:
     """Whether a rule with the `aircraft` option serves `aircraft_type`.
     An unfiltered rule serves every aircraft; a filtered one serves only
-    its own, and none before the aircraft is known (`None`): never the
-    wrong aircraft."""
-    return aircraft is None or aircraft_type in aircraft
+    its own (by `aircraft_key`), and none before the aircraft is known
+    (`None`): never the wrong aircraft."""
+    if aircraft is None:
+        return True
+    return aircraft_type is not None and aircraft_key(aircraft_type) in aircraft
 
 
 @dataclass(frozen=True)

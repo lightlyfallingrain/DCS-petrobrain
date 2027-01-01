@@ -296,6 +296,27 @@ out(flight_profile.ACTIVE.one_law.lift_cell)
     assert lines[10] == "6.5"
 
 
+def test_the_routine_descent_is_settable_inside_its_bounds(tmp_path: Path) -> None:
+    lines = _run(
+        tmp_path,
+        """
+flight_profile.ACTIVE.one_law = {}
+flight_profile.ACTIVE.routine_descent_rate_mps = 7.5
+for _, value in ipairs({ "10", "10.1", "2.9" }) do
+    M.handle_profile_command('{"op":"debug_profile","key":"one_law__routine_descent_rate_mps",'
+        .. '"value":' .. value .. '}', 3.0)
+    acks()
+end
+out(flight_profile.ACTIVE.routine_descent_rate_mps)
+""",
+        flag=True,
+    )
+    assert "profile set: one_law__routine_descent_rate_mps 7.5 -> 10" in lines[0]
+    for line in lines[1:3]:
+        assert "one_law__routine_descent_rate_mps must be from 3 to 10" in line
+    assert float(lines[3]) == 10.0
+
+
 def test_card_9s_climb_is_settable_as_a_one_law_key_inside_its_bounds(
     tmp_path: Path,
 ) -> None:
@@ -519,7 +540,7 @@ def test_amendment_12as_values_go_off_and_back_and_nothing_past_their_range(
     tmp_path: Path,
 ) -> None:
     """BL-B154 amendment 12a (plan 1.22 D12-12, card 10): `best_climb_kmh` and `lift_span_mps`
-    inside their in-flight ranges (120 to 150 km/h, 0.5 to 4 m/s) are accepted; each is refused
+    inside their in-flight ranges (60 to 150 km/h, 0.5 to 4 m/s) are accepted; each is refused
     outside its range and when not finite; `speed_give_floor_kmh`, which left the one law's block,
     is not settable there, nor the removed switches `speed_lift` and `climb_by_speed`
     (BL-B162)."""
@@ -537,7 +558,7 @@ set("lift_span_mps", "1")
 out(flight_profile.ACTIVE.one_law.best_climb_kmh)
 set("speed_lift", "0")
 set("climb_by_speed", "0")
-set("best_climb_kmh", "100")
+set("best_climb_kmh", "50")
 set("best_climb_kmh", "1e999")
 set("lift_span_mps", "4.5")
 set("speed_give_floor_kmh", "120")
@@ -551,8 +572,8 @@ out(flight_profile.ACTIVE.one_law.lift_span_mps)
     assert lines[2] in ("140", "140.0")
     assert "one_law__speed_lift is not a settable one-law setting" in lines[3]
     assert "one_law__climb_by_speed is not a settable one-law setting" in lines[4]
-    assert "one_law__best_climb_kmh must be from 120 to 150" in lines[5]
-    assert "one_law__best_climb_kmh must be from 120 to 150" in lines[6]
+    assert "one_law__best_climb_kmh must be from 60 to 150" in lines[5]
+    assert "one_law__best_climb_kmh must be from 60 to 150" in lines[6]
     assert "one_law__lift_span_mps must be from 0.5 to 4" in lines[7]
     assert "one_law__speed_give_floor_kmh is not a settable one-law setting" in lines[8]
     assert lines[9] in ("140", "140.0")
@@ -564,7 +585,8 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     value sits inside the key's bounds (so `reset` returns to a value the aid would accept).
 
     Checked against the Mi-8MT's own profile, not the Mi-24P's -- it carries every pre-existing
-    key too, so this still covers both aircraft."""
+    key too, so this still covers both aircraft -- and the keys it lacks against the Gazelle's,
+    the only aircraft with them."""
     lua = _lua_executable()
     if lua is None:
         pytest.skip("no Lua interpreter on PATH")
@@ -588,12 +610,28 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # `break_clear_agl_m`, `break_loss_max_m`, `break_arrest_mps2`, `break_spare`,
     # `lift_short_test`). BL-B162 took out the six stage switches. BL-21 stage 3 added 15
     # move-and-hold cyclic keys (Mi-8-only) and later removed them again, the owner having
-    # chosen the continuous law for the Mi-8, and added `hover_out_accel_mps2` (Mi-8-only).
-    assert len(keys) == 44
+    # chosen the continuous law for the Mi-8, and added `hover_out_accel_mps2` (Mi-8-only). BL-22
+    # added the torque line's two and the start's and the slowing's own, which neither Mi has (the
+    # debug API refuses an absent key).
+    gazelle_keys = {
+        "tq_zero_pct",
+        "k_tq",
+        "run_out_accel_mps2",
+        "slow_run_accel_mps2",
+        "slow_end_accel_mps2",
+        "speed_turn_jerk_mps3",
+        "speed_first_climb_mps",
+        "ground_speed_ahead_s",
+        "sink_speed_tol_mps",
+    }
+    assert gazelle_keys <= {name for name, _, _ in keys}
+    assert len(keys) == 44 + len(gazelle_keys)
     script = f"""
-local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-8MT"].one_law
+local PROFILES = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES
+local P, GAZELLE = PROFILES["Mi-8MT"].one_law, PROFILES["SA342"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do
-    io.write(name, " ", tostring(P[name]), "\\n")
+    local of = P[name] == nil and GAZELLE or P
+    io.write(name, " ", tostring(of[name]), "\\n")
 end
 """
     result = subprocess.run(

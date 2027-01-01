@@ -1,0 +1,11 @@
+# Gazelle body-layer aircraft facts, loaded by
+# body-layer/src/belief/aircraft_config.py for SA342M, SA342L and
+# SA342Minigun, which share the key "SA342".
+#
+# `equipment` must equal the Lua profile's list in
+# aircraft-layer/dcs-export/Petrobrain/profiles/sa342.lua (parity test:
+# body-layer/tests/test_aircraft_config.py).
+#   flight_mode1   -- Petrovich may take the controls (Mode 1)
+
+type = "SA342"
+equipment = ["flight_mode1"]

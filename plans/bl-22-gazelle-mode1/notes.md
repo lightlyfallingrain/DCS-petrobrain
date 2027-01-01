@@ -2,7 +2,8 @@
 
 DCS World video game add-on: the simulated SA342 Gazelle; no real hardware. Input for the plan of
 [BL-22](../../body-layer/ROADMAP/BL-22.md) stage 3, from [BL-21](../../body-layer/ROADMAP/BL-21.md).
-Not started, nothing here is measured on the Gazelle.
+First Gazelle data:
+[probe findings](../../aircraft-layer/research/2027-01-01-bl22-gazelle-mode1-probe-findings.md).
 
 Read next: Mi-8 [plan](../bl-21-mi8-mode1/plan.md),
 [probe findings](../../aircraft-layer/research/2026-12-29-bl21-mi8-mode1-probe-findings.md), flights
@@ -11,23 +12,19 @@ Read next: Mi-8 [plan](../bl-21-mi8-mode1/plan.md),
 
 ## Order that worked
 
-1. **Probe** on the ground, then in the air: adapt `aircraft-layer/dcs-export/Export.probe-mi8-mode1.lua`.
+1. **Probe**: done.
 2. **Mechanism** changes that leave the other aircraft bit-identical, committed apart from values.
 3. **Values**, checked on the bench only for gross faults and rotor limits.
 4. **Short debug flights** (`debug-flight` skill): hold, 10° and 30° turns, ±50 km/h, ±50 m; then
    100 down to 25 km/h, hover, turns and climbs there, start out of the hover.
 
-The user: *"test flight would tell more than guessing if the test model correct"*. Fly early.
+Fly early (user).
 
 ## Traps, each cost a flight or a review
 
 | Trap on the Mi-8 | For the Gazelle |
 | --- | --- |
-| Writes land off the command by the player's trim, different every flight. Unseen, it made the cyclic circle; the autopilot was blamed first | Compare command and argument in the first frames of a take. If offset: `write_bias_fast_axes` |
-| Both seats read the same arguments, so the trim learner saw a cross-fade and never ran | Handled when both seats name the same arguments (`SAME_SEAT_ARGS`). Otherwise prove which set moves with whom |
 | Slip ball sign opposite to the Mi-24P's: pedals ran away | Measure ball against sideslip before the first take (`slip_ball_sign`) |
-| Collective argument runs 0 to 1 | `scale` / `offset` in `mode1_axes` |
-| First probe flown with the stabilisation unpowered: its pitch and roll figures were useless | Record autopilot switches and lamps with every measurement; measure in the state he will fly in |
 | `a_p`, `a_r` entered as totals, while the law adds `b_p`, `b_r` | Subtract the carried `b_*` at 1 g |
 | Full collective pulled the rotor below its limit | `rpm_zero_pct` is a balance point: set it above the limit, never cap the collective |
 | Airspeed read 116 km/h in a vortex ring at 10 km/h forward | `vrs_speed_source = "horizontal"` |
@@ -37,12 +34,8 @@ The user: *"test flight would tell more than guessing if the test model correct"
 
 ## What the Gazelle needs that the Mi-8 did not
 
-- **Positions may not be readable.** Whether 74 / 71 / 266 / 104 or the per-seat set 407 to 414 move is
-  open, and Mode 1 cannot capture the controls without them. **Settle this first**; likewise whether
-  commands 2013 / 2014 / 2015 / 2087 move the controls, and their signs.
-- **RPM reading.** `configure` in `flight_control.lua` switches Mode 1 off unless left and right engine
-  arguments and one linear scale exist. Needed: one engine, piecewise tables, and a decision which rotor
-  rpm counts as 100 %, because every law limit is in percent.
+- **Positions are readable** (arguments 74 / 71 / 266 / 104) and the commands work; signs in the findings.
+- **Torque limits before the rotor does.**
 - **Three types, one profile.** `aircraft.lua`, `aircraft_config.py`, `flight_profile.lua` and the
   `*_BY_TYPE` limits all look up the exact type name. Unlisted types get the Mi-24P's limits, so a
   missing entry is silent and unsafe.
@@ -50,8 +43,6 @@ The user: *"test flight would tell more than guessing if the test model correct"
   held stick may settle at an attitude (Mi-8) or not (Mi-24P): nudge the stick 3 s in both states.
 - **Much lighter and quicker, one engine, enclosed tail rotor** (general knowledge). Bandwidths, lags and
   jerks copied from the Mi-24P's profile are the least trustworthy; watch pedal travel left in the hover.
-- **Talk trigger:** none found in the cockpit, [AC-9](../../aircraft-layer/ROADMAP/AC-9.md) not started. The
-  Mi-8 was flown with a joystick talk button and local playback.
 
 ## Files to touch
 
@@ -60,11 +51,27 @@ The user: *"test flight would tell more than guessing if the test model correct"
 `defaults.toml`, the seat tables in `tools/replay_one_law.py`, a bench like `test_mi8_bench_lua.py`.
 Until `PROFILES[type].one_law` exists a take is refused.
 
-## Ask the user first
+## Decided by the user (2026-12-31)
 
-- Autopilot channels and trim during Mode 1: on or off?
-- Which variant and loadout first?
-- Turn bank, pace, top speed and rotor limits. Mi-8 answers, not to be assumed here: 20 to 25° of bank,
-  50 km/h in about 8 s, *"Normal flying, not agressive."*
-- Mi-8 answer likely to carry over: entering the hover keeps a commanded barometric height, otherwise
-  the height above ground as flown (common code).
+- **Order:** Mode 1 before the talk triggers ([AC-9](../../aircraft-layer/ROADMAP/AC-9.md) later).
+- **Variants (2027-01-01):** one model for all three: *"In DCS the different Gazelle models are very near
+  each other flight charasteristic wise. Use the model developed now for all three."* Measured on the SA342M.
+- **Autopilot:** PA channels off while Petrovich flies Mode 1. Probe and tune in that state.
+- **Character:** nimble scout: about 30° of bank, quicker speed changes than the Mi-8 (50 km/h in
+  about 8 s there), still inside the module's limits. Top speed and rotor limits come from the module
+  and the probe.
+- **Torque (2027-01-01):** *"it's actually the over torque warning that must be watched, I remembered
+  wrong"*; *"up to 100% ok, if the light lits, back off collective"*. Torque lamp 17 blinks from 95 %,
+  steady from 100 %. So: full use of power until the lamp lights, then collective down.
+- **After the flight to the hover (2027-01-01):** *"flight was very smooth, this is already very good
+  flight control. Acceleration [out] of hover is slow, what I do: initially nose to about -10 deg, limited
+  by torque limit. If torque limits, nose a bit higher. When speed gains, ~25 km/h, nose down to -15..-20
+  deg. again limited by torque limits. That gets good acceleration."*
+- **Slowing down (2027-01-01):** *"Slowing down should use higher pitch angles, similar to acceleration
+  but up."* Shown 14° and 16 to 17°: *"use firmer"* (3.0).
+- **Descent (2027-01-01):** *"Descend rate could be doubled"* (flown at 5 m/s).
+- **Verdict:** *"I'm very satisfied with Petrobrain SA342 flight"*; after the last flight (2027-01-02):
+  *"This is good, further tests not needed"*. Merge: they see the reviews first.
+  R6 and 10 m/s (R5) wait: *"actual flight testing will show if needed"*.
+- **How it flies (user):** light, small, nimble, responds fast, a bit underpowered. So shorter lags and
+  higher bandwidths than either Mi.
