@@ -81,8 +81,11 @@ def _row(**over: Any) -> dict[str, Any]:
 @pytest.mark.parametrize(
     "over, gazelle, trips",
     [
-        ({"bank": 35.0}, True, True),
-        ({"bank": 35.0}, False, False),
+        # Over his own 30 deg of turn bank, under his 45 deg hand-back.
+        ({"bank": 40.0}, True, True),
+        ({"bank": 40.0}, False, False),
+        ({"bank": -40.0}, True, True),
+        ({"bank": 33.0}, True, False),
         ({"pitch": -27.0}, True, True),
         ({"pitch": -27.0}, False, False),
         # 10 km/h over the ground, 3.5 m/s sink: under his own 4.5 m/s hand-back.
@@ -203,7 +206,7 @@ def test_nothing_is_sent_after_a_tripped_watch_asked_for_recovery(
 
     monkeypatch.setattr(tool, "_call", call)
     monkeypatch.setattr(tool, "_adapter", lambda: "http://adapter")
-    monkeypatch.setattr(tool, "latest", lambda: _row(bank=35.0))
+    monkeypatch.setattr(tool, "latest", lambda: _row(bank=40.0))
     monkeypatch.setattr(tool, "session_dir", lambda *_: tmp_path)
     goal = ["goal", "--hdg", "90", "--agl", "500", "--speed", "60", "--hold", "5"]
     monkeypatch.setattr(sys, "argv", ["x", "--gazelle", *goal])

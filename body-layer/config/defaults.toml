@@ -339,7 +339,7 @@ MAX_TURN_BANK_DEG = 20.0
 # BL-21 stage 3, point 6: the wire's own `max_turn_bank_deg` (consumed by the continuous law's own bank solve), keyed by DCS type name like `MAX_IAS_KMH_BY_TYPE` above -- "Mi-24P" kept equal to `MAX_TURN_BANK_DEG` (unchanged) so the two never silently diverge; "Mi-8MT" lowered to 22 (flown at that bank with a 23.5 deg peak), the owner's own figure for normal turns on this aircraft ("Mi-8 could aim for 20-25 degree bank in normal turns") -- a flown choice, not a measurement.
 # status: judgement | range: 5.0 .. 45.0
 # source: belief/flight_control.py:MAX_TURN_BANK_DEG_BY_TYPE
-MAX_TURN_BANK_DEG_BY_TYPE = { "Mi-24P" = 20.0, "Mi-8MT" = 22.0, "SA342" = 20.0 }
+MAX_TURN_BANK_DEG_BY_TYPE = { "Mi-24P" = 20.0, "Mi-8MT" = 22.0, "SA342" = 30.0 }
 
 # At or above this IAS, the same collective-rate guard caps a further increase, to stay clear of retreating blade stall.
 # status: derived | range: 100.0 .. 400.0

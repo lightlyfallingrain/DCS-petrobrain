@@ -48,7 +48,7 @@ _LIMITS = _limits()
 def test_the_wire_limits_are_the_gazelles_own() -> None:
     assert _LIMITS == {
         "max_ias_kmh": 180.0,
-        "max_turn_bank_deg": 20.0,
+        "max_turn_bank_deg": 30.0,
         "retreating_blade_stall_ias_kmh": 210.0,
         "vrs_max_descent_mps": 3.0,
         "vrs_tight_max_descent_mps": 1.5,
@@ -512,8 +512,31 @@ end, 40.0, 10.0, settle_watch(function(p) return wrap(p.psi - target) end, funct
     _still(res)
     assert res["settle"] < 15.0, res
     assert res["past"] < 3.0, res
-    assert res["bank"] < 25.0, res
+    assert res["bank"] < 33.0, res
     assert res["dh"] < 10.0, res
+
+
+@_CELLS
+@_SPEEDS
+@pytest.mark.parametrize("turn", [90.0, -90.0])
+def test_a_90_degree_turn_uses_his_bank(
+    v_kmh: float, cells: float, turn: float
+) -> None:
+    res = _fly(
+        f"""
+local target
+fly({cells}, slowly({v_kmh}), function(p)
+    target = (p.psi + {turn}) % 360.0
+    return {{ heading_deg = target }}
+end, 45.0, 10.0, settle_watch(function(p) return wrap(p.psi - target) end, function() return 0.0 end,
+    3.0, {1.0 if turn > 0 else -1.0}))
+"""
+    )
+    assert 28.0 < res["bank"] < 33.0, res
+    assert res["settle"] < 22.0, res
+    assert res["past"] < 7.0, res
+    assert res["dh"] < 2.0, res
+    assert res["tq"] < 90.0, res
 
 
 @_CELLS
@@ -585,7 +608,7 @@ end, 40.0, 10.0, settle_watch(function(p) return wrap(T.nose_psi(p) - target) en
     )
     _still(res)
     assert res["settle"] < 20.0, res
-    assert res["bank"] < 25.0, res
+    assert res["bank"] < 33.0, res
 
 
 # ---- The torque line: a plant that needs three times the collective to climb, so the routine
@@ -827,7 +850,7 @@ def test_the_start_in_a_turn_or_a_climb(v_kmh: float, first: str, cells: float) 
     )
     assert res["t97"] < 30.0, res
     assert max(res["1_pedal"], res["2_pedal"]) < 0.85, res
-    assert res["2_bank"] < 25.0, res
+    assert res["2_bank"] < 33.0, res
 
 
 @_CELLS
@@ -873,11 +896,11 @@ def test_slowing_to_the_hover_holds_the_height(v_kmh: float, cells: float) -> No
 
 @_CELLS
 @pytest.mark.parametrize(
-    ("v_kmh", "t_stop"), [(50.0, 12.0), (100.0, 18.0), (150.0, 23.0)]
+    ("v_kmh", "t_stop"), [(50.0, 12.0), (100.0, 16.0), (150.0, 21.0)]
 )
 def test_slowing_to_the_hover(v_kmh: float, t_stop: float, cells: float) -> None:
     res = _slow(cells, v_kmh, 0.0)
-    assert 12.0 < res["nose_hi"] < 16.0, res
+    assert 12.0 < res["nose_hi"] < 18.0, res
     assert res["t_stop"] < t_stop, res
     assert res["v_min"] > -2.0, res
     assert res["1_tq"] < 94.5, res
@@ -938,7 +961,7 @@ def test_speeding_up_again_halfway_down(cells: float) -> None:
     """ "Speed 0" from 150, "speed 100" near 60 km/h."""
     res = _fly(
         f"fly_legs({cells}, slowly(150.0), {{ {{ 1.0, {{ ias_kmh = 0.0 }} }},"
-        " { 14.0, { ias_kmh = 100.0 } } }, 60.0, slow_watch)\n"
+        " { 12.5, { ias_kmh = 100.0 } } }, 60.0, slow_watch)\n"
     )
     assert res["v_min"] > 20.0, res
     assert max(res["1_tq"], res["2_tq"]) < 94.5, res
@@ -966,6 +989,53 @@ def test_a_turn_or_a_height_while_slowing(order: str, cells: float) -> None:
     assert res["2_tq"] < 94.5, res
     assert res["2_pedal"] < 0.9, res
     assert abs(res["2_v"]) < 0.5, res
+
+
+def _stop_in_a_descent(v_kmh: float, cells: float, per_vs: float) -> dict[str, float]:
+    """ "Speed 0" in a steady descent. `per_vs`: the lift a sink gives back, 0.23 as flown down at
+    100 km/h, 0.42 as in the flown climb. `sink40`: the fastest under 40 km/h, where the hand-back
+    counts it; `over`: over the law's own slow limits."""
+    return _fly(
+        f"""
+local o = slowly({v_kmh})
+o.lift_per_vs = {per_vs}
+fly_legs({cells}, o, {{ {{ 1.0, {{ alt_m = 50.0, alt_ref = "agl" }} }},
+    {{ 31.0, {{ ias_kmh = 0.0 }} }} }}, 65.0, function(p, out)
+    local v = T.ground_speeds(p) * 3.6
+    if v < 40.0 then out.sink40 = math.max(out.sink40 or 0.0, -p.w) end
+    if v < 50.0 then
+        local tight, full = LIMITS.vrs_tight_max_descent_mps, LIMITS.vrs_max_descent_mps
+        out.over = math.max(out.over or -99.0, -p.w - tight - (full - tight) * math.max(v, 0.0) / 50.0)
+    end
+end)
+"""
+    )
+
+
+_PER_VS = pytest.mark.parametrize("per_vs", [0.23, 0.42])
+
+
+@_CELLS
+@_SPEEDS
+@_PER_VS
+def test_a_stop_in_a_descent_stays_under_the_hand_back(
+    v_kmh: float, cells: float, per_vs: float
+) -> None:
+    """He hands back at 4.5 m/s."""
+    res = _stop_in_a_descent(v_kmh, cells, per_vs)
+    assert res["sink40"] < 4.0, res
+    assert abs(res["2_v"]) < 0.5, res
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="the speed falls faster than the sink: about 1 m/s over at 50 km/h",
+)
+@_SPEEDS
+@_PER_VS
+def test_a_stop_in_a_descent_keeps_the_slow_limits(v_kmh: float, per_vs: float) -> None:
+    assert _stop_in_a_descent(v_kmh, 1.0, per_vs)["over"] < 0.2
 
 
 # ---- Speed before climb.

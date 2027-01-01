@@ -88,10 +88,10 @@ GUARD_SINK_MARGIN_MPS = 2.0
 GUARD_SINK_FULL_KMH = 120.0
 GUARD_YAW_DEG_S = 30.0
 #: The SA342's limits, set by the top-level `--gazelle` (its first profile turns
-#: with 20 deg of bank and hands back at 45 deg of bank, 30 deg of nose or 4.5 m/s
+#: with 30 deg of bank and hands back at 45 deg of bank, 30 deg of nose or 4.5 m/s
 #: of sink in slow flight; these trip before that).
 GAZELLE_PITCH_DEG = 25.0
-GAZELLE_BANK_DEG = 30.0
+GAZELLE_BANK_DEG = 38.0
 GAZELLE_SLOW_KMH = 50.0
 GAZELLE_SINK_HOVER_MPS = 2.5
 GAZELLE_SINK_SLOW_MPS = 4.0

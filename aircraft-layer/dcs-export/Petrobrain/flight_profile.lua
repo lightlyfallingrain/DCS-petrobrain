@@ -382,7 +382,7 @@ M.PROFILES["Mi-24P"] = {
     -- Routine sink target, m/s, from `routine_descent_full_ias_kmh` up
     -- (below it the ramp, and below 50 km/h the VRS caps, rule). The user:
     -- "8 m/s in general unless slow speed regime rules override it." Range
-    -- 2-10; never above `routine_descent_rate_max_mps`.
+    -- 2-10, by choice: nothing in the code bounds it.
     routine_descent_rate_mps = 8.0,
     -- IAS, km/h, at which the routine sink limit reaches
     -- `routine_descent_rate_mps`; from the VRS threshold (50 km/h,
@@ -1250,6 +1250,9 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
     break_max_bank_deg = 30.0,
     -- Flown at 76 % torque at 150 km/h.
     routine_climb_rate_mps = 5.0,
+    -- Nothing makes a slowing wait for the sink, so "speed 0" in a descent
+    -- takes this rate under 50 km/h: from 6 m/s up he is over the hand-back's
+    -- 4.5 m/s there (bench).
     routine_descent_rate_mps = 5.0,
     -- No stop has been found: the largest pedal flown is 0.78.
     pedal_ceiling_seed_positive = 1.0,
@@ -1320,12 +1323,12 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         -- At 3.0 m/s^2 he trails the plan by 2.5 m/s, where a lead of 3.0
         -- already slows the plan's clock and holds the nose at -14.7.
         lead_speed_mps = 4.0,
-        -- Slowing, the mirror of it: flown at 2.4 m/s^2 from 150 km/h with
-        -- the nose at +11 deg and the collective at 0.14 of its travel;
+        -- Slowing, the mirror of it: flown at 3.0 m/s^2 from 150 km/h with
+        -- the nose at +16 deg and the collective at 0.12 of its travel;
         -- near the hover g x tan 10 deg, a value that only softens the end:
         -- over about 1.2 the jerk limit shapes it. By the plan's speed,
         -- which he is about 9 km/h above.
-        slow_run_accel_mps2 = 2.4,
+        slow_run_accel_mps2 = 3.0,
         slow_end_accel_mps2 = 1.7,
         slow_kmh = { 15.0, 30.0 },
         -- A new speed order while the speed still runs the other way (a stop
@@ -1336,7 +1339,7 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         speed_first_climb_mps = 1.0,
 
         -- The player cannot hold this aircraft steady by hand, so the
-        -- hand-back is a last resort: over twice the turn bank.
+        -- hand-back is a last resort: half as much again as the turn bank.
         handback_bank_deg = 45.0,
         handback_nose_deg = 30.0,
         -- The Mi-8's sink bound and speed key.

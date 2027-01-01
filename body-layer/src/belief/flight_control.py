@@ -145,9 +145,10 @@ MAX_TURN_BANK_DEG: Final[float] = tuning.real(
 #: to 22 (flown at that bank with a 23.5 deg peak), the owner's own
 #: figure for normal turns on this aircraft ("Mi-8 could aim for 20-25
 #: degree bank in normal turns") -- a flown choice, not a measurement.
+#: "SA342": the owner's nimble scout, about 30 deg; its break banks no further.
 MAX_TURN_BANK_DEG_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.MAX_TURN_BANK_DEG_BY_TYPE",
-    {"Mi-24P": 20.0, "Mi-8MT": 22.0, "SA342": 20.0},
+    {"Mi-24P": 20.0, "Mi-8MT": 22.0, "SA342": 30.0},
     lo=5.0,
     hi=45.0,
     status="judgement",
