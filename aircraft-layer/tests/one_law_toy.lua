@@ -139,6 +139,8 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   level collective that does not move with speed: `need_d` (the right pedal
   that holds the nose at the level collective) and `need_c` (that collective);
   the start's pedal and collective are read from them unless given.
+  `accel_c`: more of that collective per m/s^2 of speeding up and m/s of
+  speed (the power it takes), less when slowing.
   The law is handed lambda, the ground speeds, the nose's heading and
   rate, the sideslip and `stop` as the learnt right stop (unless `learnt` is
   false).
@@ -335,6 +337,7 @@ function T.new(opts)
             n_d = o.n_d or 35.0, n_r = o.n_r or 0.5, kap = o.kap or 0.37, n_b = o.n_b or 1.0,
             fin_kmh = o.fin_kmh or 60.0, side_drag = o.side_drag or 0.1, relief = o.relief or 0.25,
             learnt = o.learnt ~= false, need_d = o.need_d, need_c = o.need_c,
+            accel_c = o.accel_c or 0.0,
         }
         if p.slow.need_d ~= nil and opts.d == nil then
             p.ck.d = -interp(p.slow.need_d, p.V * 3.6)
@@ -698,6 +701,7 @@ step_slow = function(p, written)
         local u, v = T.slow_air(p)
         local c_level = p.c0
         if sl.need_c ~= nil then c_level = interp(sl.need_c, math.max(u, 0.0) * 3.6) end
+        c_level = c_level + sl.accel_c * p.acc.f * math.max(u, 0.0)
         local n = p.n0 + (p.true_lift_cell or cfg.lift_cell) / G * (ce - c_level)
         p.V = math.max(u, 0.0)
         local gp, gr = cells(p, n)
