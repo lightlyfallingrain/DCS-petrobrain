@@ -25,6 +25,10 @@ Deliver intercom and simulated flight-radio speech with the Mi-8's DCS VOIP bind
 
 ## Decisions Requiring User Input
 
-**Answered.** The owner chose Mi-8 first and approved the simulated radio bypass in BL-21. The synthetic channel is internal to the present flight and provides the approved temporary behavior.
+**Answered.**
+
+- **U1** Deliver the Mi-8 first using its DCS VOIP bindings for crew intercom and simulated flight radio.
+- **U2** Use a simulated radio path for Mi-8 transmission and playback regardless of cockpit radio settings, as agreed in [BL-21](../../body-layer/ROADMAP/BL-21.md).
+- **U3** In the later Gazelle batch, support joystick buttons 1–32 in both seats and allow a Petrobrain restart after rebinding.
 
 Next action is implementation and independent review of capture, playback and registration.
