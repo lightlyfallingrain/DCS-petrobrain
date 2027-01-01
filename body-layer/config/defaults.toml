@@ -1001,6 +1001,27 @@ REPLY_GAP_S = 2.0
 # source: wingbrain/radio_replies.py:REPLY_TIMEOUT_S
 REPLY_TIMEOUT_S = 3.0
 
+[wingbrain.recovery_radio]
+# Earliest flare request after calling for position.
+# status: judgement | range: 1.0 .. 15.0
+# source: wingbrain/recovery_radio.py:FLARE_DELAY_S
+FLARE_DELAY_S = 3.0
+
+# Simulation seconds to wait for the addressed position reply.
+# status: judgement | range: 3.0 .. 35.0
+# source: wingbrain/recovery_radio.py:REQUEST_WAIT_S
+REQUEST_WAIT_S = 8.0
+
+# Simulation seconds to turn toward a known cue before calling the lead.
+# status: judgement | range: 1.0 .. 20.0
+# source: wingbrain/recovery_radio.py:SEARCH_S
+SEARCH_S = 4.0
+
+# Maximum age of the transmitting aircraft’s own navigation sample.
+# status: judgement | range: 1.0 .. 10.0
+# source: wingbrain/recovery_radio.py:SOURCE_MAX_AGE_S
+SOURCE_MAX_AGE_S = 3.0
+
 [wingbrain.sightlines]
 # Simulation lifetime of a wingman sightline, measured from its world sample.
 # status: judgement | range: 2.0 .. 10.0
