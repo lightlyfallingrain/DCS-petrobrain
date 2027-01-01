@@ -86,6 +86,14 @@ class RecoveryMessage:
                 or cockpit
             ):
                 return None
+        elif code == "recall":
+            if (
+                not sender.startswith("wingman-")
+                or type(recipient) is not int
+                or request
+                or cockpit
+            ):
+                return None
         elif (
             not sender.startswith("wingman-")
             or type(recipient) is not int

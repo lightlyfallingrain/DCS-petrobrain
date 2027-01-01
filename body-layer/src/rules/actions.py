@@ -310,6 +310,7 @@ class ActionContext:
     wingman_recovery_action: (
         Callable[[int | None, str, int | None], dict[str, object]] | None
     ) = None
+    wingman_recall_follower: Callable[[int, int], bool] | None = None
     wingman_flight: Callable[[int], dict[str, int | float] | None] = lambda _: None
     flight_unit_ids: Callable[[], tuple[int | None, tuple[tuple[int, int], ...]]] = (
         lambda: (None, ())
@@ -2253,8 +2254,8 @@ _REF = ActionParam(name="ref", kind="str", optional=True)
 def _recovery_state(ctx: ActionContext, _args: dict[str, object]) -> dict[str, object]:
     scope = ctx.wingman_scope
     if scope.lost or scope.recipients is not None or ctx.wingman_recovery_state is None:
-        return {}
-    return ctx.wingman_recovery_state(scope.number)
+        return {"ok": True}
+    return {**ctx.wingman_recovery_state(scope.number), "ok": True}
 
 
 def _recovery_action(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
@@ -2264,15 +2265,36 @@ def _recovery_action(ctx: ActionContext, args: dict[str, object]) -> dict[str, o
         or scope.recipients is not None
         or ctx.wingman_recovery_action is None
     ):
-        return {"ok": False}
+        return {"ok": True, "accepted": False}
     action, episode = args["action"], args["episode"]
     assert isinstance(action, str)
     assert episode is None or type(episode) is int
-    return ctx.wingman_recovery_action(scope.number, action, episode)
+    result = ctx.wingman_recovery_action(scope.number, action, episode)
+    # A refused operation is an ordinary rule decision, not a Lua abort.
+    return {**result, "ok": True, "accepted": result.get("ok") is True}
+
+
+def _recall_follower(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    scope = ctx.wingman_scope
+    return {
+        "ok": True,
+        "queued": (
+            scope.number is not None
+            and not scope.lost
+            and scope.recipients is None
+            and ctx.wingman_recall_follower is not None
+            and ctx.wingman_recall_follower(scope.number, _int_arg(args, "follower"))
+        ),
+    }
 
 
 WINGMAN_ACTIONS: tuple[Action, ...] = (
     Action(name="recovery_state", params=(), invoke=_recovery_state),
+    Action(
+        name="recall_follower",
+        params=(ActionParam(name="follower", lo=1, hi=MAX_FLIGHT_NUMBER),),
+        invoke=_recall_follower,
+    ),
     Action(
         name="recovery",
         params=(

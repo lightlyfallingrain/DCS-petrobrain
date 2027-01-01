@@ -10916,6 +10916,7 @@ def main() -> None:
     wingbrain_manager.recovery_effects = recovery_radio.effects
     rules_ctx.wingman_recovery_state = recovery_radio.state
     rules_ctx.wingman_recovery_action = recovery_radio.action
+    rules_ctx.wingman_recall_follower = recovery_radio.recall_follower
 
     def _player_recovery_order(
         transcript: str,

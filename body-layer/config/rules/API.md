@@ -1075,15 +1075,20 @@ Hovers or circles at the specified point or current position.
 Use “rendezvous mark N”, “rendezvous waypoint N”, or “rejoin here” with an
 individual callsign or the flight. Rendezvous and recall transmit a position
 resolved at the sender. A receiving Wingbrain must acquire visual before
-joining. An aircraft that missed the call continues its own assignment.
+joining. A wingman accepts recall coordinates only from its effective lead.
+An aircraft that missed the call continues its own assignment.
+
+`wingman.recall_follower(follower)` is available in a wingman’s own trigger.
+It radios that wingman’s current position to one intended follower and
+returns whether the call was queued. The follower must hear it on the radio.
 
 `wingman.recovery_state()` reads the current wingman’s recovery episode.
 `wingman.recovery(action [, episode])` lets the rule act on that episode.
 Use `search`, `request`, `flare`, `fallback`, `handoff`, and `flare_cue`
 from wingman triggers. `receive` and `respond` require the currently
 dispatched radio receipt. A cockpit `cockpit-recovery-request` trigger can
-call `respond` for the aircraft Petrovich is aboard. All actions return
-whether the requested operation was accepted.
+call `respond` for the aircraft Petrovich is aboard. Read `accepted` on
+the recovery action’s result to check whether the operation was accepted.
 
 ### `wingman.hold_position([wingman])`
 

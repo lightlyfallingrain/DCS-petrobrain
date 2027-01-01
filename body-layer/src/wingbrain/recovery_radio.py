@@ -27,6 +27,10 @@ SEARCH_S: Final = tuning.real(
 REQUEST_WAIT_S: Final = tuning.real(
     "wingbrain.recovery_radio.REQUEST_WAIT_S", 8.0, lo=3.0, hi=35.0, status="judgement"
 )
+#: Retry interval while the radio worker cannot admit the position call.
+REQUEST_RETRY_S: Final = tuning.real(
+    "wingbrain.recovery_radio.REQUEST_RETRY_S", 1.0, lo=0.25, hi=5.0, status="judgement"
+)
 #: Earliest flare request after calling for position.
 FLARE_DELAY_S: Final = tuning.real(
     "wingbrain.recovery_radio.FLARE_DELAY_S", 3.0, lo=1.0, hi=15.0, status="judgement"
@@ -207,7 +211,7 @@ class RecoveryRadio:
             # A member already following its element lead continues to do so
             # when both actually heard the flight-level call.
             if (
-                call.message.code in {"rendezvous", "recall"}
+                call.message.code == "rendezvous"
                 and call.message.recipient == "flight"
                 and actor == 4
                 and 3 in call.recipients
@@ -215,6 +219,35 @@ class RecoveryRadio:
             ):
                 continue
             self._with_receipt(call, actor)
+
+    def recall_follower(self, actor: int, follower: int) -> bool:
+        """Radio the speaking wingman's own position to one intended follower."""
+        if (
+            self._worker is None
+            or actor == follower
+            or actor not in self._members
+            or follower not in self._members
+        ):
+            return False
+        now = self._now()
+        source = self._source(actor)
+        frequency = self._worker.recovery_frequency(actor)
+        if (
+            now is None
+            or source is None
+            or frequency is None
+            or not -0.5 <= now - source.t_sim <= SOURCE_MAX_AGE_S
+        ):
+            return False
+        point = recovery_coordinates(source.x, source.z)
+        if point is None:
+            return False
+        return self._send(
+            f"{_callsign(follower)}, {_callsign(actor)}, rejoin here. {self._position_words(point)}",
+            RecoveryMessage("recall", follower, 0, *point),
+            actor,
+            frequency,
+        )
 
     def _with_receipt(self, call: RadioRecoveryCall, actor: int | None) -> None:
         receipt = self._receipt
@@ -263,7 +296,7 @@ class RecoveryRadio:
             ) or (None, None)
             return {"ok": self._move(actor, "search", now, episode=current, x=x, z=z)}
         if operation == "request":
-            return {"ok": self._request(episode, now)}
+            return self._request(episode, now)
         if operation == "flare":
             return {"ok": self._request_flare(episode, now)}
         if operation == "flare_cue":
@@ -281,30 +314,35 @@ class RecoveryRadio:
             }
         return _NO_ACTION
 
-    def _request(self, episode: _Episode, now: float) -> bool:
+    def _request(self, episode: _Episode, now: float) -> dict[str, object]:
+        elapsed = now - episode.started
+        remaining = SEARCH_S + REQUEST_WAIT_S - elapsed
         if (
             self._worker is None
             or episode.lead is None
             or episode.issued is not None
-            or now - episode.started < SEARCH_S
+            or elapsed < SEARCH_S
+            or remaining < 0
         ):
-            return False
+            return _NO_ACTION
         frequency = self._worker.recovery_frequency(episode.number)
-        if frequency is None:
-            return False
-        request = next(self._requests)
-        message = RecoveryMessage(
-            "request_position",
-            episode.lead,
-            request,
-            cockpit=episode.lead == self._player(),
-        )
-        if not self._send(
-            _ask(episode, "say position"), message, episode.number, frequency
-        ):
-            return False
-        episode.request, episode.frequency, episode.issued = request, frequency, now
-        return True
+        if frequency is not None:
+            if not episode.request:
+                episode.request = next(self._requests)
+            message = RecoveryMessage(
+                "request_position",
+                episode.lead,
+                episode.request,
+                cockpit=episode.lead == self._player(),
+            )
+            if self._send(
+                _ask(episode, "say position"), message, episode.number, frequency
+            ):
+                episode.frequency, episode.issued = frequency, now
+                return {"ok": True}
+        if remaining > 0:
+            return {"ok": False, "retry_s": min(REQUEST_RETRY_S, remaining)}
+        return _NO_ACTION
 
     def _request_flare(self, episode: _Episode, now: float) -> bool:
         if (
@@ -437,10 +475,21 @@ class RecoveryRadio:
             return False
         call = receipt.call
         message = call.message
-        if call.sender == "player" and message.code in {"rendezvous", "recall"}:
-            return self._move(actor, message.code, now, x=message.x, z=message.z)
-        episode = self._episodes.get(actor)
+        if call.sender == "player" and message.code == "rendezvous":
+            return self._move(actor, "rendezvous", now, x=message.x, z=message.z)
         state = self._status(actor, now)
+        if message.code == "recall":
+            sender = (
+                self._player()
+                if call.sender == "player"
+                else _sender_number(call.sender)
+            )
+            return (
+                sender is not None
+                and sender == state.get("lead")
+                and self._move(actor, "recall", now, x=message.x, z=message.z)
+            )
+        episode = self._episodes.get(actor)
         if (
             episode is None
             or state.get("episode") != episode.generation

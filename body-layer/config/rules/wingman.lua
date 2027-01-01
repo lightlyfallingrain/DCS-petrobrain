@@ -319,9 +319,12 @@ end)
 when.trigger("wingman-recovery-position", "wingman", function()
   local status = wingman.recovery_state()
   if not status.episode then return end
-  if wingman.recovery("request", status.episode).ok then
+  local request = wingman.recovery("request", status.episode)
+  if request.accepted then
     trigger.fire("wingman-recovery-flare", status.flare_delay_s)
     trigger.fire("wingman-recovery-fallback", status.wait_s)
+  elseif request.retry_s then
+    trigger.fire("wingman-recovery-position", request.retry_s)
   end
 end)
 
