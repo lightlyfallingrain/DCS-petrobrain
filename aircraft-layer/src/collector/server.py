@@ -104,7 +104,7 @@ logger = logging.getLogger(__name__)
 #: `Scripts\Petrobrain\` deploy, so it must change whenever the deployed
 #: file set does; a mismatch warning costs one log line and makes that
 #: failure loud instead of invisible.
-EXPECTED_EXPORT_VERSION = "2026-12-31"
+EXPECTED_EXPORT_VERSION = "2027-01-01"
 #: Loopback-only by design -- Export.lua and the collector run on the same
 #: Windows box; nothing outside this machine should be able to push
 #: telemetry samples.
@@ -286,9 +286,16 @@ class CollectorServer:
                 )
             finally:
                 conn.close()
+                self._clear_intercom()
                 if self._radio_cache is not None:
                     self._radio_cache.clear()
                 logger.info("Export.lua connection from %s closed", addr)
+
+    def _clear_intercom(self) -> None:
+        if self._spu8_cache is not None:
+            self._spu8_cache.clear()
+        if self._ptt_cache is not None:
+            self._ptt_cache.clear()
 
     def _handle_connection(self, conn: socket.socket) -> None:
         buffered = ""
@@ -353,6 +360,7 @@ class CollectorServer:
             # install.
             if self._radio_cache is not None:
                 self._radio_cache.begin_session()
+            self._clear_intercom()
             if self._watched_args_cache is not None:
                 self._watched_args_cache.clear()
             # The same applies to these three "latest of one" mode/status
@@ -410,6 +418,12 @@ class CollectorServer:
             # other named kind is: a line carrying "ptt" is never a
             # telemetry sample, and letting it reach TelemetrySample.
             # from_dict would log it as malformed.
+            if data["ptt"] is None and data.get("ptt_aircraft") == "Mi-8MT":
+                if self._ptt_cache is not None:
+                    prior = self._ptt_cache.latest()
+                    if prior is not None and prior.aircraft == "Mi-8MT":
+                        self._ptt_cache.clear()
+                return
             try:
                 ptt_sample = PttSample.from_dict(
                     data, received_wall_clock_s=time.time()

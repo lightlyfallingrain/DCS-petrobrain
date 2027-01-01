@@ -33,6 +33,7 @@ local ARG_PILOT_PTT = nil
 --: while the parked mode runs.
 -- `ptt.operator` in the profile.
 local ARG_OPERATOR_PTT = nil
+local mi8_trigger = false
 
 --: Below this, two readings of either arg are the same reading. The arg is
 --: a graduated value, so an exact-equality check would send a line
@@ -49,6 +50,27 @@ local last_ptt_op_sent = nil
 --: second.
 local ptt_logged_first = false
 
+local function send_ptt(line)
+    local ok, err = client:send(line)
+    if not ok then
+        debug_log("ptt send failed: " .. tostring(err))
+        client:close()
+        client = nil
+    end
+end
+
+local function read_triggers()
+    if mi8_trigger then
+        local current = LoGetSelfData()
+        if type(current) ~= "table" or current.Name ~= "Mi-8MT" then
+            return nil
+        end
+    end
+    local device = GetDevice(0)
+    return device:get_argument_value(ARG_PILOT_PTT),
+        device:get_argument_value(ARG_OPERATOR_PTT)
+end
+
 local function push_ptt_state(t)
     if ARG_PILOT_PTT == nil then
         return -- this aircraft has no mapped cockpit trigger (BL-18)
@@ -56,12 +78,18 @@ local function push_ptt_state(t)
     if client == nil then
         return -- nothing to send to yet; the next change will be sent
     end
-    local ptt = safe_call(function()
-        return GetDevice(0):get_argument_value(ARG_PILOT_PTT)
-    end)
-    local ptt_op = safe_call(function()
-        return GetDevice(0):get_argument_value(ARG_OPERATOR_PTT)
-    end)
+    local ptt, ptt_op = safe_call(read_triggers)
+    if mi8_trigger then
+        -- An unreadable trigger pair cannot vouch for a usable cockpit.
+        if type(ptt) ~= "number" or not (ptt >= 0 and ptt <= 1)
+            or type(ptt_op) ~= "number" or not (ptt_op >= 0 and ptt_op <= 1) then
+            if last_ptt_sent ~= nil then
+                last_ptt_sent, last_ptt_op_sent = nil, nil
+                send_ptt('{"ptt":null,"ptt_aircraft":"Mi-8MT"}\n')
+            end
+            return
+        end
+    end
     if ptt == nil or ptt_op == nil then
         return -- no mainpanel device (briefing screen, wrong airframe)
     end
@@ -82,14 +110,10 @@ local function push_ptt_state(t)
             .. " = " .. tostring(ptt) .. ", arg " .. tostring(ARG_OPERATOR_PTT)
             .. " = " .. tostring(ptt_op))
     end
-    local ok, err = client:send('{"t":' .. string.format("%.3f", t)
+    local source = mi8_trigger and ',"ptt_aircraft":"Mi-8MT"' or ""
+    send_ptt('{"t":' .. string.format("%.3f", t)
         .. ',"ptt":' .. string.format("%.3f", ptt)
-        .. ',"ptt_op":' .. string.format("%.3f", ptt_op) .. '}\n')
-    if not ok then
-        debug_log("ptt send failed: " .. tostring(err))
-        client:close()
-        client = nil
-    end
+        .. ',"ptt_op":' .. string.format("%.3f", ptt_op) .. source .. '}\n')
 end
 
 --: SPU-8 intercom panel: arg 377 is the pilot's NET-1 ("intercom 1")
@@ -229,8 +253,14 @@ end
 -- (`profiles/<type>.lua`, `ptt` and `intercom`), called by `aircraft.lua`
 -- on resolve and reset (BL-18). `nil` (no profile, or a profile without
 -- that part) leaves the matching push off.
+local function force_resend()
+    last_ptt_sent, last_ptt_op_sent = nil, nil
+    last_spu8_net1_sent, last_spu8_ics_power_sent, last_spu8_vol_sent = nil, nil, nil
+end
+
 local function configure(profile)
     local ptt = profile ~= nil and profile.ptt or nil
+    mi8_trigger = ptt ~= nil and profile.type == "Mi-8MT"
     ARG_PILOT_PTT = ptt ~= nil and ptt.pilot or nil
     ARG_OPERATOR_PTT = ptt ~= nil and ptt.operator or nil
     if ARG_PILOT_PTT == nil or ARG_OPERATOR_PTT == nil then
@@ -247,8 +277,7 @@ local function configure(profile)
         ARG_SPU8_NET1, ARG_SPU8_ICS_POWER, ARG_SPU8_VOL = nil, nil, nil
         SPU8_DEVICE_ID, CMD_SPU8_O_ICS = nil, nil
     end
-    last_ptt_sent, last_ptt_op_sent = nil, nil
-    last_spu8_net1_sent, last_spu8_ics_power_sent, last_spu8_vol_sent = nil, nil, nil
+    force_resend()
 end
 
 M.on_mission_start_tick = on_mission_start_tick
@@ -256,5 +285,6 @@ M.push_ptt_state = push_ptt_state
 M.push_spu8_state = push_spu8_state
 M.on_stop = on_stop
 M.configure = configure
+M.force_resend = force_resend
 
 return M

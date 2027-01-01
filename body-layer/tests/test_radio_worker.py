@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from aircraft_client import AircraftLayerClient
 from perception.radio_report import TargetReport
 from wingbrain.radio_client import (
     RADIO_CHECK_IN,
@@ -32,6 +33,10 @@ class _Service:
     receive_started: Event = field(default_factory=Event)
     release_receive: Event = field(default_factory=Event)
     removed: Event = field(default_factory=Event)
+    channel_started: Event = field(default_factory=Event)
+    release_channel: Event = field(default_factory=Event)
+    channel_reads: int = 0
+    channel_hz: int | None = None
     registered: int = 0
     frequencies: dict[str, int] = field(default_factory=dict)
     audience: tuple[str, ...] = ("wingman-2", "wingman-3")
@@ -86,6 +91,22 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
             self._reply({"ok": True})
 
         def do_GET(self) -> None:
+            if self.path == "/radio/state":
+                hz = state.channel_hz
+                state.channel_reads += 1
+                state.channel_started.set()
+                state.release_channel.wait(2)
+                self._reply(
+                    {
+                        "transmit": {
+                            "radio": "Mi-8MT simulated flight",
+                            "frequency_hz": hz,
+                        }
+                        if hz is not None
+                        else None
+                    }
+                )
+                return
             if state.stall_receive.is_set():
                 state.receive_started.set()
                 state.release_receive.wait(2)
@@ -102,7 +123,12 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server_thread = Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
-        worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}"))
+        base_url = f"http://127.0.0.1:{server.server_port}"
+        aircraft = AircraftLayerClient(base_url)
+        worker = RadioWorker(
+            RadioClient(base_url),
+            read_simulated_frequency=aircraft.get_simulated_flight_frequency_hz,
+        )
         worker.open()
         try:
             yield worker, state
@@ -110,6 +136,7 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
             state.release_register.set()
             state.release_send.set()
             state.release_receive.set()
+            state.release_channel.set()
             worker.close()
             server.shutdown()
             server_thread.join(2)
@@ -125,6 +152,46 @@ def _receive(
         received.extend(worker.poll(mission, numbers, initial_frequency_hz=125_000_000))
         sleep(0.01)
     return received
+
+
+def test_mi8_discovers_channel_asynchronously_and_rejects_old_mission_response(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    state.channel_hz = 1_000_000
+
+    def tick(receipt: float) -> None:
+        worker.poll(
+            1,
+            (2,),
+            initial_frequency_hz=None,
+            mission_receipt=receipt,
+            simulated_flight=True,
+        )
+
+    tick(10)
+    assert state.channel_started.wait(1)
+    state.channel_hz = None
+    tick(20)
+    state.release_channel.set()
+    deadline = monotonic() + 2
+    while state.channel_reads < 2:
+        assert monotonic() < deadline
+        tick(20)
+        sleep(0.01)
+    assert not worker.tuned(2, 1_000_000)
+
+    state.channel_hz = 1_000_000
+    deadline = monotonic() + 2
+    while state.frequencies != {"wingman-2": 1_000_000}:
+        assert monotonic() < deadline
+        tick(20)
+        sleep(0.01)
+    reads = state.channel_reads
+    tick(20)
+    assert worker.tuned(2, 1_000_000)
+    assert state.channel_reads == reads
 
 
 def test_delayed_preset_joins_flight_without_replaying_earlier_calls(

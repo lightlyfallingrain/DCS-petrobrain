@@ -7906,6 +7906,7 @@ def _run_crew_text_poll_loop(
                     if wingman_replies is not None:
                         wingman_replies.refresh(mission, members)
                     initial_hz = runner.briefing_state.radio_preset_hz("R-863", 0)
+                    aircraft = runner.aircraft_config
                     calls = radio_worker.poll(
                         mission,
                         tuple(sorted(members)),
@@ -7914,9 +7915,11 @@ def _run_crew_text_poll_loop(
                         mission_receipt=runner.last_mission_start_receipt,
                         player_startup_hz=(
                             initial_hz
-                            if runner.aircraft_config is not None
-                            and runner.aircraft_config.type_name == "Mi-24P"
+                            if aircraft is not None and aircraft.type_name == "Mi-24P"
                             else None
+                        ),
+                        simulated_flight=(
+                            aircraft is not None and aircraft.type_name == "Mi-8MT"
                         ),
                     )
                     if contact_radio is not None:
@@ -10757,7 +10760,14 @@ def main() -> None:
 
     crew_console.trigger_rule_runner = _run_trigger_rules
     radio_client = RadioClient(args.radio_url) if args.radio_url else None
-    radio_worker = RadioWorker(radio_client) if radio_client is not None else None
+    radio_worker = (
+        RadioWorker(
+            radio_client,
+            read_simulated_frequency=aircraft_client.get_simulated_flight_frequency_hz,
+        )
+        if radio_client is not None
+        else None
+    )
     if radio_worker is not None:
         radio_worker.open()
     wingman_speech = (

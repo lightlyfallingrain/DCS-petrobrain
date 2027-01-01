@@ -91,10 +91,9 @@ def test_unexpected_accept_error_is_logged_loudly_and_the_loop_recovers(
     server._socket = fake  # type: ignore[assignment]
 
     thread = threading.Thread(target=server.serve_forever, daemon=True)
-    try:
-        with caplog.at_level(logging.ERROR, logger="collector.server"):
-            thread.start()
-
+    with caplog.at_level(logging.ERROR, logger="collector.server"):
+        thread.start()
+        try:
             # First accept() raises; the loop should log it at ERROR and
             # retry, reaching the second (real) accept() result on its own.
             client_sock.sendall(b'{"t":1.0,"ptt":0.5}\n')
@@ -102,6 +101,10 @@ def test_unexpected_accept_error_is_logged_loudly_and_the_loop_recovers(
             while time.monotonic() < deadline and ptt_cache.latest() is None:
                 time.sleep(0.01)
 
+            latest = ptt_cache.latest()
+            assert latest is not None
+            assert latest.intercom is True
+        finally:
             client_sock.close()
             # Simulate close() having already run (as it would from
             # another thread during real shutdown) so the loop's next
@@ -112,16 +115,10 @@ def test_unexpected_accept_error_is_logged_loudly_and_the_loop_recovers(
             thread.join(timeout=5)
 
         assert not thread.is_alive()
-        latest = ptt_cache.latest()
-        assert latest is not None
-        assert latest.intercom is True
+        assert ptt_cache.latest() is None
 
         error_records = [r for r in caplog.records if r.levelno == logging.ERROR]
         assert any("accept()" in r.getMessage() for r in error_records)
-    finally:
-        # server._socket is already None (set above); avoid double-closing
-        # the fake.
-        server._socket = None
 
 
 def test_close_during_a_blocked_accept_ends_the_loop_cleanly(

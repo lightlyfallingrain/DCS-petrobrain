@@ -656,6 +656,58 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
             serving.join()
 
 
+def test_mi8_registered_flight_can_hear_check_in_and_send_a_reply(monkeypatch) -> None:
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "radio" / "src")
+    )
+    radio_module = import_module("flight_radio.service")
+    http = import_module("flight_radio.__main__")
+    channel_hz = 1_000_000
+    transmit = {"radio": "Mi-8MT simulated flight", "frequency_hz": channel_hz}
+    state = {"transmit": transmit, "receive": {**transmit, "gain": 1.0}}
+    heard: list[tuple[str, int]] = []
+
+    def speak(text: str, frequency_hz: int, _correlation: str | None) -> bool:
+        heard.append((text, frequency_hz))
+        return True
+
+    radio = radio_module.Radio(lambda: http._cockpit_radio(state), speak)
+    with ThreadingHTTPServer(("127.0.0.1", 0), http.make_handler(radio)) as server:
+        serving = threading.Thread(target=server.serve_forever)
+        serving.start()
+        client = RadioClient(f"http://127.0.0.1:{server.server_port}")
+        worker = RadioWorker(client, read_simulated_frequency=lambda: channel_hz)
+        worker.open()
+        received = []
+
+        def tick() -> None:
+            received.extend(
+                worker.poll(
+                    1,
+                    (2,),
+                    initial_frequency_hz=None,
+                    mission_receipt=10.0,
+                    simulated_flight=True,
+                )
+            )
+
+        try:
+            _until(
+                tick,
+                lambda: client.registration_confirmed and worker.tuned(2, channel_hz),
+            )
+            assert worker.transmit("Flight, check in", RADIO_CHECK_IN, None, "flight")
+            _until(tick, lambda: bool(received))
+            assert received[0].recipients == frozenset({2})
+            assert worker.transmit("Two", RADIO_CHECK_IN, None, actor=2)
+            _until(tick, lambda: bool(heard))
+            assert heard == [("Two", channel_hz)]
+        finally:
+            worker.close()
+            server.shutdown()
+            serving.join()
+
+
 def test_say_again_repeats_latest_full_status_after_callsign_acknowledgements(
     monkeypatch,
 ) -> None:

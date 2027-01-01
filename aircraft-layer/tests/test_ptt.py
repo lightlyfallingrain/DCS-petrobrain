@@ -11,13 +11,17 @@ the crew.
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from time import monotonic, sleep
 
 import pytest
 
 from api.server import TelemetryAPIServer
+from collector.audio_sender import AudioPlaybackSender
 from collector.cache import (
     PetrovichIndicationCache,
     PetrovichWheelCache,
@@ -25,8 +29,10 @@ from collector.cache import (
     Spu8Cache,
     TelemetryCache,
     WorldObjectsCache,
+    intercom_gate_state,
 )
-from collector.server import CollectorServer
+from collector.radio_cache import RadioCache
+from collector.server import EXPECTED_EXPORT_VERSION, CollectorServer
 from schema import PttParseError, PttSample, Spu8Sample
 
 
@@ -84,7 +90,24 @@ class TestPttSample:
             '{"t":11.423,"ptt":0.500}', received_wall_clock_s=99.0
         )
         assert sample.raw_operator == 0.0
+        assert sample.aircraft == "Mi-24P"
         assert sample.intercom is True
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"ptt_aircraft": "UH-1H", "ptt_op": 0.0},
+            {"ptt_aircraft": "Mi-8MT"},
+            {"ptt_aircraft": "Mi-8MT", "ptt_op": float("nan")},
+        ],
+    )
+    def test_incomplete_or_unknown_observations_cannot_enable_mi8_audio(
+        self, fields: dict[str, object]
+    ) -> None:
+        with pytest.raises(PttParseError):
+            PttSample.from_dict(
+                {"t": 1.0, "ptt": 0.0, **fields}, received_wall_clock_s=2.0
+            )
 
     def test_ptt_op_boolean_is_not_a_number(self) -> None:
         with pytest.raises(PttParseError):
@@ -287,3 +310,125 @@ class TestPttEndpoint:
         assert isinstance(payload, dict)
         assert payload["radio"] is True
         assert payload["intercom"] is False
+
+
+def _wait_for(read: Callable[[], bool]) -> None:
+    deadline = monotonic() + 2
+    while not read():
+        assert monotonic() < deadline
+        sleep(0.01)
+
+
+def test_mi8_loopback_speech_paths_and_export_session_reset() -> None:
+    ptt, spu8, radio = PttCache(), Spu8Cache(), RadioCache()
+    collector = CollectorServer(
+        TelemetryCache(),
+        WorldObjectsCache(),
+        PetrovichIndicationCache(),
+        PetrovichWheelCache(),
+        ptt_cache=ptt,
+        spu8_cache=spu8,
+        radio_cache=radio,
+        port=0,
+    )
+    api = TelemetryAPIServer(
+        TelemetryCache(),
+        host="127.0.0.1",
+        port=0,
+        ptt_cache=ptt,
+        spu8_cache=spu8,
+        radio_cache=radio,
+    )
+    played: list[bytes] = []
+
+    class Player:
+        def play(self, path: str) -> None:
+            played.append(Path(path).read_bytes())
+
+        def stop(self) -> None:
+            pass
+
+    sender = AudioPlaybackSender(
+        player=Player(),
+        gate_state=lambda: intercom_gate_state(ptt.latest(), spu8),
+        radio_gate_state=lambda hz: radio.gate_state(hz, ptt.latest()),
+    )
+    collector.open()
+    api.open()
+    assert collector._socket is not None
+    port = collector._socket.getsockname()[1]
+    collector_thread = threading.Thread(target=collector.serve_forever, daemon=True)
+    api_thread = threading.Thread(target=api.serve_forever, daemon=True)
+    collector_thread.start()
+    api_thread.start()
+
+    def read(path: str) -> object:
+        request = f"http://127.0.0.1:{api.port}{path}"
+        with urllib.request.urlopen(request, timeout=2) as response:
+            return json.loads(response.read())
+
+    def trigger_is(intercom: bool, radio_down: bool) -> bool:
+        sample = read("/ptt/state")
+        return isinstance(sample, dict) and (sample["intercom"], sample["radio"]) == (
+            intercom,
+            radio_down,
+        )
+
+    def has_simulated_flight() -> bool:
+        state = read("/radio/state")
+        return isinstance(state, dict) and state["transmit"] is not None
+
+    version = json.dumps({"export_version": EXPECTED_EXPORT_VERSION}).encode() + b"\n"
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as export:
+            export.sendall(version)
+            export.sendall(b'{"t":1,"ptt":0,"ptt_op":0,"ptt_aircraft":"Mi-8MT"}\n')
+            _wait_for(lambda: trigger_is(False, False))
+            state = read("/radio/state")
+            assert isinstance(state, dict)
+            tx, rx = state["transmit"], state["receive"]
+            assert tx["radio"] == "Mi-8MT simulated flight"
+            frequency_hz = tx["frequency_hz"]
+            assert rx == {**tx, "gain": 1.0}
+            assert read("/spu8/state") is None
+
+            sender.open()
+            try:
+                sender.play_audio(b"crew reply", False)
+                sender.play_audio(b"flight reply", False, frequency_hz=frequency_hz)
+                sender.play_audio(
+                    b"other channel", False, frequency_hz=frequency_hz + 2_000
+                )
+            finally:
+                sender.close()
+            assert played == [b"crew reply", b"flight reply"]
+
+            export.sendall(b'{"t":2,"ptt":0.5,"ptt_op":0,"ptt_aircraft":"Mi-8MT"}\n')
+            _wait_for(lambda: trigger_is(True, False))
+            export.sendall(b'{"t":3,"ptt":0,"ptt_op":1,"ptt_aircraft":"Mi-8MT"}\n')
+            _wait_for(lambda: trigger_is(False, True))
+            export.sendall(b'{"ptt":null,"ptt_aircraft":"Mi-8MT"}\n')
+            _wait_for(lambda: read("/ptt/state") is None)
+            assert not has_simulated_flight()
+            assert not intercom_gate_state(ptt.latest(), spu8).gate_open
+            export.sendall(b'{"t":4,"ptt":0,"ptt_op":1,"ptt_aircraft":"Mi-8MT"}\n')
+            _wait_for(lambda: trigger_is(False, True))
+        _wait_for(lambda: read("/ptt/state") is None)
+        assert not has_simulated_flight()
+        assert not radio.gate_state(frequency_hz, ptt.latest()).gate_open
+
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as export:
+            export.sendall(version + b'{"t":1,"ptt":0.5}\n')
+            _wait_for(lambda: trigger_is(False, False))
+            export.sendall(b'{"t":1,"net1":1,"ics_power":1,"vol":0.5}\n')
+            _wait_for(lambda: trigger_is(True, False))
+            assert intercom_gate_state(ptt.latest(), spu8) == (True, 0.5)
+            assert not has_simulated_flight()
+            export.sendall(version)
+            _wait_for(lambda: read("/ptt/state") is None)
+            assert read("/spu8/state") is None
+    finally:
+        collector.close()
+        api.close()
+        collector_thread.join(2)
+        api_thread.join(2)
