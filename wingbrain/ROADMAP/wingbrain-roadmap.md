@@ -9,6 +9,7 @@
 
 - [WB-B11](WB-B11.md) — Wingbrain formation flight
 - [WB-B13](WB-B13.md) — Select Wingbrain weapons by target type
+- [WB-B16](WB-B16.md) — Read Wingbrain contact belief in Lua rules
 
 ## Deferred
 
