@@ -108,7 +108,7 @@ def test_goal_watch_asks_for_recovery_speed_once(
     said: list[str] = []
     calls: list[object] = []
     monkeypatch.setattr(tool, "latest", lambda: _row(**over))
-    monkeypatch.setattr(tool, "say", lambda text, *_: said.append(text))
+    monkeypatch.setattr(tool, "send", lambda text, *_: said.append(text))
     monkeypatch.setattr(tool, "_call", lambda *a: calls.append(a))
     with tool.GoalWatch(300.0) as watch:
         time.sleep(0.6)
@@ -140,7 +140,7 @@ def test_brisk_watch_keeps_the_speed_flown(
     tool._set_gazelle()
     said: list[str] = []
     monkeypatch.setattr(tool, "latest", lambda: _row(**{"m_alt": 500.0, **over}))
-    monkeypatch.setattr(tool, "say", lambda text, *_: said.append(text))
+    monkeypatch.setattr(tool, "send", lambda text, *_: said.append(text))
     with tool.GoalWatch(300.0, _row(m_alt=500.0)):
         time.sleep(0.4)
     assert said == expected
@@ -160,7 +160,7 @@ def test_brisk_trip_asks_for_recovery_when_the_next_read_fails(
         return rows.pop()
 
     monkeypatch.setattr(tool, "latest", latest)
-    monkeypatch.setattr(tool, "say", lambda text, *_: said.append(text))
+    monkeypatch.setattr(tool, "send", lambda text, *_: said.append(text))
     with tool.GoalWatch(300.0, _row(m_alt=500.0)):
         time.sleep(0.4)
     assert said == ["speed eight zero"]
@@ -238,6 +238,19 @@ def test_a_late_answer_ends_a_call_as_unreachable(
     monkeypatch.setattr("urllib.request.urlopen", late)
     with pytest.raises(SystemExit, match="cannot reach"):
         ft._call("http://collector/debug/trace")
+
+
+def test_the_recovery_order_waits_for_no_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    urls: list[str] = []
+
+    def call(url: str, *_: object, **__: object) -> Any:
+        urls.append(url)
+        return {"token": "set_speed"}
+
+    monkeypatch.setenv("AUDIO_ADAPTER_IP", "127.0.0.1")
+    monkeypatch.setattr(ft, "_call", call)
+    ft.GoalWatch(0.0)._on_trip({"vg": 10.0})
+    assert [u.rsplit("/", 1)[1] for u in urls] == ["say"]
 
 
 def test_a_late_recovery_order_says_to_take_the_controls(

@@ -43,11 +43,11 @@ Bold: strict xfails, 3.1 m under the slow start (3 allowed) and under 45 m.
 
 **Accepted limits** (strict xfails):
 
-- **Hover at 93 % (U17):** 20 % leaves 4.2 m, 30 % reaches him (-5.1 m). No start
-  there toward ground over 10 % within 300 m.
+- **Hover at 93 % (U17):** 20 % leaves 4.2 m, 30 % reaches him (-5.1 m), and 10 % from
+  10 to 35 m (R4). Over 92.5 % no start toward rising ground within 300 m.
 - 30 m ridge at 92 %: 5.1 m, 7.5 without the start.
 
-**Cost:** a climb from 15 m over flat ground reaches 60 km/h up to 2.2 s later.
+**Cost:** climbing from 15 m, 60 km/h up to 2.2 s later.
 
 **Seen:** holding 100 km/h up 15 to 20 %, torque ripples by 1.5 %; not new.
 

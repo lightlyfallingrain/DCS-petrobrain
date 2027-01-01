@@ -403,22 +403,31 @@ def said_count() -> int:
 _say_lock = threading.Lock()
 
 
+def send(
+    text: str, token: str | None = None, check: Callable[[], None] | None = None
+) -> dict[str, Any]:
+    """Through the voice matcher, nothing read before it. `check` runs under the
+    send lock, so once a watch has tripped nothing is sent after its recovery
+    speed."""
+    with _say_lock:
+        if check is not None:
+            check()
+        res: dict[str, Any] = _call(f"{_adapter()}/debug/say", {"text": text})
+    if token is not None and res.get("token") != token:
+        raise Aborted(f"{text!r} matched {res.get('token')!r}, not {token!r}")
+    return res
+
+
 def say(
     text: str,
     token: str | None = None,
     slot: tuple[str, float] | None = None,
     check: Callable[[], None] | None = None,
 ) -> list[str]:
-    """Through the voice matcher; checks the token and slot, then returns his
-    readback (new said lines within 4 s). `check` runs under the send lock, so
-    once a watch has tripped nothing is sent after its recovery speed."""
+    """`send`, checks the token and slot, then returns his readback (new said
+    lines within 4 s)."""
     n0 = said_count()
-    with _say_lock:
-        if check is not None:
-            check()
-        res = _call(f"{_adapter()}/debug/say", {"text": text})
-    if token is not None and res.get("token") != token:
-        raise Aborted(f"{text!r} matched {res.get('token')!r}, not {token!r}")
+    res = send(text, token, check)
     if slot is not None:
         got = (res.get("slots") or {}).get(slot[0])
         if not isinstance(got, (int, float)) or abs(float(got) - slot[1]) > 0.5:
@@ -684,7 +693,7 @@ class GoalWatch(Guard):
             kmh = max(BRISK_RECOVERY_MIN_KMH, round(flown / 10.0) * 10)
         print(f"!!! {self.tripped} -- asking for {kmh} km/h", flush=True)
         try:
-            say(f"speed {digits(kmh)}", "set_speed")
+            send(f"speed {digits(kmh)}", "set_speed")
         except (Aborted, SystemExit) as exc:
             print(f"!!! NOT SENT ({exc}): take the controls", flush=True)
 

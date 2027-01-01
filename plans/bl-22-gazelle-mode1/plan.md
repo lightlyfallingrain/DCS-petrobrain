@@ -62,9 +62,9 @@ know before trying; gaining speed is what frees the climb, and it is enough at 9
 
 **Accepted limits, until a later increment:**
 
-- **A hover needing 93 % or more:** no hang, but a 30 % rise from 60 m still reaches him (-5.1 m),
-  and 20 % leaves 4.2 m. Restriction: at that weight no start toward ground steeper than 10 %
-  within 300 m. (Over 93.5 % he does not start at all.)
+- **A hover needing 93 % or more:** a 30 % rise from 60 m still reaches him (-5.1 m), and from
+  10 to 35 m ahead even 10 % does (R4): he hangs near 9 km/h, under the 11 km/h at which ground is
+  read. Restriction: over 92.5 % no start toward any rising ground within 300 m. (Over 93.5 % he does not start at all.)
 - **The 30 m ridge at 92 %:** 5.1 m against 7.5 without the start. A crest between the grid's 200 m
   rows costs half the height either way; older, the Mi-8's entry (U16) covers the same ground code.
 
