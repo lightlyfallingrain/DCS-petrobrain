@@ -9,7 +9,7 @@ DCS World video game add-on: the simulated SA342 Gazelle; no real hardware. Inpu
 Petrovich flies the Gazelle, PA off, from the hover to 150 km/h. Mi-24P and Mi-8 fly
 bit-identically: every addition is an optional `one_law` key. Out of scope: E9, seats, engine failure.
 
-**This increment (review R6):** taken or blown above his stall line he must slow into his envelope by
+**This increment (review R6; deferred by the user until flights show the need):** taken or blown above his stall line he must slow into his envelope by
 himself and hold height meanwhile.
 
 ## Built and flown (details: `implementation.md`, the research notes)
