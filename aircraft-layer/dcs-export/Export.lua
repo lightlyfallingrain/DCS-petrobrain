@@ -104,7 +104,7 @@ creating/deleting the flag file.
 -- indefinitely (once, a sortie's data was traced for an hour to a bug
 -- already fixed in the repository, because nothing recorded which version
 -- of this file had produced it).
-local EXPORT_SCRIPT_VERSION = "2027-01-01"
+local EXPORT_SCRIPT_VERSION = "2027-01-01.1"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 
@@ -315,7 +315,7 @@ function LuaExportAfterNextFrame()
     -- open -- and the front of an utterance is where the verb is ("SCAN
     -- east", "WATCH nearest"). So this reads every frame and sends only on
     -- change: a real trigger produces two lines per press, not a stream.
-    call_if(ptt_ics, "push_ptt_state", t)
+    call_if(ptt_ics, "push_ptt_state", t, call_if(aircraft, "type_name"), core.wall_time)
     -- Same "every frame, send only on change" reasoning as push_ptt_state
     -- immediately above.
     call_if(ptt_ics, "push_spu8_state", t)

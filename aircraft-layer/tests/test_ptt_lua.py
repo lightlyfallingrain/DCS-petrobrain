@@ -35,13 +35,19 @@ def _run_ptt_frames(frames: list[str], aircraft: str = "Mi-24P") -> list[str | N
 
     profile = _PETROBRAIN_DIR / "profiles" / f"{aircraft.lower()}.lua"
     pilot_arg, operator_arg = (182, 225) if aircraft == "Mi-8MT" else (738, 856)
-    preamble = f"""lfs = {{ writedir = function() return "" end }}
+    gazelle = aircraft.startswith("SA342")
+    config = "nil" if gazelle else f"dofile({json.dumps(str(profile))})"
+    preamble = f"""lfs = {{ writedir = function() return "C:/example/Saved Games/DCS.openbeta/" end }}
 package.preload["socket.core"] = function() return {{}} end
 dofile({json.dumps(str(_CORE_LUA))})
 local ptt = dofile({json.dumps(str(_PTT_ICS_LUA))})
-ptt.configure(dofile({json.dumps(str(profile))}))
+ptt.configure({config})
 local self_data = {{ Name = {json.dumps(aircraft)} }}
 function LoGetSelfData() return self_data end
+local seat = 0
+local wall = 0
+function LoGetPlayerSeat() return seat end
+local function wall_time() return wall end
 
 local sent_lines = {{}}
 local function connect()
@@ -75,7 +81,10 @@ end
     lines = [preamble]
     lines.append("local out = {}")
     for frame in frames:
-        lines.append(f"local before = #sent_lines\n{frame}\nptt.push_ptt_state(1.5)")
+        lines.append(
+            f"local before = #sent_lines\n{frame}\n"
+            f"ptt.push_ptt_state(1.5, {json.dumps(aircraft)}, wall_time)"
+        )
         lines.append(
             "if #sent_lines > before then\n"
             "    table.insert(out, (sent_lines[#sent_lines]:gsub('\\n$', '')))\n"
@@ -183,3 +192,41 @@ def test_mi8_resends_stationary_snapshot_on_reconnect() -> None:
     )
     assert first == fresh
     assert first is not None and duplicate is None
+
+
+@pytest.mark.parametrize("aircraft", ["SA342M", "SA342L", "SA342Minigun"])
+def test_gazelle_uses_native_seat_and_wall_heartbeat(aircraft: str) -> None:
+    raw = _run_ptt_frames(
+        [
+            "",
+            "wall = 0.1",
+            "wall = 0.3",
+            "seat = 1",
+            "seat = 2",
+            "",
+            "seat = 0",
+            "client = nil",
+            "connect(); ptt.force_resend()",
+            "self_data = nil",
+        ],
+        aircraft=aircraft,
+    )
+    observations = [json.loads(line) if line is not None else None for line in raw]
+    expected = {
+        "gazelle_seat": 0,
+        "gazelle_aircraft": aircraft,
+        "saved_profile": "DCS.openbeta",
+        "t": 1.5,
+    }
+    assert observations == [
+        expected,
+        None,
+        expected,
+        {**expected, "gazelle_seat": 1},
+        {"gazelle_seat": None},
+        None,
+        expected,
+        None,
+        expected,
+        {"gazelle_seat": None},
+    ]

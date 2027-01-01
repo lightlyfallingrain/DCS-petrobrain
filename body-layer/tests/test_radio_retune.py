@@ -14,6 +14,7 @@ from test_radio_replies import _session
 from test_wingbrain_lifecycle import FakeFeeds
 from test_wingbrain_radio import Radio, _manager, _rules
 
+from aircraft_client import AircraftLayerClient
 from belief.briefing import BriefingState
 from rules.engine import run_rule
 from rules.loader import DEFAULT_RULES_DIR
@@ -656,14 +657,19 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
             serving.join()
 
 
-def test_mi8_registered_flight_can_hear_check_in_and_send_a_reply(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "route_label", ["Mi-8MT simulated flight", "SA342 simulated flight"]
+)
+def test_simulated_flight_can_hear_check_in_and_send_a_reply(
+    monkeypatch, route_label
+) -> None:
     monkeypatch.syspath_prepend(
         str(Path(__file__).resolve().parents[2] / "radio" / "src")
     )
     radio_module = import_module("flight_radio.service")
     http = import_module("flight_radio.__main__")
     channel_hz = 1_000_000
-    transmit = {"radio": "Mi-8MT simulated flight", "frequency_hz": channel_hz}
+    transmit = {"radio": route_label, "frequency_hz": channel_hz}
     state = {"transmit": transmit, "receive": {**transmit, "gain": 1.0}}
     heard: list[tuple[str, int]] = []
 
@@ -676,7 +682,11 @@ def test_mi8_registered_flight_can_hear_check_in_and_send_a_reply(monkeypatch) -
         serving = threading.Thread(target=server.serve_forever)
         serving.start()
         client = RadioClient(f"http://127.0.0.1:{server.server_port}")
-        worker = RadioWorker(client, read_simulated_frequency=lambda: channel_hz)
+        monkeypatch.setattr(AircraftLayerClient, "_get_json", lambda self, path: state)
+        aircraft = AircraftLayerClient("http://127.0.0.1")
+        worker = RadioWorker(
+            client, read_simulated_frequency=aircraft.get_simulated_flight_frequency_hz
+        )
         worker.open()
         received = []
 

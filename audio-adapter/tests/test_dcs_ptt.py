@@ -218,3 +218,53 @@ def test_an_unreachable_collector_raises_rather_than_reading_released() -> None:
     ptt = DcsPTT("http://127.0.0.1:1", timeout_s=0.5)
     with pytest.raises(PTTError):
         ptt.is_down()
+
+
+def _gazelle(capture_id: str, channel: str | None = None) -> dict[str, object]:
+    return {
+        "capture_id": capture_id,
+        "intercom": channel == "ics",
+        "radio": channel == "radio",
+    }
+
+
+@pytest.mark.parametrize(
+    "interruption",
+    [None, _gazelle("new"), _gazelle("new", "radio"), _gazelle("old", "radio")],
+    ids=["no-seat", "focus-loss", "new-seat-already-held", "switch-between-polls"],
+)
+def test_gazelle_interruption_discards_whole_clip_and_next_call_routes(
+    collector: tuple[str, _State], interruption: dict[str, object] | None
+) -> None:
+    from test_capture_loop import FakeRecorder, FakeSink
+
+    from audio_capture import ClipGate
+    from capture_loop import CaptureLoop
+
+    url, state = collector
+    ptt = DcsPTT(url)
+    recorder, sink = FakeRecorder(), FakeSink()
+    tails: list[float] = []
+    loop = CaptureLoop(
+        ptt=ptt,
+        recorder=recorder,
+        gate=ClipGate(),
+        sink=sink,
+        sleep=tails.append,
+        channel_of=ptt.take_channel,
+        discard_if=ptt.take_interruption,
+    )
+    state.payload = _gazelle("old", "ics")
+    assert loop.tick()[0].kind == "press"
+    state.payload = interruption
+    assert loop.tick()[0].kind == "dropped"
+    assert recorder.stops == 1 and not loop.recording and not tails and not sink.sent
+    assert loop.tick() == []
+
+    state.payload = _gazelle("new")
+    assert loop.tick() == []
+    state.payload = _gazelle("new", "radio")
+    assert loop.tick()[0].kind == "press"
+    state.payload = _gazelle("new")
+    assert loop.tick()[0].kind == "sent"
+    assert sink.channels == ["radio"]

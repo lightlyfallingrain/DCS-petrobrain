@@ -105,6 +105,7 @@ class CaptureLoop:
         tail_s: float = DEFAULT_TAIL_S,
         sleep: Callable[[float], None] = time.sleep,
         channel_of: Callable[[], str] | None = None,
+        discard_if: Callable[[], bool] | None = None,
         max_hold_s: float = DEFAULT_MAX_CLIP_S + 3.0,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -122,6 +123,7 @@ class CaptureLoop:
         # the protocol for one implementation would make both carry a method
         # that always answers "ics".
         self._channel_of = channel_of
+        self._discard_if = discard_if
         # The guard for a release that never arrives (user).
         # sox stops itself at `max_clip_s` via its own `trim`, so the audio
         # device is never held open forever -- but this loop would still
@@ -146,6 +148,13 @@ class CaptureLoop:
         back as `error` events, so one bad clip costs one command."""
         events: list[CaptureEvent] = []
         down = self._ptt.is_down()
+        if self._discard_if is not None and self._discard_if():
+            if self._recording:
+                self.shutdown()
+                return [
+                    CaptureEvent("dropped", "talk control changed during recording")
+                ]
+            return []
 
         if down and not self._recording:
             try:

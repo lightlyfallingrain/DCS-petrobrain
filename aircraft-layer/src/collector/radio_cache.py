@@ -4,12 +4,12 @@ from dataclasses import dataclass, field
 from time import time
 
 from collector.cache import Spu8GateState
-from schema.ptt import PttSample
+from schema.ptt import GazellePttSample, PttObservation, PttSample
 from schema.radio import RadioPath, RadioReceivePath, RadioState
 
 # A software-only address below the cockpit radio bands. Identical routing
 # and playback frequency matching apply to this path and to cockpit radios.
-_MI8_FLIGHT_HZ = 1_000_000
+_SIMULATED_FLIGHT_HZ = 1_000_000
 _MI8_FLIGHT_RADIO = "Mi-8MT simulated flight"
 
 
@@ -20,12 +20,17 @@ class RadioSnapshot:
     bootstrap_after: float | None = None
 
 
-_MI8_FLIGHT_SNAPSHOT = RadioSnapshot(
-    RadioState(
-        RadioPath(_MI8_FLIGHT_RADIO, _MI8_FLIGHT_HZ),
-        RadioReceivePath(_MI8_FLIGHT_RADIO, _MI8_FLIGHT_HZ, 1.0),
+def _simulated_flight_snapshot(label: str) -> RadioSnapshot:
+    return RadioSnapshot(
+        RadioState(
+            RadioPath(label, _SIMULATED_FLIGHT_HZ),
+            RadioReceivePath(label, _SIMULATED_FLIGHT_HZ, 1.0),
+        )
     )
-)
+
+
+_MI8_FLIGHT_SNAPSHOT = _simulated_flight_snapshot(_MI8_FLIGHT_RADIO)
+_GAZELLE_FLIGHT_SNAPSHOT = _simulated_flight_snapshot("SA342 simulated flight")
 
 
 class RadioCache:
@@ -46,13 +51,15 @@ class RadioCache:
         self._disconnect_at = time()
         self.snapshot = RadioSnapshot()
 
-    def effective_snapshot(self, trigger: PttSample | None) -> RadioSnapshot:
-        if trigger is not None and trigger.aircraft == "Mi-8MT":
+    def effective_snapshot(self, trigger: PttObservation | None) -> RadioSnapshot:
+        if isinstance(trigger, GazellePttSample):
+            return _GAZELLE_FLIGHT_SNAPSHOT
+        if isinstance(trigger, PttSample) and trigger.aircraft == "Mi-8MT":
             return _MI8_FLIGHT_SNAPSHOT
         return self.snapshot
 
     def gate_state(
-        self, frequency_hz: int, trigger: PttSample | None = None
+        self, frequency_hz: int, trigger: PttObservation | None = None
     ) -> Spu8GateState:
         path = self.effective_snapshot(trigger).state.receive
         if path is None or abs(path.frequency_hz - frequency_hz) > 1_000:
