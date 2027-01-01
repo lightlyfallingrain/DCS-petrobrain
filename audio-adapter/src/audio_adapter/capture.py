@@ -18,8 +18,12 @@ control is held, gates the clip, and POSTs it to a running adapter's
   device id and the button number -- and note it numbers from 0 while
   DCS's binding UI numbers from 1, so the probe's button 7 is DCS's
   "JOY_BTN8".
-- `--ptt dcs`: the real Mi-24P intercom trigger, arg 738, read from the
-  collector's `GET /ptt/state` (`--collector-url`).
+- `--ptt dcs` reads the aircraft's intercom and radio controls from the
+  collector's `GET /ptt/state` (`--collector-url`). Use intercom for the
+  crew and radio for the simulated flight. In the Gazelle, bind the VOIP
+  controls to plain joystick buttons 1–32 in the DCS Pilot and Copilot
+  profiles. The collector uses the active seat's saved assignments.
+  Restart Petrobrain after rebinding.
 
     # Mac, everything local: adapter in one terminal, capture in another
     PYTHONPATH=src .venv/bin/python -m audio_adapter --whisper-model <model.bin>
@@ -92,8 +96,8 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("key", "joystick", "dcs"),
         default="key",
         help=(
-            "talk control: a keypress (dev), a joystick button (Windows), "
-            "or the aircraft's own intercom trigger (needs a running collector)"
+            "select a development keypress, a Windows joystick button, "
+            "or DCS intercom and simulated flight radio via the collector"
         ),
     )
     parser.add_argument(
