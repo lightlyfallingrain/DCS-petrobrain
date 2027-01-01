@@ -185,13 +185,16 @@ def test_lua_contact_scope_and_current_mission_gate(tmp_path: Path) -> None:
         local function available(number)
           return wingman.get_contacts(number).selected_targets ~= nil
         end
+        -- An unknown trigger errors even when the query produces no radio recipients.
         when.speech("wingman_set_target", {"set target"}, "wingman", function()
           if not available(nil) or not available(2) or available(3) then
-            say(nil)
+            trigger.fire("wrong-actor-contact-read")
           end
         end)
         when.speech("contact_query", {"contact query"}, "wingman", function()
-          if available(nil) or available(2) or available(3) then say(nil) end
+          if available(nil) or available(2) or available(3) then
+            trigger.fire("recipient-only-contact-read")
+          end
         end)
         when.trigger("wingman-start", "wingman", function()
           if available(nil) and available(2) and not available(3) then say("own") end
@@ -224,10 +227,10 @@ def test_lua_contact_scope_and_current_mission_gate(tmp_path: Path) -> None:
     assert crew_read() == ["crew"]
     assert not radio.command(
         "set target", "wingman_set_target", False, None, frozenset({2})
-    )
+    ), "actor-scoped radio rule failed"
     assert not radio.command(
         "contact query", "contact_query", False, None, frozenset({2, 3})
-    )
+    ), "recipient-only radio rule failed"
     assert spoken[-1][1].endswith("own")
     assert len(spoken) == 1
     assert flight.ctx.wingman_scope.addressed == []
