@@ -25,7 +25,7 @@ No owner question remains at goal level. Next, establish saved binding and activ
 **Goal Aligner · ALIGNED · 2bf207595a8bd1064e17fed93428a1c5e48934a9**
 
 - **E1** The native seat observation follows the occupied station independently of camera movement. Normal startup uses the active DCS profile and existing `--ptt dcs` launch. A custom root can be specified locally. The saved plain-button scope and rejection of ambiguous devices limit unintended transmission. See [investigator evidence](investigator.md).
-- **E1** Focus, device or seat loss must discard an interrupted clip even if capture misses the release between polls. Check this through the real capture loop, including loss of the Gazelle sample, followed by a fresh call on the opposite channel. The existing radio latch can otherwise misaddress intercom speech. Require neutral before rearming interrupted buttons.
+- **E1** Focus, device or seat loss must discard an interrupted clip even if capture misses the release between polls. Check this through the real capture loop, including loss of the Gazelle sample, followed by a fresh call on the opposite channel. If the two independent buttons switch between polls, discard the interrupted clip. A held intercom clip must never become a radio transmission. Require neutral before rearming interrupted buttons.
 - **E1/E2** Receiving calls before a press, preserving reception independently of focus and joystick availability, and using the existing simulated flight exchange satisfy the inferred two-way goals. Verify Mi-8 and Mi-24P releases retain their existing handling.
 - Native Windows device matching, foreground recognition in VR, actual saved signatures, pause behavior and audible DCS conversation remain unverified.
 
