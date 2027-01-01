@@ -11,6 +11,7 @@ round for `review.md` on `edb6ae224`.
 | U3 torque to the lamp | Line built; values stage 2 |
 | U6 one model for three variants | Key map both layers; "no fallback" test covers every `flight_mode1` type |
 | U8 | Open. `ap_restore_may_start(cause, t)` is the only condition on the start; never asked for `handback_pa` |
+| U1, U4, U5, U7 | Not stage 1 |
 | R1 | A goal accepted in "taking" is flown and shown: heading, turn, break, height, speed |
 | R2 | Link loss ends "taking" and restores the PA |
 | R3 | 0.5 s and 5 frames that advanced, at the take and in flight |

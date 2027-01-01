@@ -416,22 +416,22 @@ end
 -- elsewhere, and nothing of this step runs. He never writes an axis while
 -- the switch reads on.
 local AP_MASTER = nil
--- - `wait_s`, `wait_frames`: a switch still not off after both has failed:
---   a take is refused, a flying Petrovich hands back. Frames count too, for
---   one long frame gives the switch no chance to move.
+-- - `wait_s`: a switch still not off after this long has failed: a take is
+--   refused, a flying Petrovich hands back. One frame counts for at most
+--   `wait_frame_s`, for a long frame gives the switch no chance to move.
 -- - `late_s`: a take not through this long after its request's own `until`
 --   is refused, because body-layer says "Unable" soon after
 --   (`HANDOVER_ACK_TIMEOUT_S`; `test_flight_authority.py` pins the margin).
 -- - `rewrite_s`: a switch that does not follow is written again this often.
 -- - `restore_s`: the restore ends this long after its first write.
 local AP_TIMES = {
-    wait_s = 0.5, wait_frames = 5, late_s = 0.25, rewrite_s = 1.0, restore_s = 3.0,
+    wait_s = 0.5, wait_frame_s = 0.1, late_s = 0.25, rewrite_s = 1.0, restore_s = 3.0,
 }
 
 -- `was_on`: it was on at this take, so a hand-back owes the restore.
--- `wait_t`, `wait_n`, `wait_last_t`: when the present wait for "off" began,
--- the frames that advanced since, and the last of them. `until_t`: the take
--- request's deadline. `off_t`: the last write off that has not shown yet.
+-- `wait_t`, `waited_s`: the last frame of the present wait for "off" and the
+-- time it has counted. `until_t`: the take request's deadline. `off_t`: the
+-- last write off that has not shown yet.
 -- `restore`: the restore owed or running, `{ cause, first_t, last_t }`.
 local fc_ap = {}
 
@@ -459,14 +459,15 @@ local function ap_switch_off(t)
 end
 
 -- Called on every frame the switch does not read off: whether it has had its
--- time. A paused frame (the same `t`) does not count.
+-- time. A paused frame (the same `t`) adds nothing.
 local function ap_waited(t)
     if fc_ap.wait_t == nil then
-        fc_ap.wait_t, fc_ap.wait_n, fc_ap.wait_last_t = t, 0, t
-    elseif t > fc_ap.wait_last_t then
-        fc_ap.wait_n, fc_ap.wait_last_t = fc_ap.wait_n + 1, t
+        fc_ap.waited_s = 0.0
+    else
+        fc_ap.waited_s = fc_ap.waited_s + math.min(t - fc_ap.wait_t, AP_TIMES.wait_frame_s)
     end
-    return fc_ap.wait_n >= AP_TIMES.wait_frames and t - fc_ap.wait_t >= AP_TIMES.wait_s
+    fc_ap.wait_t = t
+    return fc_ap.waited_s >= AP_TIMES.wait_s - 1e-6
 end
 
 -- Called every frame of a take before any control is captured: "ready" once
@@ -2843,7 +2844,7 @@ local function request_take(seq, t, until_t)
         return { refused = "precondition" }
     end
     fc_mode = "taking"
-    fc_ap.until_t = until_t
+    fc_ap.until_t, fc_ap.wait_t = until_t, nil
     fc_pending_take_seq = seq
     fc_take_origin = "voice"
     return "pending"
@@ -3455,9 +3456,13 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- the just-seeded rate override above).
         if type(desired_at_take) == "table" then
             fc_applied_stamp_hdg = desired_at_take.stamp_hdg
-            -- A turn or a break given during a voice take is not in the
-            -- seed: the next frame applies it like any other.
-            if fc_take_origin ~= "unpark" and (desired_at_take.hdg_mode ~= "heading"
+            -- A turn or a break given since a voice take was asked for is
+            -- not in the seed: the next frame applies it like any other.
+            -- One from before (a release and a take within one frame leave
+            -- the old goals standing) stays as applied.
+            if fc_take_origin ~= "unpark" and fc_take_seq ~= nil
+                and desired_at_take.stamp_hdg ~= nil and desired_at_take.stamp_hdg > fc_take_seq
+                and (desired_at_take.hdg_mode ~= "heading"
                 or desired_at_take.turn_rate_deg_s ~= nil)
             then
                 fc_applied_stamp_hdg = nil
@@ -4240,6 +4245,8 @@ M.reset = reset
 M.mode_info = function()
     return {
         mode = fc_mode,
+        -- The first request of a take still waiting.
+        pending_take_seq = fc_pending_take_seq,
         release_reason = fc_release_reason,
         refuse_cause = fc_refuse_cause,
     }

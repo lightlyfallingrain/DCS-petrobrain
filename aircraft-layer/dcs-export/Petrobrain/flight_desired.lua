@@ -246,21 +246,31 @@ local function clear_hover(cause)
     fd_hover.stamp_h, fd_hover.stamp_v = nil, nil
 end
 
-local function clear_desired()
-    desired.hdg_mode = nil
-    desired.heading_deg = nil
-    desired.turn_dir = nil
-    desired.turn_rate_deg_s = nil
-    desired.turn_style = "normal"
-    desired.bank_hold_deg = nil
-    desired.alt_m = nil
-    desired.alt_ref = nil
-    desired.ias_kmh = nil
+-- With `after_seq`, a part stamped after it stays.
+local function clear_desired(after_seq)
+    local function stays(stamp)
+        return after_seq ~= nil and stamp ~= nil and stamp > after_seq
+    end
+    if not stays(fd_stamp_hdg) then
+        desired.hdg_mode = nil
+        desired.heading_deg = nil
+        desired.turn_dir = nil
+        desired.turn_rate_deg_s = nil
+        desired.turn_style = "normal"
+        desired.bank_hold_deg = nil
+        fd_stamp_hdg = nil
+    end
+    if not stays(fd_stamp_alt) then
+        desired.alt_m = nil
+        desired.alt_ref = nil
+        fd_stamp_alt = nil
+    end
+    if not stays(fd_stamp_spd) then
+        desired.ias_kmh = nil
+        fd_stamp_spd = nil
+    end
     desired.manoeuvre = "none"
     desired.manoeuvre_seq = 0
-    fd_stamp_hdg = nil
-    fd_stamp_alt = nil
-    fd_stamp_spd = nil
     clear_hover(nil)
 end
 
@@ -523,9 +533,12 @@ local function tick(t)
         -- A hover goal is mode 1's own and ends with any change of mode.
         clear_hover("mode")
 
-        if new_mode == "off" or new_mode == "taking" then
-            -- "taking" too: every stamp seen at its end is a goal of its own.
+        if new_mode == "off" then
             clear_desired()
+        elseif new_mode == "taking" then
+            -- Every stamp seen at its end is then a goal given since the
+            -- take was asked for.
+            clear_desired(flight_control.mode_info().pending_take_seq)
         elseif new_mode == "m1" then
             if prev_mode == "m2" then
                 -- carry, section 2's rule underneath (C1) -- `desired`
