@@ -9,7 +9,6 @@
 
 - [WB-B11](WB-B11.md) — Wingbrain formation flight
 - [WB-B13](WB-B13.md) — Select Wingbrain weapons by target type
-- [WB-B16](WB-B16.md) — Read Wingbrain contact belief in Lua rules
 
 ## Deferred
 
@@ -40,3 +39,4 @@
 - [WB-B12](WB-B12.md) — Visual contact and rejoin for Wingbrain formation flight
 - [WB-B14](WB-B14.md) — Wingbrain optics use
 - [WB-B15](WB-B15.md) — Send a mark to Wingbrain
+- [WB-B16](WB-B16.md) — Read Wingbrain contact belief in Lua rules

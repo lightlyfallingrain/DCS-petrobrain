@@ -1,6 +1,6 @@
 # WB-B16 — Read Wingbrain contact belief in Lua rules
 
-- [ ] **WB-B16 — Expose each Wingbrain's selected contacts and nearby believed groups to Lua rules.**
+- [x] **WB-B16 — Expose each Wingbrain's selected contacts and nearby believed groups to Lua rules.**
 
 The read-only query returns applied selections, their resolved group members, and groups with a resolved member within 5 km horizontally of the queried Wingbrain. A single resolved unit appears as a group of one.
 
