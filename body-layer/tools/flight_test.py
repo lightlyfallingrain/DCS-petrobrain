@@ -181,12 +181,9 @@ def _newest_rows() -> list[dict[str, Any]]:
     for _ in range(READ_TRIES - 1):
         try:
             return _read_newest()
-        except (SystemExit, TimeoutError):
+        except SystemExit:
             continue
-    try:
-        return _read_newest()
-    except TimeoutError as exc:
-        raise SystemExit(f"cannot reach the collector: {exc}") from exc
+    return _read_newest()
 
 
 def _read_newest() -> list[dict[str, Any]]:

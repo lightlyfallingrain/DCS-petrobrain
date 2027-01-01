@@ -219,9 +219,7 @@ def test_a_late_read_is_tried_again_quickly(monkeypatch: pytest.MonkeyPatch) -> 
 
     def call(_url: str, _body: object = None, timeout: float = 5.0) -> Any:
         timeouts.append(timeout)
-        if len(timeouts) == 1:
-            raise TimeoutError("timed out")
-        if len(timeouts) == 2:
+        if len(timeouts) < 3:
             raise SystemExit("cannot reach the collector: timed out")
         return {"rows": [{"t": 1.0, "m_ias": 10.0}]}
 
@@ -231,16 +229,28 @@ def test_a_late_read_is_tried_again_quickly(monkeypatch: pytest.MonkeyPatch) -> 
     assert timeouts == [tool.READ_TIMEOUT_S] * 3
 
 
-def test_a_dead_collector_still_ends_the_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    tool = _load()
-
-    def call(_url: str, _body: object = None, timeout: float = 5.0) -> Any:
+def test_a_late_answer_ends_a_call_as_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def late(*_: object, **__: object) -> Any:
         raise TimeoutError("timed out")
 
-    monkeypatch.setattr(tool, "_collector", lambda: "http://collector")
-    monkeypatch.setattr(tool, "_call", call)
-    with pytest.raises(SystemExit):
-        tool.latest()
+    monkeypatch.setattr("urllib.request.urlopen", late)
+    with pytest.raises(SystemExit, match="cannot reach"):
+        ft._call("http://collector/debug/trace")
+
+
+def test_a_late_recovery_order_says_to_take_the_controls(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def late(*_: object, **__: object) -> Any:
+        raise TimeoutError("timed out")
+
+    monkeypatch.setenv("AUDIO_ADAPTER_IP", "127.0.0.1")
+    monkeypatch.setenv("DCS_COLLECTOR_IP", "127.0.0.1")
+    monkeypatch.setattr("urllib.request.urlopen", late)
+    ft.GoalWatch(0.0)._on_trip({"vg": 10.0})
+    assert "take the controls" in capsys.readouterr().out
 
 
 def test_the_gazelle_guard_trips_on_a_fast_rotor() -> None:

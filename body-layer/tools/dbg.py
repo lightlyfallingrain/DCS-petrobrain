@@ -111,6 +111,8 @@ def _call(url: str, body: object = None, timeout: float = 5.0) -> Any:
         sys.exit(f"{exc.code} from {url}: {exc.read().decode('utf-8', 'replace')}")
     except urllib.error.URLError as exc:
         sys.exit(f"cannot reach {url}: {exc.reason}")
+    except TimeoutError as exc:  # urllib leaves a late answer unwrapped
+        sys.exit(f"cannot reach {url}: {exc}")
 
 
 def _print(value: object) -> None:
