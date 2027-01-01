@@ -819,6 +819,16 @@ def test_signal_flare_targets_live_supported_leads_without_replacing_guidance() 
     ]
 
 
+@pytest.mark.parametrize("aircraft", ["Mi-24V", "Mi-8MTV2", "Mi-8MTV-2"])
+def test_signal_flare_capable_ai_variants(aircraft: str) -> None:
+    result = _run(f"""
+        UNITS.Two.getTypeName = function() return "{aircraft}" end
+        send({{ kind = "signal_flare", number = 2, goal_id = 1, color = "yellow" }})
+        frame(1)
+    """)
+    assert len([line for line in result if line.startswith("FLARE")]) == 1
+
+
 def test_signal_flare_ambiguous_presentation_failure_does_not_repeat() -> None:
     lines = _run("""
         local show = SCRIPT.trigger.action.signalFlare

@@ -472,6 +472,7 @@ class Wingbrain:
         lead_ids: frozenset[int] = frozenset(),
         lead_sightline: SightlineGate | None = None,
         flares: tuple[ModeledFlare, ...] = (),
+        flare_visibility_m: float | None = None,
         point_sightline: PointSightlineGate | None = None,
         attitude_rad: tuple[float, float] | None = None,
         detached: bool = False,
@@ -523,6 +524,7 @@ class Wingbrain:
                 lead_ids=lead_ids,
                 lead_sightline=lead_sightline,
                 flares=flares,
+                flare_visibility_m=flare_visibility_m,
                 point_sightline=point_sightline,
             )
             if observations:

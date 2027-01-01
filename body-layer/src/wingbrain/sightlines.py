@@ -90,6 +90,7 @@ class WingmanSightlines:
         self._player_verdicts: dict[int, bool] = {}
         self._player: WorldObjectCandidate | None = None
         self._round = 0
+        self._fog_sample: tuple[float, float] | None = None
 
     def reset(self) -> None:
         self._batch = None
@@ -100,6 +101,13 @@ class WingmanSightlines:
         self._player_verdicts.clear()
         self._player = None
         self._round = 0
+        self._fog_sample = None
+
+    def flare_visibility(self, now_sim: float | None) -> float | None:
+        sample = self._fog_sample
+        if sample is not None and now_sim is not None and _fresh(now_sim, sample[0]):
+            return sample[1]
+        return None
 
     def begin(
         self,
@@ -202,6 +210,12 @@ class WingmanSightlines:
                 and all(answer is None or type(answer) is bool for answer in answers)
             ):
                 self._batch = None
+                visibility = nonnegative_number(reply.get("fog_visibility_m"))
+                self._fog_sample = (
+                    (reply_time, visibility)
+                    if visibility is not None and any(current_requests)
+                    else None
+                )
                 for request, clear in zip(current_requests, answers, strict=True):
                     if (
                         request is not None

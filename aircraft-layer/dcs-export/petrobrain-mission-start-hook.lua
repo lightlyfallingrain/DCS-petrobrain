@@ -330,7 +330,9 @@ if not u or not u:isExist() or not u:inAir() or u:getLife() <= 0 then
 end
 local group = u:getGroup()
 local aircraft = u:getTypeName()
-if not group or group:getID() ~= f.groupId or (aircraft ~= "Mi-24P" and aircraft ~= "Mi-8MT")
+local capable = aircraft == "Mi-24P" or aircraft == "Mi-24V" or aircraft == "Mi-8MT"
+    or aircraft == "Mi-8MTV2" or aircraft == "Mi-8MTV-2"
+if not group or group:getID() ~= f.groupId or not capable
     or (name ~= f.playerName and u:getPlayerName() ~= nil) then
     return "ERR|signal flare unavailable"
 end

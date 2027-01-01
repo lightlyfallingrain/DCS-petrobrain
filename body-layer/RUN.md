@@ -291,6 +291,8 @@ check that one visible signal flare appears at the correct aircraft and
 matches the radio color. Repeat with the player and Three as the
 responding lead. Wingbrain uses a simulated cue to guide the search.
 Wingbrain still needs its own visual identification of the aircraft.
+The modeled cue uses fresh DCS fog visibility when available and a
+conservative visibility limit otherwise.
 
 Say “Three, rendezvous waypoint two” or “Three, rendezvous mark two”
 with the referenced point available. Check the transit and orbit, then

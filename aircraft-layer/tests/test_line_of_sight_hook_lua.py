@@ -490,6 +490,14 @@ for i=1,13 do oversized[i] = rays[1] end
 currentRequest = {op="wingman_sightlines", request_id=3, rays=oversized}
 callbacks.onSimulationFrame()
 assert(envelope.wingman_sightlines == nil and count == 4)
+time = 4
+world.weather = {
+    getFogThickness = function() return 320 end,
+    getFogVisibilityDistance = function() return 930.5 end,
+}
+currentRequest = {op="wingman_sightlines", request_id=4, rays={rays[1]}}
+callbacks.onSimulationFrame()
+assert(envelope.wingman_sightlines == "4|1|930.500" and count == 5)
 """
     script = tmp_path / "wingman_los_harness.lua"
     script.write_text(harness, encoding="utf-8")

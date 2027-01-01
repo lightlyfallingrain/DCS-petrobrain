@@ -1140,6 +1140,15 @@ if wingmanRays ~= nil then
         end
     end
     wingmanPayload = string.format("%.0f", wingmanRayId) .. "|" .. table.concat(answers)
+    -- Weather only narrows the modeled flare observation. Keep geometric
+    -- ray verdicts usable even if the simulator does not answer this query.
+    local ok, thickness, visibility = pcall(function()
+        return world.weather.getFogThickness(), world.weather.getFogVisibilityDistance()
+    end)
+    if ok and type(thickness) == "number" and thickness > 0 and thickness < math.huge
+        and type(visibility) == "number" and visibility >= 0 and visibility <= 2000000 then
+        wingmanPayload = wingmanPayload .. "|" .. string.format("%.3f", visibility)
+    end
 end
 
 return tostring(objectsInBubble) .. "|" .. tostring(objectsInWedge) .. "|"

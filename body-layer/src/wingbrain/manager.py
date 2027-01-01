@@ -909,6 +909,9 @@ class WingbrainManager:
                 if sightlines is not None and self._visual_rejoin
                 else None,
                 flares=flares,
+                flare_visibility_m=sightlines.flare_visibility(world_time)
+                if sightlines is not None and flares
+                else None,
                 point_sightline=partial(sightlines.check_point, brain)
                 if sightlines is not None and flares
                 else None,
@@ -968,9 +971,15 @@ class WingbrainManager:
             or (CONTROLLER == 1 and self._four_ship)
         )
 
-    def _visual_target(self, brain: Wingbrain) -> Goal | None:
+    def _visual_target(
+        self, brain: Wingbrain, *, commanded_rendezvous: bool = False
+    ) -> Goal | None:
         flight = self._formation_flight
-        if flight is None or brain in self._detached or not self._guarded(brain):
+        if (
+            flight is None
+            or (brain in self._detached and not commanded_rendezvous)
+            or not self._guarded(brain)
+        ):
             return None
         assignment = self._formation_assignments.get(brain)
         element = self._element
@@ -1316,7 +1325,7 @@ class WingbrainManager:
         brain = self._for_number(number)
         if brain is None or not self._element_ready((brain,), now_sim):
             return False
-        target = self._visual_target(brain)
+        target = self._visual_target(brain, commanded_rendezvous=action == "rendezvous")
         if target is None:
             return False
         recovery = self._recovery.get(brain)
@@ -1383,6 +1392,8 @@ class WingbrainManager:
         else:
             return False
         recovery.point = point if action == "rendezvous" else None
+        if action == "rendezvous":
+            self._detached.discard(brain)
         if point is not None:
             course = replace(
                 course,
