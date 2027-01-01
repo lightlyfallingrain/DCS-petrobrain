@@ -966,7 +966,8 @@ function(param, source)
     if not (finite(x) and finite(y) and finite(z)) then
       error("vec needs three finite numbers", 2)
     end
-    return setmetatable({ x = x, y = y, z = z }, Vec)
+    -- Floats only: integer components would wrap in products.
+    return setmetatable({ x = x + 0.0, y = y + 0.0, z = z + 0.0 }, Vec)
   end
   return load("return " .. source)()(new, Vec, param)
 end

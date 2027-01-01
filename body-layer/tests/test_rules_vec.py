@@ -39,8 +39,7 @@ def _run(
     console.output = io.StringIO()
     ctx = ActionContext(
         console=console,
-        ownship_state=lambda: now,
-        previous_ownship_state=lambda: before,
+        ownship_pair=lambda: (before, now),
     )
     sandbox = RuleSandbox()
     (tmp_path / "r.lua").write_text(
@@ -99,7 +98,15 @@ def test_arithmetic(tmp_path: Path) -> None:
         "local n = vec.new(0, 0, 5):normalize()\n"
         'say(n.x .. "," .. n.y .. "," .. n.z)',
     )
-    assert lines == ["5,7,9", "3,3,3", "2,4,6", "32", "13.0", "5.0", "0.0,0.0,1.0"]
+    assert lines == [
+        "5.0,7.0,9.0",
+        "3.0,3.0,3.0",
+        "2.0,4.0,6.0",
+        "32.0",
+        "13.0",
+        "5.0",
+        "0.0,0.0,1.0",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -204,3 +211,34 @@ def test_turning_speed_direction_follows_latest_step(tmp_path: Path) -> None:
 )
 def test_bad_input_fails_loud(tmp_path: Path, expr: str) -> None:
     _run(tmp_path, f"local _ = {expr}", expect_error=True)
+
+
+@pytest.mark.parametrize(
+    ("expr", "expected"),
+    [
+        ("vec.new(4000000000, 0, 0):length()", 4e9),
+        ("vec.new(3000000000, 4000000000, 0):length()", 5e9),
+        ("vec.new(1e200, 0, 0):normalize().x", 1.0),
+        ("vec.new(1e-200, 0, 0):normalize().x", 1.0),
+        ("vec.new(1e200, 1e200, 0):length()", 2**0.5 * 1e200),
+        ("vec.new(4000000000, 0, 3000000000):horizontal_length()", 5e9),
+    ],
+)
+def test_magnitudes_survive_large_and_tiny_components(
+    tmp_path: Path, expr: str, expected: float
+) -> None:
+    lines = _run(tmp_path, f"say({expr})")
+    assert float(lines[0]) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(("pitch", "up"), [(90, 90), (-90, -90)])
+def test_vertical_boresight_has_no_horizontal_angle(
+    tmp_path: Path, pitch: int, up: int
+) -> None:
+    lines = _run(
+        tmp_path,
+        "local h, v = vec.new(1, 0, 0):angle_to(vec.boresight())\n"
+        'say(tostring(h) .. "," .. v)',
+        now=_state(1, 0, 0, 0, heading=90, pitch=pitch),
+    )
+    assert lines == [f"nil,{float(up)}"]

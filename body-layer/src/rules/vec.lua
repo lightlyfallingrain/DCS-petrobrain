@@ -5,7 +5,7 @@
 -- (validating constructor), `Vec` (the method table) and `param`.
 function(new, Vec, param)
   local rad, deg = math.rad, math.deg
-  local sqrt, sin, cos, atan = math.sqrt, math.sin, math.cos, math.atan
+  local sqrt, sin, cos, atan, abs = math.sqrt, math.sin, math.cos, math.atan, math.abs
 
   local function is_vec(v) return getmetatable(v) == "vec" end
   local function need_vec(v, who)
@@ -25,12 +25,26 @@ function(new, Vec, param)
     need_vec(o, "v:dot(o)")
     return self.x * o.x + self.y * o.y + self.z * o.z
   end
-  function Vec:horizontal_length() return sqrt(self.x * self.x + self.z * self.z) end
-  function Vec:length() return sqrt(self.x * self.x + self.y * self.y + self.z * self.z) end
+  -- Scaled by the largest component so a representable length never overflows
+  -- or underflows in the squares.
+  local function scaled_length(a, b, c)
+    local m = math.max(abs(a), abs(b), abs(c))
+    if m == 0 then return 0.0, 0.0 end
+    local ua, ub, uc = a / m, b / m, c / m
+    return m, sqrt(ua * ua + ub * ub + uc * uc)
+  end
+  function Vec:horizontal_length()
+    local m, k = scaled_length(self.x, 0.0, self.z)
+    return m * k
+  end
+  function Vec:length()
+    local m, k = scaled_length(self.x, self.y, self.z)
+    return m * k
+  end
   function Vec:normalize()
-    local n = self:length()
-    if n == 0 then error("v:normalize() on a zero-length vec", 2) end
-    return new(self.x / n, self.y / n, self.z / n)
+    local m, k = scaled_length(self.x, self.y, self.z)
+    if m == 0 then error("v:normalize() on a zero-length vec", 2) end
+    return new(self.x / m / k, self.y / m / k, self.z / m / k)
   end
 
   -- Signed angles from `self` to `o`: horizontal (positive = `o` clockwise of
@@ -77,6 +91,10 @@ function(new, Vec, param)
   function api.boresight()
     local a = param.ownship_attitude()
     if a == nil then return nil end
+    -- Exactly vertical has no horizontal part (cos(pi/2) is not quite 0).
+    if abs(a.pitch_deg) >= 90 then
+      return new(0.0, a.pitch_deg > 0 and 1.0 or -1.0, 0.0)
+    end
     local h, p = rad(a.heading_deg), rad(a.pitch_deg)
     return new(cos(p) * cos(h), sin(p), cos(p) * sin(h))
   end

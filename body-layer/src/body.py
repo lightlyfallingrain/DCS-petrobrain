@@ -655,9 +655,10 @@ class ConsolePerceptionRunner:
     #: parity with `last_t_sim`'s "latest telemetry snapshot" role and any
     #: future non-enrichment consumer.
     last_ownship_state: OwnshipState | None = None
-    #: The snapshot before `last_ownship_state`; `param.ownship_velocity()`
-    #: differences the two.
-    previous_ownship_state: OwnshipState | None = None
+    #: `(previous, latest)` ownship snapshots, replaced in one assignment so a
+    #: rule on another thread never pairs samples from different polls;
+    #: `param.ownship_velocity()` differences the two.
+    ownship_pair: tuple[OwnshipState | None, OwnshipState | None] = (None, None)
     #: The player aircraft's configuration, latched by `latch_aircraft`
     #: from the first trustworthy ownship sample of the mission (BL-18:
     #: selected at mission start, held for the mission). `None` until
@@ -1458,7 +1459,7 @@ class ConsolePerceptionRunner:
         if telemetry is None:
             return []
         ownship = OwnshipState.from_telemetry_dict(telemetry)
-        self.previous_ownship_state = self.last_ownship_state
+        self.ownship_pair = (self.last_ownship_state, ownship)
         self.last_ownship_state = ownship
         self.latch_aircraft(ownship)
         ias_mps = telemetry.get("ias_mps")
@@ -10719,8 +10720,7 @@ def main() -> None:
         theatre=lambda: crew_runner.theatre,
         mission_phase=lambda: _mission_phase_name(crew_runner),
         look=lambda: crew_runner.rule_look,
-        ownship_state=lambda: crew_runner.last_ownship_state,
-        previous_ownship_state=lambda: crew_runner.previous_ownship_state,
+        ownship_pair=lambda: crew_runner.ownship_pair,
         waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
         sun_elevation_deg=lambda: (
             crew_runner.light_level_sun_elevation_deg

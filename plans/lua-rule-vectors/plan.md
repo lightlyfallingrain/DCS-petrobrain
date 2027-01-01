@@ -87,8 +87,8 @@ Two new `PARAMS` entries (`rules/actions.py`), each zero-argument like every exi
   sample (`ctx.ownship_attitude`, a closure over `crew_runner.last_ownship_state` built at the
   same `body.py` call site as `look=`, ~line 10717).
 - `ownship_velocity` → `{x, y, z}` m/s (DCS frame) or `nil`: latest snapshot minus the one
-  before it, over their `t_sim` gap (`runner.previous_ownship_state`, set just before
-  `last_ownship_state` each poll).
+  before it, over their `t_sim` gap (`runner.ownship_pair = (previous, latest)`, replaced in one assignment each poll so a
+  rule thread never pairs samples from different polls).
 
 ### Velocity: latest snapshot, no smoothing (U3, changed 2027-01-01)
 
@@ -99,7 +99,7 @@ need steadiness must average themselves.
 ## Stages
 
 1. **Python readers.** Add `previous_ownship_state` + `ownship_attitude`/`ownship_velocity`
-   computation to `body.py`; two `ActionContext` fields (the latest and previous `OwnshipState`); two `PARAMS` entries in `actions.py`;
+   computation to `body.py`; one `ActionContext` field, `ownship_pair` (previous, latest `OwnshipState`); two `PARAMS` entries in `actions.py`;
    wire both at the real `ActionContext(...)` construction (~10709) and leave them `None`-safe
    at the bare one (~10331, `--print-rules`).
 2. **`vec.lua` + engine wiring.** Write `src/rules/vec.lua`; read it once in `engine.py`

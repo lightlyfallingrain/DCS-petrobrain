@@ -25,8 +25,7 @@ def _state(t: float, x: float, z: float, alt: float, **kw: float) -> OwnshipStat
 def _ctx(now: OwnshipState | None, before: OwnshipState | None) -> ActionContext:
     return ActionContext(
         console=CrewConsole(store=ContactStore()),
-        ownship_state=lambda: now,
-        previous_ownship_state=lambda: before,
+        ownship_pair=lambda: (before, now),
     )
 
 
@@ -75,3 +74,17 @@ def test_velocity_nil_without_forward_time(dt: float) -> None:
 
 def test_velocity_nil_with_one_snapshot() -> None:
     assert PARAMS["ownship_velocity"](_ctx(_state(1.0, 0, 0, 0), None)) is None
+
+
+def test_attitude_and_velocity_read_one_coherent_pair() -> None:
+    """Both readers take one `ownship_pair()` call each, never separate samples."""
+    calls: list[str] = []
+    a, b = _state(1.0, 0, 0, 0), _state(2.0, 10, 0, 0)
+
+    def pair() -> tuple[OwnshipState | None, OwnshipState | None]:
+        calls.append("read")
+        return (a, b)
+
+    ctx = ActionContext(console=CrewConsole(store=ContactStore()), ownship_pair=pair)
+    assert PARAMS["ownship_velocity"](ctx) == {"x": 10.0, "y": 0.0, "z": 0.0}
+    assert len(calls) == 1

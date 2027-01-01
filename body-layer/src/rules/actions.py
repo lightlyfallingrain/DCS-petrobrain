@@ -289,10 +289,11 @@ class ActionContext:
     #: reading. `None` here (a bare context) reads `nil`.
     sun_elevation_deg: Callable[[], float | None] | None = None
     look: Callable[[], dict[str, str | float] | None] | None = None
-    #: `param.ownship_attitude()` / `param.ownship_velocity()`: the latest and the
-    #: previous ownship poll snapshot. `None` (a bare context) reads `nil`.
-    ownship_state: Callable[[], OwnshipState | None] | None = None
-    previous_ownship_state: Callable[[], OwnshipState | None] | None = None
+    #: `param.ownship_attitude()` / `param.ownship_velocity()`: `(previous, latest)`
+    #: ownship poll snapshots, read together. `None` (a bare context) reads `nil`.
+    ownship_pair: (
+        Callable[[], tuple[OwnshipState | None, OwnshipState | None]] | None
+    ) = None
     #: `wingman.*`'s hand-off (WB-3): `WingbrainManager.submit`, which
     #: checks the command and queues it for the poll thread. `None` (a bare
     #: context) answers `"NOT_READY"`.
@@ -1890,7 +1891,7 @@ def _param_ownship_attitude(ctx: ActionContext) -> dict[str, float] | None:
     """`param.ownship_attitude()`: `{heading_deg, pitch_deg, bank_deg}` of the
     latest ownship snapshot (true heading, nose-up and right-bank positive),
     or `nil` before the first one."""
-    state = None if ctx.ownship_state is None else ctx.ownship_state()
+    state = None if ctx.ownship_pair is None else ctx.ownship_pair()[1]
     if state is None:
         return None
     return {
@@ -1905,10 +1906,7 @@ def _param_ownship_velocity(ctx: ActionContext) -> dict[str, float] | None:
     frame: x north, z east, y up) from the two latest ownship snapshots,
     position delta over `t_sim` delta, unsmoothed. `nil` before two snapshots
     or when `t_sim` has not advanced."""
-    now = None if ctx.ownship_state is None else ctx.ownship_state()
-    before = (
-        None if ctx.previous_ownship_state is None else ctx.previous_ownship_state()
-    )
+    before, now = (None, None) if ctx.ownship_pair is None else ctx.ownship_pair()
     if now is None or before is None:
         return None
     dt = now.t_sim - before.t_sim
