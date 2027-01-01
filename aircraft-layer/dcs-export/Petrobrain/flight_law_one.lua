@@ -2356,6 +2356,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
     nx.ground_slowing = false
     nx.dbg_slow_pace, nx.dbg_perf_v, nx.dbg_climb_top, nx.dbg_perf_h = nil, nil, nil, nil
     nx.dbg_lift_w, nx.dbg_lift, nx.dbg_open = nil, nil, nil
+    local ground_ask = 0.0
     if g.ok then
         -- The speed the ground allows: the floor's line over every point,
         -- and for an AGL goal the set height's line over the track, the
@@ -2409,6 +2410,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
                 speed_goal = math.max(speed_goal, lifted)
             end
             nx.dbg_lift_w, nx.dbg_lift = ask, lift
+            ground_ask = ask or 0.0
         end
     end
     nx.speed_goal_flown_mps = speed_goal
@@ -2547,9 +2549,10 @@ local function step_references(nx, inp, dt, limits, profile, g)
     end
     nx.plan_goal_h, nx.plan_meas_h = plan_goal, h_meas
     -- The part of the climb that is the ground's, not the order's: the
-    -- line's own rate, or all of it under a height the ground has raised.
+    -- line's own rate or, at his real height, the climb the ground ahead
+    -- asks, the larger; all of it under a height the ground has raised.
     nx.climb_ground_mps = finite(plan_goal) and finite(goal_h) and not ground_goal
-        and plan_goal > goal_h and math.huge or math.max(goal_rate, 0.0)
+        and plan_goal > goal_h and math.huge or math.max(goal_rate, ground_ask)
     nx.dbg_grate = ground_goal and goal_rate or nil
     goal_rate = goal_rate + hover_rate
     if goal_rate ~= 0.0 then
