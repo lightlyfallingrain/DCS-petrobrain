@@ -68,7 +68,8 @@ Until `PROFILES[type].one_law` exists a take is refused.
   by torque limit. If torque limits, nose a bit higher. When speed gains, ~25 km/h, nose down to -15..-20
   deg. again limited by torque limits. That gets good acceleration."*
 - **Slowing down (2027-01-01):** *"Slowing down should use higher pitch angles, similar to acceleration
-  but up."* Seen at +1° to +2° and, from 150 km/h, at +11°; they have not said which size is right.
+  but up."* Shown 14° and 16 to 17°: *"use firmer"* (3.0).
+- **Descent (2027-01-01):** *"Descend rate could be doubled"* (flown at 5 m/s).
 - **How it flies (user):** light, small, nimble, responds fast, a bit underpowered. So shorter lags and
   higher bandwidths than either Mi.
 - Not asked, assumed from the Mi-8 (common code): entering the hover keeps a commanded barometric
