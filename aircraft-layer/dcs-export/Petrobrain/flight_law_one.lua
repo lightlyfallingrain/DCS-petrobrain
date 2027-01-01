@@ -1621,7 +1621,12 @@ end
 -- λ 0, not scheduled down, blending by λ into the routine one, and the jerk
 -- and snap blend from unscheduled the same way. Slowing keeps the routine
 -- bounds; a profile without the value keeps them both ways.
-local function speed_row(profile, g_s, lam, speed_up, gaining)
+-- With `run_out_accel_mps2` and `run_out_kmh` = { k1, k2, k3, k4 } as well,
+-- the forward bound is, at any λ, `hover_out_accel_mps2` up to k1, linear to
+-- `run_out_accel_mps2` at k2, held to k3 and linear to 0 at k4, never under
+-- the routine one. Read at the plan's own speed `v_plan` (m/s), nothing
+-- measured, so the bound cannot hunt.
+local function speed_row(profile, g_s, lam, speed_up, gaining, v_plan)
     local cfg = profile.one_law
     local cap = cfg.speed_accel_cap_mps2
     if lam < 1.0 then
@@ -1636,6 +1641,16 @@ local function speed_row(profile, g_s, lam, speed_up, gaining)
     end
     local v_max = cap * g_s
     local out = cfg.hover_out_accel_mps2
+    local run, k = cfg.run_out_accel_mps2, cfg.run_out_kmh
+    if gaining and finite(out) and finite(run) and k ~= nil then
+        local g_out = lam < 1.0 and lam * g_s + (1.0 - lam) or g_s
+        local shape = interp({ { k[1], out }, { k[2], run }, { k[3], run }, { k[4], 0.0 } },
+            v_plan * 3.6)
+        return {
+            v_lo = -v_max, v_hi = math.max(v_max, shape),
+            a_max = cfg.jerk_speed_mps3 * g_out, j_max = cfg.snap_speed_mps4 * g_out,
+        }
+    end
     if gaining and lam < 1.0 and finite(out) then
         local g_out = lam * g_s + (1.0 - lam)
         return {
@@ -2367,7 +2382,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
     end
     nx.speed_goal_flown_mps = speed_goal
     local s_row = speed_row(profile, g_s, inp.lam, nx.pedal_binding == true,
-        speed_goal > nx.ref_spd.x or nx.ref_spd.v > 0.0)
+        speed_goal > nx.ref_spd.x or nx.ref_spd.v > 0.0, nx.ref_spd.x)
     if perf then
         -- Slowing for ground has its own pace, while the ground holds the
         -- speed goal flown under the commanded one and under the speed
