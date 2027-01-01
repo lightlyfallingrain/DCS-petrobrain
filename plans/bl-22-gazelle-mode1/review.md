@@ -1,49 +1,37 @@
-# BL-22 stage 3: review, stage 2 (first values), before the measuring flight
+# BL-22 stage 3: review before the slow steps (80 km/h to the hover)
 
-DCS World video game add-on; simulated SA342, no real hardware. **Role:** reviewer. **Revision:** `525296ec2`.
-**Verdict: APPROVED for the measuring flight at 100 to 150 km/h**, with `goal`, `goal --hold` and the
-default `steps`. T1 and T2 are in the test tool only: fix each before the use it names.
-
-## Required, before the named use
-
-**T1. The Gazelle guard does not watch torque** (`body-layer/tools/flight_test.py`, `Guard._run`).
-- *Before:* `move collective`, `spooldown`, or `steps` larger than the default.
-- *Consequence:* a held collective replaces the law's output after the torque line
-  (`debug_api.apply`), so neither line nor lamp acts. The engine breaks after 8 to 12 s at 100 %; a
-  hold may last 60 s.
-- *Outcome:* with `--gazelle`, trip on `tq` or `tq_lamp` (both are in the trace), below the lamp's 95 %.
-
-**T2. A goal watch's recovery can be overwritten** (`send_goal` in `goal_held`).
-- *Before:* goals under 100 km/h.
-- *Consequence:* a trip while the phrases are being sent does not stop them, and then nobody watches.
-  Reproduced with 35° of bank at the start: said "heading", **"speed one zero zero"**, "altitude",
-  **"speed six zero"**, exit 3. He goes on to 60.
-- *Outcome:* no goal phrase after a trip; the recovery speed is the last one sent.
+DCS World video game add-on; simulated SA342, no real hardware. **Role:** reviewer. **Revision:** `df9f6e17e`.
+**Verdict: APPROVED for the planned flight.** No required fix. T1 and T2 are resolved.
 
 ## Checked
 
 | Question | Result |
 |---|---|
-| Signs, units, tables | Agree with the findings. Recomputed from the probe log: body rates, sideslip, pedals right = nose right, ball 1.8 to 2.2e-6 per degree per (km/h)² (shipped 2.0e-6), more collective needs right pedal |
-| Runs in DCS | Real `Export.lua`, all modules, commands on the wire, rough plant: the three variants take, turn 30°, climb 50 m, change speed and hand back, from 100, 130 and 150 km/h. No Lua error; works with the player's seat unknown |
-| PA | Off before the first axis write, on at the hand-back; untouched if it was off |
-| Mi-24P yaw numbers | Steady in the bench with a pedal effect of 35 to 400°/s² (log nudges suggest 70 to 300) |
-| Limits | SA342's own, inside the Lua bounds, no fallback |
-| Mi-24P, Mi-8 | Profiles identical field by field to `8a24d8d35`; limits only gain an SA342 entry |
+| `k_dv_table` | Right. Flown pedals 0.10, 0.01, -0.05 at 100, 120, 150 km/h (recomputed): 1 km/h slower gives 0.004 right pedal, faster the same left |
+| Pitch cell | Sign and unit right; the table gives 123, 108, 73. My fits of the same pulses spread over 96 to 179, 114 to 182 and 65 to 141 by window, so the true effect may be up to 1.5 times the shipped one, more at 150. Steady in the bench with the law's cell at 0.4 of the truth |
+| Voice path | The matcher reads "speed zero" to "speed one zero zero" as meant. Goals of 80 to 0 through the real `Export.lua` are flown to a hover on my rough plant, with 0.05 nudges, a 22° left turn and back to 100: torque 83 %, pedal 0.56, height within 1 m, no hand-back |
+| `settle`, watch at 0 | Work: speed 0 and ground speed 0 are read as numbers. In wind the airspeed stays over 5 km/h and `settle` times out |
+| T1, T2, 90 % trip | Right. Trip before, during and after the phrases: "speed one zero zero" is always last |
+| Way out of the hover | Bench: gets to 100 km/h from hovers needing up to 93 % torque, height within 1.2 m. At 94 % and more it does not. The 90 % trip leaves room |
+| Mi-24P, Mi-8 | No value or shared law changed; the PA restore runs only with `ap_master` |
 
-## Before the flight
+## For the flight
 
-- Copy the whole `Petrobrain/` folder with `profiles/sa342.lua`. `EXPORT_SCRIPT_VERSION` is unchanged
-  from `main`, so the collector cannot report an old copy; without the file every take is refused.
-- First take: argument 31 must fall within 0.5 s. Slower, the take is refused and the player keeps
-  the controls.
+- **The watch ends with each command**, also after "not settled", and leaves him at that speed
+  unwatched. Send the next goal at once, or 100.
+- **A trip during `steps` only releases the nudge**; it does not ask for 100. Send the goal yourself.
+- **Hand back at 100 km/h, not in the hover.** There he holds about 0.56 right pedal and 0.70
+  collective; centred controls would yaw the nose left at once. The PA did not hold
+  an off-trim stick in the first flight. Before the hover, the player has the collective and right
+  pedal near those positions, in case the law hands back itself.
+- If "speed 100" is ignored at the torque line: order a lower height first.
 
 ## Later
 
-- A trip leaves about 2 s to send the recovery before the tool exits.
-- Collective to pedal at 100 km/h fits nearer 0.4 than 0.30 per command.
+- Pitch effect and damping trade off in the fit: longer pitch steps would separate them.
+- `settle` under 25 km/h could read ground speed, for wind.
 
 ## Limits
 
-Pitch rests on one fit; this plant is as rough as the bench's. Flight control set and body-layer quick
-checks: run by the coordinator. Full suites wait (user decision).
+Under 97 km/h nothing is flown by him; under 15 km/h trims and torque are guesses, in my plant too.
+Recorder identity and flight control tests: not repeated. Full suites wait (user decision).
