@@ -191,7 +191,7 @@ def test_wingbrain_mask_fallbacks_by_type_family() -> None:
 
     assert wingbrain_mask_for("Mi-24P") is COCKPIT_MASKS[STATION_CO_PILOT]
     assert wingbrain_mask_for("Mi-28N") is COCKPIT_MASKS[STATION_CO_PILOT]
-    assert wingbrain_mask_for(None) is COCKPIT_MASKS[STATION_CO_PILOT]
+    assert wingbrain_mask_for("") is COCKPIT_MASKS[STATION_CO_PILOT]
     assert wingbrain_mask_for("Mi-8MTV2") is wingbrain_mask_for("Mi-8MT")
     assert wingbrain_mask_for("Mi-10K") is wingbrain_mask_for("Mi-8MT")
     assert wingbrain_mask_for("Ka-50_3") is wingbrain_mask_for("Ka-50")

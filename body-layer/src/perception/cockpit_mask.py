@@ -378,14 +378,12 @@ _WINGBRAIN_PREFIX_FALLBACKS: Final[tuple[tuple[tuple[str, ...], str], ...]] = (
 )
 
 
-def wingbrain_mask_for(aircraft_type: str | None) -> OcclusionMask:
+def wingbrain_mask_for(aircraft_type: str) -> OcclusionMask:
     """The single mask Wingbrain applies to a wingman of `aircraft_type`:
     the combined-seat mask, else the type's stored copilot mask (Mi-24P),
     else a prefix family's (Mi-2x/Mi-3x -> Mi-24P copilot, Mi-8x/Mi-1x ->
-    Mi-8), else the SA342's. `None` (type not latched) is the Mi-24P copilot
-    mask, as for Petrovich's own."""
-    if aircraft_type is None:
-        return COCKPIT_MASKS[STATION_CO_PILOT]
+    Mi-8), else the SA342's. An empty type is the Mi-24P copilot mask, as for
+    Petrovich's own before the type is latched."""
     stored = WINGBRAIN_MASKS.get(aircraft_type) or COCKPIT_MASKS.get(
         cockpit_station(aircraft_type, "copilot")
     )

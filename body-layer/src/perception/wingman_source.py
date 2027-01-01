@@ -256,7 +256,7 @@ def _look_contains(
         look.direction.elevation_deg,
     ):
         return False
-    mask = wingbrain_mask_for(ownship.aircraft_type)
+    mask = wingbrain_mask_for(ownship.aircraft_type or "")
     return is_visible(mask, direction.azimuth_deg, direction.elevation_deg)
 
 
@@ -458,7 +458,7 @@ class WingmanPerception:
             return observations
         self._last_scan = ownship.t_sim
         exposure = min(elapsed, MAX_SCAN_ELAPSED_S)
-        mask = wingbrain_mask_for(ownship.aircraft_type)
+        mask = wingbrain_mask_for(ownship.aircraft_type or "")
         look = self._next_look(ownship, observer, sight_stable)
         optic = look.optic
         self._observe_flares(
