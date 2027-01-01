@@ -2,7 +2,7 @@
 
 DCS World video game add-on; simulated SA342 Gazelle, no real hardware.
 
-**Role:** investigator. **Revision:** the commit holding this file. **Verdict:** probe ready, not flown.
+**Role:** investigator. **Revision:** the commit holding this file. **Verdict:** probe ready; one ground start so far.
 No Mode 1 mechanism or values before its data.
 
 ## What the probe settles
@@ -19,16 +19,24 @@ air start skips every nudge and the climb, as it has no ground fit.
 4. Rotor, turbine, torque and lamps, every sample; one climb with the collective raised by the probe.
 5. Eye position in both seats.
 
-PA master must be off before the air part starts.
+PA master must be off before either part starts.
 
 ## Facts from the SA342M flight manual and module files
 
 - Regulated speeds: rotor 387 rpm, turbine 43500; the two are mechanically bound.
-- RLT lamp, argument 301: lit below 41500 turbine rpm, so about 369 rotor rpm. Likely the user's
-  low-rpm light; the flight confirms. The module also has a rotor rpm alarm sound.
+- RLT lamp, argument 301: lit below 41500 turbine rpm, so about 369 rotor rpm. Candidate for the
+  user's low-rpm light. The module also has a rotor rpm alarm sound.
 - LIM (12) is not simulated. The alarm lamp (303) includes turbine overspeed, not low rotor rpm.
 - Torque lamp (17) blinks at 95 %, steady at 100 %; the engine breaks after 8 to 12 s there.
 - VNE of the M with Viviane: 280 km/h.
+
+## Seen on the ground, 2027-01-01 (no command written yet)
+
+- Collective is argument 104: it followed the lever, 0 fully down. 411 and 407 stood still at 1.0 and 0.5.
+- 74 and 266 change slightly all the time, at -0.88 and -0.48; 71 stood at 0. Not yet tied to a control.
+- Rotor 382 rpm, turbine 42700 with the collective down. RLT (301) was lit throughout, above the
+  manual's 41500, so its meaning is open.
+- PA master, pitch, roll and yaw read 1.
 
 ## Guards
 

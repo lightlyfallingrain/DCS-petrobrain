@@ -112,10 +112,11 @@ local LEVELS = {
 }
 local LEVEL_S, READ_S = 1.5, 0.3
 local RUNAWAY_ARG, TORQUE_RISE_PCT = 0.35, 8
+local CENTRE_S = 1.0
 local FIT_MIN_SLOPE, FIT_MAX_ERROR, FOUND_MAX_ERROR = 0.2, 0.02, 0.005
 local COLLECTIVE_BOTTOM_GUESS = 1.0
 local COLLECTIVE_DOWN_ARG, COLLECTIVE_WRONG_WAY_ARG, COLLECTIVE_MAX_ARG = 0.05, 0.08, 0.3
-local GROUND_LIFT_M, GROUND_TILT_DEG, GROUND_TURN_DEG = 0.4, 3, 5
+local GROUND_LIFT_M, GROUND_TILT_DEG, GROUND_TURN_DEG = 0.4, 4, 10
 
 -- Air: nudges smaller and shorter than the Mi-8's, and guards tighter -- the owner: nimble, fast to
 -- respond, a bit underpowered. Command units, since no argument scale is proven yet.
@@ -329,13 +330,9 @@ end
 
 local finish
 
--- Which of the collective's named arguments works is not known yet: the highest counts.
+-- 104 follows the lever (flight of 2027-01-01); 411 and 407 stood still at 1.0 and 0.5.
 local function leverArg()
-    local lever = 0
-    for _, arg in pairs(CANDIDATES.collective) do
-        lever = math.max(lever, readArg(arg) or 0)
-    end
-    return lever
+    return readArg(CANDIDATES.collective.gauge) or 0
 end
 
 local function groundReason()
@@ -424,6 +421,18 @@ local function sweep(axis)
     return function(now, t)
         local levels = LEVELS[axis]
         ground = ground or flight()
+        -- The player's stick and pedals may rest far from centre: centre them before measuring.
+        if axis ~= "collective" then
+            if t < CENTRE_S then
+                write(axis, 0.0)
+                local early = groundReason()
+                if early then
+                    finish("stopped: " .. early .. ". You have the controls")
+                end
+                return false
+            end
+            t = t - CENTRE_S
+        end
         if not state.scanBase then
             state.scanBase, state.torqueBase = wideScan(), torquePct() or 0
             logLine("SWEEP " .. axis .. " cmd=" .. CMD[axis])
@@ -478,12 +487,7 @@ local function sweepOther(axis)
             if not state.firstCmd then
                 state.firstCmd, CMD[axis] = CMD[axis], OTHER_CMD[axis]
             end
-            -- The first command may have left the control displaced: centre it before measuring.
-            if t < 1.0 then
-                write(axis, 0.0)
-                return false
-            end
-            local done = run(now, t - 1.0)
+            local done = run(now, t)
             if done and not fit[axis] then
                 CMD[axis] = state.firstCmd
             end
@@ -500,13 +504,23 @@ local function heldFor(now, ok, seconds)
     return now - state.okSince >= seconds
 end
 
+local function paOn()
+    local master = readArg(ARG_PA.master)
+    return master ~= nil and master > 0.5
+end
+
 local function ready(now)
     local down = leverArg() <= COLLECTIVE_DOWN_ARG
-    if not down and now >= (state.hintAt or 0) then
+    local waiting = (paOn() and "switch the PA (autopilot) master OFF")
+        or (not down and "lower the collective fully")
+    if waiting and now >= (state.hintAt or 0) then
         state.hintAt = now + 10
-        show("waiting: lower the collective fully", 10)
+        show("waiting: " .. waiting, 10)
+    elseif not waiting and state.hintAt then
+        state.hintAt = nil
+        show("good. Hands and feet OFF: the probe starts in 12 s", 10)
     end
-    return heldFor(now, down, 12)
+    return heldFor(now, not waiting, 12)
 end
 
 local function logSeat(label)
@@ -566,11 +580,6 @@ local function guardReason(f, minIas)
         return "climb or sink"
     end
     return nil
-end
-
-local function paOn()
-    local master = readArg(ARG_PA.master)
-    return master ~= nil and master > 0.5
 end
 
 local function nudge(axis, ias)
@@ -668,6 +677,7 @@ local function climbRun(now)
         state.climbAt, state.base, state.rltBefore = now, value, (readArg(ARG_RLT) or 0) > 0.5
         put(value)
         state.collectiveBefore = state.written
+        state.recoveredRpm = math.min(ROTOR_WARN_RPM + ROTOR_RECOVER_MARGIN, (rotorRpm() or ROTOR_RPM[10]) - 3)
         logLine("CLIMB raising collective from arg " .. num(value) .. " toward " .. num(CLIMB_TARGET_ARG))
         show("climbing: the probe raises the collective, then lowers it again. Hold 150 km/h with the stick", 20)
         return false
@@ -696,7 +706,7 @@ local function climbRun(now)
         show("lowering the collective (" .. (reason or "done") .. ")", 6)
         return false
     end
-    if rpm and rpm >= ROTOR_WARN_RPM + ROTOR_RECOVER_MARGIN and not rlt then
+    if rpm and rpm >= state.recoveredRpm and not rlt then
         logLine(string.format("CLIMB rotor at %s rpm %.2f s after lowering", num(rpm), now - state.recoverAt))
         show("climb done, you have the controls", 6)
         return true
