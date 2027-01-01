@@ -8,6 +8,7 @@ import pytest
 from test_wingbrain_lifecycle import FakeFeeds, _roster
 
 from perception.wingman_source import VisualSighting, _AircraftSighting
+from wingbrain.commands import WingmanCommand
 from wingbrain.formation_recovery import CAPTURE_DWELL_S, SlotCapture, grid_offset
 from wingbrain.lead_vision import LeadVision
 from wingbrain.manager import WingbrainManager, _absolute_slot
@@ -220,6 +221,23 @@ def test_rendezvous_is_held_until_visual_at_point_or_recall(
     assert manager.recovery_action(2, "recall", feeds.t_sim, x=2000, z=1000)
     _poll(feeds, manager)
     assert two.goal is not None and two.goal.kind == "follow"
+
+
+def test_shutdown_releases_guidance_even_with_pending_guarded_rejoin(
+    flight: tuple[RecoveryFlight, WingbrainManager, set[int]],
+) -> None:
+    feeds, manager, identified = flight
+    identified.add(1)
+    _poll(feeds, manager)
+    _poll(feeds, manager)
+    brain = manager.wingbrains[0]
+    assert brain.goal is not None and brain.goal.kind == "follow"
+    assert brain.command(WingmanCommand(kind="rejoin"), feeds.t_sim)
+    before = len(feeds.sent)
+    manager.shutdown()
+    assert any(
+        item["kind"] == "rejoin" and item["number"] == 2 for item in feeds.sent[before:]
+    )
 
 
 def test_missing_sightline_transport_keeps_gate_closed(

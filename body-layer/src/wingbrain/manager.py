@@ -635,7 +635,8 @@ class WingbrainManager:
         stop all wingbrains."""
         for brain in self._wingbrains.values():
             if brain in self._detached or (
-                brain.goal is not None and brain.goal.kind != "rejoin"
+                brain.goal is not None
+                and (brain.goal.kind != "rejoin" or self._guarded(brain))
             ):
                 self._detached.discard(brain)
                 brain.command(WingmanCommand(kind="rejoin"))
