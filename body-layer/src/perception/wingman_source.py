@@ -18,12 +18,7 @@ from typing import Final
 
 import tuning
 from perception.association import WorldObjectCandidate
-from perception.cockpit_mask import (
-    COCKPIT_MASKS,
-    STATION_CO_PILOT,
-    cockpit_station,
-    is_visible,
-)
+from perception.cockpit_mask import is_visible, wingbrain_mask_for
 from perception.estimation import look_sigma_m
 from perception.geometry import (
     BodyRelativeDirection,
@@ -261,8 +256,7 @@ def _look_contains(
         look.direction.elevation_deg,
     ):
         return False
-    station = cockpit_station(ownship.aircraft_type, "copilot")
-    mask = COCKPIT_MASKS.get(station, COCKPIT_MASKS[STATION_CO_PILOT])
+    mask = wingbrain_mask_for(ownship.aircraft_type or "")
     return is_visible(mask, direction.azimuth_deg, direction.elevation_deg)
 
 
@@ -464,8 +458,7 @@ class WingmanPerception:
             return observations
         self._last_scan = ownship.t_sim
         exposure = min(elapsed, MAX_SCAN_ELAPSED_S)
-        station = cockpit_station(ownship.aircraft_type, "copilot")
-        mask = COCKPIT_MASKS.get(station, COCKPIT_MASKS[STATION_CO_PILOT])
+        mask = wingbrain_mask_for(ownship.aircraft_type or "")
         look = self._next_look(ownship, observer, sight_stable)
         optic = look.optic
         self._observe_flares(

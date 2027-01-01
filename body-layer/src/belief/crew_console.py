@@ -8088,7 +8088,7 @@ class CrewConsole:
         heading = enrichment.ownship.heading_true_deg
         # The rear-hemisphere label reads the mask for whichever station
         # Petrovich currently occupies, not always the co-pilot's.
-        rear_cutoff_deg = mask_for(self.petrovich_station()).rear_cutoff_deg
+        rear_cutoff_deg = mask_for(self.petrovich_station()).widest_rear_cutoff_deg
         direction_label: str | None = None
         rear_hemisphere = False
         # The *where* wedge, as `(absolute center, half-width)` in true
