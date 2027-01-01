@@ -90,6 +90,11 @@ def _row(**over: Any) -> dict[str, Any]:
         ({"vg": 2.8, "m_ias": 2.8, "v_u": -3.5}, False, False),
         ({"vg": 2.8, "v_u": -2.0}, True, False),
         ({"m_agl": 290.0}, True, True),
+        ({"tq": 95.0}, True, True),
+        ({"tq": 95.0}, False, False),
+        ({"tq": 93.6, "tq_lit": False}, True, False),
+        ({"tq_lit": True}, True, True),
+        ({"tq_lit": "true"}, True, True),
     ],
 )
 def test_goal_watch_asks_for_recovery_speed_once(
@@ -119,7 +124,7 @@ def test_held_goal_marks_its_window(
 ) -> None:
     tool = _load()
     monkeypatch.setattr(tool, "latest", lambda: _row(out_collective=0.0))
-    monkeypatch.setattr(tool, "say", lambda *_: [])
+    monkeypatch.setattr(tool, "say", lambda *_, **__: [])
     monkeypatch.setattr(tool, "session_dir", lambda *_: tmp_path)
     monkeypatch.setattr(tool, "SETTLE_S", 0.1)
     monkeypatch.setattr(
@@ -130,3 +135,32 @@ def test_held_goal_marks_its_window(
     marked = json.loads(line)
     assert (marked["op"], marked["result"]) == ("goal", "ok")
     assert marked["params"]["speed"] == 100.0
+
+
+def test_nothing_is_sent_after_a_tripped_watch_asked_for_recovery(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A trip while the goal's phrases are still going out: the recovery speed is last."""
+    tool = _load()
+    sent: list[str] = []
+    tokens = {"fly": "turn_heading", "alt": "set_altitude", "spe": "set_speed"}
+
+    def call(_url: str, body: Any = None) -> Any:
+        if body is None:
+            return {"said": []}
+        sent.append(body["text"])
+        return {
+            "token": tokens[body["text"][:3]],
+            "slots": {"heading_deg": 90.0, "altitude_m": 500.0},
+        }
+
+    monkeypatch.setattr(tool, "_call", call)
+    monkeypatch.setattr(tool, "_adapter", lambda: "http://adapter")
+    monkeypatch.setattr(tool, "latest", lambda: _row(bank=35.0))
+    monkeypatch.setattr(tool, "session_dir", lambda *_: tmp_path)
+    goal = ["goal", "--hdg", "90", "--agl", "500", "--speed", "60", "--hold", "5"]
+    monkeypatch.setattr(sys, "argv", ["x", "--gazelle", *goal])
+    with pytest.raises(SystemExit):
+        tool.main()
+    assert sent[-1] == "speed one zero zero"
+    assert "speed six zero" not in sent

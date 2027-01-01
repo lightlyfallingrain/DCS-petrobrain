@@ -90,6 +90,9 @@ GAZELLE_BANK_DEG = 30.0
 GAZELLE_SLOW_KMH = 50.0
 GAZELLE_SINK_HOVER_MPS = 2.5
 GAZELLE_SINK_SLOW_MPS = 4.0
+#: A held collective bypasses the law's torque line, and the engine breaks after
+#: 8 to 12 s at 100 %. The line rests at 93.5 %, the lamp blinks from about 95 %.
+GAZELLE_TORQUE_PCT = 94.5
 _gazelle = False
 #: The speed a tripped goal watch asks for: back into the range flown first.
 WATCH_RECOVERY_KMH = 100
@@ -365,13 +368,23 @@ def said_count() -> int:
     return int(said[-1]["n"]) if said else 0
 
 
+_say_lock = threading.Lock()
+
+
 def say(
-    text: str, token: str | None = None, slot: tuple[str, float] | None = None
+    text: str,
+    token: str | None = None,
+    slot: tuple[str, float] | None = None,
+    check: Callable[[], None] | None = None,
 ) -> list[str]:
     """Through the voice matcher; checks the token and slot, then returns his
-    readback (new said lines within 4 s)."""
+    readback (new said lines within 4 s). `check` runs under the send lock, so
+    once a watch has tripped nothing is sent after its recovery speed."""
     n0 = said_count()
-    res = _call(f"{_adapter()}/debug/say", {"text": text})
+    with _say_lock:
+        if check is not None:
+            check()
+        res = _call(f"{_adapter()}/debug/say", {"text": text})
     if token is not None and res.get("token") != token:
         raise Aborted(f"{text!r} matched {res.get('token')!r}, not {token!r}")
     if slot is not None:
@@ -412,7 +425,7 @@ def goal_held(args: argparse.Namespace) -> None:
     result = "ok"
     try:
         with GoalWatch(GUARD_FLOOR_M) as watch:
-            send_goal(args)
+            send_goal(args, watch.check)
             start = settle(
                 args.timeout, speed=args.speed, agl=args.agl, check=watch.check
             )
@@ -429,13 +442,16 @@ def goal_held(args: argparse.Namespace) -> None:
         sys.exit(3)
 
 
-def send_goal(args: argparse.Namespace) -> None:
+def send_goal(
+    args: argparse.Namespace, check: Callable[[], None] | None = None
+) -> None:
     if args.hdg is not None:
         hdg = int(args.hdg) % 360
         say(
             f"fly heading {' '.join(_ONES[int(c)] for c in f'{hdg:03d}')}",
             "turn_heading",
             ("heading_deg", float(hdg)),
+            check,
         )
     if args.agl is not None:
         if not 1 <= args.agl <= 999:
@@ -446,9 +462,10 @@ def send_goal(args: argparse.Namespace) -> None:
             f"altitude {words(int(args.agl))}",
             "set_altitude",
             ("altitude_m", float(int(args.agl))),
+            check,
         )
     if args.speed is not None:
-        say(f"speed {digits(int(args.speed))}", "set_speed")
+        say(f"speed {digits(int(args.speed))}", "set_speed", check=check)
 
 
 # -- settle, guard ------------------------------------------------------------------
@@ -510,6 +527,15 @@ def guard_sink_mps(speed_kmh: float) -> float:
     return law + GUARD_SINK_MARGIN_MPS
 
 
+def gazelle_torque_trip(row: dict[str, Any]) -> str | None:
+    tq = row.get("tq")
+    if isinstance(tq, (int, float)) and tq >= GAZELLE_TORQUE_PCT:
+        return f"torque {tq:.1f} %"
+    if row.get("tq_lit") in (True, "true"):
+        return "torque lamp"
+    return None
+
+
 class Guard:
     """Polls the trace while a manoeuvre runs; on a limit, hands every hold
     back to the law and records why."""
@@ -553,6 +579,7 @@ class Guard:
                 else:
                     speed = ias if isinstance(ias, (int, float)) else (vg or 1e9) * 3.6
                 sink = guard_sink_mps(speed)
+                torque = gazelle_torque_trip(r) if _gazelle else None
                 yaw = abs(r.get("psidot") or 0.0) > GUARD_YAW_DEG_S
                 yaw_since = (yaw_since or now) if yaw else None
                 pedal_since = (pedal_since or now) if r.get("pedal_binding") else None
@@ -560,6 +587,8 @@ class Guard:
                     why = f"nose {r['pitch']:+.0f} deg"
                 elif abs(r["bank"]) > GUARD_BANK_DEG:
                     why = f"bank {r['bank']:+.0f} deg"
+                elif torque is not None:
+                    why = torque
                 elif r["v_u"] < -sink:
                     why = f"sinking {r['v_u']:.1f} m/s"
                 elif yaw_since is not None and now - yaw_since >= GUARD_YAW_S:
@@ -590,6 +619,10 @@ class GoalWatch(Guard):
 
     def __init__(self, floor: float) -> None:
         super().__init__(floor, 0.0)
+
+    def __exit__(self, *_: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=20)  # the recovery speed must be out first
 
     def _on_trip(self) -> None:
         print(f"!!! {self.tripped} -- asking for {WATCH_RECOVERY_KMH} km/h", flush=True)
