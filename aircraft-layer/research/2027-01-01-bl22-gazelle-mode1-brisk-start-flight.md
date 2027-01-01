@@ -53,9 +53,9 @@ The user: *"Slowing down should use higher pitch angles, similar to acceleration
 ## Hand-back at 100 km/h
 
 PA on in the same row, bank at most 9°. The pedals jumped from Petrovich's 0.12 to -0.15 and the heading
-swung 20° left in 1.5 s, then the aircraft drifted up at 1.5 m/s and slowed on the PA.
+swung 20° left in 1.5 s, then the aircraft drifted up at 1.5 m/s and slowed on the PA. The player's own axes stood elsewhere: acceptable (user).
 
 ## Flight tool
 
-Three reads of `/debug/trace` timed out (1 s) with no gap in the recording; two ended a watch. The watch
-does not retry a single late read.
+Three reads of `/debug/trace` hung with no gap in the recording, two of them for the tool's whole 5 s,
+which ended a watch and left the guard blind meanwhile. The tool now tries again after 0.5 s.

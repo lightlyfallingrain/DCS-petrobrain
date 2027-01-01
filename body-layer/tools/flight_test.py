@@ -70,6 +70,8 @@ AXES = ("pitch", "roll", "pedals", "collective")
 STICK = ("pitch", "roll", "pedals")
 #: Guard limits while a manoeuvre runs: the abnormal attitude (nose +-30
 #: deg, bank 60 deg), a sink and a floor. Crossing one releases every hold.
+READ_TIMEOUT_S = 0.5
+READ_TRIES = 8
 GUARD_PITCH_DEG = 30.0
 GUARD_BANK_DEG = 60.0
 GUARD_SINK_MPS = 15.0
@@ -170,8 +172,28 @@ def append(path: Path, rows: list[dict[str, Any]]) -> None:
                 f.write(json.dumps(row) + "\n")
 
 
+def _newest_rows() -> list[dict[str, Any]]:
+    """A connection now and then hangs while the collector answers the next one
+    at once. Short tries: waiting one out would leave the guard blind."""
+    for _ in range(READ_TRIES - 1):
+        try:
+            return _read_newest()
+        except (SystemExit, TimeoutError):
+            continue
+    try:
+        return _read_newest()
+    except TimeoutError as exc:
+        raise SystemExit(f"cannot reach the collector: {exc}") from exc
+
+
+def _read_newest() -> list[dict[str, Any]]:
+    url = f"{_collector()}/debug/trace?limit=1"
+    rows: list[dict[str, Any]] = _call(url, timeout=READ_TIMEOUT_S)["rows"]
+    return rows
+
+
 def latest() -> dict[str, Any]:
-    rows = _call(f"{_collector()}/debug/trace?limit=1")["rows"]
+    rows = _newest_rows()
     if not rows:
         raise Aborted(
             "no trace rows: is the collector running with --debug-api, and is the debug API's"

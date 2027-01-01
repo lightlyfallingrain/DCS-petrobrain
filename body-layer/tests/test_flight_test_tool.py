@@ -211,3 +211,33 @@ def test_nothing_is_sent_after_a_tripped_watch_asked_for_recovery(
         tool.main()
     assert sent[-1] == "speed one zero zero"
     assert "speed six zero" not in sent
+
+
+def test_a_late_read_is_tried_again_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = _load()
+    timeouts: list[float] = []
+
+    def call(_url: str, _body: object = None, timeout: float = 5.0) -> Any:
+        timeouts.append(timeout)
+        if len(timeouts) == 1:
+            raise TimeoutError("timed out")
+        if len(timeouts) == 2:
+            raise SystemExit("cannot reach the collector: timed out")
+        return {"rows": [{"t": 1.0, "m_ias": 10.0}]}
+
+    monkeypatch.setattr(tool, "_collector", lambda: "http://collector")
+    monkeypatch.setattr(tool, "_call", call)
+    assert tool.latest()["t"] == 1.0
+    assert timeouts == [tool.READ_TIMEOUT_S] * 3
+
+
+def test_a_dead_collector_still_ends_the_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = _load()
+
+    def call(_url: str, _body: object = None, timeout: float = 5.0) -> Any:
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(tool, "_collector", lambda: "http://collector")
+    monkeypatch.setattr(tool, "_call", call)
+    with pytest.raises(SystemExit):
+        tool.latest()
