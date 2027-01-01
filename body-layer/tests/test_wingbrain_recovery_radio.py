@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 
@@ -518,3 +519,48 @@ def test_blocked_dcs_presentation_leaves_crew_and_radio_ready_and_clears_old_mis
         presenter.close()
         release.set()
         presenter._thread.join(1)
+
+
+def test_lua_can_select_temporary_two_only_for_four_after_unanswered_request(
+    tmp_path: Path,
+) -> None:
+    from belief.contacts import ContactStore
+    from belief.crew_console import CrewConsole
+    from rules.actions import ACTION_NAMESPACES, ActionContext
+    from rules.engine import RuleSet, run_trigger_handlers
+    from rules.sandbox import RuleSandbox
+    from wingbrain.radio import WingmanRadio
+    from wingbrain.triggers import WINGMAN_RECOVERY_UPDATE
+
+    f = Fixture()
+    sandbox = RuleSandbox()
+    context = ActionContext(
+        console=CrewConsole(store=ContactStore()),
+        wingman_recovery_state=f.radio.state,
+        wingman_recovery_action=f.radio.action,
+    )
+    (tmp_path / "select.lua").write_text(
+        """when.trigger("wingman-recovery-update", "wingman", function()
+          wingman.recovery("fallback_two", 10)
+        end)
+        when.trigger("seat-pilot", "any", function()
+          wingman.recovery("fallback_two", 10)
+        end)""",
+        encoding="utf-8",
+    )
+    rules = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, context)
+    assert not rules.failures
+    delivery = WingmanRadio(lambda: rules, sandbox, context.wingman_scope, None)
+    f.radio.action(4, "search", 10)
+    f.now += SEARCH_S
+    assert f.radio.action(4, "request", 10)["ok"]
+    assert delivery.trigger(WINGMAN_RECOVERY_UPDATE, 4) == ([], False)
+    f.now += REQUEST_WAIT_S
+    assert delivery.trigger(WINGMAN_RECOVERY_UPDATE, 3) == ([], False)
+    assert not run_trigger_handlers(rules, "seat-pilot", "pilot", sandbox).error
+    f.state[4]["episode"] = 11
+    assert delivery.trigger(WINGMAN_RECOVERY_UPDATE, 4) == ([], False)
+    assert f.moves == [(4, "search", None, None)]
+    f.state[4]["episode"] = 10
+    assert delivery.trigger(WINGMAN_RECOVERY_UPDATE, 4) == ([], False)
+    assert f.moves[-1] == (4, "fallback_two", None, None)

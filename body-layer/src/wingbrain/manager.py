@@ -1336,8 +1336,10 @@ class WingbrainManager:
             recovery = self._ensure_recovery(brain, target)
         if recovery is None:
             return False
-        if action == "fallback":
+        fallback = action in ("fallback", "fallback_two")
+        if fallback:
             flight = self._formation_flight
+            replacement = 2 if action == "fallback_two" else 1
             if (
                 number != 4
                 or recovery.lead[0] != 3
@@ -1345,10 +1347,13 @@ class WingbrainManager:
                 or recovery.point is not None
                 or recovery.temporary_lead is not None
                 or flight is None
-                or flight.slots.get(1) is None
+                or flight.slots.get(replacement) is None
             ):
                 return False
-            replacement = 1
+            if replacement == 2:
+                two = self._for_number(2)
+                if two is None or not self._element_ready((two,), now_sim):
+                    return False
         elif action == "handoff":
             if (
                 recovery.temporary_lead is None
@@ -1359,13 +1364,13 @@ class WingbrainManager:
             replacement = None
         else:
             replacement = recovery.temporary_lead
-        if action in ("fallback", "handoff"):
+        if fallback or action == "handoff":
             recovery.temporary_lead = replacement
             replacement_target = self._visual_target(brain)
             if replacement_target is None:
                 return False
             successor = self._ensure_recovery(brain, replacement_target)
-            if action == "fallback":
+            if fallback:
                 successor.three_vision = recovery.vision
                 if recovery.reported is not None and recovery.reported_at is not None:
                     successor.three_cue = recovery.reported, recovery.reported_at

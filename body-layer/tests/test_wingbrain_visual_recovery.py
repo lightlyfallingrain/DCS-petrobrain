@@ -132,9 +132,10 @@ def test_four_handoff_respects_settled_formation(
     )
 
 
+@pytest.mark.parametrize("temporary_lead", [1, 2])
 @pytest.mark.parametrize("established", [False, True])
 def test_four_associates_three_without_losing_handoff_wait(
-    monkeypatch: pytest.MonkeyPatch, established: bool
+    monkeypatch: pytest.MonkeyPatch, established: bool, temporary_lead: int
 ) -> None:
     monkeypatch.setattr("wingbrain.manager.CONTROLLER", 1)
     feeds = RecoveryFlight()
@@ -145,10 +146,15 @@ def test_four_associates_three_without_losing_handoff_wait(
     state = four.state
     assert state is not None and state.x_m is not None and state.z_m is not None
     heading = state.heading_true_rad + (state.grid_north_rad or 0.0)
-    offset = grid_offset(_absolute_slot(4, manager._formation), heading)
-    one = (state.x_m - offset[0], state.z_m - offset[1])
-    three_offset = grid_offset(_absolute_slot(3, manager._formation), heading)
-    settled = (one[0] + three_offset[0], one[1] + three_offset[1])
+    lead_slot = _absolute_slot(temporary_lead, manager._formation)
+    offset = grid_offset(
+        _absolute_slot(4, manager._formation), heading, origin=lead_slot
+    )
+    lead_position = (state.x_m - offset[0], state.z_m - offset[1])
+    three_offset = grid_offset(
+        _absolute_slot(3, manager._formation), heading, origin=lead_slot
+    )
+    settled = (lead_position[0] + three_offset[0], lead_position[1] + three_offset[1])
     approaching = (settled[0] + 240.0, settled[1])
 
     # Inject independently acquired looks at the perception boundary while
@@ -171,17 +177,19 @@ def test_four_associates_three_without_losing_handoff_wait(
         assert manager.recovery_status(4, feeds.t_sim)["visual"] is True
         observe()
     prior = manager._recovery[four].vision
-    assert manager.recovery_action(4, "fallback", feeds.t_sim)
+    operation = "fallback" if temporary_lead == 1 else "fallback_two"
+    assert manager.recovery_action(4, operation, feeds.t_sim)
+    assert manager._recovery[four].lead == (temporary_lead, temporary_lead)
     assert manager._recovery[four].three_vision is prior
-    observe((1, one))
+    observe((temporary_lead, lead_position))
 
     if established:
         for _ in range(int(CAPTURE_DWELL_S) + 1):
-            observe((1, one))
+            observe((temporary_lead, lead_position))
     assert manager.recovery_status(4, feeds.t_sim)["established"] is established
-    observe((1, one), (3, approaching), (2, approaching))
+    observe((temporary_lead, lead_position), (3, approaching), (99, approaching))
     assert manager.recovery_status(4, feeds.t_sim)["three_visual"] is False
-    events = observe((1, one), (3, approaching))
+    events = observe((temporary_lead, lead_position), (3, approaching))
     assert manager.recovery_status(4, feeds.t_sim)["three_visual"] is True
     if established:
         assert (WINGMAN_RECOVERY_UPDATE, 4) not in events
@@ -190,9 +198,12 @@ def test_four_associates_three_without_losing_handoff_wait(
         assert manager.recovery_status(4, feeds.t_sim)["established"] is True
         assert not manager.recovery_action(4, "handoff", feeds.t_sim)
         for index in range(1, 5):
-            observe((1, one), (3, (approaching[0] - 60.0 * index, settled[1])))
+            observe(
+                (temporary_lead, lead_position),
+                (3, (approaching[0] - 60.0 * index, settled[1])),
+            )
         for _ in range(int(CAPTURE_DWELL_S) + 2):
-            observe((1, one), (3, settled))
+            observe((temporary_lead, lead_position), (3, settled))
         assert manager.recovery_status(4, feeds.t_sim)["three_established"] is True
     else:
         assert (WINGMAN_RECOVERY_UPDATE, 4) in events
@@ -200,7 +211,9 @@ def test_four_associates_three_without_losing_handoff_wait(
     tracker = manager._recovery[four].three_vision
     assert manager.recovery_action(4, "handoff", feeds.t_sim)
     assert manager._recovery[four].vision is tracker
-    observe((1, one), (3, settled if established else approaching))
+    observe(
+        (temporary_lead, lead_position), (3, settled if established else approaching)
+    )
     assert (
         four.goal is not None and four.goal.kind == "follow" and four.goal.leader == 3
     )
@@ -261,3 +274,28 @@ def test_slot_capture_needs_stable_distinct_observations() -> None:
     assert not capture.observe(101.0, slot, slot)
     assert capture.observe(101.0 + CAPTURE_DWELL_S, slot, slot)
     assert not capture.observe(102.0 + CAPTURE_DWELL_S, (1000.0, 0.0), slot)
+
+
+def test_temporary_two_requires_live_two_and_explicit_two_stays_assigned(
+    flight: tuple[RecoveryFlight, WingbrainManager, set[int]],
+) -> None:
+    feeds, manager, identified = flight
+    _poll(feeds, manager)
+    _poll(feeds, manager)
+    two, _, four = manager.wingbrains
+    two.gone = True
+    assert not manager.recovery_action(4, "fallback_two", feeds.t_sim)
+    two.gone = False
+    assignment = {"wingman": 4, "kind": "flight_number", "id": 2}
+    assert manager.formation_rule(
+        "set_lead", assignment, 11, feeds.t_sim, frozenset({4})
+    )["ok"]
+    identified.update({2, 3})
+    _poll(feeds, manager)
+    assert manager._recovery[four].temporary_lead is None
+    assert not manager.recovery_action(4, "handoff", feeds.t_sim)
+    assert (
+        four.goal is not None
+        and four.goal.kind == "follow"
+        and four.goal.lead_slot == 2
+    )

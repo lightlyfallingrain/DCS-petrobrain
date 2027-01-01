@@ -301,7 +301,7 @@ class RecoveryRadio:
             return {"ok": self._request_flare(episode, now)}
         if operation == "flare_cue":
             return {"ok": self._follow_flare(episode, now)}
-        if operation == "fallback":
+        if operation in ("fallback", "fallback_two"):
             unanswered = (
                 target == 3
                 and actor == 4
@@ -310,7 +310,7 @@ class RecoveryRadio:
                 and now - episode.issued >= REQUEST_WAIT_S
             )
             return {
-                "ok": unanswered and self._move(actor, "fallback", now, episode=current)
+                "ok": unanswered and self._move(actor, operation, now, episode=current)
             }
         return _NO_ACTION
 
