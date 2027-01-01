@@ -2,7 +2,9 @@
 
 DCS World video game add-on; simulated SA342M, no real hardware. One flight, 2027-01-01, hot start,
 PA channels off, TRIM switch on, `aircraft-layer/dcs-export/Export.probe-sa342-mode1.lua`. Loaded
-weight was not logged.
+weight was not logged. Probably the module's quick start `Tanks_static_en.miz`, whose start point is
+18 m from the logged one: SA342M with 4 HOT3 and the IR deflector, 291 kg of fuel at the start, 20 °C,
+no wind or turbulence.
 
 **Quality:** first data. The user: *"the Gazelle is so finiccy that keeping it stable without autopilot
 is difficult. Good enough for first data, but needs more measurements that you can fly and control."*
