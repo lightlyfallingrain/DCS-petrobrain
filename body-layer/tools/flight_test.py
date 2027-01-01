@@ -578,7 +578,7 @@ class Guard:
         if self.tripped:
             raise Aborted(self.tripped)
 
-    def _on_trip(self) -> None:
+    def _on_trip(self, _row: dict[str, Any]) -> None:
         _call(f"{_collector()}/debug/release", {})
         print(f"!!! {self.tripped} -- holds handed back, sequence stopped", flush=True)
 
@@ -629,7 +629,7 @@ class Guard:
                     why = f"{r['ias']:.0f} km/h"
                 if why:
                     self.tripped = f"guard at t={r['t']:.1f}: {why}"
-                    self._on_trip()
+                    self._on_trip(r)
                     return
             except (SystemExit, Aborted):
                 pass
@@ -651,10 +651,10 @@ class GoalWatch(Guard):
         self._stop.set()
         self._thread.join(timeout=20)  # the recovery speed must be out first
 
-    def _on_trip(self) -> None:
+    def _on_trip(self, row: dict[str, Any]) -> None:
         kmh = WATCH_RECOVERY_KMH
         if self.brisk:
-            vg = latest().get("vg")
+            vg = row.get("vg")
             flown = vg * 3.6 if isinstance(vg, (int, float)) else 0.0
             kmh = max(BRISK_RECOVERY_MIN_KMH, round(flown / 10.0) * 10)
         print(f"!!! {self.tripped} -- asking for {kmh} km/h", flush=True)

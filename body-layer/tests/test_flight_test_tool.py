@@ -146,6 +146,26 @@ def test_brisk_watch_keeps_the_speed_flown(
     assert said == expected
 
 
+def test_brisk_trip_asks_for_recovery_when_the_next_read_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tool = _load()
+    tool._set_gazelle()
+    rows = [_row(tq=95.0, vg=22.0)]
+    said: list[str] = []
+
+    def latest() -> dict[str, Any]:
+        if not rows:
+            raise SystemExit("cannot reach the collector")
+        return rows.pop()
+
+    monkeypatch.setattr(tool, "latest", latest)
+    monkeypatch.setattr(tool, "say", lambda text, *_: said.append(text))
+    with tool.GoalWatch(300.0, _row(m_alt=500.0)):
+        time.sleep(0.4)
+    assert said == ["speed eight zero"]
+
+
 def test_held_goal_marks_its_window(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
