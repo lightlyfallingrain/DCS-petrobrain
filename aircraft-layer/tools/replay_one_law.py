@@ -539,6 +539,10 @@ _LAW_FIELDS = (
     "seat_r",
     "seat_c",
     "seat_y",
+    "rpm",
+    "eng",
+    "tq",
+    "tq_lamp",
 )
 
 #: Seat cockpit args (pitch, roll, collective, pedals), by aircraft, and the command-domain
@@ -555,15 +559,24 @@ _SEAT_ARGS_BY_AIRCRAFT = {
         "pilot": ("a180", "a181", "a191", "a266"),
         "operator": ("a180", "a181", "a191", "a266"),
     },
+    "SA342": {
+        "pilot": ("a74", "a71", "a104", "a266"),
+        "operator": ("a74", "a71", "a104", "a266"),
+    },
 }
 _SEAT_SCALE_BY_AIRCRAFT = {
     "Mi-24P": (1.0, 1.0, -1.0, -1.0),
     "Mi-8MT": (1.0, 1.0, -2.0, -1.0),
+    "SA342": (-1.0, 1.0, -2.0, 1.0),
 }
 _SEAT_OFFSET_BY_AIRCRAFT = {
     "Mi-24P": (0.0, 0.0, 0.0, 0.0),
     "Mi-8MT": (0.0, 0.0, 1.0, 0.0),
+    "SA342": (0.0, 0.0, 1.0, 0.0),
 }
+#: Aircraft whose rotor and engine gauges are not the Mi helicopters' arguments 42, 40 and 41: the
+#: trace's own percentages (`rpm`, `eng`) are replayed, since the raw arguments are something else.
+_OWN_GAUGES = frozenset({"SA342"})
 _OUT_LABELS = ("out_pitch", "out_roll", "out_collective", "out_pedals")
 
 
@@ -595,6 +608,9 @@ def _law_driver(aircraft: str) -> str:
         + r"""
 local S = dofile(dir .. "/flight_signals.lua")
 local CFG = P.one_law
+local OWN_GAUGES = """
+        + ("true" if aircraft in _OWN_GAUGES else "false")
+        + r"""
 local NAMES = {}
 for name in string.gmatch(arg[2], "[^,]+") do NAMES[#NAMES + 1] = name end
 local function finite(v) return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge end
@@ -626,13 +642,16 @@ for line in io.lines() do
     end
     local eng = nil
     if r.eng40 and r.eng41 then eng = math.min(r.eng40, r.eng41) * 110.0 end
+    local rotor = r.rot42 and r.rot42 * 110.0
+    if OWN_GAUGES then rotor, eng = r.rpm, r.eng end
     local raw = {
         ang_ok = q ~= nil and p ~= nil and rr ~= nil, q_deg_s = q, p_deg_s = p, r_deg_s = rr,
         vec_u = r.vec_u or r.v_u, accel_units_y = r.au_y, aoa = r.aoa,
-        rotor_rpm_pct = r.rot42 and r.rot42 * 110.0, rotor_rpm_valid = r.rot42 ~= nil,
+        rotor_rpm_pct = rotor, rotor_rpm_valid = rotor ~= nil,
         engine_rpm_pct = eng, engine_rpm_valid = eng ~= nil,
         ctl_pitch = r.ck_p or r.seat_p, ctl_roll = r.ck_r or r.seat_r,
         ctl_collective = r.ck_c or r.seat_c, ctl_pedals = r.ck_y or r.seat_y,
+        torque_pct = r.tq, torque_lamp = r.tq_lamp,
     }
     S.sample(sig, t, raw, CFG)
     local ias = r.m_ias or (r.ias and r.ias / 3.6) or r.vg
@@ -1771,7 +1790,7 @@ def _ground_under(record: Record) -> float | None:
     return None if asl is None or agl is None else asl - agl
 
 
-def ground_rows(session: Sequence[Record]) -> list[str]:
+def ground_rows(session: Sequence[Record], aircraft: str = "Mi-24P") -> list[str]:
     """One input line per row for `_ground_driver`: time, the ground under him, the sea-level
     height, the vertical speed, the ground speed, the AGL goal, the engine RPM, then the recorded
     ground on the track every 200 m to 1000 m ahead (the leg itself, where the aircraft later
@@ -1795,8 +1814,11 @@ def ground_rows(session: Sequence[Record]) -> list[str]:
 
     out = []
     for record, here in zip(session, dist, strict=True):
-        e40, e41 = num(record, "eng40"), num(record, "eng41")
-        eng = None if e40 is None or e41 is None else min(e40, e41) * 110.0
+        if aircraft in _OWN_GAUGES:
+            eng = num(record, "eng")
+        else:
+            e40, e41 = num(record, "eng40"), num(record, "eng41")
+            eng = None if e40 is None or e41 is None else min(e40, e41) * 110.0
         w = num(record, "vec_u")
         values: list[float | None] = [
             num(record, "t"),
@@ -1819,7 +1841,7 @@ def run_ground(session: Sequence[Record], aircraft: str = "Mi-24P") -> list[Grou
     `speed_allowed`, `ground_mode`), row by row; raises without a Lua interpreter. `aircraft`
     keys `flight_profile.lua`'s `PROFILES` (BL-21 stage 2f, default "Mi-24P")."""
     rows = [r for r in session if num(r, "t") is not None]
-    out = _run_lua(_ground_driver(aircraft), [], ground_rows(rows))
+    out = _run_lua(_ground_driver(aircraft), [], ground_rows(rows, aircraft))
     return [
         GroundStep(
             t=float(tok[0]),
