@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -16,8 +15,6 @@ from wingbrain.radio_client import RADIO_MATCH_HZ, RadioRecoveryCall
 from wingbrain.radio_mark import mark_grid_words
 from wingbrain.radio_worker import RadioWorker
 from wingbrain.recovery_message import FLARE_COLORS, RecoveryMessage
-
-logger = logging.getLogger(__name__)
 
 #: Simulation seconds to turn toward a known cue before calling the lead.
 SEARCH_S: Final = tuning.real(
@@ -123,9 +120,10 @@ class RecoveryRadio:
         status: Callable[[int, float | None], dict[str, object]],
         move: Callable[..., bool],
         sighting: Callable[[int, float | None, str], tuple[float, float] | None],
-        present: Callable[[dict[str, object]], None],
+        present: Callable[[dict[str, object]], bool],
         dispatch: Callable[[int | None], None],
         theatre: Callable[[], str | None] = lambda: None,
+        clear_presentations: Callable[[], None] = lambda: None,
     ) -> None:
         self._worker = worker
         self._now = now
@@ -135,6 +133,7 @@ class RecoveryRadio:
         self._move = move
         self._sighting = sighting
         self._present = present
+        self._clear_presentations = clear_presentations
         self._dispatch = dispatch
         self._theatre = theatre
         self._mission: tuple[int | None, float | None] = (None, None)
@@ -153,6 +152,7 @@ class RecoveryRadio:
         identity = (mission, receipt)
         if identity != self._mission:
             self._mission = identity
+            self._clear_presentations()
             self._episodes.clear()
             self._stock.clear()
             self._effects.clear()
@@ -450,22 +450,15 @@ class RecoveryRadio:
         self._effects.append(
             ModeledFlare(release_id, color, source.x, source.z, source.altitude_m, now)
         )
-        try:
-            self._present(
-                {
-                    "sequence": sequence,
-                    "number": lead,
-                    "goal_id": release_id,
-                    "kind": "signal_flare",
-                    "color": color,
-                }
-            )
-        except (OSError, RuntimeError, ValueError):
-            logger.warning(
-                "Wingman signal flare presentation was not confirmed", exc_info=True
-            )
-        else:
-            release.presentation_queued = True
+        release.presentation_queued = self._present(
+            {
+                "sequence": sequence,
+                "number": lead,
+                "goal_id": release_id,
+                "kind": "signal_flare",
+                "color": color,
+            }
+        )
         return color
 
     def _apply_receipt(

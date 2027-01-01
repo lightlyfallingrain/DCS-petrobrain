@@ -427,6 +427,7 @@ from waypoint_api import WaypointApiServer
 from wingbrain.auto_status import AutomaticStatus
 from wingbrain.commands import WingmanCommandError, parse_command
 from wingbrain.contact_radio import ContactRadio
+from wingbrain.flare_presenter import PRESENTATION_TIMEOUT_S, FlarePresenter
 from wingbrain.manager import WingbrainManager
 from wingbrain.mark_radio import MarkRadio
 from wingbrain.radio import WingmanRadio, WingmanSpeech, callsign
@@ -7784,6 +7785,8 @@ def _run_crew_text_poll_loop(
                         contact_radio.refresh(None, {})
                     if mark_radio is not None:
                         mark_radio.refresh(None, {}, None)
+                    if recovery_radio is not None:
+                        recovery_radio.refresh(None, None, {})
                     trace_writer, belief_truth_writer, slew_trace_writer = (
                         _reroll_run_logs(
                             runner,
@@ -9470,6 +9473,8 @@ def _run_crew_text_poll_loop(
     finally:
         if automatic_status is not None:
             automatic_status.observe(None, {}, {})
+        if recovery_radio is not None:
+            recovery_radio.refresh(None, None, {})
         wingbrain_manager.shutdown()
         _log_live_los_coverage_summary(runner.sources)
         if trace_writer is not None:
@@ -10901,6 +10906,12 @@ def main() -> None:
         if error:
             crew_console.action_file_error_pending = True
 
+    flare_transport = AircraftLayerClient(
+        aircraft_client.base_url, timeout_s=PRESENTATION_TIMEOUT_S
+    )
+    flare_presenter = FlarePresenter(
+        flare_transport.post_wingman_goal, lambda: crew_runner.last_t_sim
+    )
     recovery_radio = RecoveryRadio(
         radio_worker,
         now=lambda: crew_runner.last_t_sim,
@@ -10909,7 +10920,8 @@ def main() -> None:
         status=wingbrain_manager.recovery_status,
         move=wingbrain_manager.recovery_action,
         sighting=wingbrain_manager.recovery_flare_sighting,
-        present=aircraft_client.post_wingman_goal,
+        present=flare_presenter.submit,
+        clear_presentations=flare_presenter.clear,
         dispatch=_run_recovery_rules,
         theatre=lambda: crew_runner.theatre,
     )
@@ -11077,6 +11089,8 @@ def main() -> None:
                 crew_runner, op, generation, count, console=crew_console
             ),
         ).open()
+    if radio_worker is not None:
+        flare_presenter.open()
     poll_thread.start()
     if said_log is not None:
 
@@ -11111,6 +11125,7 @@ def main() -> None:
         _run_crew_text_repl(crew_runner, crew_console)
     finally:
         stop_event.set()
+        flare_presenter.close()
         if audio_events is not None:
             audio_events.wake.set()  # `_wait_for_next_tick` waits on it
         poll_thread.join()

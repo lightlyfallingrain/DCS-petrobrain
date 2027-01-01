@@ -65,6 +65,8 @@ class Fixture:
     )
     reject_dcs: bool = False
     rule_dispatch: Callable[[int | None], None] | None = None
+    presentation_queue: Callable[[dict[str, object]], bool] | None = None
+    clear_presentations: Callable[[], None] = lambda: None
 
     def __post_init__(self) -> None:
         self.radio = RecoveryRadio(
@@ -77,7 +79,8 @@ class Fixture:
             status=lambda number, _now: self.state.get(number, {}),
             move=self._move,
             sighting=lambda *_: self.visible_cue,
-            present=self._present,
+            present=self.presentation_queue or self._present,
+            clear_presentations=self.clear_presentations,
             dispatch=self._dispatch,
         )
         self.radio.refresh(5, 0.0, self.members)
@@ -95,10 +98,9 @@ class Fixture:
         self.moves.append((actor, operation, x, z))
         return True
 
-    def _present(self, message: dict[str, object]) -> None:
+    def _present(self, message: dict[str, object]) -> bool:
         self.presentation.append(message)
-        if self.reject_dcs:
-            raise OSError("presentation offline")
+        return not self.reject_dcs
 
     def _dispatch(self, actor: int | None) -> None:
         if self.rule_dispatch is not None:
@@ -156,7 +158,7 @@ def test_stores_and_spends_separate_flare_stocks_by_color() -> None:
     assert len(f.presentation) == 10 and f.presentation[-1]["color"] == "red"
 
 
-def test_partial_presentation_reuses_single_modeled_cue_and_release() -> None:
+def test_refused_presentation_reuses_single_modeled_cue_and_release() -> None:
     f = Fixture(reject_dcs=True)
     request = RecoveryMessage("request_flare", 3, 5)
     f.receive("wingman-4", request, 3)
@@ -370,7 +372,7 @@ def test_peer_recall_leaves_visual_formation_gate_closed(
         status=manager.recovery_status,
         move=manager.recovery_action,
         sighting=manager.recovery_flare_sighting,
-        present=lambda _: None,
+        present=lambda _: True,
         dispatch=dispatch,
     )
     radio.refresh(11, 0.0, members)
@@ -466,3 +468,53 @@ def test_shipped_lua_applies_only_effective_leads_received_recall() -> None:
     assert not f.moves
     f.receive("wingman-3", RecoveryMessage("recall", 4, 0, 1500, 1000), 4)
     assert f.moves == [(4, "recall", 1500, 1000)]
+
+
+def test_blocked_dcs_presentation_leaves_crew_and_radio_ready_and_clears_old_mission() -> (
+    None
+):
+    from threading import Event
+
+    from wingbrain.flare_presenter import FlarePresenter
+
+    started, release, completed, second_sent = Event(), Event(), Event(), Event()
+    calls: list[dict[str, object]] = []
+
+    def post(message: dict[str, object]) -> None:
+        calls.append(message)
+        if len(calls) == 1:
+            started.set()
+            release.wait(2)
+            completed.set()
+        else:
+            second_sent.set()
+
+    presenter = FlarePresenter(post, lambda: 100.0, clock=lambda: 0.0)
+    f = Fixture(
+        presentation_queue=presenter.submit,
+        clear_presentations=presenter.clear,
+    )
+    presenter.open()
+    try:
+        first = RecoveryMessage("request_flare", 3, 1)
+        f.receive("wingman-4", first, 3)
+        assert started.wait(1)
+        assert not completed.is_set()
+        f.receive("wingman-4", first, 3)
+        f.receive("wingman-4", RecoveryMessage("request_flare", 3, 2), 3)
+        assert len(f.radio.effects()) == 2
+        assert [sent.color for _, sent, _ in f.worker.sent] == ["red", "red", "red"]
+        assert len(calls) == 1
+        assert not completed.is_set()
+
+        # The Hook sequence can repeat after restart. The receipt changes.
+        f.radio.refresh(5, 20.0, f.members)
+        f.receive("wingman-4", RecoveryMessage("request_flare", 3, 3), 3)
+        release.set()
+        assert second_sent.wait(1)
+        assert [call["goal_id"] for call in calls] == [1, 3]
+        assert [effect.key for effect in f.radio.effects()] == [3]
+    finally:
+        presenter.close()
+        release.set()
+        presenter._thread.join(1)
