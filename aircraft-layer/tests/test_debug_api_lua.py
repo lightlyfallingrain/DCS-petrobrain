@@ -296,6 +296,27 @@ out(flight_profile.ACTIVE.one_law.lift_cell)
     assert lines[10] == "6.5"
 
 
+def test_the_routine_descent_is_settable_inside_its_bounds(tmp_path: Path) -> None:
+    lines = _run(
+        tmp_path,
+        """
+flight_profile.ACTIVE.one_law = {}
+flight_profile.ACTIVE.routine_descent_rate_mps = 7.5
+for _, value in ipairs({ "10", "10.1", "2.9" }) do
+    M.handle_profile_command('{"op":"debug_profile","key":"one_law__routine_descent_rate_mps",'
+        .. '"value":' .. value .. '}', 3.0)
+    acks()
+end
+out(flight_profile.ACTIVE.routine_descent_rate_mps)
+""",
+        flag=True,
+    )
+    assert "profile set: one_law__routine_descent_rate_mps 7.5 -> 10" in lines[0]
+    for line in lines[1:3]:
+        assert "one_law__routine_descent_rate_mps must be from 3 to 10" in line
+    assert float(lines[3]) == 10.0
+
+
 def test_card_9s_climb_is_settable_as_a_one_law_key_inside_its_bounds(
     tmp_path: Path,
 ) -> None:

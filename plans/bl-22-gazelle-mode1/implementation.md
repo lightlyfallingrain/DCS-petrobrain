@@ -12,9 +12,9 @@ DCS World video game add-on. **Role:** implementer. **Base:** `7362e7ffc`.
 | U15 | Built: the ground holds him down to 70 km/h |
 | U16 | Deferred: the Mi-8's own roadmap entry |
 | U17 | Accepted limit, below |
+| U18 | Built: 7.5 m/s, up to 10 settable in flight |
+| F1 | Ignored (user) |
 | R1, R2, R3 | Fixed, within the limits below |
-
-F1 (release and take in one frame): ignored by user decision.
 
 ## Departures from the plan
 
@@ -38,28 +38,31 @@ Bold: strict xfails. Hover at 92 %, 35 % slope: 7.2 m.
   10 to 35 m (R4). Over 92.5 % no start toward rising ground within 300 m.
 - 30 m ridge at 92 %: 5.1 m.
 
-## Values after the fourth flight
+## Values after the fourth flight (not flown, except the slowing)
 
-| | Was | Now |
-|---|---|---|
-| `slow_run_accel_mps2` | 2.4 | 3.0 (user; flown) |
-| Turn bank | 20° | 30°; flight tool trips at 38° |
-| `routine_descent_rate_mps` | 5.0 | **5.0: the doubling is deferred** |
+Slowing 3.0 m/s². Turn bank 30°, the flight tool trips at 38°.
 
-**Descent.** At 10 m/s, level-offs and rising ground are clean. "Speed 0" in the descent hands the
-controls back: sink at 50 km/h 8.3 m/s (his own limit 3.0), 3.9 at today's rate. First hand-back at 6.
-The sink is bounded by the present speed only and recovers at 1 m/s² while the speed falls at 3: for
-the architect. The collective also reaches its stop, from 150 km/h already
-at 5.5 m/s.
+**"Speed 0" in a descent** (worst bench case):
 
-**Turns.** 90° at 100 / 150 km/h: torque 75 / 76 % (63 / 66), height within 1.2 m, overshoot up to
-5.7° (2.7). At 60 km/h the bank stays under 6°. `break_max_bank_deg` is 30 too: a break flies as an
+| Rate | Sink at 50 km/h | Over his slow limits | Stop, from 100 / 150 |
+|---|---|---|---|
+| 5, before | 4.2 | 1.3 | 15.3 / 19.9 s |
+| 7.5 | 2.0 | 0.2 | 18.7 / 22.7 s |
+| 10 | 2.1 | 0.2 | 25.6 / 24.1 s |
+
+- Each rule alone fails tests.
+- Level stops, also with 1 m/s gusts: unchanged to 0.1 s.
+- At 10, 8 m/s headwind: 1.3 over, no hand-back.
+- Lowest collective: 0.10 at 7.5, 0.02 at 10; on its stop on the pessimistic plant.
+- Flight tool: 0.8 m/s below its sink trip.
+
+**Turns.** 90° at 100 / 150 km/h: torque 75 / 76 %, overshoot up to 5.7°. A break flies as an
 ordinary turn.
 
 ## Checks
 
-- **Identity** against `6162199cc`: 1206 shared tests, **0 differing**.
-- Flight control set 1318 passed; bench and debug API 354, 18 xfails; body-layer flight tests 400.
+- **Identity** against `36cb334dc`: 1206 shared tests, **0 differing**.
+- Flight control set 1318 passed; bench and debug API 430, 14 xfails; body-layer flight tests 400.
 - Full suites: outstanding (user).
 
 ## Limits
