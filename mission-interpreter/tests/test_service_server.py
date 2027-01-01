@@ -588,41 +588,45 @@ def test_failure_reason_world_model_unavailable(
         assert not store.has_reading(synthetic_key)
 
 
-def test_failure_reason_ollama_unavailable(
-    tmp_path: Path,
-    fake_world_model_server: str,
-    synthetic_miz_bytes: bytes,
-    synthetic_key: str,
-) -> None:
-    for base_url, store, _ in _running_server(
-        tmp_path, fake_world_model_server, "happy-model", "http://127.0.0.1:1"
-    ):
-        _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
-        _post(base_url, f"/readings/{synthetic_key}/full")
-
-        final = _wait_for_terminal_state(base_url, synthetic_key)
-        assert final["state"] == "failed"
-        assert final["reason"] == "ollama_unavailable"
-        assert not store.has_reading(synthetic_key)
-
-
-def test_failure_reason_model_not_pulled(
+@pytest.mark.usefixtures("test_theatre_projected")
+@pytest.mark.parametrize(
+    "ollama_running", [False, True], ids=["unreachable", "missing-model"]
+)
+def test_factual_brief_and_navigation_work_without_a_model(
     tmp_path: Path,
     fake_world_model_server: str,
     fake_ollama_server: str,
     synthetic_miz_bytes: bytes,
     synthetic_key: str,
+    ollama_running: bool,
 ) -> None:
+    ollama_url = fake_ollama_server if ollama_running else "http://127.0.0.1:1"
     for base_url, store, _ in _running_server(
-        tmp_path, fake_world_model_server, "a-model-nobody-pulled", fake_ollama_server
+        tmp_path, fake_world_model_server, "a-model-nobody-pulled", ollama_url
     ):
         _put(base_url, f"/missions/{synthetic_key}", synthetic_miz_bytes)
         _post(base_url, f"/readings/{synthetic_key}/full")
 
         final = _wait_for_terminal_state(base_url, synthetic_key)
-        assert final["state"] == "failed"
-        assert final["reason"] == "model_not_pulled"
-        assert not store.has_reading(synthetic_key)
+        assert final["state"] == "done"
+        assert final["reason"] is None
+        assert final["reading"]["route"]
+        understanding = store.load_understanding(synthetic_key)
+        assert understanding is not None
+        assert understanding["narrative"] is None
+        assert understanding["territory"]["epistemic_status"] == "FACT"
+
+        status, brief = _get(base_url, "/brief/current")
+        assert status == 200
+        assert brief["mission_summary"] is None
+        assert brief["mission_name"]
+        assert brief["nav_table"]
+
+        status, rows = _post_json(
+            base_url, f"/missions/{synthetic_key}/nav-recompute", []
+        )
+        assert status == 200
+        assert rows[0]["mgrs"] is not None
 
 
 def test_put_bad_mission_file_is_400_not_a_crash(
