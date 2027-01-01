@@ -2,8 +2,8 @@
 
 ## Goal check
 
-Role — Goal Aligner  
-Revision — 03774432d045c3a737a0af5ab4d5ee55b7608fe3  
+Role — Goal Aligner
+Revision — 03774432d045c3a737a0af5ab4d5ee55b7608fe3
 Verdict — ALIGNED
 
 Petrobrain simulates crew interaction in the single-player DCS World flight-simulation video game. No real hardware is controlled. Rules need to distinguish a possible view from a unit the simulated observer actually notices.
@@ -24,8 +24,8 @@ No outstanding user decision. BL-B185's warnings and responses remain separate. 
 
 ## Plan check
 
-Role — Goal Aligner  
-Revision — 5cccea623a9bc7ba13e55d5a61ab297433112a11  
+Role — Goal Aligner
+Revision — 5cccea623a9bc7ba13e55d5a61ab297433112a11
 Verdict — ALIGNED
 
 - E1–E2. The scoped observer, mission ID join and bounded DCS coverage fit the goal. Document false for unavailable coverage, including outside Petrovich's sampled wedge and pending wingman rays. Test a clear view before any acquisition for each actor.

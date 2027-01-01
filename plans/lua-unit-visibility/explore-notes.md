@@ -1,7 +1,7 @@
 # Lua unit visibility and detection
 
-Role — Explore  
-Revision — ece72867730eef218cce0c0f881314c14db1b1a2  
+Role — Explore
+Revision — ece72867730eef218cce0c0f881314c14db1b1a2
 Verdict — Ready for goal alignment
 
 Petrobrain is a single-player DCS World flight-simulation video game add-on. No real hardware is controlled.
