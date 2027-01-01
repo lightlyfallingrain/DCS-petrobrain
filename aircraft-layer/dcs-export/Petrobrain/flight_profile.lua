@@ -1250,10 +1250,12 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
     break_max_bank_deg = 30.0,
     -- Flown at 76 % torque at 150 km/h.
     routine_climb_rate_mps = 5.0,
-    -- Nothing makes a slowing wait for the sink, so "speed 0" in a descent
-    -- takes this rate under 50 km/h: from 6 m/s up he is over the hand-back's
-    -- 4.5 m/s there (bench).
-    routine_descent_rate_mps = 5.0,
+    -- The collective is the limit: flown at 0.24 of its travel at 5 m/s and
+    -- 100 km/h, so about 0.17 here and 0.10 at 10, less as he noses over into
+    -- the descent, and nothing in the law guards a rotor overspeed. Over 5 it
+    -- needs `sink_speed_tol_mps`: without, "speed 0" on the way down hands
+    -- back.
+    routine_descent_rate_mps = 7.5,
     -- No stop has been found: the largest pedal flown is 0.78.
     pedal_ceiling_seed_positive = 1.0,
     pedal_ceiling_seed_negative = -1.0,
@@ -1334,6 +1336,9 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         -- A new speed order while the speed still runs the other way (a stop
         -- during the start) sheds that run this fast.
         speed_turn_jerk_mps3 = 2.0,
+        -- "Speed 0" in a descent: the speed waits for the sink. A level stop
+        -- sinks by about 0.5 m/s, which the slow limits allow without it.
+        sink_speed_tol_mps = 0.2,
         -- Short of torque below `best_climb_kmh` the speed comes first; the
         -- climb keeps up to this.
         speed_first_climb_mps = 1.0,

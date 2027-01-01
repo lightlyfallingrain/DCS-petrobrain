@@ -346,10 +346,10 @@ end
 -- leg i as `<i>_<name>`: most right pedal, torque, sink, sink over the test tool's limit, nose
 -- either way and bank; the height lost or gained since the start; and at its end the speed over
 -- the ground, its swing in the last 5 s and the heading error. `watch(p, out)` fills `out`, printed
--- as it is; `change(one_law)` changes the values flown.
+-- as it is; `change(one_law, profile)` changes the values flown.
 function fly_legs(cells, opts, legs, seconds, watch, change)
     local P = profile_at(cells)
-    if change ~= nil then change(P.one_law) end
+    if change ~= nil then change(P.one_law, P) end
     local i, m, h0, psi_goal, out = 0, nil, nil, nil, {{}}
     local function flush()
         if m == nil then return end
@@ -1010,51 +1010,158 @@ print("handback nil")
     )
 
 
-def _stop_in_a_descent(v_kmh: float, cells: float, per_vs: float) -> dict[str, float]:
-    """ "Speed 0" in a steady descent. `per_vs`: the lift a sink gives back, 0.23 as flown down at
-    100 km/h, 0.42 as in the flown climb. `sink40`: the fastest under 40 km/h, where the hand-back
-    counts it; `over`: over the law's own slow limits."""
+# ---- The descent, and a slower speed ordered on the way down.
+
+_RATES = pytest.mark.parametrize("rate", [7.5, 10.0])
+#: The lift a sink gives back: 0.23 as flown down at 100 km/h, 0.42 as in the flown climb.
+_PER_VS = pytest.mark.parametrize("per_vs", [0.23, 0.42])
+_DOWN_TO_50 = '{ alt_m = 50.0, alt_ref = "agl" }'
+
+
+def _descend(
+    v_kmh: float,
+    legs: str,
+    rate: float = 7.5,
+    cells: float = 1.0,
+    per_vs: float = 0.42,
+    *,
+    seconds: float = 65.0,
+    waits: bool = True,
+    kick_mps: float = 0.0,
+) -> dict[str, float]:
+    """`legs` from level flight at 500 m, sinking by up to `rate`. `over` the fastest sink over the
+    law's own slow limits; `sink40` the fastest under 40 km/h, where the hand-back counts it;
+    `low` the lowest height; `back` how often the nose turned by over 1 degree; `t_stop` the last
+    time over 3 km/h and `t_v` the last time 3 km/h off the end speed; `rise` the most he gained
+    over his slowest. `kick_mps`: a gust of sink
+    every 3 s."""
     return _fly(
         f"""
 local o = slowly({v_kmh})
 o.lift_per_vs = {per_vs}
-fly_legs({cells}, o, {{ {{ 1.0, {{ alt_m = 50.0, alt_ref = "agl" }} }},
-    {{ 31.0, {{ ias_kmh = 0.0 }} }} }}, 65.0, function(p, out)
+local gust, dir, ext, flown, slowest = 3.0, 0, nil, {{}}, 1e9
+fly_legs({cells}, o, {legs}, {seconds}, function(p, out)
     local v = T.ground_speeds(p) * 3.6
+    if p.t > gust and p.t < 30.0 then gust, p.w = gust + 3.0, p.w - {kick_mps} end
     if v < 40.0 then out.sink40 = math.max(out.sink40 or 0.0, -p.w) end
     if v < 50.0 then
         local tight, full = LIMITS.vrs_tight_max_descent_mps, LIMITS.vrs_max_descent_mps
         out.over = math.max(out.over or -99.0, -p.w - tight - (full - tight) * math.max(v, 0.0) / 50.0)
     end
+    out.low, out.w_lo = math.min(out.low or 1e9, p.h), math.min(out.w_lo or 0.0, p.w)
+    if v > 3.0 then out.t_stop = p.t end
+    slowest = math.min(slowest, v)
+    out.rise = math.max(out.rise or 0.0, v - slowest)
+    ext = ext or p.theta
+    if (p.theta - ext) * dir > 0.0 then
+        ext = p.theta
+    elseif math.abs(p.theta - ext) > 1.0 then
+        dir, ext, out.back = p.theta > ext and 1 or -1, p.theta, (out.back or -1) + 1
+    end
+    flown[#flown + 1] = {{ p.t, v }}
+    out.t_v = nil
+    if p.t > {seconds} - 0.05 then
+        for _, x in ipairs(flown) do
+            if math.abs(x[2] - v) > 3.0 then out.t_v = x[1] end
+        end
+    end
+end, function(c, profile)
+    profile.routine_descent_rate_mps = {rate}
+    if {str(not waits).lower()} then c.sink_speed_tol_mps = nil end
 end)
 """
     )
 
 
-_PER_VS = pytest.mark.parametrize("per_vs", [0.23, 0.42])
+_STOP_AT_20 = f"{{ {{ 1.0, {_DOWN_TO_50} }}, {{ 20.0, {{ ias_kmh = 0.0 }} }} }}"
 
 
 @_CELLS
 @_SPEEDS
 @_PER_VS
-def test_a_stop_in_a_descent_stays_under_the_hand_back(
-    v_kmh: float, cells: float, per_vs: float
+@_RATES
+def test_a_stop_in_a_descent_keeps_the_slow_limits(
+    v_kmh: float, cells: float, per_vs: float, rate: float
 ) -> None:
-    """He hands back at 4.5 m/s."""
-    res = _stop_in_a_descent(v_kmh, cells, per_vs)
-    assert res["sink40"] < 4.0, res
+    """Under 50 km/h the sink stays inside the limits by speed; he hands back at 4.5 m/s."""
+    res = _descend(v_kmh, _STOP_AT_20, rate, cells, per_vs)
+    assert res["w_lo"] < (-7.3 if rate < 10.0 or per_vs > 0.3 else -9.8), res
+    assert res["over"] < 0.3, res
+    assert res["sink40"] < 2.5, res
+    assert res["t_stop"] - 20.0 < 26.0, res
+    assert res["back"] <= 6, res
     assert abs(res["2_v"]) < 0.5, res
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="the speed falls faster than the sink: about 1 m/s over at 50 km/h",
-)
+@_CELLS
+@_PER_VS
+@_RATES
+def test_a_descent_ordered_in_a_slowing_waits(
+    cells: float, per_vs: float, rate: float
+) -> None:
+    legs = '{ { 1.0, { ias_kmh = 0.0 } }, { 7.0, { alt_m = 450.0, alt_ref = "agl" } } }'
+    res = _descend(150.0, legs, rate, cells, per_vs, seconds=80.0)
+    assert res["over"] < 0.3, res
+    assert res["t_stop"] - 1.0 < 23.0, res
+    assert res["low"] > 449.0, res
+
+
 @_SPEEDS
 @_PER_VS
-def test_a_stop_in_a_descent_keeps_the_slow_limits(v_kmh: float, per_vs: float) -> None:
-    assert _stop_in_a_descent(v_kmh, 1.0, per_vs)["over"] < 0.2
+@_RATES
+def test_a_slower_speed_in_a_descent(v_kmh: float, per_vs: float, rate: float) -> None:
+    legs = f"{{ {{ 1.0, {_DOWN_TO_50} }}, {{ 16.0, {{ ias_kmh = 60.0 }} }} }}"
+    res = _descend(v_kmh, legs, rate, per_vs=per_vs)
+    assert res["t_v"] - 16.0 < 14.0, res
+    assert res["2_v"] == pytest.approx(60.0, abs=0.5), res
+
+
+@pytest.mark.parametrize(
+    ("v_kmh", "legs"),
+    [
+        (150.0, "{ { 1.0, { ias_kmh = 0.0 } } }"),
+        (100.0, "{ { 1.0, { ias_kmh = 0.0 } } }"),
+        (50.0, "{ { 1.0, { ias_kmh = 0.0 } } }"),
+        (0.0, "{ { 1.0, { ias_kmh = 100.0 } }, { 10.8, { ias_kmh = 0.0 } } }"),
+        (60.0, f"{{ {{ 1.0, {_DOWN_TO_50} }}, {{ 15.0, {{ ias_kmh = 100.0 }} }} }}"),
+        (100.0, "{ { 1.0, { ias_kmh = 0.0 } }, { 2.0, { turn_by = 90.0 } } }"),
+    ],
+    ids=["stop150", "stop100", "stop50", "stop_in_start", "faster", "turn"],
+)
+@pytest.mark.parametrize("kick_mps", [0.0, 1.0])
+def test_the_wait_for_the_sink_leaves_the_rest_alone(
+    v_kmh: float, legs: str, kick_mps: float
+) -> None:
+    """Level stops, also in gusts of sink, a stop in the start and a speed-up in a descent."""
+    waiting = _descend(v_kmh, legs, cells=1.5, kick_mps=kick_mps)
+    before = _descend(v_kmh, legs, cells=1.5, kick_mps=kick_mps, waits=False)
+    assert waiting["t_stop"] == pytest.approx(before["t_stop"], abs=0.1)
+    assert waiting["t_v"] == pytest.approx(before["t_v"], abs=0.1)
+    assert waiting["low"] == pytest.approx(before["low"], abs=0.1)
+    assert waiting["back"] == before["back"]
+
+
+@pytest.mark.parametrize("v_kmh", [40.0, 60.0])
+def test_a_gust_of_sink_holds_the_speed_and_never_raises_it(v_kmh: float) -> None:
+    res = _descend(v_kmh, "{ { 1.0, { ias_kmh = 0.0 } } }", kick_mps=3.0)
+    assert res["rise"] < 2.0, res
+    assert abs(res["1_v"]) < 0.5, res
+
+
+@_CELLS
+@_SPEEDS
+@_PER_VS
+def test_the_level_off_from_10_mps(v_kmh: float, cells: float, per_vs: float) -> None:
+    res = _descend(
+        v_kmh,
+        f"{{ {{ 1.0, {_DOWN_TO_50} }} }}",
+        10.0,
+        cells,
+        per_vs,
+        seconds=90.0,
+    )
+    assert res["w_lo"] < -7.5, res
+    assert 49.0 < res["low"] < 51.0, res
 
 
 # ---- Speed before climb.
@@ -1182,15 +1289,17 @@ def _over_ground(
     change: str = "nil",
     cells: float = 1.0,
     seconds: float = 50.0,
+    then: tuple[float, str] = (1e9, "{}"),
 ) -> dict[str, float]:
-    """One order at 1 s over ground that rises by `rise` = (slope, from m ahead, up to m). `low` the
+    """One order at 1 s, and `then` another, over ground that rises by `rise` = (slope, from m ahead, up to m). `low` the
     lowest clearance, `slow` the fastest the speed plan slowed while the ground held the speed,
     `slack_f` the least the speed gave while the ground had raised the height goal."""
     slope, start_m, top_m = rise
     return _fly(
         f"""
 local change, P, o = {change}, profile_at({cells}), {opts}
-if change ~= nil then change(P.one_law) end
+if change ~= nil then change(P.one_law, P) end
+local then_s = {then[0]}
 o.h_m = {h_m}
 o.ground = function(x) return math.max(0.0, math.min({top_m}, (x - {start_m}) * {slope})) end
 local ordered, low, v_max, t60, t97, slow, slack_f, tq = false, 1e9, 0.0, 999.0, 999.0, 0.0, 1.0, 0.0
@@ -1198,6 +1307,10 @@ local r = T.run_case(L, S, P, o, nil, {seconds}, function(p, state)
     if not ordered and p.t >= 1.0 then
         ordered = true
         for k, x in pairs(flight_control.law_apply_goal(state, {goal}, LIMITS, P)) do state[k] = x end
+    end
+    if p.t >= then_s then
+        then_s = 1e9
+        for k, x in pairs(flight_control.law_apply_goal(state, {then[1]}, LIMITS, P)) do state[k] = x end
     end
     local v = T.ground_speeds(p) * 3.6
     low, v_max = math.min(low, p.h - o.ground(p.x)), math.max(v_max, v)
@@ -1217,6 +1330,28 @@ print("v_end " .. T.ground_speeds(p) * 3.6) print("handback " .. tostring(r.hand
 
 def _agl(h_m: float, v_kmh: float = 100.0) -> str:
     return f'{{ ias_kmh = {v_kmh}, alt_m = {h_m}, alt_ref = "agl" }}'
+
+
+@_SPEEDS
+@_PER_VS
+@_RATES
+@pytest.mark.parametrize("rise", [(0.2, 500.0, 300.0), (0.2, 1000.0, 300.0)])
+def test_a_stop_in_a_descent_toward_rising_ground(
+    rise: tuple[float, float, float], rate: float, per_vs: float, v_kmh: float
+) -> None:
+    """ "Speed 0" 8 s into a descent from 200 to 50 m."""
+    res = _over_ground(
+        f"(function() local o = slowly({v_kmh}) o.lift_per_vs = {per_vs} return o end)()",
+        rise,
+        _DOWN_TO_50,
+        200.0,
+        f"function(_, profile) profile.routine_descent_rate_mps = {rate} end",
+        seconds=80.0,
+        then=(9.0, "{ ias_kmh = 0.0 }"),
+    )
+    assert res["low"] > 49.0, res
+    assert res["tq"] < 94.5, res
+    assert abs(res["v_end"]) < 0.5, res
 
 
 _PLAIN = [
