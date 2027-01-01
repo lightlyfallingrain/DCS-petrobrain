@@ -8,6 +8,7 @@ from string import Template
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
+from render_triggers import render_table
 
 RULES = Path(__file__).resolve().parents[1] / "config" / "rules"
 TEMPLATE = Path(__file__).with_name("rule_api_template.html")
@@ -43,7 +44,10 @@ def add_signature_links(heading: Token) -> list[str]:
 
 def render() -> str:
     markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
-    tokens = markdown.parse((RULES / "API.md").read_text(encoding="utf-8"))
+    source = (RULES / "API.md").read_text(encoding="utf-8")
+    tokens = markdown.parse(
+        source.replace("<!-- cockpit trigger table -->", render_table())
+    )
     sections: list[tuple[str, str]] = []
     members: list[str] = []
     for index, token in enumerate(tokens):

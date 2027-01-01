@@ -7,13 +7,14 @@
   <title>Lua rule API reference | Petrobrain</title>
   <style>
     :root {
-      color-scheme: light;
-      --paper: #fff;
-      --ink: #17292c;
-      --muted: #4b6064;
-      --border: #ccdada;
-      --panel: #f0f6f5;
-      --accent: #006258;
+      color-scheme: dark;
+      --paper: #0d1412;
+      --ink: #a3b2aa;
+      --muted: #7b8d84;
+      --border: #2a3833;
+      --panel: #141d1a;
+      --accent: #57b7a5;
+      --target: #20382f;
       font: 16px/1.55 system-ui, sans-serif;
     }
     * { box-sizing: border-box; }
@@ -23,9 +24,9 @@
       outline: 2px solid var(--accent);
       outline-offset: 3px;
     }
-    .skip { position: absolute; top: .5rem; left: .75rem; }
+    .skip { position: absolute; top: .5rem; left: .75rem; padding: .25rem .5rem; background: var(--paper); }
     .skip:not(:focus) { clip-path: inset(50%); }
-    header { background: #153739; color: white; }
+    header { background: var(--panel); color: var(--accent); border-bottom: 1px solid var(--border); }
     header div { max-width: 90rem; margin: auto; padding: 1rem clamp(1rem, 4vw, 3rem); }
     .layout {
       max-width: 90rem;
@@ -68,11 +69,18 @@
     article li { margin-block: .2rem; }
     code { font: .94em ui-monospace, monospace; overflow-wrap: anywhere; }
     [id] { scroll-margin-block-start: 1rem; }
-    article :target { background: #dcf2ea; outline: 2px solid #639e8f; }
+    article :target { background: var(--target); outline: 2px solid var(--accent); }
     pre { overflow: auto; padding: 1rem; background: var(--panel); border: 1px solid var(--border); }
     table { border-collapse: collapse; }
-    th, td { padding: .4rem .65rem; border: 1px solid var(--border); text-align: left; }
+    th, td {
+      padding: .4rem clamp(.35rem, 1vw, .65rem);
+      border: 1px solid var(--border);
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
     th { background: var(--panel); }
+    th:first-child { width: 28%; }
+    th:nth-child(3) { width: 17%; }
     .index {
       margin: 1.5rem 0 2rem;
       padding: .8rem 1rem;
@@ -87,6 +95,8 @@
       padding: .35rem .55rem;
       border: 1px solid var(--muted);
       border-radius: .25rem;
+      background: var(--panel);
+      color: var(--ink);
       font: inherit;
     }
     .members {

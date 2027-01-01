@@ -7,13 +7,14 @@
   <title>Lua rule API reference | Petrobrain</title>
   <style>
     :root {
-      color-scheme: light;
-      --paper: #fff;
-      --ink: #17292c;
-      --muted: #4b6064;
-      --border: #ccdada;
-      --panel: #f0f6f5;
-      --accent: #006258;
+      color-scheme: dark;
+      --paper: #0d1412;
+      --ink: #a3b2aa;
+      --muted: #7b8d84;
+      --border: #2a3833;
+      --panel: #141d1a;
+      --accent: #57b7a5;
+      --target: #20382f;
       font: 16px/1.55 system-ui, sans-serif;
     }
     * { box-sizing: border-box; }
@@ -23,9 +24,9 @@
       outline: 2px solid var(--accent);
       outline-offset: 3px;
     }
-    .skip { position: absolute; top: .5rem; left: .75rem; }
+    .skip { position: absolute; top: .5rem; left: .75rem; padding: .25rem .5rem; background: var(--paper); }
     .skip:not(:focus) { clip-path: inset(50%); }
-    header { background: #153739; color: white; }
+    header { background: var(--panel); color: var(--accent); border-bottom: 1px solid var(--border); }
     header div { max-width: 90rem; margin: auto; padding: 1rem clamp(1rem, 4vw, 3rem); }
     .layout {
       max-width: 90rem;
@@ -68,11 +69,18 @@
     article li { margin-block: .2rem; }
     code { font: .94em ui-monospace, monospace; overflow-wrap: anywhere; }
     [id] { scroll-margin-block-start: 1rem; }
-    article :target { background: #dcf2ea; outline: 2px solid #639e8f; }
+    article :target { background: var(--target); outline: 2px solid var(--accent); }
     pre { overflow: auto; padding: 1rem; background: var(--panel); border: 1px solid var(--border); }
     table { border-collapse: collapse; }
-    th, td { padding: .4rem .65rem; border: 1px solid var(--border); text-align: left; }
+    th, td {
+      padding: .4rem clamp(.35rem, 1vw, .65rem);
+      border: 1px solid var(--border);
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
     th { background: var(--panel); }
+    th:first-child { width: 28%; }
+    th:nth-child(3) { width: 17%; }
     .index {
       margin: 1.5rem 0 2rem;
       padding: .8rem 1rem;
@@ -87,6 +95,8 @@
       padding: .35rem .55rem;
       border: 1px solid var(--muted);
       border-radius: .25rem;
+      background: var(--panel);
+      color: var(--ink);
       font: inherit;
     }
     .members {
@@ -116,6 +126,7 @@
       <h2>Sections</h2>
       <a href="#function-index">Function index</a>
       <a href="#registration">Registration</a>
+      <a href="#built-in-triggers">Built-in triggers</a>
       <a href="#speech-helpers">Speech helpers</a>
       <a href="#parameters">Parameters</a>
       <a href="#unit-sight">Unit sight</a>
@@ -319,18 +330,12 @@
 <h3 id="whentriggertrigger-role-handler--options"><a id="when.trigger" href="#when.trigger"><code>when.trigger(trigger, role, handler [, options])</code></a></h3>
 <p>Registers a handler for a built-in or custom trigger. Handlers run in filename order, then declaration order.</p>
 <ul>
-<li><code>trigger</code> — an exact name from the <a href="triggers.md">effector trigger list</a>, the <a href="README.md#trigger-rules-and-effector-tables">wingman trigger list</a>, <code>firing-events</code>, or a name declared with <code>trigger.register</code>.</li>
+<li><code>trigger</code> — an exact <a href="#built-in-triggers">built-in trigger</a> name or a name declared with <code>trigger.register</code>.</li>
 <li><code>role</code> — <code>&quot;pilot&quot;</code> or <code>&quot;copilot&quot;</code> for Petrovich's current seat, <code>&quot;any&quot;</code> for either seat, or <code>&quot;wingman&quot;</code> for a wingman. Built-in wingman triggers require <code>&quot;wingman&quot;</code>. Custom triggers can use any of these roles.</li>
-<li><code>handler</code> — function called without arguments. For <code>firing-events</code>, the handler receives one Lua array of firing records.</li>
+<li><code>handler</code> — function called without arguments. For <a href="#firing-events"><code>firing-events</code></a>, the handler receives one Lua array of firing records.</li>
 <li><code>options</code> — optional table with an aircraft list in <code>aircraft</code>.</li>
 </ul>
 <p><strong>Returns</strong> No values.</p>
-<p><code>firing-events</code> runs once per non-empty page read by the body layer. Each record has
-<code>initiator</code>, <code>initiator_class</code>, <code>initiator_position</code>, <code>target</code>, <code>target_class</code>,
-<code>target_position</code>, <code>start_time</code>, <code>end_time</code>, <code>weapon</code>, and <code>hit</code>. Positions use
-horizontal DCS coordinates <code>{x, y}</code>, and times are mission seconds. Unknown fields
-are <code>nil</code>. Pending records may appear in multiple reads. A false <code>hit</code> means no
-correlated hit has been observed. The payload is raw simulator telemetry.</p>
 <h3 id="triggerregistername"><a id="trigger.register" href="#trigger.register"><code>trigger.register(name)</code></a></h3>
 <p>Declares a custom trigger at file load time. Declare the name once anywhere in the loaded rule files. Listeners can appear before the declaration or in another file. Repeated declarations of the same name are harmless. Built-in names are reserved.</p>
 <ul>
@@ -344,6 +349,189 @@ correlated hit has been observed. The payload is raw simulator telemetry.</p>
 <li><code>delay_s</code> — optional finite, nonnegative simulation seconds. Omit it or pass zero for immediate delivery after the handler. A positive delay delivers on the first body-layer tick at or after the deadline, keeping the original actor and aircraft. If the simulation clock is unavailable, the delay starts on the first tick with simulation time. Pending events are cleared on mission reload or aircraft change. A full pending queue reports an action file error. If several events are due together, any remaining after the tick reaches its work limit stay queued for the next tick. Both overflow cases are logged to stdout.</li>
 </ul>
 <p><strong>Returns</strong> No values.</p>
+<h2 id="built-in-triggers">Built-in triggers</h2>
+<p>Bind these events with <a href="#whentriggertrigger-role-handler--options"><code>when.trigger</code></a>.
+Use <code>pilot</code>, <code>copilot</code>, or <code>any</code> for cockpit and firing events. Use <code>wingman</code>
+for wingman events.</p>
+<h3 id="cockpit-events">Cockpit events</h3>
+<p>The <a href="triggers.md">effector trigger catalog</a> describes the cockpit events and how
+often they fire.</p>
+<table>
+<thead>
+<tr>
+<th>Trigger</th>
+<th>Fires when</th>
+<th>Cardinality</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>takeoff</code></td>
+<td>Every time the aircraft leaves the ground on a real observed ground -&gt; air transition (on-ground true -&gt; false). Never on an air start -- that fires MISSION_START/MISSION_START_IN_AIR instead. No per-mission latch: a repeat takeoff re-fires it, and the engine's own implicit self-check -- a row does not write if its switch is already observed at the target value -- makes an already-satisfied repeat a no-op, with no extra condition needed in the rule itself.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>observ-on</code></td>
+<td>The pilot commands &quot;Observ on&quot;, and the guidance unit is ready (refused outright, without firing this trigger, if it is not).</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>observ-off</code></td>
+<td>The pilot commands &quot;Observ off&quot;. A violent manoeuvre can also force OBSERV off automatically, but that path does not fire this trigger -- it is the pilot-commanded path only.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>weapons-arm</code></td>
+<td>The pilot commands &quot;weapons armed&quot;, or starts an attack run (&quot;engage&quot;), which arms the weapons safety bar automatically.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>weapons-safe</code></td>
+<td>The pilot commands &quot;weapons safe&quot;.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>mission-start</code></td>
+<td>Fires exactly once at every DCS mission (re)start, whether the aircraft spawns on the ground or in the air -- once the mission clock runs (DCS starts paused on its briefing screen, so this can be minutes after the load), so param.light() is known. Without a running clock (no firing-events Hook) it fires after MISSION_START_CLOCK_WAIT_S of unpaused sim time.</td>
+<td>once (per mission)</td>
+</tr>
+<tr>
+<td><code>mission-start-in-air</code></td>
+<td>Fires exactly once at a DCS mission (re)start, only when the aircraft is already airborne at that moment -- never on a ground start. Fires right after MISSION_START, same poll, but may not fire at all if no fresh telemetry arrives within MISSION_START_RESOLVE_FALLBACK_S (30s default) of the mission start, e.g. a long load or a mission that starts paused.</td>
+<td>once (per mission)</td>
+</tr>
+<tr>
+<td><code>seat-pilot</code></td>
+<td>The player moves from the copilot seat to the pilot seat. Read from where the cockpit camera sits, so it fires on the seat change itself, not on any switch. Never on the seat the mission starts in, and not while a mission (re)start is still resolving.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>seat-copilot</code></td>
+<td>The player moves from the pilot seat to the copilot (operator) seat. Same reading and the same exclusions as seat-pilot.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>attack-run-start</code></td>
+<td>The pilot starts an attack run (&quot;engage ...&quot;) with guns, rockets or no weapon named, while no attack run is active. Re-engaging during a run fires nothing. An engage naming missiles fires attack-run-start-missiles instead, never both.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>attack-run-start-missiles</code></td>
+<td>The pilot starts an ATGM attack run (&quot;engage ... missiles&quot;) while no attack run is active. Fires instead of attack-run-start, never with it.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>attack-run-stop</code></td>
+<td>An attack run ends, however it ends: the pilot says &quot;disengage&quot;, drops the target or cancels, or the contact is lost. Not on a mission (re)start, which drops every running sequence anyway.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>controls-to-player</code></td>
+<td>The controls go to the player: fd_mode moves from m1, m2 or taking into off, for any cause -- a voice release, a forced release (an unpark mode 1 cannot fly, Lua's own envelope self-release), or a reset. Not fired at mission start, since that is not a change of who holds the controls.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>controls-to-petrovich</code></td>
+<td>Petrovich takes the raw axes: fd_mode moves into m1 from anything else, for any cause -- a voice take, or the unpark mode 2 -&gt; mode 1 path. Not fired on entering mode 2.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>hover-stop</code></td>
+<td>A mode-1 move up or down ends: a move down reaching its stop height, the stop word itself, a resulting speed goal above the hover boundary, the speed-up for control, or a park, unpark or handover. param.hover_end() names which (floor, hold, speed, pedal or mode).</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>hover-ped-notice</code></td>
+<td>A move up already running cannot climb on the right pedal left -- once per accepted move up, the move itself keeps running.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>atgm-impact</code></td>
+<td>The ATGM run's tracked missile flight ends -- confirmed gone, or the backstop timer, whichever comes first. The code cannot tell a hit from a miss, so this fires either way.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>atgm-run-end</code></td>
+<td>The ATGM run ends, however it ends: disengage, drop target, cancel, lost contact, or an engage that switches weapon away from missiles mid-run. Not on a mission (re)start, which drops every running sequence anyway.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>mission-phase-change</code></td>
+<td>The mission phase changes (read it with param.mission_phase()): &quot;departure&quot; on reaching the takeoff waypoint, &quot;return&quot; on reaching the landing waypoint after leaving the start. The first phase of a mission fires it too. Never on an air start or adopted mission, which have no phases.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>waypoint-reached</code></td>
+<td>Ownship comes within the capture radius of a later waypoint on the list Petrovich holds (read it with param.waypoint_reached()). WP0 at the start fires it too; a new list from the pilot's Send starts counting again.</td>
+<td>every time</td>
+</tr>
+<tr>
+<td><code>launch-authorized</code></td>
+<td>The 9K113 LAUNCH PERMITTED lamp has been lit for 1 s without a single dark frame -- once per lit interval; it fires again only after the lamp goes dark and then stays lit for 1 s again. Timed every frame by Export.lua and pushed by the collector, so it needs the current Export.lua and the collector's --body-events-url. Only on an aircraft with the 9K113.</td>
+<td>every time</td>
+</tr>
+</tbody>
+</table>
+<p><code>cockpit-recovery-request</code> fires when the player hears a recovery radio message
+addressed to their aircraft. For a position request, the handler can call
+<code>wingman.recovery(&quot;respond&quot;)</code> for the aircraft Petrovich is aboard.</p>
+<h3 id="wingman-events">Wingman events</h3>
+<p>Each event runs for the wingman it happened to. Use <code>param.wingman()</code> for
+that wingman’s flight number. A live wingman may use direct actions for its own
+aircraft. Use <code>radio.send_command</code> to send commands to other wingmen.</p>
+<table>
+<thead>
+<tr>
+<th>Trigger</th>
+<th>Fires when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wingman-start</code></td>
+<td>its wingbrain starts: at mission start, or when the wingman appears later</td>
+</tr>
+<tr>
+<td><code>wingman-arrived</code></td>
+<td>it reaches a <code>wingman.fly_to</code> point, after switching to hold or rejoin; a command from the handler replaces that</td>
+</tr>
+<tr>
+<td><code>wingman-damaged</code></td>
+<td>its damage level drops; at most once per <code>DAMAGED_COOLDOWN_S</code> (tuning, 30 s)</td>
+</tr>
+<tr>
+<td><code>wingman-no-visual</code></td>
+<td>the wingman first needs to identify its assigned lead, or loses that visual contact</td>
+</tr>
+<tr>
+<td><code>wingman-recovery-update</code></td>
+<td>the wingman receives a recovery radio message or fresh evidence permits a formation handoff</td>
+</tr>
+<tr>
+<td><code>wingman-separated</code></td>
+<td>flying formation, it is farther than <code>SEPARATED_M</code> (tuning, 3 km) from you; again only after it came back within <code>REJOINED_M</code> (2 km)</td>
+</tr>
+<tr>
+<td><code>wingman-target-destroyed</code></td>
+<td>the last live member of an engaged contact is gone and the wingman rejoins</td>
+</tr>
+<tr>
+<td><code>wingman-target-lost</code></td>
+<td>a queued engagement or the next attack cannot resolve its contact</td>
+</tr>
+<tr>
+<td><code>wingman-lost</code></td>
+<td>its unit is destroyed or removed during the mission. Petrovich speaks the lines and may command remaining wingmen through <code>radio.send_command</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="firing-events"><code>firing-events</code></h3>
+<p><code>firing-events</code> runs once per non-empty page read by the body layer. Each record has
+<code>initiator</code>, <code>initiator_class</code>, <code>initiator_position</code>, <code>target</code>, <code>target_class</code>,
+<code>target_position</code>, <code>start_time</code>, <code>end_time</code>, <code>weapon</code>, and <code>hit</code>. Positions use
+horizontal DCS coordinates <code>{x, y}</code>, and times are mission seconds. Unknown fields
+are <code>nil</code>. Pending records may appear in multiple reads. A false <code>hit</code> means no
+correlated hit has been observed. The payload is raw simulator telemetry.</p>
 <h2 id="speech-helpers">Speech helpers</h2>
 <h3 id="saytext"><a id="say" href="#say"><code>say(text)</code></a></h3>
 <p>Adds a readback line. Calls are heard in order. Flight-control rules can defer readback until the aircraft layer acknowledges the action.</p>
