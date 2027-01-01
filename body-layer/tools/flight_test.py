@@ -98,6 +98,9 @@ GAZELLE_SINK_SLOW_MPS = 4.0
 #: A held collective bypasses the law's torque line, and the engine breaks after
 #: 8 to 12 s at 100 %. The line rests at 93.5 %, the lamp blinks from about 95 %.
 GAZELLE_TORQUE_PCT = 94.5
+#: A hard slow-down takes the collective near its bottom, where the rotor can
+#: run away upwards and no law line holds it. Highest flown: 100.2 %.
+GAZELLE_ROTOR_HIGH_PCT = 103.0
 #: In slow flight, short of lift at the torque line, the law gives up speed first
 #: and would not follow the recovery speed: trip with room left.
 GAZELLE_SLOW_TORQUE_PCT = 90.0
@@ -559,7 +562,7 @@ def guard_sink_mps(speed_kmh: float) -> float:
     return law + GUARD_SINK_MARGIN_MPS
 
 
-def gazelle_torque_trip(row: dict[str, Any], brisk: bool = False) -> str | None:
+def gazelle_power_trip(row: dict[str, Any], brisk: bool = False) -> str | None:
     tq = row.get("tq")
     vg = row.get("vg")
     slow = (
@@ -572,6 +575,9 @@ def gazelle_torque_trip(row: dict[str, Any], brisk: bool = False) -> str | None:
         return f"torque {tq:.1f} %"
     if row.get("tq_lit") in (True, "true"):
         return "torque lamp"
+    rpm = row.get("rpm")
+    if isinstance(rpm, (int, float)) and rpm >= GAZELLE_ROTOR_HIGH_PCT:
+        return f"rotor {rpm:.1f} %"
     return None
 
 
@@ -620,7 +626,7 @@ class Guard:
                 else:
                     speed = ias if isinstance(ias, (int, float)) else (vg or 1e9) * 3.6
                 sink = guard_sink_mps(speed)
-                torque = gazelle_torque_trip(r, self.brisk) if _gazelle else None
+                torque = gazelle_power_trip(r, self.brisk) if _gazelle else None
                 yaw = abs(r.get("psidot") or 0.0) > GUARD_YAW_DEG_S
                 yaw_since = (yaw_since or now) if yaw else None
                 pedal_since = (pedal_since or now) if r.get("pedal_binding") else None

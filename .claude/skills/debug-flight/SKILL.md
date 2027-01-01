@@ -72,7 +72,7 @@ tools/flight_test.py "$@"; }`); a command held in a variable does not split into
   for the speed flown.
 - **Gazelle**: put `--gazelle` before every command: nose 25°, bank 30°, sink 2.5 m/s in the hover to
   4.0 at 50 km/h over the ground, torque 94.5 % (90 under 80 km/h)
-  or its lamp.
+  or its lamp, rotor 103 %.
 - **Known hazards (2026-12-04, today's law):** a stick-held collective raise at 275 km/h diverges in
   pitch (47 °/s within ~3 s); a 45° commanded turn at 200 km/h upsets (bank to 57°, stick to its forward
   stop, nose +40°); after a large disturbance at 250 km/h or more the law can reach full forward stick and

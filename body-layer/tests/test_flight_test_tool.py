@@ -241,3 +241,9 @@ def test_a_dead_collector_still_ends_the_read(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(tool, "_call", call)
     with pytest.raises(SystemExit):
         tool.latest()
+
+
+def test_the_gazelle_guard_trips_on_a_fast_rotor() -> None:
+    assert ft.gazelle_power_trip({"tq": 30.0, "rpm": 100.2}) is None
+    assert ft.gazelle_power_trip({"tq": 30.0, "rpm": 103.0}) == "rotor 103.0 %"
+    assert ft.gazelle_power_trip({"tq": 30.0, "rpm": None}) is None
