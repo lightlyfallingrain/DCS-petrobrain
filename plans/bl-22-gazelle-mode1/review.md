@@ -1,42 +1,49 @@
-# BL-22 stage 3: review, stage 1 (mechanism)
+# BL-22 stage 3: review, stage 2 (first values), before the measuring flight
 
-DCS World video game add-on; no real hardware. **Role:** reviewer. **Revision:** `8d561f3cf`.
-**Verdict: APPROVED.** R1 to R4, the stuck-PA hand-back and the record are resolved. Nothing here
-blocks stage 2.
+DCS World video game add-on; simulated SA342, no real hardware. **Role:** reviewer. **Revision:** `525296ec2`.
+**Verdict: APPROVED for the measuring flight at 100 to 150 km/h**, with `goal`, `goal --hold` and the
+default `steps`. T1 and T2 are in the test tool only: fix each before the use it names.
 
-- F1 (release and take within one frame): ignored by user decision.
+## Required, before the named use
 
-## Decision: Mi-24P and Mi-8
+**T1. The Gazelle guard does not watch torque** (`body-layer/tools/flight_test.py`, `Guard._run`).
+- *Before:* `move collective`, `spooldown`, or `steps` larger than the default.
+- *Consequence:* a held collective replaces the law's output after the torque line
+  (`debug_api.apply`), so neither line nor lamp acts. The engine breaks after 8 to 12 s at 100 %; a
+  hold may last 60 s.
+- *Outcome:* with `--gazelle`, trip on `tq` or `tq_lamp` (both are in the trace), below the lamp's 95 %.
 
-- **R1 and R2 may stay shared.** They act there only while a control is unreadable at the take, where
-  an acknowledged goal was lost and a lost link never ended the take. No normal take changes.
+**T2. A goal watch's recovery can be overwritten** (`send_goal` in `goal_held`).
+- *Before:* goals under 100 km/h.
+- *Consequence:* a trip while the phrases are being sent does not stop them, and then nobody watches.
+  Reproduced with 35° of bank at the start: said "heading", **"speed one zero zero"**, "altitude",
+  **"speed six zero"**, exit 3. He goes on to 60.
+- *Outcome:* no goal phrase after a trip; the recovery speed is the last one sent.
 
-## Holds
+## Checked
 
-- **Goals in the wait:** own reproduction flies and shows heading 90 and speed 150; parts not given
-  are measured; a second take keeps them, a refused take clears them.
-- **Link loss** ends "taking" and restores the PA. **Long frame:** each counts at most 0.1 s of the
-  0.5 s, at the take and in flight; a stutter after a press no longer hands back (rerun).
-- **`late`:** the margin is real. Last accept 1.75 s after sending, pushed by 1.95 s; body-layer
-  reads the status after its clock in each poll, so a poll at 3.0 s has it. With a 0.45 s switch,
-  requests up to 1.2 s old are taken: a prompt one is safe.
-- **`handback_pa`:** urgent "You have controls!"; PA written on whatever it was at the take, watched
-  3 s, not held by `ap_restore_may_start`.
-- **Test harness:** with the old one only new Gazelle tests fail (37), no older test.
+| Question | Result |
+|---|---|
+| Signs, units, tables | Agree with the findings. Recomputed from the probe log: body rates, sideslip, pedals right = nose right, ball 1.8 to 2.2e-6 per degree per (km/h)² (shipped 2.0e-6), more collective needs right pedal |
+| Runs in DCS | Real `Export.lua`, all modules, commands on the wire, rough plant: the three variants take, turn 30°, climb 50 m, change speed and hand back, from 100, 130 and 150 km/h. No Lua error; works with the player's seat unknown |
+| PA | Off before the first axis write, on at the hand-back; untouched if it was off |
+| Mi-24P yaw numbers | Steady in the bench with a pedal effect of 35 to 400°/s² (log nudges suggest 70 to 300) |
+| Limits | SA342's own, inside the Lua bounds, no fallback |
+| Mi-24P, Mi-8 | Profiles identical field by field to `8a24d8d35`; limits only gain an SA342 entry |
 
-## Optional
+## Before the flight
 
-- A player who switches the PA off within 3 s of `handback_pa` gets it switched on again.
+- Copy the whole `Petrobrain/` folder with `profiles/sa342.lua`. `EXPORT_SCRIPT_VERSION` is unchanged
+  from `main`, so the collector cannot report an old copy; without the file every take is refused.
+- First take: argument 31 must fall within 0.5 s. Slower, the take is refused and the player keeps
+  the controls.
 
-## For stage 2
+## Later
 
-- **The gauge margin is 1 %, not 10 %.** The test's model cycles from 1 % low: torque 93.1 to 95.0 %,
-  every 2.2 s; not at 0.5 %. Check the table near 94 % or lower `tq_zero_pct`.
-- Measure argument 31's delay on the ground first: slower than 0.5 s refuses takes and hands back.
+- A trip leaves about 2 s to send the recovery before the tool exits.
+- Collective to pedal at 100 km/h fits nearer 0.4 than 0.30 per command.
 
-## Evidence
+## Limits
 
-Flight control set: 1320 passed. Identity at `e0ab30328`: 1119 shared tests, 1,243,464 writes, 0 differing;
-the change since runs only with `ap_master`. body-layer at `e0ab30328`: affected files, 174 passed.
-Deliberate faults in the last change (no cap, no reset, deadline not extended): all caught. Full
-suites wait for the finished flight model (user).
+Pitch rests on one fit; this plant is as rough as the bench's. Flight control set and body-layer quick
+checks: run by the coordinator. Full suites wait (user decision).
