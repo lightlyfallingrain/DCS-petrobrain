@@ -505,14 +505,6 @@ local function ap_on_in_flight(t)
     return nil
 end
 
--- The one place that decides when an owed restore starts, asked every frame
--- until it says yes; `restore_s` counts from the first write, not from the
--- hand-back. `cause` is why Mode 1 ended, never "handback_pa": a switch that
--- would not go off is written on again at once (`ap_end_frame`).
-local function ap_restore_may_start(cause, t)
-    return true
-end
-
 -- Binds this aircraft's Mode 1 axis mapping from its profile
 -- (`profiles/<type>.lua` `mode1_axes`), called by `aircraft.lua` on
 -- resolve and reset (BL-18). Without one every axis-mapping local is
@@ -3689,10 +3681,8 @@ local function ap_end_frame(t)
         return
     end
     if r.first_t == nil then
-        if r.cause == "handback_pa" or ap_restore_may_start(r.cause, t) then
-            r.first_t, r.last_t = t, t
-            ap_write(1.0)
-        end
+        r.first_t, r.last_t = t, t
+        ap_write(1.0)
     elseif ap_reads_on() then
         -- After "handback_pa" an "on" may be the old one, with a write off
         -- still to land: watched to the end.

@@ -592,9 +592,9 @@ class TestAutopilotRestore:
         out = fc._run(
             _AP_FLYING + _ENDS[cause] + "\nframes(12.0)\nmode()\n",
             patches={
-                "local function ap_restore_may_start(cause, t)\n": (
-                    "local function ap_restore_may_start(cause, t)\n"
-                    "    print('CAUSE ' .. cause)\n"
+                "        r.first_t, r.last_t = t, t\n": (
+                    "        r.first_t, r.last_t = t, t\n"
+                    "        print('CAUSE ' .. r.cause)\n"
                 )
             },
         )
@@ -664,20 +664,6 @@ mode()
         assert times == pytest.approx([1.02, 2.02, 3.02], abs=0.1)
         logs = [line for line in out if line.startswith("LOG") and "autopilot" in line]
         assert len(logs) == 1 and "stop" in logs[0]
-
-    def test_the_retry_window_counts_from_the_first_write(self) -> None:
-        """A start put off for 4 s (longer than the window) still gets its whole window."""
-        out = fc._run(
-            _AP_FLYING
-            + "AP_STUCK = true\nflight_control.request_release(2)\nframes(20.0)\n",
-            patches={
-                "local function ap_restore_may_start(cause, t)\n    return true\n": (
-                    "local function ap_restore_may_start(cause, t)\n    return t >= 5.0\n"
-                )
-            },
-        )
-        times = [t for t, value in _ap_writes(out) if value == 1]
-        assert times == pytest.approx([5.0, 6.0, 7.0], abs=0.1)
 
     def test_a_new_take_before_the_restore_shows_owes_it_still(self) -> None:
         out = fc._run(
@@ -1090,17 +1076,6 @@ frames(5.0)
         )
         assert [value for _, value in _ap_writes(out)] == [0, 0, 1]
         assert not [line for line in out if line.startswith("LOG")]
-
-    def test_the_start_condition_does_not_hold_it_back(self) -> None:
-        out = self._out(
-            "AP_STUCK = true\nARGS[31] = 1.0\nframes(0.6)\n",
-            **{
-                "local function ap_restore_may_start(cause, t)\n    return true\n": (
-                    "local function ap_restore_may_start(cause, t)\n    return false\n"
-                )
-            },
-        )
-        assert [value for _, value in _ap_writes(out)] == [0, 0, 1]
 
     def test_two_short_presses_do_not_add_up(self) -> None:
         out = self._out(
