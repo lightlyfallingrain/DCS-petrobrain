@@ -1007,6 +1007,11 @@ REPLY_TIMEOUT_S = 3.0
 # source: wingbrain/recovery_radio.py:FLARE_DELAY_S
 FLARE_DELAY_S = 3.0
 
+# Retry interval while the radio worker cannot admit the position call.
+# status: judgement | range: 0.25 .. 5.0
+# source: wingbrain/recovery_radio.py:REQUEST_RETRY_S
+REQUEST_RETRY_S = 1.0
+
 # Simulation seconds to wait for the addressed position reply.
 # status: judgement | range: 3.0 .. 35.0
 # source: wingbrain/recovery_radio.py:REQUEST_WAIT_S
