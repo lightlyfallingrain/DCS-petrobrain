@@ -14,7 +14,7 @@ U = user requirement, V = evidence, I = inference.
 - **E4 (U)** PA channels off whenever he flies.
 - **E5 (V, I)** Rotor stays regulated (378 to 389 rpm measured); the RLT lamp at low collective is not read as low rotor.
 - **E6 (I)** Take and handback without a jolt; roll responds about 2.5 times the Mi-8's, so a given stick mismatch upsets more.
-- **E7 (I)** SA342L and Minigun never fly on the Mi-24P's fallback limits; unlisted types refuse the take.
+- **E7 (U)** SA342M, SA342L and SA342Minigun all fly on the one Gazelle model. No type flies on another aircraft's fallback limits.
 - **E8 (I)** Only existing callouts and refusals.
 - **E9 (U, deferred)** Nimble scout: about 30° bank, 50 km/h change in under 8 s, tuned slow flight and hover.
 
@@ -28,8 +28,9 @@ U = user requirement, V = evidence, I = inference.
 ### Deferred
 
 - Player behaviour below 100 km/h, and whether this profile ships before the hover is measured: treated as a measurement branch state; decide at plan check.
-- Loaded weight (not logged), SA342L and Minigun, E9.
+- Loaded weight (not logged), E9.
 
 ### Answered by the user (2027-01-01)
 
+- **Variants:** *"Use the model developed now for all three."*
 - **Q1, PA on at the take:** Petrovich switches the PA master off himself, and back on at handback if it was on before.

@@ -57,7 +57,8 @@ Until `PROFILES[type].one_law` exists a take is refused.
 ## Decided by the user (2026-12-31)
 
 - **Order:** Mode 1 before the talk triggers ([AC-9](../../aircraft-layer/ROADMAP/AC-9.md) later).
-- **Variant first:** SA342M.
+- **Variants (2027-01-01):** one model for all three: *"In DCS the different Gazelle models are very near
+  each other flight charasteristic wise. Use the model developed now for all three."* Measured on the SA342M.
 - **Autopilot:** PA channels off while Petrovich flies Mode 1. Probe and tune in that state.
 - **Character:** nimble scout: about 30° of bank, quicker speed changes than the Mi-8 (50 km/h in
   about 8 s there), still inside the module's limits. Top speed and rotor limits come from the module
