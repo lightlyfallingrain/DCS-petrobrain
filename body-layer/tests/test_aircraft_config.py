@@ -11,15 +11,19 @@ from typing import cast
 import pytest
 
 from aircraft_client import AircraftLayerClient
+from belief import flight_control
 from belief.aircraft_config import (
     EQUIPMENT_FLAGS,
+    EQUIPMENT_FLIGHT_MODE1,
     AircraftConfig,
+    known_aircraft_types,
     load_aircraft_config,
 )
 from belief.altimeter_qnh_sync import start_altimeter_qnh_sync
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from belief.crew_state import CrewState
+from belief.effector_registry import AIRCRAFT_KEYS, aircraft_dir_name, aircraft_key
 from belief.speech import render_unable
 from body import ConsolePerceptionRunner
 from perception.cockpit_mask import (
@@ -32,6 +36,7 @@ from perception.cockpit_mask import (
     mask_for,
 )
 from perception.source import OwnshipState
+from rules.engine import serves
 from rules.gates import GateOutcome, check_gate
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -107,6 +112,91 @@ def test_lua_profiles_and_body_configs_declare_the_same_equipment() -> None:
         body = load_aircraft_config(type_match.group(1))
         assert profile.stem == type_match.group(1).lower()
         assert sorted(_lua_equipment(profile)) == sorted(body.equipment), profile.name
+
+
+GAZELLES = ("SA342M", "SA342L", "SA342Minigun")
+
+
+class TestSharedDefinition:
+    def test_lua_and_body_share_one_key_map(self) -> None:
+        aircraft_lua = _LUA_PROFILES.parent / "aircraft.lua"
+        if not aircraft_lua.is_file():
+            pytest.skip("aircraft-layer not in this checkout")
+        block = re.search(
+            r"local PROFILE_KEYS = \{(.*?)\n\}",
+            aircraft_lua.read_text(encoding="utf-8"),
+            re.DOTALL,
+        )
+        assert block is not None
+        pairs = re.findall(r'\["([^"]+)"\] = "([^"]+)"', block.group(1))
+        assert dict(pairs) == AIRCRAFT_KEYS
+        assert len(pairs) == block.group(1).count("=")
+        assert set(AIRCRAFT_KEYS) == set(GAZELLES)
+
+    def test_other_types_are_their_own_key(self) -> None:
+        for name in ("Mi-24P", "Mi-8MT", "UH-1H", "SA342", "SA342Mistral"):
+            assert aircraft_key(name) == name
+            assert aircraft_dir_name(name) == name.lower()
+
+    @pytest.mark.parametrize("name", GAZELLES)
+    def test_variants_load_the_shared_file_and_keep_their_own_type(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        config_dir = _write(
+            tmp_path, "sa342", 'type = "SA342"\nequipment = ["flight_mode1"]'
+        )
+        assert load_aircraft_config(name, config_dir) == AircraftConfig(
+            name, frozenset({EQUIPMENT_FLIGHT_MODE1})
+        )
+        assert known_aircraft_types(config_dir) == {"SA342"}
+
+    def test_a_shared_file_naming_one_variant_is_refused(self, tmp_path: Path) -> None:
+        config_dir = _write(
+            tmp_path, "sa342", 'type = "SA342M"\nequipment = ["flight_mode1"]'
+        )
+        assert load_aircraft_config("SA342M", config_dir).equipment == frozenset()
+        assert known_aircraft_types(config_dir) == frozenset()
+
+    def test_variants_get_the_shared_limits(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for value, table in enumerate(_limit_tables().values(), start=1000):
+            monkeypatch.setitem(table, "SA342", float(value))
+        expected = flight_control.flight_control_limits(10.0, "SA342")
+        assert expected != flight_control.flight_control_limits(10.0, "Mi-24P")
+        for name in GAZELLES:
+            assert flight_control.flight_control_limits(10.0, name) == expected
+            assert flight_control.max_ias_kmh_for(name) >= 1000.0
+
+    def test_a_rule_for_the_shared_key_serves_every_variant(self) -> None:
+        gazelle = frozenset({"SA342"})
+        assert all(serves(gazelle, name) for name in GAZELLES)
+        assert not serves(gazelle, "Mi-24P")
+        assert not serves(gazelle, None)
+        assert not serves(frozenset({"Mi-24P"}), "SA342M")
+
+
+def _limit_tables() -> dict[str, dict[str, float]]:
+    return {
+        name: table
+        for name, table in vars(flight_control).items()
+        if name.endswith("_BY_TYPE")
+    }
+
+
+def test_every_mode1_aircraft_has_its_own_limits() -> None:
+    """`_by_type` falls back to the Mi-24P's number without a word, so an
+    aircraft Petrovich can fly must have an entry in every table."""
+    tables = _limit_tables()
+    assert len(tables) == 5
+    flown = {
+        name
+        for name in known_aircraft_types()
+        if load_aircraft_config(name).has(EQUIPMENT_FLIGHT_MODE1)
+    }
+    assert {"Mi-24P", "Mi-8MT"} <= flown
+    for table_name, table in tables.items():
+        assert flown <= set(table), table_name
 
 
 def _runner() -> ConsolePerceptionRunner:

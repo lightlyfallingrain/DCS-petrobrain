@@ -90,7 +90,8 @@ when.speech("sau_check", "check the SAU", "always", function() ... end,
 ```
 
 - The names are aircraft types as DCS gives them (`Mi-24P`), each with a configuration in
-  `config/rules/<type>/aircraft.toml`. Any other name is a load error for that rule.
+  `config/rules/<type>/aircraft.toml`. Any other name is a load error for that rule. `SA342` names
+  all three Gazelles (SA342M, SA342L, SA342Minigun).
 - On another aircraft a filtered speech rule answers "Unable." without running; a filtered
   trigger rule does not run. Neither runs before the mission's aircraft is known.
 - A rule for every aircraft may still call an action whose equipment the aircraft lacks (the

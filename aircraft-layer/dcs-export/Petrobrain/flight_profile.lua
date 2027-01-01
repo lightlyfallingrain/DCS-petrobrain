@@ -21,8 +21,8 @@ are not enforced on this table at all (unlike `flight_control.lua`'s own
 loop constant. "Range" in a comment is the sane span for that value, not
 an enforced bound.
 
-**Selection** (BL-18): `M.PROFILES` is keyed by DCS type name
-(`LoGetSelfData().Name`); `configure`, called by `aircraft.lua` on resolve
+**Selection** (BL-18): `M.PROFILES` is keyed by the aircraft profile's own
+`type` (`aircraft.lua`); `configure`, called by `aircraft.lua` on resolve
 and reset, sets `M.ACTIVE` to the flown aircraft's table, `nil` for a type
 without one (no Mode 1 take, `flight_control.lua`'s "no_aircraft").
 --]]
