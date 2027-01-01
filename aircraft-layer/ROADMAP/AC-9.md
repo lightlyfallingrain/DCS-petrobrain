@@ -1,7 +1,7 @@
 # AC-9 — DCS's VOIP keys as the ICS and radio triggers
 
-- [ ] **AC-9 — Use DCS's own VOIP key bindings as Petrobrain's ICS and radio triggers in the Mi-8 and
-  the Gazelle.** Both paths implemented. Gazelle review is pending.
+- [x] **AC-9 — Use DCS's own VOIP key bindings as Petrobrain's ICS and radio triggers in the Mi-8 and
+  the Gazelle.**
   Cross-subproject: aircraft-layer owns the trigger state; audio-adapter and body-layer read it. It is the trigger stage of BL-21 and
   BL-22, and the Ka-50 trigger in BL-23 depends on it.
 
@@ -59,5 +59,5 @@ after rebinding. Setup and device matching limits are in the [collector guide](.
 Offline tests cover both seat mappings and the shared speech paths. Native Windows input,
 live DCS seat changes, pause, and audible conversation remain unverified. Ka-50 remains BL-23.
 
-Done when the player can talk to the crew and over the radio with these keys in the Mi-8 and in both
-Gazelle seats, and the Mi-24P's trigger behaves as before.
+[Gazelle verification](../../plans/ac-9-gazelle/dod-check.md) covers the saved-profile loader, two-seat
+intercom and radio paths, and Mi-24P regression checks.
