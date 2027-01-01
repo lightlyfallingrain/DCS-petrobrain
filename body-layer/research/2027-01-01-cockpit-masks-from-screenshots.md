@@ -9,23 +9,25 @@ Context: Petrobrain is a single-player DCS World video-game add-on; no real hard
 - FOV fixed by stitching: 70 deg vertical (102.6 deg horizontal) joins views without seams.
 - `tools/cockpit_pano.py` reprojects all views of a seat into one az/el panorama with a 10 deg grid.
   Limits read by eye: window glass vs airframe; ignoring frames, bars, levers, rotors, crew bodies.
-- Coverage bottom is -35 deg (pitch 0 views only) for Mi-8 and Ka-50: deeper limits there are
-  lower bounds. Rear cutoff is 110 deg (owner rule).
+- Mi-8 and Ka-50 have poor downward visibility: the airframe edge is inside the -35 deg
+  coverage, so their bottom values are real limits. Rear cutoff is 110 deg (owner rule).
 - An earlier screenshot estimate of the Mi-24P mask was wrong by 2x (see `cockpit_mask.py`).
   Retune from a fresh in-cockpit measurement when precision matters.
 
 ## Result: side-by-side seats are not left/right symmetric
 
-The pilot sees the copilot's panel and seat on the cross-cab side. `OcclusionMask` folds `abs(azimuth)`
-today, so these masks need a left and a right table.
+The pilot sees the copilot's panel and seat on the cross-cab side, so `OcclusionMask` carries an
+optional `left` mask for negative azimuth (top-level tables = right side). Wired in
+`cockpit_mask.py` for Mi-8MT, SA342M/L/Minigun/Mistral and Ka-50/Ka-50_3. Ka-50 is single seat and
+registered under the `co_pilot` key, which is what Wingbrain reads for a wingman.
 Bottom = `(|az| deg, depression deg, + down)`; top = `(|az| deg, elevation deg, + up)`.
 Left = negative az, right = positive az.
 
 | Station | Side | Bottom | Top | Cutoff |
 |---|---|---|---|---|
-| Mi-8 pilot (left seat) | L | (0,5) (20,7) (30,15) (45,28) (60,33) (110,35) | (0,33) (110,34) | 110 |
+| Mi-8 pilot (left seat) | L | (0,5) (20,7) (30,15) (45,26) (60,30) (110,30) | (0,33) (110,34) | 110 |
 | | R | (0,5) (20,10) (40,12) (55,0) (80,-8) | (0,33) (40,27) (60,25) (80,22) | 80 |
-| Mi-8 copilot (right seat) | R | (0,3) (22,12) (45,25) (90,31) (110,33) | (0,35) (50,37) (110,37) | 110 |
+| Mi-8 copilot (right seat) | R | (0,3) (22,12) (45,25) (90,30) (110,30) | (0,35) (50,37) (110,37) | 110 |
 | | L | (0,3) (25,12) (40,15) (55,0) (80,-8) | (0,35) (20,27) (60,24) (80,22) | 80 |
 | SA342 pilot (right seat) | R | (0,3) (15,3) (22,50) (110,50) | (0,62) (25,60) (47,55) (68,50) (110,45) | 110 |
 | | L | (0,3) (35,3) (45,-2) (65,-2) (70,28) (110,30) | (0,62) (25,58) (45,56) (65,45) (70,27) (110,27) | 110 |

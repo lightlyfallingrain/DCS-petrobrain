@@ -3880,7 +3880,7 @@ def _render_eyesight_frame(
     ownship = runner.last_ownship_state
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     gaze = _resolve_active_gaze(runner)
-    rear_cutoff_deg = mask_for(runner.station).rear_cutoff_deg
+    rear_cutoff_deg = mask_for(runner.station).widest_rear_cutoff_deg
     return render_eyesight_frame(
         gaze=gaze,
         optic_name=runner.optic.name,

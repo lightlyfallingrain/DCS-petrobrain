@@ -133,3 +133,44 @@ def test_cockpit_masks_has_an_entry_for_both_stations() -> None:
     assert STATION_CO_PILOT in COCKPIT_MASKS
     assert STATION_PILOT in COCKPIT_MASKS
     assert isinstance(COCKPIT_MASKS[STATION_PILOT], OcclusionMask)
+
+
+_TWO_SIDED = OcclusionMask(
+    breakpoints=((0.0, 30.0),),
+    rear_cutoff_deg=100.0,
+    top_breakpoints=((0.0, 50.0),),
+    left=OcclusionMask(
+        breakpoints=((0.0, 10.0),),
+        rear_cutoff_deg=60.0,
+        top_breakpoints=((0.0, 20.0),),
+    ),
+)
+
+
+def test_two_sided_mask_uses_left_table_for_negative_azimuth() -> None:
+    assert is_visible(_TWO_SIDED, 30.0, -25.0) is True
+    assert is_visible(_TWO_SIDED, -30.0, -25.0) is False
+    assert is_visible(_TWO_SIDED, 30.0, 40.0) is True
+    assert is_visible(_TWO_SIDED, -30.0, 40.0) is False
+
+
+def test_two_sided_mask_has_a_cutoff_per_side() -> None:
+    assert is_visible(_TWO_SIDED, 80.0, 0.0) is True
+    assert is_visible(_TWO_SIDED, -80.0, 0.0) is False
+    assert _TWO_SIDED.widest_rear_cutoff_deg == pytest.approx(100.0)
+
+
+def test_one_sided_mask_mirrors_and_reports_its_own_cutoff() -> None:
+    assert is_visible(_TEST_MASK, -45.0, -15.0) is is_visible(_TEST_MASK, 45.0, -15.0)
+    assert _TEST_MASK.widest_rear_cutoff_deg == pytest.approx(120.0)
+
+
+def test_side_by_side_and_single_seat_stations_are_registered() -> None:
+    for station in (
+        "Mi-8MT/pilot",
+        "Mi-8MT/co_pilot",
+        "SA342M/pilot",
+        "SA342L/co_pilot",
+        "Ka-50/co_pilot",
+    ):
+        assert station in COCKPIT_MASKS
