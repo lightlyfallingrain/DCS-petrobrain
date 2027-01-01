@@ -123,6 +123,8 @@ Each importing file gets its own module table and local state. Helpers can use
 rule actions and readbacks. Keep speech and trigger registrations in rule files.
 The sandbox import accepts the name `tools` and uses the sibling `tools.lua`.
 
+Unlike `tools`, `vec` (vectors, see API.md) is a global shared by every rule file, like `coord`: no `require`, and its maths lives in the body-layer source (`src/rules/vec.lua`), not in the rules directory.
+
 `tools.get_ground_position(kind, index)` returns the numbered point’s coordinate and DCS
 ground height, or speaks a refusal and returns `nil`. `tools.scan_at(coord, ground_altitude,
 radius)` starts a standing scan using a coordinate from any source. The radius defaults to

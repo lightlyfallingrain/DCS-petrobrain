@@ -138,6 +138,14 @@ while he briefly pauses scanning to operate a switch.
 - `elevation_deg` — aircraft-relative degrees, positive up.
 - `optic` — `"eye"`, `"binoculars"`, or `"9k113"` (either sight magnification).
 
+### `param.ownship_attitude()`
+
+**Returns** `{heading_deg, pitch_deg, bank_deg}` from the latest ownship snapshot (true heading; nose up and right bank positive), or `nil` before the first one. Prefer `vec.boresight()` for direction maths.
+
+### `param.ownship_velocity()`
+
+**Returns** `{x, y, z}` in m/s (DCS frame: x north, z east, y up): the position change between the two latest ownship snapshots over their sim-time gap. Not smoothed, so one step is noisy. `nil` before two snapshots or when sim time has not advanced. Prefer `vec.speed()`.
+
 ### `param.wingman()`
 
 **Returns** in a `wingman`-role trigger, that wingman's flight number; else `nil`.
@@ -318,6 +326,39 @@ Formats the position as a snail reference.
 - `allow_missing` — pass `true` to handle unavailable conversion in the rule.
 
 **Returns** A string including zone and band, or `nil` for an unavailable conversion when allowed.
+
+## Vectors
+
+`vec` is a global, like `coord`; no `require`. Pure Lua maths, no theatre needed. DCS frame: `x` north, `z` east, `y` up, metres. Bearings are true, clockwise from north. A vec has plain fields `v.x`, `v.y`, `v.z`. Any non-finite (`NaN`/`inf`) component, a wrong argument type or a zero-length `normalize()` is a rule error at the calling line.
+
+### `vec.new(x, y, z)`
+
+**Returns** a vec.
+
+### `vec.between(from_coord, to_coord [, vertical_m])`
+
+**Returns** the vec from one `coord` to another. A `coord` has no height, so `vertical_m` (default 0) is the height difference you supply.
+
+### `vec.from_bearing(bearing_deg, distance_m [, vertical_m])`
+
+**Returns** the vec `distance_m` along a true bearing, with optional height (default 0).
+
+### `vec.boresight()`
+
+**Returns** the unit vector along ownship's nose, from the latest heading and pitch (bank does not move the nose), or `nil` before the first ownship snapshot.
+
+### `vec.speed()`
+
+**Returns** ownship's ground velocity in m/s from the two latest snapshots (see `param.ownship_velocity()`), unsmoothed, or `nil` before two snapshots. At hover it is a zero vector.
+
+### Methods
+
+- `v:add(o)`, `v:sub(o)` — component-wise; return a vec.
+- `v:scale(k)` — multiply by a number; returns a vec.
+- `v:dot(o)` — returns a number.
+- `v:length()`, `v:horizontal_length()` — metres (or m/s).
+- `v:normalize()` — unit vec; errors on a zero-length vec.
+- `v:angle_to(o)` — **Returns** `horizontal_deg, vertical_deg`. Horizontal is in (−180, 180], positive when `o` points clockwise of `v` (seen from above). Vertical is positive when `o` points higher. Horizontal is `nil` when either vec points straight up or down. Errors on a zero-length vec.
 
 ## Marks and waypoints
 
