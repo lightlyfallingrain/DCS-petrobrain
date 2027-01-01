@@ -23,7 +23,10 @@ Petrovich's normal command path (typed through the voice matcher):
                             absolute goals only; checks the matcher's slots and
                             his readback; --wait waits until settled there;
                             --hold S then holds it that long under a watch and
-                            marks the window (a trip says "speed one zero zero")
+                            marks the window (a trip says "speed one zero zero");
+                            --brisk for a hard speed-up: no lower torque limit
+                            in slow flight, 5 m of height loss trips, and a trip
+                            asks for the speed flown instead
 
 Manoeuvres (each: a settled start with collective headroom, a guard while it
 runs, a marker with metrics; axes in physical terms):
@@ -100,6 +103,9 @@ GAZELLE_SLOW_TORQUE_KMH = 80.0
 _gazelle = False
 #: The speed a tripped goal watch asks for: back into the range flown first.
 WATCH_RECOVERY_KMH = 100
+#: `goal --brisk`: the least speed a trip asks for, and the height loss that trips.
+BRISK_RECOVERY_MIN_KMH = 60
+BRISK_HEIGHT_LOSS_M = 5.0
 GUARD_YAW_S = 1.0
 GUARD_PEDAL_S = 3.0
 #: Control left under this ends the row and the card (the break cards'
@@ -428,7 +434,7 @@ def goal_held(args: argparse.Namespace) -> None:
     t0 = float(start["t"])
     result = "ok"
     try:
-        with GoalWatch(GUARD_FLOOR_M) as watch:
+        with GoalWatch(GUARD_FLOOR_M, start if args.brisk else None) as watch:
             send_goal(args, watch.check)
             start = settle(
                 args.timeout, speed=args.speed, agl=args.agl, check=watch.check
@@ -438,7 +444,7 @@ def goal_held(args: argparse.Namespace) -> None:
     except Aborted as exc:
         result = f"aborted: {exc}"
     t1 = float(latest()["t"])
-    params = {k: getattr(args, k) for k in ("hdg", "agl", "speed", "hold")}
+    params = {k: getattr(args, k) for k in ("hdg", "agl", "speed", "hold", "brisk")}
     label = args.label or f"hold {args.speed or 0:.0f} km/h"
     event(label, "goal", params, t0, t1, start, result)
     print(f"[{label}] t {t0:.1f}-{t1:.1f}: {result}", flush=True)
@@ -531,10 +537,14 @@ def guard_sink_mps(speed_kmh: float) -> float:
     return law + GUARD_SINK_MARGIN_MPS
 
 
-def gazelle_torque_trip(row: dict[str, Any]) -> str | None:
+def gazelle_torque_trip(row: dict[str, Any], brisk: bool = False) -> str | None:
     tq = row.get("tq")
     vg = row.get("vg")
-    slow = isinstance(vg, (int, float)) and vg * 3.6 < GAZELLE_SLOW_TORQUE_KMH
+    slow = (
+        not brisk
+        and isinstance(vg, (int, float))
+        and vg * 3.6 < GAZELLE_SLOW_TORQUE_KMH
+    )
     limit = GAZELLE_SLOW_TORQUE_PCT if slow else GAZELLE_TORQUE_PCT
     if isinstance(tq, (int, float)) and tq >= limit:
         return f"torque {tq:.1f} %"
@@ -551,6 +561,8 @@ class Guard:
         self.floor = floor
         self.min_ias = 60.0 if start_ias > 100.0 else 0.0
         self.tripped: str | None = None
+        self.brisk = False
+        self.min_alt: float | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -586,7 +598,7 @@ class Guard:
                 else:
                     speed = ias if isinstance(ias, (int, float)) else (vg or 1e9) * 3.6
                 sink = guard_sink_mps(speed)
-                torque = gazelle_torque_trip(r) if _gazelle else None
+                torque = gazelle_torque_trip(r, self.brisk) if _gazelle else None
                 yaw = abs(r.get("psidot") or 0.0) > GUARD_YAW_DEG_S
                 yaw_since = (yaw_since or now) if yaw else None
                 pedal_since = (pedal_since or now) if r.get("pedal_binding") else None
@@ -609,6 +621,10 @@ class Guard:
                     why = f"control left {r['ol_left']:.2f}"
                 elif (r.get("m_agl") or 1e9) < self.floor:
                     why = f"{r['m_agl']:.0f} m AGL"
+                elif self.min_alt is not None and (
+                    (r.get("m_alt") or 1e9) < self.min_alt
+                ):
+                    why = f"{BRISK_HEIGHT_LOSS_M:.0f} m of height lost"
                 elif (r.get("ias") or 1e9) < self.min_ias:
                     why = f"{r['ias']:.0f} km/h"
                 if why:
@@ -622,19 +638,28 @@ class Guard:
 
 class GoalWatch(Guard):
     """The guard for a goal the law itself flies, where there is no hold to hand
-    back: on a limit it asks him for `WATCH_RECOVERY_KMH`, and he keeps flying."""
+    back: on a limit it asks him for `WATCH_RECOVERY_KMH`, and he keeps flying.
+    `brisk` takes the row the speed-up starts from: see `goal --brisk`."""
 
-    def __init__(self, floor: float) -> None:
+    def __init__(self, floor: float, brisk: dict[str, Any] | None = None) -> None:
         super().__init__(floor, 0.0)
+        self.brisk = brisk is not None
+        if brisk is not None and isinstance(brisk.get("m_alt"), (int, float)):
+            self.min_alt = float(brisk["m_alt"]) - BRISK_HEIGHT_LOSS_M
 
     def __exit__(self, *_: object) -> None:
         self._stop.set()
         self._thread.join(timeout=20)  # the recovery speed must be out first
 
     def _on_trip(self) -> None:
-        print(f"!!! {self.tripped} -- asking for {WATCH_RECOVERY_KMH} km/h", flush=True)
+        kmh = WATCH_RECOVERY_KMH
+        if self.brisk:
+            vg = latest().get("vg")
+            flown = vg * 3.6 if isinstance(vg, (int, float)) else 0.0
+            kmh = max(BRISK_RECOVERY_MIN_KMH, round(flown / 10.0) * 10)
+        print(f"!!! {self.tripped} -- asking for {kmh} km/h", flush=True)
         try:
-            say(f"speed {digits(WATCH_RECOVERY_KMH)}", "set_speed")
+            say(f"speed {digits(kmh)}", "set_speed")
         except (Aborted, SystemExit) as exc:
             print(f"!!! NOT SENT ({exc}): take the controls", flush=True)
 
@@ -1049,6 +1074,7 @@ def main() -> None:
     s.add_argument("--speed", type=float)
     s.add_argument("--wait", action="store_true")
     s.add_argument("--hold", type=float, default=0.0, help="s, under the goal watch")
+    s.add_argument("--brisk", action="store_true", help="with --hold: a hard speed-up")
     s.add_argument("--label")
     s.add_argument("--timeout", type=float, default=120.0)
     s = sub.add_parser("settle")

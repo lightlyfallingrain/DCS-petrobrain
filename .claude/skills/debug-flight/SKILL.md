@@ -68,7 +68,8 @@ tools/flight_test.py "$@"; }`); a command held in a variable does not split into
   exits 3. **Stop the sequence then** and tell the user what happened before anything else.
 - **Goals under a watch**: `goal --speed 80 --hold 20` settles there, holds 20 s and marks the window. Past a
   limit it asks him for 100 km/h (there is no hold to release, he keeps flying) and exits 3. Plain `goal`
-  and `settle` have no guard.
+  and `settle` have no guard. `--brisk` for a hard speed-up: 5 m of height loss trips, and a trip asks
+  for the speed flown.
 - **Gazelle**: put `--gazelle` before every command: nose 25°, bank 30°, sink 2.5 m/s in the hover to
   4.0 at 50 km/h over the ground, torque 94.5 % (90 under 80 km/h)
   or its lamp.

@@ -121,6 +121,31 @@ def test_goal_watch_asks_for_recovery_speed_once(
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    "over, expected",
+    [
+        ({"tq": 92.0, "vg": 5.0}, []),
+        ({"tq": 95.0, "vg": 5.0}, ["speed six zero"]),
+        ({"tq": 95.0, "vg": 22.0}, ["speed eight zero"]),
+        ({"m_alt": 496.0, "vg": 5.0}, []),
+        ({"m_alt": 494.0, "vg": 5.0}, ["speed six zero"]),
+        ({"pitch": -19.0, "vg": 15.0}, []),
+        ({"pitch": -26.0, "vg": 25.0}, ["speed nine zero"]),
+    ],
+)
+def test_brisk_watch_keeps_the_speed_flown(
+    over: dict[str, Any], expected: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load()
+    tool._set_gazelle()
+    said: list[str] = []
+    monkeypatch.setattr(tool, "latest", lambda: _row(**{"m_alt": 500.0, **over}))
+    monkeypatch.setattr(tool, "say", lambda text, *_: said.append(text))
+    with tool.GoalWatch(300.0, _row(m_alt=500.0)):
+        time.sleep(0.4)
+    assert said == expected
+
+
 def test_held_goal_marks_its_window(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
