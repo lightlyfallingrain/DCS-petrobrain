@@ -38,7 +38,9 @@ rear seat's roof needs one because it drops below the horizon near
 90--100 degrees and hides ground targets there (measured 2026-12-12).
 Both edge tables are signed, so a negative
 value is valid -- each comparison is signed, with no assumption that either
-table stays non-negative.
+table stays non-negative. (The Mi-24P's measured tables happen to be
+non-negative; the screenshot-derived Mi-8 and Ka-50 ones are not, where the
+airframe blocks everything below the horizon.)
 """
 
 from __future__ import annotations

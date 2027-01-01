@@ -6,7 +6,12 @@ Usage: python3 cockpit_pano.py <folder-of-pngs> <out-prefix>
 Needs ImageMagick (magick). Writes <out-prefix>.png (grid) and _raw.png.
 """
 
-import sys, math, subprocess, glob, os, re
+import glob
+import math
+import os
+import re
+import subprocess
+import sys
 
 W, H = 1280, 720
 VFOV = 70.0
@@ -66,7 +71,8 @@ def main(folder, out, ppd=4, azr=(-125, 125), elr=(-65, 100)):
                 q = (v * W + u) * 3
                 buf[o : o + 3] = views[k][2][q : q + 3]
     ppm = out + ".ppm"
-    open(ppm, "wb").write(b"P6 %d %d 255\n" % (pw, ph) + bytes(buf))
+    with open(ppm, "wb") as f:
+        f.write(b"P6 %d %d 255\n" % (pw, ph) + bytes(buf))
     # grid
     dr = []
     for a in range(azr[0], azr[1] + 1, 10):
@@ -105,4 +111,5 @@ def main(folder, out, ppd=4, azr=(-125, 125), elr=(-65, 100)):
     os.remove(ppm)
 
 
-main(sys.argv[1], sys.argv[2])
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2])
