@@ -1105,6 +1105,17 @@ local function slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f, sp
     elseif inp.ias ~= nil and speed_goal > 0.0 then
         t.f = 1.0 - clamp(math.abs(inp.ias - speed_goal) / (band * speed_goal), 0.0, 1.0)
     end
+    -- Optional `speed_first_climb_mps`: below the best climb speed a speed-up
+    -- keeps what it asks for while an ordered climb runs faster than this,
+    -- over the climb the ground needs (`climb_ground_mps`). The climb rate
+    -- costs the torque but is no acceleration, so the sharing alone never
+    -- takes it back.
+    local most_w = cfg.speed_first_climb_mps
+    if finite(most_w) and not in_break and finite(inp.w) and finite(nx.plan_goal_h)
+            and nx.plan_goal_h - nx.ref_h.x > 2.0 and speed_goal - nx.ref_spd.x > 0.5
+            and nx.ref_spd.x * 3.6 < cfg.best_climb_kmh then
+        t.f = 1.0 - clamp((inp.w - nx.climb_ground_mps) / most_w, 0.0, 1.0)
+    end
     if in_break then
         t.f = 0.0
     end
@@ -2524,6 +2535,10 @@ local function step_references(nx, inp, dt, limits, profile, g)
         end
     end
     nx.plan_goal_h, nx.plan_meas_h = plan_goal, h_meas
+    -- The part of the climb that is the ground's, not the order's: the
+    -- line's own rate, or all of it under a height the ground has raised.
+    nx.climb_ground_mps = finite(plan_goal) and finite(goal_h) and not ground_goal
+        and plan_goal > goal_h and math.huge or math.max(goal_rate, 0.0)
     nx.dbg_grate = ground_goal and goal_rate or nil
     goal_rate = goal_rate + hover_rate
     if goal_rate ~= 0.0 then
