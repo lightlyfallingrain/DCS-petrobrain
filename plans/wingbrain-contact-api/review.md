@@ -1,13 +1,13 @@
 # Wingbrain contact API review
 
 - Role — Reviewer
-- Reviewed revision — `2270d2fafbbd2552684ac70251d8bdc4b9549579`
-- Verdict — **NEEDS REVISION**
+- Reviewed revision — `8457cfa89da34f78797073c120a30d2a7251b044`
+- Verdict — **APPROVED**
 
-**Required finding — Radio scope assertions can pass when scope is broken.** In `body-layer/tests/test_wingbrain_contact_view.py`, both radio handlers in `test_lua_contact_scope_and_current_mission_gate` call `say(nil)` when the expected scope is violated. The rule engine appends the string `"None"` without marking the outcome as an error. Because this query has no addressing side effect, `WingmanRadio` drops those lines when there is no readback recipient. An in-process replacement of the checked action returned a populated selection array for every explicit or implicit radio query, including the wrong actor and recipient-only handlers. The existing test still passed. Make both radio handlers fail detectably on a scope violation and verify coverage of these two failure modes.
+The test repair in `1ab246e164387ec0d7f989ef1e4ac5ec1b6a960a` resolves the radio scope finding. Each new Lua assertion signals a dispatch error even when the query produces no radio recipients. Independent in-process action replacements confirmed the repaired test separately detects a read by actor Two of actor Three's store and a read by a recipient-only radio handler.
 
-E1–E3 otherwise match the agreed API. I traced the callback from the production body runtime through checked argument dispatch, native Lua tables, scope and mission guards, actor locking and the local store. Tick, command application and radio admission cover contact state writes. Nearby membership uses the queried actor's latest aligned position and returns every resolved member of an included group. The supplied altitude comes through the typed percept estimate or a surface report. Unknown destruction stays absent. No product defect identified.
+E1–E3 match the agreed API. I traced checked dispatch, native Lua tables, scope and mission guards, actor locking and the local store through the production body callback. Tick, command application and radio admission cover contact state writes. Nearby membership uses the queried actor's latest aligned position and returns every resolved member of an included group. Altitude comes from a typed percept estimate or a surface report. Unknown destruction stays absent.
 
-Independent checks — 48 focused Wingbrain, optics and percept tests passed, including the five new tests. `git diff --check cb26af719..HEAD` passed. The focused run alone does not establish the radio denial test's sensitivity demonstrated above.
+All 48 focused Wingbrain, optics and percept tests passed at the reviewed revision. `git diff --check cb26af719..HEAD` passed. The repair changes only test assertions, with the implementation and API documentation unchanged since the initial review.
 
-Next action — Implementer repairs the Lua assertions, then independent re-review.
+Next action — Performance and security review.
