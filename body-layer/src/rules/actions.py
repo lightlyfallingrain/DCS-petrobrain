@@ -58,6 +58,7 @@ from wingbrain.radio_mark import MARK_INDEX_MAX, mark_grid_words
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
     from belief.crew_console import CrewConsole
+    from perception.source import OwnshipState
     from wingbrain.contact_view import WingmanContactView
 
 #: Cap on any free-text spoken line a rule produces via this module's own
@@ -288,6 +289,10 @@ class ActionContext:
     #: reading. `None` here (a bare context) reads `nil`.
     sun_elevation_deg: Callable[[], float | None] | None = None
     look: Callable[[], dict[str, str | float] | None] | None = None
+    #: `param.ownship_attitude()` / `param.ownship_velocity()`: the latest and the
+    #: previous ownship poll snapshot. `None` (a bare context) reads `nil`.
+    ownship_state: Callable[[], OwnshipState | None] | None = None
+    previous_ownship_state: Callable[[], OwnshipState | None] | None = None
     #: `wingman.*`'s hand-off (WB-3): `WingbrainManager.submit`, which
     #: checks the command and queues it for the poll thread. `None` (a bare
     #: context) answers `"NOT_READY"`.
@@ -1881,6 +1886,41 @@ def _param_look(ctx: ActionContext) -> dict[str, str | float] | None:
     return None if ctx.look is None else ctx.look()
 
 
+def _param_ownship_attitude(ctx: ActionContext) -> dict[str, float] | None:
+    """`param.ownship_attitude()`: `{heading_deg, pitch_deg, bank_deg}` of the
+    latest ownship snapshot (true heading, nose-up and right-bank positive),
+    or `nil` before the first one."""
+    state = None if ctx.ownship_state is None else ctx.ownship_state()
+    if state is None:
+        return None
+    return {
+        "heading_deg": state.heading_true_deg,
+        "pitch_deg": state.pitch_deg,
+        "bank_deg": state.bank_deg,
+    }
+
+
+def _param_ownship_velocity(ctx: ActionContext) -> dict[str, float] | None:
+    """`param.ownship_velocity()`: ground velocity `{x, y, z}` in m/s (DCS
+    frame: x north, z east, y up) from the two latest ownship snapshots,
+    position delta over `t_sim` delta, unsmoothed. `nil` before two snapshots
+    or when `t_sim` has not advanced."""
+    now = None if ctx.ownship_state is None else ctx.ownship_state()
+    before = (
+        None if ctx.previous_ownship_state is None else ctx.previous_ownship_state()
+    )
+    if now is None or before is None:
+        return None
+    dt = now.t_sim - before.t_sim
+    if not dt > 0.0:
+        return None
+    return {
+        "x": (now.x - before.x) / dt,
+        "y": (now.alt_m - before.alt_m) / dt,
+        "z": (now.z - before.z) / dt,
+    }
+
+
 #: `param.<name>()` -- read-only state a rule branches on (the start of
 #: `[[BL-B94]]`'s catalogue). Own-flight roster identities are separate from
 #: crew belief and contact data.
@@ -1914,6 +1954,8 @@ PARAMS: dict[
     "wingbrain_unit_ids": _param_wingbrain_unit_ids,
     "light": _param_light,
     "look": _param_look,
+    "ownship_attitude": _param_ownship_attitude,
+    "ownship_velocity": _param_ownship_velocity,
 }
 
 
