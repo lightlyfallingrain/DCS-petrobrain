@@ -1056,6 +1056,12 @@ class WingbrainManager:
         now_sim: float | None,
     ) -> None:
         previous = recovery.visual
+        identified_other = recovery.identified_other
+        flight = self._formation_flight
+        if recovery.temporary_lead is not None and flight is not None:
+            three_id = flight.slots.get(3)
+            if three_id is not None and recovery.three_visual is not None:
+                identified_other = three_id, recovery.three_visual
         recovery.visual = (
             recovery.vision.update(
                 brain.perception,
@@ -1064,6 +1070,7 @@ class WingbrainManager:
                 expected=recovery.reported
                 if _fresh_cue(recovery.reported_at, now_sim)
                 else None,
+                identified_other=identified_other,
             )
             if recovery.lead[1] is not None and now_sim is not None
             else None
@@ -1107,14 +1114,10 @@ class WingbrainManager:
             or lead is None
             or now_sim is None
         ):
-            recovery.own_capture.clear()
-        if (
-            state is not None
-            and state.x_m is not None
-            and state.z_m is not None
-            and lead is not None
-            and now_sim is not None
-        ):
+            # Missing visual interrupts dwell but cannot establish that Four
+            # left the slot. Keep waiting until Three is seen settled.
+            recovery.own_capture.interrupt()
+        else:
             recovery.own_capture.observe(
                 lead.t_sim,
                 (state.x_m - lead.x, state.z_m - lead.z),
@@ -1124,12 +1127,26 @@ class WingbrainManager:
             )
         flight = self._formation_flight
         three_id = flight.slots.get(3) if flight is not None else None
+        cue = recovery.three_cue
+        lead_id = recovery.lead[1]
         recovery.three_visual = (
-            recovery.three_vision.update(brain.perception, three_id, now_sim)
+            recovery.three_vision.update(
+                brain.perception,
+                three_id,
+                now_sim,
+                expected=cue[0]
+                if cue is not None and _fresh_cue(cue[1], now_sim)
+                else None,
+                identified_other=(lead_id, lead)
+                if lead_id is not None and lead is not None
+                else None,
+            )
             if three_id is not None and now_sim is not None
             else None
         )
         three = recovery.three_visual
+        if three is not None:
+            recovery.three_cue = None
         if three is None or lead is None or state is None:
             recovery.three_capture.clear()
         else:
@@ -1254,7 +1271,7 @@ class WingbrainManager:
         status: dict[str, object] = {
             "episode": recovery.episode,
             "visual": visual,
-            "established": visual and recovery.own_capture.established,
+            "established": recovery.own_capture.established,
             "three_visual": three_visual,
             "three_established": three_visual and recovery.three_capture.established,
             "waiting_at_point": recovery.point is not None,
@@ -1337,7 +1354,16 @@ class WingbrainManager:
             replacement_target = self._visual_target(brain)
             if replacement_target is None:
                 return False
-            self._ensure_recovery(brain, replacement_target)
+            successor = self._ensure_recovery(brain, replacement_target)
+            if action == "fallback":
+                successor.three_vision = recovery.vision
+                if recovery.reported is not None and recovery.reported_at is not None:
+                    successor.three_cue = recovery.reported, recovery.reported_at
+            elif successor.lead[0] == 3:
+                successor.vision = recovery.three_vision
+                successor.visual = recovery.three_visual
+                if recovery.lead[1] is not None and recovery.visual is not None:
+                    successor.identified_other = recovery.lead[1], recovery.visual
             return True
         if action not in ("search", "rendezvous", "recall"):
             return False

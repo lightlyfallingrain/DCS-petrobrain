@@ -50,6 +50,7 @@ class LeadVision:
         now_sim: float,
         *,
         expected: tuple[float, float] | None = None,
+        identified_other: tuple[int, VisualSighting] | None = None,
     ) -> VisualSighting | None:
         if lead_id is None or not math.isfinite(now_sim):
             self.reset()
@@ -81,6 +82,12 @@ class LeadVision:
                 previous.sigma_m + CONTINUITY_DRIFT_MPS * (now_sim - previous.t_sim),
             )
         candidates = perception.aircraft_sightings(now_sim)
+        if identified_other is not None:
+            other, sighting = identified_other
+            if other != lead_id and candidates.get(other) == sighting:
+                # Only discard the specific observation already identified
+                # as another aircraft, never a new look or a presumed ID.
+                del candidates[other]
         if expected is not None:
             candidates = {
                 key: sighting

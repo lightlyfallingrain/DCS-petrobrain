@@ -7,10 +7,10 @@ from collections.abc import Sequence
 import pytest
 from test_wingbrain_lifecycle import FakeFeeds, _roster
 
-from perception.wingman_source import VisualSighting
-from wingbrain.formation_recovery import CAPTURE_DWELL_S, SlotCapture
+from perception.wingman_source import VisualSighting, _AircraftSighting
+from wingbrain.formation_recovery import CAPTURE_DWELL_S, SlotCapture, grid_offset
 from wingbrain.lead_vision import LeadVision
-from wingbrain.manager import WingbrainManager
+from wingbrain.manager import WingbrainManager, _absolute_slot
 from wingbrain.triggers import WINGMAN_NO_VISUAL, WINGMAN_RECOVERY_UPDATE
 
 _Ray = tuple[float, float, float, float, float, float]
@@ -126,6 +126,80 @@ def test_four_handoff_respects_settled_formation(
     recovery.three_capture.established = True
     assert manager.recovery_action(4, "handoff", feeds.t_sim, episode=recovery.episode)
     _poll(feeds, manager)
+    assert (
+        four.goal is not None and four.goal.kind == "follow" and four.goal.leader == 3
+    )
+
+
+@pytest.mark.parametrize("established", [False, True])
+def test_four_associates_three_without_losing_handoff_wait(
+    monkeypatch: pytest.MonkeyPatch, established: bool
+) -> None:
+    monkeypatch.setattr("wingbrain.manager.CONTROLLER", 1)
+    feeds = RecoveryFlight()
+    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus", sightline_feeds=feeds)
+    _poll(feeds, manager)
+    _poll(feeds, manager)
+    four = manager.wingbrains[2]
+    state = four.state
+    assert state is not None and state.x_m is not None and state.z_m is not None
+    heading = state.heading_true_rad + (state.grid_north_rad or 0.0)
+    offset = grid_offset(_absolute_slot(4, manager._formation), heading)
+    one = (state.x_m - offset[0], state.z_m - offset[1])
+    three_offset = grid_offset(_absolute_slot(3, manager._formation), heading)
+    settled = (one[0] + three_offset[0], one[1] + three_offset[1])
+    approaching = (settled[0] + 240.0, settled[1])
+
+    # Inject independently acquired looks at the perception boundary while
+    # retaining real sight freshness, identity association and manager polling.
+    monkeypatch.setattr(four.perception, "scan", lambda *args, **kwargs: [])
+
+    def observe(*looks: tuple[int, tuple[float, float]]) -> list[tuple[str, int]]:
+        four.perception._aircraft = {
+            unit: _AircraftSighting(
+                (str(unit), "Mi-24P", unit == 1),
+                VisualSighting(feeds.t_sim + 1.0, *point, 300.0, 10.0, "unaided"),
+                True,
+            )
+            for unit, point in looks
+        }
+        return _poll(feeds, manager)
+
+    if established:
+        observe((3, approaching))
+        assert manager.recovery_status(4, feeds.t_sim)["visual"] is True
+        observe()
+    prior = manager._recovery[four].vision
+    assert manager.recovery_action(4, "fallback", feeds.t_sim)
+    assert manager._recovery[four].three_vision is prior
+    observe((1, one))
+
+    if established:
+        for _ in range(int(CAPTURE_DWELL_S) + 1):
+            observe((1, one))
+    assert manager.recovery_status(4, feeds.t_sim)["established"] is established
+    observe((1, one), (3, approaching), (2, approaching))
+    assert manager.recovery_status(4, feeds.t_sim)["three_visual"] is False
+    events = observe((1, one), (3, approaching))
+    assert manager.recovery_status(4, feeds.t_sim)["three_visual"] is True
+    if established:
+        assert (WINGMAN_RECOVERY_UPDATE, 4) not in events
+        assert not manager.recovery_action(4, "handoff", feeds.t_sim)
+        observe((3, approaching))
+        assert manager.recovery_status(4, feeds.t_sim)["established"] is True
+        assert not manager.recovery_action(4, "handoff", feeds.t_sim)
+        for index in range(1, 5):
+            observe((1, one), (3, (approaching[0] - 60.0 * index, settled[1])))
+        for _ in range(int(CAPTURE_DWELL_S) + 2):
+            observe((1, one), (3, settled))
+        assert manager.recovery_status(4, feeds.t_sim)["three_established"] is True
+    else:
+        assert (WINGMAN_RECOVERY_UPDATE, 4) in events
+
+    tracker = manager._recovery[four].three_vision
+    assert manager.recovery_action(4, "handoff", feeds.t_sim)
+    assert manager._recovery[four].vision is tracker
+    observe((1, one), (3, settled if established else approaching))
     assert (
         four.goal is not None and four.goal.kind == "follow" and four.goal.leader == 3
     )

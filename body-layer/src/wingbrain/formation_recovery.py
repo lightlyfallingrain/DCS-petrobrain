@@ -44,9 +44,12 @@ class SlotCapture:
     established: bool = False
 
     def clear(self) -> None:
+        self.interrupt()
+        self.established = False
+
+    def interrupt(self) -> None:
         self.sample = None
         self.since = None
-        self.established = False
 
     def observe(
         self,
@@ -63,7 +66,7 @@ class SlotCapture:
             return self.established
         self.sample = (when, *relative)
         if previous is None:
-            return False
+            return self.established
         rate = math.dist(relative, previous[1:]) / (when - previous[0])
         if error > CAPTURE_RADIUS_M or rate > CAPTURE_RATE_MPS:
             self.since = None
@@ -83,6 +86,8 @@ class FormationRecovery:
     three_vision: LeadVision = field(default_factory=LeadVision)
     visual: VisualSighting | None = None
     three_visual: VisualSighting | None = None
+    three_cue: tuple[tuple[float, float], float] | None = None
+    identified_other: tuple[int, VisualSighting] | None = None
     expected: tuple[float, float] | None = None
     expected_at: float | None = None
     reported: tuple[float, float] | None = None
