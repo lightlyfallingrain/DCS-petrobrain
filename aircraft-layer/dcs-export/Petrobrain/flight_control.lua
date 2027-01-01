@@ -276,6 +276,48 @@ local ROTOR_RPM_SOURCE = "arg_proxy" -- "dummy" | "arg_proxy"
 local ROTOR_RPM_ARG_PILOT = nil
 local ROTOR_RPM_DUMMY_PCT = 90.0
 local ROTOR_RPM_ARG_SCALE_MAX_PCT = nil
+-- For a dial that is not linear: `{argument, percent}` points in place of
+-- the scale above, straight lines between them (`mode1_axes.
+-- rotor_rpm_table`/`engine_rpm_table`); `nil` with a linear dial.
+local ROTOR_RPM_TABLE = nil
+local ENGINE_RPM_TABLE = nil
+
+-- A usable calibration: two or more points of finite numbers, arguments
+-- rising.
+local function is_gauge_table(points)
+    if type(points) ~= "table" or #points < 2 then
+        return false
+    end
+    local last = -math.huge
+    for _, p in ipairs(points) do
+        local arg, value = p[1], p[2]
+        if type(arg) ~= "number" or type(value) ~= "number" or not (arg > last)
+            or arg == math.huge or value ~= value or math.abs(value) == math.huge then
+            return false
+        end
+        last = arg
+    end
+    return true
+end
+
+-- A gauge argument's value: through `points` (held at the ends), or
+-- `raw * scale` without them.
+local function gauge_value(raw, points, scale)
+    if points == nil then
+        return raw * scale
+    end
+    if raw <= points[1][1] then
+        return points[1][2]
+    end
+    for i = 2, #points do
+        local x1, y1 = points[i][1], points[i][2]
+        if raw <= x1 then
+            local x0, y0 = points[i - 1][1], points[i - 1][2]
+            return y0 + (y1 - y0) * (raw - x0) / (x1 - x0)
+        end
+    end
+    return points[#points][2]
+end
 
 local function read_rotor_rpm_pct()
     if ROTOR_RPM_SOURCE == "dummy" then
@@ -285,7 +327,7 @@ local function read_rotor_rpm_pct()
     if type(raw) ~= "number" or raw ~= raw or math.abs(raw) == math.huge then
         return ROTOR_RPM_DUMMY_PCT, false
     end
-    return raw * ROTOR_RPM_ARG_SCALE_MAX_PCT, true -- gauge % = arg x 110, calibrated
+    return gauge_value(raw, ROTOR_RPM_TABLE, ROTOR_RPM_ARG_SCALE_MAX_PCT), true
 end
 
 -- Engine RPM, not rotor RPM, gates the collective-rate schedule: the two
@@ -364,12 +406,22 @@ local function configure(profile)
     ROTOR_RPM_ARG_PILOT = ax.rotor_rpm_arg
     ROTOR_RPM_ARG_SCALE_MAX_PCT = ax.rpm_arg_scale_max_pct
     ENGINE_RPM_ARG_PILOT_L = engine.left
-    ENGINE_RPM_ARG_PILOT_R = engine.right
+    -- One engine: its one gauge is both sides.
+    ENGINE_RPM_ARG_PILOT_R = engine.right or engine.left
     ENGINE_RPM_ARG_SCALE_MAX_PCT = ax.rpm_arg_scale_max_pct
+    ROTOR_RPM_TABLE = ax.rotor_rpm_table
+    ENGINE_RPM_TABLE = ax.engine_rpm_table
+    local function calibrated(points, scale)
+        if points == nil then
+            return scale ~= nil
+        end
+        return is_gauge_table(points)
+    end
     if SEAT_ARGS == nil or SLIP_BALL_ARGS == nil or CMD == nil or SIGN == nil
         or LAW_DIR == nil or FC_AXES_ENABLED == nil or ROTOR_RPM_ARG_PILOT == nil
         or ENGINE_RPM_ARG_PILOT_L == nil or ENGINE_RPM_ARG_PILOT_R == nil
-        or ROTOR_RPM_ARG_SCALE_MAX_PCT == nil then
+        or not calibrated(ROTOR_RPM_TABLE, ROTOR_RPM_ARG_SCALE_MAX_PCT)
+        or not calibrated(ENGINE_RPM_TABLE, ENGINE_RPM_ARG_SCALE_MAX_PCT) then
         if profile ~= nil and profile.mode1_axes ~= nil then
             debug_log("flight_control: incomplete mode1_axes in the "
                 .. tostring(profile.type) .. " profile; Mode 1 off")
@@ -379,6 +431,7 @@ local function configure(profile)
         SAME_SEAT_ARGS = nil
         ROTOR_RPM_ARG_PILOT, ROTOR_RPM_ARG_SCALE_MAX_PCT = nil, nil
         ENGINE_RPM_ARG_PILOT_L, ENGINE_RPM_ARG_PILOT_R, ENGINE_RPM_ARG_SCALE_MAX_PCT = nil, nil, nil
+        ROTOR_RPM_TABLE, ENGINE_RPM_TABLE = nil, nil
         SAU_LOSS_ARG = nil
         SAU_BRIGHTNESS_ARG = nil
         return
@@ -428,7 +481,7 @@ local function read_engine_rpm_pct()
     end
     -- "the lower of the two" (correction box) -- the engine further from
     -- normal output is the one that matters for the gate.
-    return math.min(raw_l, raw_r) * ENGINE_RPM_ARG_SCALE_MAX_PCT, true
+    return gauge_value(math.min(raw_l, raw_r), ENGINE_RPM_TABLE, ENGINE_RPM_ARG_SCALE_MAX_PCT), true
 end
 
 
