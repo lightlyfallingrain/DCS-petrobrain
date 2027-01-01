@@ -32,8 +32,8 @@ to sandboxed rule code, so it is built from a trusted Lua source string (`_COORD
 compiled once via `sandbox.trusted_function` and called with the Python closures it needs.
 
 `vec`'s own math (add, sub, scale, dot, length, normalize, angle-to) needs no Python closure at
-all — it only needs the one `setmetatable` capability. So `config/rules/vec.lua` (a real file
-beside `tools.lua`, matching the user's own phrasing) holds the actual math as plain, readable
+all — it only needs the one `setmetatable` capability. So `src/rules/vec.lua` (a real file
+beside `engine.py`; not in the rules directory, because the loader treats every `*.lua` there as a rule file) holds the actual math as plain, readable
 Lua, returning `function(new) return api end`; `engine.py` reads it once at process start (like
 `tools_source` in `loader.py`, but singleton — no per-file instance, since it is stateless) and
 wraps it in a two-line trusted shim that supplies `new(x, y, z)` (the only thing requiring trust).
@@ -99,10 +99,10 @@ need steadiness must average themselves.
 ## Stages
 
 1. **Python readers.** Add `previous_ownship_state` + `ownship_attitude`/`ownship_velocity`
-   computation to `body.py`; two `ActionContext` fields; two `PARAMS` entries in `actions.py`;
+   computation to `body.py`; two `ActionContext` fields (the latest and previous `OwnshipState`); two `PARAMS` entries in `actions.py`;
    wire both at the real `ActionContext(...)` construction (~10709) and leave them `None`-safe
    at the bare one (~10331, `--print-rules`).
-2. **`vec.lua` + engine wiring.** Write `config/rules/vec.lua`; read it once in `engine.py`
+2. **`vec.lua` + engine wiring.** Write `src/rules/vec.lua`; read it once in `engine.py`
    (singleton, not per-file); install `shared["vec"]` beside `shared["coord"]`/`shared["param"]`.
 3. **Docs.** New "Vectors" section in `API.md` (constructors, methods, sign conventions); a short
    mention in `README.md`'s "Shared Lua tools" noting `vec` is a global, unlike `tools.lua`.
@@ -123,7 +123,7 @@ need steadiness must average themselves.
 
 ## Decisions Requiring User Input
 
-- **U1** — `vec.lua` as a real singleton file beside `tools.lua`, wired into `engine.py` like
+- **U1** — `vec.lua` as a real singleton file (beside `engine.py`, not `tools.lua`: the loader globs `*.lua` in the rules dir), wired into `engine.py` like
   `coord` ("`vec` is a global" above), not a second `require()` module name. **Answered: yes.**
 - **U2** — `angle_to`'s horizontal sign: positive = second vector clockwise of the first, matching
   `geometry.py`'s `signed_angular_delta_deg`. **Answered: yes.**

@@ -950,6 +950,28 @@ end
 """
 
 
+#: The global `vec` (BL-B189). The maths lives in `vec.lua` beside this file
+#: (read once; a stateless, process-wide instance, unlike `tools.lua`). It sits
+#: here, not in the rules directory, because the loader treats every
+#: `*.lua` there as a rule file. Trusted, like `_COORD_PRELUDE`, for
+#: `setmetatable`.
+_VEC_SOURCE = (Path(__file__).with_name("vec.lua")).read_text(encoding="utf-8")
+_VEC_PRELUDE = """
+function(param, source)
+  local Vec = {}
+  Vec.__index = Vec
+  Vec.__metatable = "vec"
+  local function finite(n) return type(n) == "number" and n - n == 0 end
+  local function new(x, y, z)
+    if not (finite(x) and finite(y) and finite(z)) then
+      error("vec needs three finite numbers", 2)
+    end
+    return setmetatable({ x = x, y = y, z = z }, Vec)
+  end
+  return load("return " .. source)()(new, Vec, param)
+end
+"""
+
 #: `effector.sequence()` / `effector.execute(t)`. Trusted, like `_COORD_PRELUDE`, for `setmetatable`
 #: (the weak-keyed table that ties a `t` to its rows, so `execute` only
 #: accepts a table `sequence()` built). `t.row`/`t.wait` check each row
@@ -1222,6 +1244,7 @@ def _make_env_builder(
     )
 
     shared["param"] = _build_param_table(sandbox, ctx)
+    shared["vec"] = sandbox.trusted_function(_VEC_PRELUDE)(shared["param"], _VEC_SOURCE)
     effector_actions: Any = shared.get("effector")
     read_effector = _make_cockpit_reader("effector.read", ctx.read_effector)
     read_indicator = _make_cockpit_reader("indicator.read", ctx.read_indicator)
