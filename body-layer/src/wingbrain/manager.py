@@ -29,6 +29,7 @@ wingbrains' ticks -- for body-layer to run after the poll (`take_triggers`)."""
 
 from __future__ import annotations
 
+import itertools
 import logging
 import math
 import time
@@ -44,7 +45,9 @@ from aircraft_client import AircraftLayerError
 from dcs_coords import dcs_to_wgs84
 from perception.association import WorldObjectCandidate
 from perception.motion import MOTION_VELOCITY_MAX_SKEW_S
+from perception.wingman_source import FOLLOW_UP_MAX_AGE_S
 from wingbrain.commands import (
+    MAX_COORD_ABS_M,
     MAX_FLIGHT_NUMBER,
     MAX_UNIT_ID,
     CannotFill,
@@ -63,14 +66,21 @@ from wingbrain.formation import (
     supports_shape,
     valid_formation,
 )
+from wingbrain.formation_recovery import FormationRecovery, grid_offset
 from wingbrain.sightlines import SightlineFeeds, WingmanSightlines
 from wingbrain.status import nonnegative_number, status_report
-from wingbrain.triggers import WINGMAN_LOST, WINGMAN_START
-from wingbrain.wingbrain import Wingbrain, WingmanState, grid_frame
+from wingbrain.triggers import (
+    WINGMAN_LOST,
+    WINGMAN_NO_VISUAL,
+    WINGMAN_RECOVERY_UPDATE,
+    WINGMAN_START,
+)
+from wingbrain.wingbrain import ARRIVAL_RADIUS_M, Wingbrain, WingmanState, grid_frame
 
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
     from perception.source import OwnshipState
+    from perception.wingman_source import ModeledFlare, VisualSighting
 
 logger = logging.getLogger(__name__)
 
@@ -189,12 +199,19 @@ class WingbrainManager:
         theatre: Callable[[], str | None] = lambda: None,
         *,
         sightline_feeds: SightlineFeeds | None = None,
+        visual_rejoin: bool = True,
     ) -> None:
         self._feeds = feeds
         self._theatre = theatre
         self._sightlines = (
             WingmanSightlines(sightline_feeds) if sightline_feeds is not None else None
         )
+        # The pre-WB-B12 goal fixtures can exercise the original controller in
+        # isolation. Missing sightline transport never disables the runtime gate.
+        self._visual_rejoin = visual_rejoin
+        self._recovery: dict[Wingbrain, FormationRecovery] = {}
+        self._recovery_ids = itertools.count(1)
+        self.recovery_effects: Callable[[], tuple[ModeledFlare, ...]] = tuple
         self._wingbrains: dict[str, Wingbrain] = {}
         self._finished: set[str] = set()
         self._finished_sequence: int | None = None
@@ -618,11 +635,12 @@ class WingbrainManager:
         stop all wingbrains."""
         for brain in self._wingbrains.values():
             if brain in self._detached or (
-                brain.goal is not None and brain.goal.kind != "rejoin"
+                brain.goal is not None
+                and (brain.goal.kind != "rejoin" or self._guarded(brain))
             ):
                 self._detached.discard(brain)
                 brain.command(WingmanCommand(kind="rejoin"))
-                self._send(brain)
+                self._send(brain, release=True)
         self.stop_all("body-layer stopping")
 
     def _drain_commands(self, now_sim: float | None) -> None:
@@ -655,6 +673,7 @@ class WingbrainManager:
                     )
                     continue
                 if brain.command(command, now_sim):
+                    self._recovery.pop(brain, None)
                     if command.kind == "rejoin":
                         self._detached.discard(brain)
                     changed.append(brain)
@@ -666,8 +685,10 @@ class WingbrainManager:
         for brain, course in zip(entry.recipients, entry.courses, strict=True):
             if self._wingbrains.get(brain.unit_name) is not brain:
                 continue
+            idle = self._formation_idle(brain)
             self._detached.add(brain)
-            if course is not None and _formation_free(brain):
+            self._recovery.pop(brain, None)
+            if course is not None and idle:
                 brain.adopt_flight_goal(course)
                 changed.append(brain)
         for brain in (*changed, *self._release_superseded_element()):
@@ -731,6 +752,9 @@ class WingbrainManager:
                 wing_goal = (
                     self._assigned_goal(4, assignment, flight, formation) or wing_goal
                 )
+        self._recovery.pop(three, None)
+        if command.kind == "rejoin":
+            self._recovery.pop(four, None)
         three.adopt_flight_goal(goal)
         if wing_goal.kind != "follow" or wing_goal != four.goal:
             four.adopt_flight_goal(wing_goal)
@@ -866,6 +890,7 @@ class WingbrainManager:
         with self._command_lock:
             assignments = self._formation_assignments.copy()
             flight = self._formation_flight
+        flares = self.recovery_effects() if self._visual_rejoin and due else ()
         for brain in due:
             name = brain.unit_name
             brain.next_tick_at += WINGBRAIN_TICK_S
@@ -878,6 +903,19 @@ class WingbrainManager:
                 theatre,
                 candidates=candidates,
                 attitude_rad=self._attitude_for(name, world_time),
+                lead_ids=self._visual_ids(brain)
+                if self._visual_rejoin
+                else frozenset(),
+                lead_sightline=partial(sightlines.check, brain, independent=True)
+                if sightlines is not None and self._visual_rejoin
+                else None,
+                flares=flares,
+                flare_visibility_m=sightlines.flare_visibility(world_time)
+                if sightlines is not None and flares
+                else None,
+                point_sightline=partial(sightlines.check_point, brain)
+                if sightlines is not None and flares
+                else None,
                 detached=brain in self._detached
                 or (
                     self._element is not None
@@ -903,7 +941,13 @@ class WingbrainManager:
                 self._stop(name, "wingman gone")
                 self._triggers.append((WINGMAN_LOST, brain.number))
         released = self._release_superseded_element()
-        self._update_formation(now_sim)
+        if self._visual_rejoin:
+            self._update_visual_formation(
+                now_sim if now_sim is not None else world_time,
+                observations_ready=candidates is not None and sightlines is not None,
+            )
+        else:
+            self._update_formation(now_sim)
         for brain in due:
             if not brain.gone:
                 self._send(brain)
@@ -912,6 +956,463 @@ class WingbrainManager:
                 self._send(brain)
         if sightlines is not None:
             sightlines.send()
+
+    def _formation_idle(self, brain: Wingbrain) -> bool:
+        recovery = self._recovery.get(brain)
+        return _formation_free(brain) or (
+            recovery is not None
+            and recovery.course is not None
+            and brain.goal is recovery.course
+        )
+
+    def _guarded(self, brain: Wingbrain) -> bool:
+        return self._visual_rejoin and (
+            brain in self._formation_assignments
+            or brain in self._recovery
+            or (CONTROLLER == 1 and self._four_ship)
+        )
+
+    def _visual_target(
+        self, brain: Wingbrain, *, commanded_rendezvous: bool = False
+    ) -> Goal | None:
+        flight = self._formation_flight
+        if (
+            flight is None
+            or (brain in self._detached and not commanded_rendezvous)
+            or not self._guarded(brain)
+        ):
+            return None
+        assignment = self._formation_assignments.get(brain)
+        element = self._element
+        if (
+            element is not None
+            and brain is element.members[1]
+            and element.goals[1] is not None
+            and assignment is not None
+            and not assignment.follow_in_element
+        ):
+            assignment = None
+        recovery = self._recovery.get(brain)
+        if recovery is not None and recovery.temporary_lead is not None:
+            slot = recovery.temporary_lead
+            absolute = _absolute_slot(brain.number, self._formation)
+            reference = _absolute_slot(slot, self._formation)
+            return Goal(
+                kind="follow",
+                lead_slot=slot,
+                forward_m=(absolute.forward_m or 0) - (reference.forward_m or 0),
+                right_m=(absolute.right_m or 0) - (reference.right_m or 0),
+            )
+        if assignment is not None:
+            return self._assigned_goal(
+                brain.number, assignment, flight, self._formation
+            )
+        if CONTROLLER == 1 and flight.four_ship:
+            return follow_goal(brain.number, *self._formation)
+        return None
+
+    def _lead_identity(self, goal: Goal) -> tuple[int | None, int | None]:
+        flight = self._formation_flight
+        slot = goal.lead_slot or goal.leader
+        unit = goal.lead_unit_id
+        if flight is not None:
+            if slot is None and unit is not None:
+                slot = next(
+                    (key for key, value in flight.slots.items() if value == unit), None
+                )
+            elif unit is None and slot is not None:
+                unit = flight.slots.get(slot)
+            if (
+                unit is not None
+                and sum(value == unit for value in flight.slots.values()) > 1
+            ):
+                unit = None
+        return slot, unit
+
+    def _visual_ids(self, brain: Wingbrain) -> frozenset[int]:
+        target = self._visual_target(brain)
+        if target is None or not self._formation_idle(brain):
+            return frozenset()
+        _, lead_id = self._lead_identity(target)
+        flight = self._formation_flight
+        recovery = self._recovery.get(brain)
+        three_id = (
+            flight.slots.get(3)
+            if flight is not None
+            and recovery is not None
+            and recovery.temporary_lead is not None
+            else None
+        )
+        return frozenset(value for value in (lead_id, three_id) if value is not None)
+
+    def _ensure_recovery(self, brain: Wingbrain, target: Goal) -> FormationRecovery:
+        identity = self._lead_identity(target)
+        recovery = self._recovery.get(brain)
+        if recovery is None or recovery.lead != identity:
+            previous = recovery
+            recovery = FormationRecovery(next(self._recovery_ids), identity)
+            if previous is not None:
+                recovery.temporary_lead = previous.temporary_lead
+                recovery.course = previous.course
+                recovery.point = previous.point
+            self._recovery[brain] = recovery
+        return recovery
+
+    def _refresh_visual(
+        self,
+        brain: Wingbrain,
+        target: Goal,
+        recovery: FormationRecovery,
+        now_sim: float | None,
+    ) -> None:
+        previous = recovery.visual
+        identified_other = recovery.identified_other
+        flight = self._formation_flight
+        if recovery.temporary_lead is not None and flight is not None:
+            three_id = flight.slots.get(3)
+            if three_id is not None and recovery.three_visual is not None:
+                identified_other = three_id, recovery.three_visual
+        recovery.visual = (
+            recovery.vision.update(
+                brain.perception,
+                recovery.lead[1],
+                now_sim,
+                expected=recovery.reported
+                if _fresh_cue(recovery.reported_at, now_sim)
+                else None,
+                identified_other=identified_other,
+            )
+            if recovery.lead[1] is not None and now_sim is not None
+            else None
+        )
+        if recovery.visual is not None:
+            recovery.expected = (recovery.visual.x, recovery.visual.z)
+            recovery.expected_at = recovery.visual.t_sim
+            recovery.reported = None
+            recovery.reported_at = None
+            recovery.no_visual_sent = False
+        elif previous is not None:
+            recovery.episode = next(self._recovery_ids)
+        if (
+            recovery.visual is None
+            and not recovery.no_visual_sent
+            and recovery.point is None
+        ):
+            self._triggers.append((WINGMAN_NO_VISUAL, brain.number))
+            recovery.no_visual_sent = True
+        self._refresh_formation_capture(brain, target, recovery, now_sim)
+        ready = recovery.can_handoff()
+        if ready and not recovery.handoff_ready:
+            self._triggers.append((WINGMAN_RECOVERY_UPDATE, brain.number))
+        recovery.handoff_ready = ready
+
+    def _refresh_formation_capture(
+        self,
+        brain: Wingbrain,
+        target: Goal,
+        recovery: FormationRecovery,
+        now_sim: float | None,
+    ) -> None:
+        if recovery.temporary_lead is None:
+            return
+        state = brain.state
+        lead = recovery.visual
+        if (
+            state is None
+            or state.x_m is None
+            or state.z_m is None
+            or lead is None
+            or now_sim is None
+        ):
+            # Missing visual interrupts dwell but cannot establish that Four
+            # left the slot. Keep waiting until Three is seen settled.
+            recovery.own_capture.interrupt()
+        else:
+            recovery.own_capture.observe(
+                lead.t_sim,
+                (state.x_m - lead.x, state.z_m - lead.z),
+                grid_offset(
+                    target, state.heading_true_rad + (state.grid_north_rad or 0.0)
+                ),
+            )
+        flight = self._formation_flight
+        three_id = flight.slots.get(3) if flight is not None else None
+        cue = recovery.three_cue
+        lead_id = recovery.lead[1]
+        recovery.three_visual = (
+            recovery.three_vision.update(
+                brain.perception,
+                three_id,
+                now_sim,
+                expected=cue[0]
+                if cue is not None and _fresh_cue(cue[1], now_sim)
+                else None,
+                identified_other=(lead_id, lead)
+                if lead_id is not None and lead is not None
+                else None,
+            )
+            if three_id is not None and now_sim is not None
+            else None
+        )
+        three = recovery.three_visual
+        if three is not None:
+            recovery.three_cue = None
+        if three is None or lead is None or state is None:
+            recovery.three_capture.clear()
+        else:
+            recovery.three_capture.observe(
+                min(three.t_sim, lead.t_sim),
+                (three.x - lead.x, three.z - lead.z),
+                grid_offset(
+                    _absolute_slot(3, self._formation),
+                    state.heading_true_rad + (state.grid_north_rad or 0.0),
+                    origin=_absolute_slot(recovery.temporary_lead, self._formation),
+                ),
+            )
+
+    def _point_allows_join(self, brain: Wingbrain, recovery: FormationRecovery) -> bool:
+        point = recovery.point
+        if point is None:
+            return True
+        sighting = recovery.visual
+        state = brain.state
+        return (
+            sighting is not None
+            and state is not None
+            and state.x_m is not None
+            and state.z_m is not None
+            and math.dist(point, (state.x_m, state.z_m)) <= ARRIVAL_RADIUS_M
+            and math.dist(point, (sighting.x, sighting.z)) <= ARRIVAL_RADIUS_M
+        )
+
+    def _install_recovery_course(
+        self, brain: Wingbrain, recovery: FormationRecovery, goal: Goal
+    ) -> None:
+        if goal.kind == "fly":
+            state = brain.state
+            if state is None or state.x_m is None or state.z_m is None:
+                return
+            x, z = round(state.x_m), round(state.z_m)
+            if max(abs(x), abs(z)) > MAX_COORD_ABS_M:
+                return
+            # The recovery effector checks airborne state before taking over.
+            goal = replace(goal, kind="recover_to", heading_deg=None, x=x, z=z)
+        recovery.course = goal
+        if goal != brain.goal:
+            element = self._element
+            brain.adopt_flight_goal(goal)
+            if (
+                element is not None
+                and brain is element.members[1]
+                and element.goals[1] is not None
+            ):
+                self._element = _Element(
+                    element.members, (element.goals[0], brain.goal)
+                )
+            self._send(brain)
+        else:
+            recovery.course = brain.goal
+
+    def _update_visual_formation(
+        self, now_sim: float | None, *, observations_ready: bool
+    ) -> None:
+        for brain in self.wingbrains:
+            if brain in self._detached:
+                if self._formation_idle(brain):
+                    course = self._detach_course(brain, now_sim)
+                    if course is not None:
+                        brain.adopt_flight_goal(course)
+                        self._send(brain)
+                continue
+            if not self._formation_idle(brain):
+                self._recovery.pop(brain, None)
+                continue
+            target = self._visual_target(brain)
+            if target is None:
+                recovery = self._recovery.get(brain)
+                if recovery is not None:
+                    recovery.visual = None
+                    if recovery.course is None:
+                        course = self._detach_course(
+                            brain, now_sim, require_motion=False
+                        )
+                        if course is not None:
+                            self._install_recovery_course(brain, recovery, course)
+                continue
+            recovery = self._ensure_recovery(brain, target)
+            ready = self._element_ready((brain,), now_sim)
+            self._refresh_visual(
+                brain,
+                target,
+                recovery,
+                now_sim if observations_ready and ready else None,
+            )
+            if (
+                recovery.visual is not None
+                and self._point_allows_join(brain, recovery)
+                and ready
+            ):
+                recovery.point = None
+                recovery.course = None
+                if brain.goal != target:
+                    element = self._element
+                    brain.adopt_flight_goal(target)
+                    if (
+                        element is not None
+                        and brain is element.members[1]
+                        and element.goals[1] is not None
+                    ):
+                        self._element = _Element(
+                            element.members, (element.goals[0], target)
+                        )
+                    self._send(brain)
+            elif recovery.course is None:
+                course = self._detach_course(brain, now_sim, require_motion=False)
+                if course is not None:
+                    self._install_recovery_course(brain, recovery, course)
+
+    def recovery_status(self, number: int, now_sim: float | None) -> dict[str, object]:
+        brain = self._for_number(number)
+        recovery = self._recovery.get(brain) if brain is not None else None
+        if recovery is None or brain is None or not self._formation_idle(brain):
+            return {}
+        visual = self._recovery_fresh(recovery.visual, now_sim)
+        three_visual = self._recovery_fresh(recovery.three_visual, now_sim)
+        status: dict[str, object] = {
+            "episode": recovery.episode,
+            "visual": visual,
+            "established": recovery.own_capture.established,
+            "three_visual": three_visual,
+            "three_established": three_visual and recovery.three_capture.established,
+            "waiting_at_point": recovery.point is not None,
+        }
+        if recovery.lead[0] is not None:
+            status["lead"] = recovery.lead[0]
+        if recovery.expected is not None and _fresh_cue(recovery.expected_at, now_sim):
+            status["expected_x"], status["expected_z"] = recovery.expected
+        return status
+
+    @staticmethod
+    def _recovery_fresh(sighting: VisualSighting | None, now_sim: float | None) -> bool:
+        return (
+            sighting is not None
+            and now_sim is not None
+            and _world_sample_matches_clock(now_sim, sighting.t_sim)
+        )
+
+    def recovery_flare_sighting(
+        self, number: int, now_sim: float | None, color: str
+    ) -> tuple[float, float] | None:
+        brain = self._for_number(number)
+        if (
+            brain is None
+            or now_sim is None
+            or not self.recovery_status(number, now_sim)
+        ):
+            return None
+        sighting = brain.perception.flare_sighting(now_sim, color)
+        return (sighting.x, sighting.z) if sighting is not None else None
+
+    def recovery_action(
+        self,
+        number: int,
+        action: str,
+        now_sim: float | None,
+        *,
+        episode: int | None = None,
+        x: int | None = None,
+        z: int | None = None,
+    ) -> bool:
+        brain = self._for_number(number)
+        if brain is None or not self._element_ready((brain,), now_sim):
+            return False
+        target = self._visual_target(brain, commanded_rendezvous=action == "rendezvous")
+        if target is None:
+            return False
+        recovery = self._recovery.get(brain)
+        if episode is not None and (recovery is None or episode != recovery.episode):
+            return False
+        if action in ("rendezvous", "recall") and recovery is None:
+            recovery = self._ensure_recovery(brain, target)
+        if recovery is None:
+            return False
+        fallback = action in ("fallback", "fallback_two")
+        if fallback:
+            flight = self._formation_flight
+            replacement = 2 if action == "fallback_two" else 1
+            if (
+                number != 4
+                or recovery.lead[0] != 3
+                or recovery.visual is not None
+                or recovery.point is not None
+                or recovery.temporary_lead is not None
+                or flight is None
+                or flight.slots.get(replacement) is None
+            ):
+                return False
+            if replacement == 2:
+                two = self._for_number(2)
+                if two is None or not self._element_ready((two,), now_sim):
+                    return False
+        elif action == "handoff":
+            if (
+                recovery.temporary_lead is None
+                or not recovery.can_handoff()
+                or not self._recovery_fresh(recovery.three_visual, now_sim)
+            ):
+                return False
+            replacement = None
+        else:
+            replacement = recovery.temporary_lead
+        if fallback or action == "handoff":
+            recovery.temporary_lead = replacement
+            replacement_target = self._visual_target(brain)
+            if replacement_target is None:
+                return False
+            successor = self._ensure_recovery(brain, replacement_target)
+            if fallback:
+                successor.three_vision = recovery.vision
+                if recovery.reported is not None and recovery.reported_at is not None:
+                    successor.three_cue = recovery.reported, recovery.reported_at
+            elif successor.lead[0] == 3:
+                successor.vision = recovery.three_vision
+                successor.visual = recovery.three_visual
+                if recovery.lead[1] is not None and recovery.visual is not None:
+                    successor.identified_other = recovery.lead[1], recovery.visual
+            return True
+        if action not in ("search", "rendezvous", "recall"):
+            return False
+        if action == "search" and (
+            recovery.visual is not None or recovery.point is not None
+        ):
+            return False
+        course = self._detach_course(brain, now_sim, require_motion=False)
+        if course is None:
+            return False
+        if x is None and z is None and action != "rendezvous":
+            point = None
+        elif (
+            type(x) is int and type(z) is int and max(abs(x), abs(z)) <= MAX_COORD_ABS_M
+        ):
+            point = (x, z)
+        else:
+            return False
+        recovery.point = point if action == "rendezvous" else None
+        if action == "rendezvous":
+            self._detached.discard(brain)
+        if point is not None:
+            course = replace(
+                course,
+                kind="rendezvous" if action == "rendezvous" else "recover_to",
+                heading_deg=None,
+                x=point[0],
+                z=point[1],
+            )
+            if action != "rendezvous":
+                recovery.reported = (float(point[0]), float(point[1]))
+                recovery.reported_at = now_sim
+        self._install_recovery_course(brain, recovery, course)
+        return True
 
     def _update_formation(self, now_sim: float | None) -> None:
         with self._command_lock:
@@ -1003,14 +1504,16 @@ class WingbrainManager:
             up_m=up,
         )
 
-    def _detach_course(self, brain: Wingbrain, now_sim: float | None) -> Goal | None:
+    def _detach_course(
+        self, brain: Wingbrain, now_sim: float | None, *, require_motion: bool = True
+    ) -> Goal | None:
         if not self._element_ready((brain,), now_sim):
             return None
         state = brain.state
         if (
             state is None
             or state.speed_mps is None
-            or state.speed_mps <= 0
+            or (require_motion and state.speed_mps <= 0)
             or not all(
                 map(
                     math.isfinite,
@@ -1215,7 +1718,7 @@ class WingbrainManager:
                 courses = []
                 for brain in recipients:
                     course = None
-                    if _formation_free(brain):
+                    if self._formation_idle(brain):
                         course = self._detach_course(brain, now_sim)
                         if course is None:
                             return {"ok": False, "reason": "FLIGHT_STATE_UNAVAILABLE"}
@@ -1413,16 +1916,35 @@ class WingbrainManager:
             return False
         return True
 
-    def _send(self, brain: Wingbrain) -> None:
+    def _send(self, brain: Wingbrain, *, release: bool = False) -> None:
         if self._sequence is None or (
             brain in self._detached
             and brain.goal is not None
             and brain.goal.kind == "rejoin"
         ):
             return
+        goal = brain.goal
+        guarded = self._guarded(brain) and not release
+        if guarded and goal is not None:
+            if goal.kind == "rejoin":
+                return
+            if goal.kind == "follow":
+                recovery = self._recovery.get(brain)
+                if (
+                    recovery is None
+                    or recovery.visual is None
+                    or recovery.lead != self._lead_identity(goal)
+                    or not self._point_allows_join(brain, recovery)
+                ):
+                    return
         message = brain.outgoing(self._sequence)
         if message is None:
             return
+        if guarded and goal is not None:
+            if goal.kind == "follow":
+                message["visual_required"] = True
+            elif goal.kind == "fly_to":
+                message["kind"] = "recover_to"
         try:
             self._feeds.post_wingman_goal(message)
         except AircraftLayerError as exc:
@@ -1467,6 +1989,7 @@ class WingbrainManager:
                 else None
             )
         self._detached.discard(brain)
+        self._recovery.pop(brain, None)
         self._warned_goal.pop(name, None)
         logger.info("wingbrain stopped: %s (%s)", brain.unit_name, reason)
 
@@ -1520,6 +2043,28 @@ def _formation_free(brain: Wingbrain) -> bool:
     return not brain.engaging and (
         brain.goal is None or brain.goal.kind in ("follow", "rejoin")
     )
+
+
+def _fresh_cue(stamp: float | None, now_sim: float | None) -> bool:
+    return (
+        stamp is not None
+        and now_sim is not None
+        and 0 <= now_sim - stamp <= FOLLOW_UP_MAX_AGE_S
+    )
+
+
+def _absolute_slot(number: int, formation: tuple[str, str]) -> Goal:
+    if number == 1:
+        return Goal(kind="follow")
+    slot = follow_goal(number, *formation)
+    if number == 4:
+        three = follow_goal(3, *formation)
+        return replace(
+            slot,
+            forward_m=(slot.forward_m or 0) + (three.forward_m or 0),
+            right_m=(slot.right_m or 0) + (three.right_m or 0),
+        )
+    return slot
 
 
 def _formation_offset(

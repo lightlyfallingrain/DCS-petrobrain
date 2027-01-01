@@ -427,6 +427,7 @@ from waypoint_api import WaypointApiServer
 from wingbrain.auto_status import AutomaticStatus
 from wingbrain.commands import WingmanCommandError, parse_command
 from wingbrain.contact_radio import ContactRadio
+from wingbrain.flare_presenter import PRESENTATION_TIMEOUT_S, FlarePresenter
 from wingbrain.manager import WingbrainManager
 from wingbrain.mark_radio import MarkRadio
 from wingbrain.radio import WingmanRadio, WingmanSpeech, callsign
@@ -435,10 +436,19 @@ from wingbrain.radio_client import (
     RADIO_SAY_AGAIN,
     RadioAddressee,
     RadioClient,
+    RadioRecoveryCall,
     valid_radio_addressee,
 )
 from wingbrain.radio_replies import WingmanReplies
 from wingbrain.radio_worker import RadioWorker
+from wingbrain.recovery_message import COCKPIT_RECOVERY_TRIGGER, RecoveryMessage
+from wingbrain.recovery_radio import (
+    SOURCE_MAX_AGE_S,
+    AircraftPosition,
+    RecoveryRadio,
+    recovery_coordinates,
+)
+from wingbrain.triggers import WINGMAN_RECOVERY_UPDATE
 
 logger = logging.getLogger(__name__)
 
@@ -7545,6 +7555,7 @@ def _run_crew_text_poll_loop(
     automatic_status: AutomaticStatus | None = None,
     contact_radio: ContactRadio | None = None,
     mark_radio: MarkRadio | None = None,
+    recovery_radio: RecoveryRadio | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -7774,6 +7785,8 @@ def _run_crew_text_poll_loop(
                         contact_radio.refresh(None, {})
                     if mark_radio is not None:
                         mark_radio.refresh(None, {}, None)
+                    if recovery_radio is not None:
+                        recovery_radio.refresh(None, None, {})
                     trace_writer, belief_truth_writer, slew_trace_writer = (
                         _reroll_run_logs(
                             runner,
@@ -7844,6 +7857,15 @@ def _run_crew_text_poll_loop(
                 # WB-2: start/stop wingbrains for the current mission, after
                 # `run_once` so they tick with the current mission and clock. Own
                 # guard: a wingbrain fault must never cost Petrovich's poll.
+                if recovery_radio is not None:
+                    recovery_radio.refresh(
+                        mission,
+                        runner.last_mission_start_receipt,
+                        {
+                            member.number: member
+                            for member in wingbrain_manager.wingbrains
+                        },
+                    )
                 try:
                     wingbrains_ready = wingbrain_manager.poll(
                         mission,
@@ -7863,11 +7885,14 @@ def _run_crew_text_poll_loop(
                             aircraft_client,
                             "Wingbrain active for " + ",".join(map(str, numbers)),
                         )
+                members = {
+                    wingman.number: wingman for wingman in wingbrain_manager.wingbrains
+                }
+                if recovery_radio is not None:
+                    recovery_radio.refresh(
+                        mission, runner.last_mission_start_receipt, members
+                    )
                 if radio_worker is not None and wingman_radio is not None:
-                    members = {
-                        wingman.number: wingman
-                        for wingman in wingbrain_manager.wingbrains
-                    }
                     if automatic_status is not None:
                         automatic_status.observe(
                             mission,
@@ -7901,7 +7926,10 @@ def _run_crew_text_poll_loop(
                             mission, members, wingbrain_manager.player_number
                         )
                     for call in calls:
-                        if wingman_radio.receive(call):
+                        if isinstance(call, RadioRecoveryCall):
+                            if recovery_radio is not None:
+                                recovery_radio.receive(call)
+                        elif wingman_radio.receive(call):
                             crew_console.action_file_error_pending = True
                 # WB-4: the wingman triggers of that poll run their rules
                 # here, after every wingbrain has ticked.
@@ -7922,6 +7950,8 @@ def _run_crew_text_poll_loop(
                         )
                     if wingman_error:
                         crew_console.action_file_error_pending = True
+                if recovery_radio is not None:
+                    recovery_radio.poll()
                 if contact_radio is not None:
                     contact_radio.poll()
                 if mark_radio is not None:
@@ -9443,6 +9473,8 @@ def _run_crew_text_poll_loop(
     finally:
         if automatic_status is not None:
             automatic_status.observe(None, {}, {})
+        if recovery_radio is not None:
+            recovery_radio.refresh(None, None, {})
         wingbrain_manager.shutdown()
         _log_live_los_coverage_summary(runner.sources)
         if trace_writer is not None:
@@ -10823,6 +10855,126 @@ def main() -> None:
         else None,
     )
 
+    def _recovery_actor_position(number: int) -> AircraftPosition | None:
+        if number == wingbrain_manager.player_number:
+            own = crew_runner.last_ownship_state
+            aircraft_type = flown_type()
+            if own is None or aircraft_type is None:
+                return None
+            unit_id, _ = wingbrain_manager.rule_unit_ids(
+                crew_runner.last_mission_start_sequence
+            )
+            return AircraftPosition(
+                ("player", unit_id if unit_id is not None else number),
+                aircraft_type,
+                own.x,
+                own.z,
+                own.alt_m,
+                own.t_sim,
+            )
+        brain = next(
+            (brain for brain in wingbrain_manager.wingbrains if brain.number == number),
+            None,
+        )
+        state = brain.state if brain is not None else None
+        if (
+            brain is None
+            or state is None
+            or state.x_m is None
+            or state.z_m is None
+            or brain.gone
+        ):
+            return None
+        return AircraftPosition(
+            ("wingman", brain.unit_name),
+            brain.unit_type,
+            state.x_m,
+            state.z_m,
+            state.alt_m,
+            state.dcs_model_time_s,
+        )
+
+    def _run_recovery_rules(actor: int | None) -> None:
+        if actor is None:
+            lines, error = _run_trigger_rules(
+                COCKPIT_RECOVERY_TRIGGER, crew_console.current_crew_state().seat
+            )
+        else:
+            lines, error = wingman_radio.trigger(WINGMAN_RECOVERY_UPDATE, actor)
+        if lines and crew_runner.last_t_sim is not None:
+            crew_console.drain_effector_speech(crew_runner.last_t_sim, tuple(lines))
+        if error:
+            crew_console.action_file_error_pending = True
+
+    flare_transport = AircraftLayerClient(
+        aircraft_client.base_url, timeout_s=PRESENTATION_TIMEOUT_S
+    )
+    flare_presenter = FlarePresenter(
+        flare_transport.post_wingman_goal, lambda: crew_runner.last_t_sim
+    )
+    recovery_radio = RecoveryRadio(
+        radio_worker,
+        now=lambda: crew_runner.last_t_sim,
+        player=lambda: wingbrain_manager.player_number,
+        source=_recovery_actor_position,
+        status=wingbrain_manager.recovery_status,
+        move=wingbrain_manager.recovery_action,
+        sighting=wingbrain_manager.recovery_flare_sighting,
+        present=flare_presenter.submit,
+        clear_presentations=flare_presenter.clear,
+        dispatch=_run_recovery_rules,
+        theatre=lambda: crew_runner.theatre,
+    )
+    wingbrain_manager.recovery_effects = recovery_radio.effects
+    rules_ctx.wingman_recovery_state = recovery_radio.state
+    rules_ctx.wingman_recovery_action = recovery_radio.action
+    rules_ctx.wingman_recall_follower = recovery_radio.recall_follower
+
+    def _player_recovery_order(
+        transcript: str,
+        token: str,
+        slots: dict[str, int | str] | None,
+        addressee: RadioAddressee,
+    ) -> None:
+        if radio_worker is None:
+            return
+        if token == "wingman_rejoin_here":
+            own = crew_runner.last_ownship_state
+            now = crew_runner.last_t_sim
+            if (
+                own is None
+                or now is None
+                or not -0.5 <= now - own.t_sim <= SOURCE_MAX_AGE_S
+            ):
+                return
+            point = recovery_coordinates(own.x, own.z)
+            code = "recall"
+        else:
+            index = slots.get("index") if slots is not None else None
+            ops = (
+                rules_ctx.mark_ops
+                if token == "wingman_rendezvous_mark"
+                else rules_ctx.waypoint_ops
+            )
+            if (
+                ops is None
+                or ops.get is None
+                or type(index) is not int
+                or not 0 <= index <= 9999
+            ):
+                return
+            location = ops.get(index)
+            point = (
+                recovery_coordinates(location.get("x"), location.get("z"))
+                if location.get("found")
+                else None
+            )
+            code = "rendezvous"
+        if point is not None:
+            radio_worker.transmit_recovery(
+                transcript, RecoveryMessage(code, addressee or "flight", 0, *point)
+            )
+
     def _transmit_radio_command(
         transcript: str,
         token: str | None,
@@ -10841,6 +10993,13 @@ def main() -> None:
             return False
         token = wingman_radio.token_for(transcript, token, ambiguous)
         if token == RADIO_CHECK_IN and (addressee != "flight" or slots is not None):
+            return False
+        if token in {
+            "wingman_rendezvous_mark",
+            "wingman_rendezvous_waypoint",
+            "wingman_rejoin_here",
+        }:
+            _player_recovery_order(transcript, token, slots, addressee)
             return False
         if token is not None and radio_worker is not None:
             radio_worker.transmit(transcript, token, slots, addressee)
@@ -10914,6 +11073,7 @@ def main() -> None:
             automatic_status,
             contact_radio,
             mark_radio,
+            recovery_radio,
         ),
         daemon=True,
     )
@@ -10929,6 +11089,8 @@ def main() -> None:
                 crew_runner, op, generation, count, console=crew_console
             ),
         ).open()
+    if radio_worker is not None:
+        flare_presenter.open()
     poll_thread.start()
     if said_log is not None:
 
@@ -10963,6 +11125,7 @@ def main() -> None:
         _run_crew_text_repl(crew_runner, crew_console)
     finally:
         stop_event.set()
+        flare_presenter.close()
         if audio_events is not None:
             audio_events.wake.set()  # `_wait_for_next_tick` waits on it
         poll_thread.join()

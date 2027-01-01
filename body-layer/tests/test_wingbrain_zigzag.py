@@ -54,7 +54,9 @@ class Flight:
             1, ("Two", "Mi-24P", False), ("Three", "Mi-24P", False)
         )
         self.feeds.units = {"Two": (12, 40.0), "Three": (13, 40.0)}
-        self.manager = WingbrainManager(self.feeds, theatre=lambda: "Caucasus")
+        self.manager = WingbrainManager(
+            self.feeds, theatre=lambda: "Caucasus", visual_rejoin=False
+        )
         x, z = wgs84_to_dcs("Caucasus", 42.0, 40.99)
         self.player: OwnshipState | None = OwnshipState(100.0, x, z, 350.0, 180.0)
         self.orders: list[dict[str, object]] = []

@@ -15,9 +15,11 @@ from wingbrain.radio_client import (
     RadioClient,
     RadioCommand,
     RadioReception,
+    RadioRecoveryCall,
     member_id,
 )
 from wingbrain.radio_mark import MarkReport
+from wingbrain.recovery_message import RecoveryMessage
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,8 @@ class _PlayerTransmission:
     typed_order: dict[str, object] | None = None
     origin: tuple[int, object] | None = None
     epoch: str | None = None
+    recovery: RecoveryMessage | None = None
+    expected_hz: int | None = None
 
 
 @dataclass(frozen=True)
@@ -131,18 +135,26 @@ class RadioWorker:
                 and abs(retained[number] - frequency_hz) <= RADIO_MATCH_HZ
             )
 
-        return [
-            _retain_recipients(command, recipients, eligible(4, command.frequency_hz))
-            for command in results
-            if (command.transmission is None or command.transmission[0] == epoch)
-            and (
-                recipients := frozenset(
-                    number
-                    for number in command.recipients
-                    if eligible(number, command.frequency_hz)
-                )
+        ready = []
+        for command in results:
+            if command.transmission is not None and command.transmission[0] != epoch:
+                continue
+            recipients = frozenset(
+                number
+                for number in command.recipients
+                if eligible(number, command.frequency_hz)
             )
-        ]
+            if recipients or (
+                isinstance(command, RadioRecoveryCall)
+                and command.cockpit_heard
+                and any(member_id(number) == command.sender for number in retained)
+            ):
+                ready.append(
+                    _retain_recipients(
+                        command, recipients, eligible(4, command.frequency_hz)
+                    )
+                )
+        return ready
 
     @property
     def epoch(self) -> str | None:
@@ -245,6 +257,53 @@ class RadioWorker:
                 )
             )
 
+    def recovery_frequency(self, number: int) -> int | None:
+        with self._condition:
+            return next((hz for n, _, hz in self._roster.members if n == number), None)
+
+    def transmit_recovery(
+        self,
+        speech: str,
+        message: RecoveryMessage,
+        *,
+        actor: int | None = None,
+        petrovich: bool = False,
+        expected_hz: int | None = None,
+    ) -> bool:
+        with self._condition:
+            origin = next(
+                (
+                    (n, identity)
+                    for n, identity, _ in self._roster.members
+                    if n == actor
+                ),
+                None,
+            )
+            if self._epoch is None or (actor is not None and origin is None):
+                return False
+            sender = (
+                member_id(actor)
+                if actor is not None
+                else "petrovich"
+                if petrovich
+                else "player"
+            )
+            if RecoveryMessage.from_wire(dict(message.wire()), sender) is None:
+                return False
+            return self._enqueue(
+                _PlayerTransmission(
+                    speech,
+                    "",
+                    None,
+                    None,
+                    sender=sender,
+                    origin=origin,
+                    epoch=self._epoch,
+                    recovery=message,
+                    expected_hz=expected_hz,
+                )
+            )
+
     def transmit_order(self, order: dict[str, object]) -> bool:
         with self._condition:
             if self._epoch is None:
@@ -327,6 +386,13 @@ class RadioWorker:
                     _retain_recipients(command, recipients, 4 in active)
                     for command in commands
                     if (recipients := command.recipients & active)
+                    or (
+                        isinstance(command, RadioRecoveryCall)
+                        and command.cockpit_heard
+                        and any(
+                            member_id(number) == command.sender for number in active
+                        )
+                    )
                 )
 
     def _run(self) -> None:
@@ -389,18 +455,32 @@ class RadioWorker:
                             if source_hz is None:
                                 continue
                     data: dict[str, object]
-                    if call.typed_order is not None:
+                    if call.recovery is not None:
+                        data = call.recovery.wire()
+                    elif call.typed_order is not None:
                         data = {"kind": "wingman_command", "order": call.typed_order}
                     else:
                         data = {"command": call.token, "slots": call.slots}
                         if call.addressee is not None:
                             data["addressee"] = call.addressee
-                    if call.typed_order is not None or call.sender != "player":
+                    if (
+                        call.expected_hz is not None
+                        and source_hz is not None
+                        and (abs(call.expected_hz - source_hz) > RADIO_MATCH_HZ)
+                    ):
+                        continue
+                    if (
+                        call.recovery is not None
+                        or call.typed_order is not None
+                        or call.sender != "player"
+                    ):
                         self._client.send(
                             call.sender,
                             call.speech,
                             data,
-                            expected_frequency_hz=source_hz,
+                            expected_frequency_hz=call.expected_hz
+                            if call.expected_hz is not None
+                            else source_hz,
                             record_command=True,
                         )
                     else:

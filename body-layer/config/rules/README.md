@@ -323,6 +323,8 @@ for arguments and return values.
   | `wingman-start` | its wingbrain starts: at mission start, or when the wingman appears later |
   | `wingman-arrived` | it reaches a `wingman.fly_to` point, after switching to hold or rejoin; a command from the handler replaces that |
   | `wingman-damaged` | its damage level drops; at most once per `DAMAGED_COOLDOWN_S` (tuning, 30 s) |
+  | `wingman-no-visual` | the wingman first needs to identify its assigned lead, or loses that visual contact |
+  | `wingman-recovery-update` | the wingman receives a recovery radio message or fresh evidence permits a formation handoff |
   | `wingman-separated` | flying formation, it is farther than `SEPARATED_M` (tuning, 3 km) from you; again only after it came back within `REJOINED_M` (2 km) |
   | `wingman-target-destroyed` | the last live member of an engaged contact is gone and the wingman rejoins |
   | `wingman-target-lost` | a queued engagement or the next attack cannot resolve its contact |

@@ -369,3 +369,35 @@ def test_player_bootstrap_and_cockpit_routing_are_separate_from_volume(
     radio.register("body", {}, startup=((1, 2.0), new_hz))
     now = 16.0
     assert radio.state()["player"] == {"frequencies_hz": [], "receive_hz": None}
+
+
+def test_recovery_request_cockpit_receipt_is_private_and_independent_of_audio() -> None:
+    tuning_hz = 125_000_000
+    cockpit = PlayerRadio(tuning_hz, tuning_hz)
+    radio = Radio(lambda: cockpit, lambda *_: False)
+    radio.register("flight", {"wingman-4": tuning_hz})
+    radio.register("other", {"wingman-2": tuning_hz})
+    data = {"kind": "wingman_recovery", "cockpit": True}
+    first = radio.transmit("wingman-4", "One, say position.", data, "flight")
+    own_rows = radio.receive("flight", 0, None)["transmissions"]
+    assert isinstance(own_rows, list) and len(own_rows) == 1
+    assert own_rows[0]["wingman_recovery_cockpit_heard"] is True
+    assert own_rows[0]["recipients"] == []
+    assert first["playback_queued"] is False
+    other_rows = radio.receive("other", 0, None)["transmissions"]
+    assert isinstance(other_rows, list)
+    assert "wingman_recovery_cockpit_heard" not in other_rows[0]
+
+    cockpit = PlayerRadio(tuning_hz, 130_000_000)
+    radio.transmit("wingman-4", "One, say position.", data, "flight")
+    cockpit = PlayerRadio(tuning_hz, tuning_hz)
+    assert radio.receive("flight", 1, None)["transmissions"] == []
+
+    reply = radio.transmit(
+        "petrovich",
+        "Four, my position.",
+        {"kind": "wingman_recovery"},
+        "flight",
+        expected_frequency_hz=130_000_000,
+    )
+    assert reply["frequency_hz"] is None

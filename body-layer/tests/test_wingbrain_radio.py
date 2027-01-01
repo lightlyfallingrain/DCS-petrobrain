@@ -79,7 +79,7 @@ class PlayerFeeds(FakeFeeds):
 def _manager(feeds: FakeFeeds, *names: str) -> WingbrainManager:
     feeds.roster = _roster(1, *((name, "Mi-24P", False) for name in names))
     feeds.units = {name: (index + 10, 40.0) for index, name in enumerate(names)}
-    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus")
+    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus", visual_rejoin=False)
     manager.poll(1, 0.0)
     return manager
 
@@ -901,7 +901,7 @@ end)
     roster["members"][2]["unit_id"] = 912
     feeds.roster = roster
     feeds.units = {"Two": (12, 40.0), "Four": (14, 40.0), "Five": (15, 40.0)}
-    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus")
+    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus", visual_rejoin=False)
     mission_sequence = 1
     ctx = ActionContext(
         console=CrewConsole(store=ContactStore()),

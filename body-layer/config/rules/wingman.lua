@@ -302,3 +302,58 @@ end)
 when.trigger("wingman-target-lost", "wingman", function()
   say("Unable, target lost.")
 end)
+
+-- Flight recovery uses only this actor's evidence. Python validates the
+-- recovery episode and consumes the scoped radio receipt for each action.
+trigger.register("wingman-recovery-position")
+trigger.register("wingman-recovery-flare")
+trigger.register("wingman-recovery-fallback")
+
+when.trigger("wingman-no-visual", "wingman", function()
+  local status = wingman.recovery_state()
+  if not status.episode or status.waiting_at_point then return end
+  wingman.recovery("search", status.episode)
+  trigger.fire("wingman-recovery-position", status.search_s)
+end)
+
+when.trigger("wingman-recovery-position", "wingman", function()
+  local status = wingman.recovery_state()
+  if not status.episode then return end
+  local request = wingman.recovery("request", status.episode)
+  if request.accepted then
+    trigger.fire("wingman-recovery-flare", status.flare_delay_s)
+    trigger.fire("wingman-recovery-fallback", status.wait_s)
+  elseif request.retry_s then
+    trigger.fire("wingman-recovery-position", request.retry_s)
+  end
+end)
+
+when.trigger("wingman-recovery-flare", "wingman", function()
+  local status = wingman.recovery_state()
+  if status.episode then wingman.recovery("flare", status.episode) end
+end)
+
+when.trigger("wingman-recovery-fallback", "wingman", function()
+  local status = wingman.recovery_state()
+  if status.episode then wingman.recovery("fallback", status.episode) end
+end)
+
+when.trigger("wingman-recovery-update", "wingman", function()
+  wingman.recovery("respond")
+  wingman.recovery("receive")
+  local status = wingman.recovery_state()
+  if status.episode then
+    wingman.recovery("handoff", status.episode)
+    wingman.recovery("flare_cue", status.episode)
+  end
+end)
+
+when.trigger("cockpit-recovery-request", "any", function()
+  wingman.recovery("respond")
+end)
+
+-- The sender packages the checked position into the radio call. The receiving
+-- wingman uses that snapshot through the recovery update trigger.
+when.speech("wingman_rendezvous_mark", "rendezvous mark <index:quantity>", "wingman", function() end)
+when.speech("wingman_rendezvous_waypoint", "rendezvous waypoint <index:quantity>", "wingman", function() end)
+when.speech("wingman_rejoin_here", "rejoin here", "wingman", function() end)

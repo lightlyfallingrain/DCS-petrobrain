@@ -263,6 +263,11 @@ def test_wingman_sightlines_parse_independently_of_player_verdicts() -> None:
             "281474976710655|10?",
             {"request_id": 281474976710655, "clear": [True, False, None]},
         ),
+        (
+            "42|10|930.5",
+            {"request_id": 42, "clear": [True, False], "fog_visibility_m": 930.5},
+        ),
+        ("43|1|nan", {"request_id": 43, "clear": [True]}),
         ("1|2", None),
         ("1|" + "1" * 13, None),
         ("281474976710656|1", None),

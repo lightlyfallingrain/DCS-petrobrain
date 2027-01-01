@@ -138,6 +138,21 @@ def test_defers_until_independent_answer_and_reuses_it_until_expiry(
     assert len(feeds.requests) == 2
 
 
+def test_flare_fog_cap_uses_only_a_current_matched_sightline_batch() -> None:
+    feeds = _SightlineFlight()
+    feeds.lead_altitude = 900.0
+    manager = _start(feeds)
+    _tick(manager, feeds, 1)
+    [(request_id, rays)] = feeds.requests
+    feeds.answer(result=(request_id, [True] * len(rays)), t_sim=102.0)
+    assert feeds.sightlines is not None
+    feeds.sightlines["wingman_sightlines"]["fog_visibility_m"] = 230.0
+    _tick(manager, feeds, 2)
+    assert manager._sightlines is not None
+    assert manager._sightlines.flare_visibility(102.0) == 230.0
+    assert manager._sightlines.flare_visibility(120.0) is None
+
+
 def test_statistical_miss_never_requests_los() -> None:
     feeds = _SightlineFlight()
     manager = _start(feeds)
