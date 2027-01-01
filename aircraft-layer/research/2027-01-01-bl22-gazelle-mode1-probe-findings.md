@@ -65,8 +65,9 @@ was not steady enough beforehand for a fit.
 - Climb at collective 0.70, 150 km/h: 5 m/s and still rising after 8 s, torque 76 %, pedals about 0.
 - **RLT lamp (301)** is lit below 43120 turbine rpm, which happens at low collective (below about
   0.36). It is no low-rotor warning.
+- **Torque lamp (17)** is the warning to watch (user). It blinks from about 95 % torque and is steady
+  from 100 %: four spells, collective 0.83 to 0.90.
 - **Alarm lamp (303)** came on twice, both at 102 to 104 % torque with the turbine above 44200 rpm.
-  Possibly the light the user sees at high collective; not confirmed.
 
 ## Still to measure, flown by Petrobrain
 

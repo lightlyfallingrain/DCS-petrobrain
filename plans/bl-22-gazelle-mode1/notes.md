@@ -12,7 +12,7 @@ Read next: Mi-8 [plan](../bl-21-mi8-mode1/plan.md),
 
 ## Order that worked
 
-1. **Probe** on the ground, then in the air: adapt `aircraft-layer/dcs-export/Export.probe-mi8-mode1.lua`.
+1. **Probe**: done.
 2. **Mechanism** changes that leave the other aircraft bit-identical, committed apart from values.
 3. **Values**, checked on the bench only for gross faults and rotor limits.
 4. **Short debug flights** (`debug-flight` skill): hold, 10° and 30° turns, ±50 km/h, ±50 m; then
@@ -24,11 +24,7 @@ The user: *"test flight would tell more than guessing if the test model correct"
 
 | Trap on the Mi-8 | For the Gazelle |
 | --- | --- |
-| Writes land off the command by the player's trim, different every flight. Unseen, it made the cyclic circle; the autopilot was blamed first | Compare command and argument in the first frames of a take. If offset: `write_bias_fast_axes` |
-| Both seats read the same arguments, so the trim learner saw a cross-fade and never ran | Handled when both seats name the same arguments (`SAME_SEAT_ARGS`). Otherwise prove which set moves with whom |
 | Slip ball sign opposite to the Mi-24P's: pedals ran away | Measure ball against sideslip before the first take (`slip_ball_sign`) |
-| Collective argument runs 0 to 1 | `scale` / `offset` in `mode1_axes` |
-| First probe flown with the stabilisation unpowered: its pitch and roll figures were useless | Record autopilot switches and lamps with every measurement; measure in the state he will fly in |
 | `a_p`, `a_r` entered as totals, while the law adds `b_p`, `b_r` | Subtract the carried `b_*` at 1 g |
 | Full collective pulled the rotor below its limit | `rpm_zero_pct` is a balance point: set it above the limit, never cap the collective |
 | Airspeed read 116 km/h in a vortex ring at 10 km/h forward | `vrs_speed_source = "horizontal"` |
@@ -66,11 +62,12 @@ Until `PROFILES[type].one_law` exists a take is refused.
 - **Character:** nimble scout: about 30° of bank, quicker speed changes than the Mi-8 (50 km/h in
   about 8 s there), still inside the module's limits. Top speed and rotor limits come from the module
   and the probe.
-- **How it flies (user):** *"Compared to Mi-8 and Mi-24, SA342 is light and small. It is nimble and
-  responds fast to controls. It is also a bit underpowered and rotor RPM easily drops at high
-  collective, but recovers fast when collective is lowered. There's a warning light for low RPM."*
-  So: shorter lags and higher bandwidths than either Mi; the rotor rpm balance (`rpm_zero_pct`,
-  `k_rpm`, `t_rpm_s`) matters more than on the Mi-8; the low-RPM lamp is a candidate input like the
-  Mi-8's SAU lamp.
+- **Torque (2027-01-01):** *"it's actually the over torque warning that must be watched, I remembered
+  wrong"*; *"up to 100% ok, if the light lits, back off collective"*. Torque lamp 17 blinks from 95 %,
+  steady from 100 %. So: full use of power until the lamp lights, then collective down.
+- **First profile (2027-01-01, agreed):** cautious, 100 to 150 km/h, then the missing measurements flown
+  through the debug API, down to 50 km/h and the hover. The character above is the end goal.
+- **How it flies (user):** light, small, nimble, responds fast, a bit underpowered. So shorter lags and
+  higher bandwidths than either Mi. The rotor sag the user also named did not show in the probe flight.
 - Not asked, assumed from the Mi-8 (common code): entering the hover keeps a commanded barometric
   height, otherwise the height above ground as flown.
