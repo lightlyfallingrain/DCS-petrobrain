@@ -1324,6 +1324,9 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         -- A new speed order while the speed still runs the other way (a stop
         -- during the start) sheds that run this fast.
         speed_turn_jerk_mps3 = 2.0,
+        -- Short of torque below 120 km/h the speed comes first; the climb
+        -- keeps up to this.
+        speed_first_climb_mps = 1.0,
 
         -- The player cannot hold this aircraft steady by hand, so the
         -- hand-back is a last resort: over twice the turn bank.

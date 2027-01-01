@@ -967,6 +967,113 @@ def test_a_turn_or_a_height_while_slowing(order: str, cells: float) -> None:
     assert abs(res["2_v"]) < 0.5, res
 
 
+# ---- Speed before climb.
+
+_CLIMB = '{ alt_m = 552.0, alt_ref = "agl" }'
+_SPEED = "{ ias_kmh = 100.0 }"
+
+
+def _climb_and_speed(
+    cells: float, tq: float, first: str, second: str, change: str = "nil"
+) -> dict[str, float]:
+    """Both orders 2 s apart from a hover that needs `tq` %. `t60` from the speed order, `ripple`
+    the torque's swing up to 90 km/h, `back` how often the nose turned by over 1 degree."""
+    t_speed = 1.0 if first == _SPEED else 3.0
+    return _fly(
+        f"""
+local hi, lo, dir, ext, turns = 0.0, 999.0, -1, 0.0, 0
+fly_legs({cells}, hover_at({tq}), {{ {{ 1.0, {first} }}, {{ 3.0, {second} }} }}, 60.0, function(p, out)
+    local v, dh = p.V * 3.6, p.h - 500.0
+    if v > 60.0 then out.t60 = out.t60 or p.t - {t_speed} end
+    if v > 60.0 then out.h60 = out.h60 or dh end
+    out.w_min = math.min(out.w_min or 99.0, p.w or 0.0)
+    out.down = math.max(out.down or 0.0, -dh)
+    if v > 20.0 and not out.t90 then hi, lo = math.max(hi, p.torque.now), math.min(lo, p.torque.now) end
+    if v > 90.0 then out.t90 = out.t90 or p.t end
+    if not out.t90 then
+        if dir * (p.theta - ext) > 0.0 then
+            ext = p.theta
+        elseif dir * (ext - p.theta) > 1.0 then
+            dir, ext, turns = -dir, p.theta, turns + 1
+        end
+    end
+    out.ripple, out.back, out.h_end = hi - lo, turns, dh
+end, {change})
+"""
+    )
+
+
+@_CELLS
+@pytest.mark.parametrize("tq", [87.5, 92.0])
+@pytest.mark.parametrize(("first", "second"), [(_CLIMB, _SPEED), (_SPEED, _CLIMB)])
+def test_speed_before_climb_is_steady(
+    first: str, second: str, tq: float, cells: float
+) -> None:
+    res = _climb_and_speed(cells, tq, first, second)
+    assert res["w_min"] > -0.3, res
+    assert res["down"] < 0.5, res
+    assert res["ripple"] < 1.0, res
+    assert res["back"] <= 3, res
+    assert max(res["1_tq"], res["2_tq"]) < 94.5, res
+    assert res["2_v"] == pytest.approx(100.0, abs=0.5), res
+    assert res["h_end"] == pytest.approx(52.0, abs=1.0), res
+
+
+@_CELLS
+@pytest.mark.parametrize(("first", "second"), [(_CLIMB, _SPEED), (_SPEED, _CLIMB)])
+@pytest.mark.parametrize(
+    "tq",
+    [
+        87.5,
+        pytest.param(
+            92.0,
+            marks=pytest.mark.xfail(
+                strict=True, reason="16 to 19 s: 1.5 % of torque is left"
+            ),
+        ),
+    ],
+)
+def test_speed_before_climb_reaches_60(
+    first: str, second: str, tq: float, cells: float
+) -> None:
+    assert _climb_and_speed(cells, tq, first, second)["t60"] < 12.0
+
+
+def test_a_hover_short_of_torque_gains_most_from_speed_first() -> None:
+    off = "function(c) c.speed_first_climb_mps = nil end"
+    with_it = _climb_and_speed(1.0, 92.0, _CLIMB, _SPEED)["t60"]
+    assert with_it < _climb_and_speed(1.0, 92.0, _CLIMB, _SPEED, off)["t60"] - 10.0
+
+
+@_CELLS
+@pytest.mark.parametrize("slope", [0.05, 0.1, 0.2])
+def test_the_grounds_climb_is_not_given_up_for_speed(
+    slope: float, cells: float
+) -> None:
+    """ "Speed 100" from a hover at 10 m over ground that rises ahead: the same clearance with and
+    without the rule."""
+    low: list[float] = []
+    for value in ("1.0", "nil"):
+        res = _fly(
+            f"""
+local P = profile_at({cells})
+P.one_law.speed_first_climb_mps = {value}
+local o = hover_at(87.5)
+o.h_m = 10.0
+o.ground = function(x) return math.max(0.0, math.min(150.0, (x - 20.0) * {slope})) end
+local low = 1e9
+local r = T.run_case(L, S, P, o, function(st)
+    return flight_control.law_apply_goal(st, {{ alt_m = 10.0, alt_ref = "agl", ias_kmh = 100.0 }},
+        LIMITS, P)
+end, 40.0, function(p) low = math.min(low, p.h - o.ground(p.x or 0.0)) end)
+print("low " .. low)
+print("handback " .. tostring(r.handback))
+"""
+        )
+        low.append(res["low"])
+    assert low[0] >= low[1] - 0.05, low
+
+
 _NO_FIRM_SLOWING = "function(c) c.slow_run_accel_mps2 = nil end"
 _ROUTINE = (
     "function(c) c.run_out_accel_mps2, c.hover_out_accel_mps2 = nil, nil"
