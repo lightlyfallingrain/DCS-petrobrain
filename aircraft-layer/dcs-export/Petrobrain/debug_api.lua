@@ -369,9 +369,10 @@ local ONE_LAW_KEYS = {
     -- The start out of the hover; a profile without the value refuses it.
     hover_out_accel_mps2 = { 0.8, 3.0 },
     run_out_accel_mps2 = { 1.0, 3.5 },
-    -- Firm slowing, far from the hover and near it; the same.
+    -- Firm slowing; the same. The end's value only softens it: over about
+    -- 1.2 the jerk limit shapes the end.
     slow_run_accel_mps2 = { 0.8, 3.5 },
-    slow_end_accel_mps2 = { 0.5, 3.0 },
+    slow_end_accel_mps2 = { 0.5, 1.7 },
     -- How fast a speed run is shed when the order turns round; the same.
     speed_turn_jerk_mps3 = { 1.0, 3.0 },
     -- The climb kept while the speed comes first; the same.
