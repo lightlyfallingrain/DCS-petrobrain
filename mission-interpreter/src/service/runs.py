@@ -17,8 +17,7 @@ that matters.
 never pauses for answers; the pilot's areas arrive through the brief
 page's questions box (`service.areas`).
 
-**Failure reasons are a closed set**: `ollama_unavailable`,
-`model_not_pulled`, `world_model_unavailable`, `bad_mission_file`,
+**Failure reasons are a closed set**: `world_model_unavailable`, `bad_mission_file`,
 `internal_error` -- `_reason_for` is the one place that maps an exception
 to one of these; the exception's own text goes to the log only, never to
 a caller (this process has no reason to echo a stack trace over HTTP)."""
@@ -85,8 +84,6 @@ RunState = Literal[
 ]
 
 FailureReason = Literal[
-    "ollama_unavailable",
-    "model_not_pulled",
     "world_model_unavailable",
     "bad_mission_file",
     "internal_error",
@@ -102,10 +99,6 @@ BAD_MISSION_FILE_EXCEPTIONS: tuple[type[Exception], ...] = (
 
 
 def _reason_for(exc: Exception) -> FailureReason:
-    if isinstance(exc, OllamaUnavailableError):
-        return "ollama_unavailable"
-    if isinstance(exc, OllamaModelNotPulledError):
-        return "model_not_pulled"
     if isinstance(exc, WorldModelClientError):
         return "world_model_unavailable"
     if isinstance(exc, BAD_MISSION_FILE_EXCEPTIONS):

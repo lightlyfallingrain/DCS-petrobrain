@@ -2,20 +2,17 @@
 
 Reads one mission **before you fly it**. It parses the `.miz`, strips
 everything only the mission author should know (hidden and late-activation
-groups, triggers), places the route and the zones against the world model, and
-has a local model infer purpose, task and likely threats. Then it asks you a
-few questions about your intent, and writes a compact mission file that
-body-layer loads at startup.
+groups, triggers), places the route and the zones against the world model,
+and produces an editable pilot brief and a compact reading for body-layer.
+A local model interprets the mission's briefing text when available.
 
-**Where this runs:** anywhere with the `.miz`, a reachable world-model API, and
-Ollama. Normally the Mac. It is offline and pre-mission: run it once per
-mission, not during the sortie.
+**Where this runs** depends on access to the `.miz` and a reachable world-model
+API. It usually runs on the Mac.
 
 ```
- mission.miz ─▶ parse ─▶ filter author-only ─▶ enrich ──▶ synthesize ──▶ your answers ─▶ compact JSON
-                                                │            │                              │
-                                     world-model API     Ollama inkling-2-mini  body-layer --mission-understanding
-                                         :7792              :11434
+ mission.miz ─▶ parse ─▶ filter author-only ─▶ enrich ─▶ pilot brief and compact reading
+                                                │                  │
+                                        world-model API      optional Ollama
 ```
 
 For the design see `CLAUDE.md` and `docs/concept/MISSION_INTERPRETER.md`; for
@@ -36,18 +33,17 @@ mission-interpreter/.venv/bin/pip install "ruff==0.16.5" "mypy==2.3.1" "pytest==
 There is no lockfile and nothing to `pip install -e`. The venv only carries
 the dev tools.
 
-You also need:
+You need a built world model for the mission's theatre. See `world-model/RUN.md`.
+Ollama is optional and supplies briefing text interpretation, including the
+free-text box on the pilot brief page. To use it, install the configured model
+in Ollama first. The default is `inkling-2-mini:latest`.
 
-- **A built world model for the mission's theatre** — see `world-model/RUN.md`.
-- **Ollama with `inkling-2-mini` pulled** (the default since 2026-12-04; `qwen3:14b` before):
+```zsh
+ollama pull inkling-2-mini:latest
+```
 
-  ```zsh
-  ollama pull inkling-2-mini:latest
-  ```
-
-  **Pull it first, deliberately.** The interpreter checks that the model is
-  present before calling it and stops with an error if it is not. Without that
-  check, Ollama would quietly start a multi-GB download mid-run.
+The interpreter checks for the model before requesting inference and skips
+interpretation if the model is missing.
 
 ## 2. Start the world-model API
 
@@ -187,10 +183,12 @@ gitignored) skip when it is not in your checkout.
 
 ## Troubleshooting
 
-**`OllamaUnavailableError`** — the Ollama daemon is not running.
-
-**`OllamaModelNotPulledError`** — `ollama pull inkling-2-mini:latest` (or whichever model
-you passed).
+**Briefing text interpretation unavailable** — when Ollama is unreachable or
+the configured model is missing, the service logs a warning and saves the
+mission reading with the facts it extracted. The pilot brief, Navigation tab
+and structured area inputs remain available. Once the model is available,
+restart the service with `--rebuild` to regenerate the saved reading on mission
+start. Pilot edits are retained.
 
 **`WorldModelClientError`** — the world-model API is not running, is on another
 port, or was started with a different `--theatre`.

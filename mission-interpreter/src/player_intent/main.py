@@ -66,7 +66,11 @@ from schema.build import (
 from schema.tags import Tagged
 from schema.territory import extract_territory
 from schema.understanding import MissionUnderstanding
-from synth.ollama_client import OllamaClient
+from synth.ollama_client import (
+    OllamaClient,
+    OllamaModelNotPulledError,
+    OllamaUnavailableError,
+)
 from synth.synthesize import synthesize_mission_understanding
 from world_enrich.enrich import enrich_mission
 from world_enrich.schema import EnrichedGroup, EnrichedMission
@@ -155,9 +159,16 @@ def interpret(
     )
 
     ollama_client = OllamaClient(model=ollama_model, base_url=ollama_url)
-    with _stage(f"model reading the briefing text ({ollama_model})"):
-        understanding = synthesize_mission_understanding(
-            understanding, raw.briefing, ollama_client, own_side
+    try:
+        with _stage(f"model reading the briefing text ({ollama_model})"):
+            understanding = synthesize_mission_understanding(
+                understanding, raw.briefing, ollama_client, own_side
+            )
+    except (OllamaUnavailableError, OllamaModelNotPulledError) as exc:
+        logger.warning(
+            "MI run: briefing text interpretation unavailable (%s); "
+            "continuing with mission facts",
+            exc,
         )
 
     understanding = dataclasses.replace(
