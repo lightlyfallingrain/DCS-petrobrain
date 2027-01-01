@@ -93,6 +93,8 @@ def _row(**over: Any) -> dict[str, Any]:
         ({"tq": 95.0}, True, True),
         ({"tq": 95.0}, False, False),
         ({"tq": 93.6, "tq_lit": False}, True, False),
+        ({"tq": 91.0}, True, False),
+        ({"tq": 91.0, "vg": 5.0}, True, True),
         ({"tq_lit": True}, True, True),
         ({"tq_lit": "true"}, True, True),
     ],

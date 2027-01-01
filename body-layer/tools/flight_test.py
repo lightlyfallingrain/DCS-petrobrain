@@ -93,6 +93,10 @@ GAZELLE_SINK_SLOW_MPS = 4.0
 #: A held collective bypasses the law's torque line, and the engine breaks after
 #: 8 to 12 s at 100 %. The line rests at 93.5 %, the lamp blinks from about 95 %.
 GAZELLE_TORQUE_PCT = 94.5
+#: In slow flight, short of lift at the torque line, the law gives up speed first
+#: and would not follow the recovery speed: trip with room left.
+GAZELLE_SLOW_TORQUE_PCT = 90.0
+GAZELLE_SLOW_TORQUE_KMH = 80.0
 _gazelle = False
 #: The speed a tripped goal watch asks for: back into the range flown first.
 WATCH_RECOVERY_KMH = 100
@@ -529,7 +533,10 @@ def guard_sink_mps(speed_kmh: float) -> float:
 
 def gazelle_torque_trip(row: dict[str, Any]) -> str | None:
     tq = row.get("tq")
-    if isinstance(tq, (int, float)) and tq >= GAZELLE_TORQUE_PCT:
+    vg = row.get("vg")
+    slow = isinstance(vg, (int, float)) and vg * 3.6 < GAZELLE_SLOW_TORQUE_KMH
+    limit = GAZELLE_SLOW_TORQUE_PCT if slow else GAZELLE_TORQUE_PCT
+    if isinstance(tq, (int, float)) and tq >= limit:
         return f"torque {tq:.1f} %"
     if row.get("tq_lit") in (True, "true"):
         return "torque lamp"
