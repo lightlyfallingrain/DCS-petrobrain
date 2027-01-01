@@ -519,7 +519,7 @@ def test_amendment_12as_values_go_off_and_back_and_nothing_past_their_range(
     tmp_path: Path,
 ) -> None:
     """BL-B154 amendment 12a (plan 1.22 D12-12, card 10): `best_climb_kmh` and `lift_span_mps`
-    inside their in-flight ranges (120 to 150 km/h, 0.5 to 4 m/s) are accepted; each is refused
+    inside their in-flight ranges (60 to 150 km/h, 0.5 to 4 m/s) are accepted; each is refused
     outside its range and when not finite; `speed_give_floor_kmh`, which left the one law's block,
     is not settable there, nor the removed switches `speed_lift` and `climb_by_speed`
     (BL-B162)."""
@@ -537,7 +537,7 @@ set("lift_span_mps", "1")
 out(flight_profile.ACTIVE.one_law.best_climb_kmh)
 set("speed_lift", "0")
 set("climb_by_speed", "0")
-set("best_climb_kmh", "100")
+set("best_climb_kmh", "50")
 set("best_climb_kmh", "1e999")
 set("lift_span_mps", "4.5")
 set("speed_give_floor_kmh", "120")
@@ -551,8 +551,8 @@ out(flight_profile.ACTIVE.one_law.lift_span_mps)
     assert lines[2] in ("140", "140.0")
     assert "one_law__speed_lift is not a settable one-law setting" in lines[3]
     assert "one_law__climb_by_speed is not a settable one-law setting" in lines[4]
-    assert "one_law__best_climb_kmh must be from 120 to 150" in lines[5]
-    assert "one_law__best_climb_kmh must be from 120 to 150" in lines[6]
+    assert "one_law__best_climb_kmh must be from 60 to 150" in lines[5]
+    assert "one_law__best_climb_kmh must be from 60 to 150" in lines[6]
     assert "one_law__lift_span_mps must be from 0.5 to 4" in lines[7]
     assert "one_law__speed_give_floor_kmh is not a settable one-law setting" in lines[8]
     assert lines[9] in ("140", "140.0")
@@ -600,6 +600,7 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
         "slow_end_accel_mps2",
         "speed_turn_jerk_mps3",
         "speed_first_climb_mps",
+        "ground_speed_ahead_s",
     }
     assert gazelle_keys <= {name for name, _, _ in keys}
     assert len(keys) == 44 + len(gazelle_keys)

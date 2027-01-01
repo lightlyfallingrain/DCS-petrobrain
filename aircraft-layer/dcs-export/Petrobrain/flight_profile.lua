@@ -1302,7 +1302,13 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         -- Just above the dial's 361 rpm mark (93.3 %); the lowest measured
         -- rotor speed in flight is 97.6 %.
         rpm_zero_pct = 94.0,
-        best_climb_kmh = 120.0,
+        -- Rising ground may hold him down to this speed: at full torque he
+        -- climbs 5 to 7 m/s, which a steep slope outruns any faster. Not the
+        -- aircraft's best climb speed.
+        best_climb_kmh = 70.0,
+        -- The start gains 3 m/s^2, so the ground ahead is read at the speed
+        -- he is going to, s of the plan's acceleration.
+        ground_speed_ahead_s = 12.0,
 
         -- The start out of the hover as the user flies it: nose about -10
         -- deg (g x tan), then -15 to -20 from about 25 km/h flown, which
@@ -1324,8 +1330,8 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         -- A new speed order while the speed still runs the other way (a stop
         -- during the start) sheds that run this fast.
         speed_turn_jerk_mps3 = 2.0,
-        -- Short of torque below 120 km/h the speed comes first; the climb
-        -- keeps up to this.
+        -- Short of torque below `best_climb_kmh` the speed comes first; the
+        -- climb keeps up to this.
         speed_first_climb_mps = 1.0,
 
         -- The player cannot hold this aircraft steady by hand, so the

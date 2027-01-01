@@ -1075,6 +1075,179 @@ print("handback " .. tostring(r.handback))
     assert low[0] >= low[1] - 0.05, low
 
 
+# ---- Rising ground ahead.
+
+_NO_LOOK_AHEAD = "function(c) c.best_climb_kmh, c.ground_speed_ahead_s = 120.0, nil end"
+# The law before the brisk start, the clearance to keep.
+_NO_START = (
+    "function(c) c.best_climb_kmh, c.ground_speed_ahead_s = 120.0, nil"
+    " c.run_out_accel_mps2, c.hover_out_accel_mps2, c.lead_speed_mps = nil, nil, 3.0 end"
+)
+
+
+def _over_ground(
+    opts: str,
+    rise: tuple[float, float, float],
+    goal: str,
+    h_m: float,
+    change: str = "nil",
+    cells: float = 1.0,
+    seconds: float = 50.0,
+) -> dict[str, float]:
+    """One order at 1 s over ground that rises by `rise` = (slope, from m ahead, up to m). `low` the
+    lowest clearance, `slow` the fastest the speed plan slowed while the ground held the speed,
+    `slack_f` the least the speed gave while the ground had raised the height goal."""
+    slope, start_m, top_m = rise
+    return _fly(
+        f"""
+local change, P, o = {change}, profile_at({cells}), {opts}
+if change ~= nil then change(P.one_law) end
+o.h_m = {h_m}
+o.ground = function(x) return math.max(0.0, math.min({top_m}, (x - {start_m}) * {slope})) end
+local ordered, low, v_max, t60, t97, slow, slack_f, tq = false, 1e9, 0.0, 999.0, 999.0, 0.0, 1.0, 0.0
+local r = T.run_case(L, S, P, o, nil, {seconds}, function(p, state)
+    if not ordered and p.t >= 1.0 then
+        ordered = true
+        for k, x in pairs(flight_control.law_apply_goal(state, {goal}, LIMITS, P)) do state[k] = x end
+    end
+    local v = T.ground_speeds(p) * 3.6
+    low, v_max = math.min(low, p.h - o.ground(p.x)), math.max(v_max, v)
+    tq = math.max(tq, p.torque.now)
+    if v > 60.0 then t60 = math.min(t60, p.t - 1.0) end
+    if v > 97.0 then t97 = math.min(t97, p.t - 1.0) end
+    if state.ground_slowing then slow = math.max(slow, -state.ref_spd.v) end
+    if ordered and state.plan_goal_h > state.alt_goal_m then slack_f = math.min(slack_f, state.slack.f) end
+end)
+local p = r.plant
+print("low " .. low) print("v_max " .. v_max) print("t60 " .. t60) print("t97 " .. t97)
+print("slow " .. slow) print("slack_f " .. slack_f) print("tq " .. tq)
+print("v_end " .. T.ground_speeds(p) * 3.6) print("handback " .. tostring(r.handback))
+"""
+    )
+
+
+def _agl(h_m: float, v_kmh: float = 100.0) -> str:
+    return f'{{ ias_kmh = {v_kmh}, alt_m = {h_m}, alt_ref = "agl" }}'
+
+
+_PLAIN = [
+    (0.2, 60.0, 1e9),
+    (0.2, 20.0, 1e9),
+    (0.2, 150.0, 1e9),
+    (0.1, 60.0, 1e9),
+    (0.35, 60.0, 1e9),
+]
+_RIDGES = [(0.2, 60.0, 30.0), (0.3, 150.0, 45.0)]
+
+
+@_CELLS
+@pytest.mark.parametrize("h_m", [15.0, 50.0])
+@pytest.mark.parametrize("rise", [*_PLAIN, *_RIDGES])
+def test_the_start_keeps_its_clearance_over_rising_ground(
+    rise: tuple[float, float, float], h_m: float, cells: float
+) -> None:
+    res = _over_ground("slowly(0.0)", rise, _agl(h_m), h_m, cells=cells)
+    before = _over_ground("slowly(0.0)", rise, _agl(h_m), h_m, _NO_START, cells)
+    # Nothing is read under 11 km/h, so a rise that starts at 20 m costs up to 3 m.
+    assert res["low"] >= before["low"] - (3.0 if rise[1] == 20.0 else 0.1), (
+        res,
+        before,
+    )
+    assert res["tq"] < 94.5, res
+    if rise in _PLAIN:
+        assert res["low"] > h_m - 5.0, res
+    if rise[0] == 0.35:
+        assert res["v_max"] < 72.0, res
+        assert res["v_end"] == pytest.approx(70.0, abs=0.5), res
+
+
+_HANGS = pytest.mark.xfail(
+    strict=True,
+    reason="1.5 % of torque is left: the ground's need takes it all and he hangs at 13 km/h",
+)
+_RIDGE_MISS = pytest.mark.xfail(
+    strict=True, reason="5.9 m, 7.5 without the start's values"
+)
+
+
+@pytest.mark.parametrize(
+    "rise",
+    [
+        *_PLAIN[:4],
+        pytest.param((0.3, 60.0, 1e9), marks=_HANGS),
+        pytest.param((0.35, 60.0, 1e9), marks=_HANGS),
+        pytest.param(_RIDGES[0], marks=_RIDGE_MISS),
+        _RIDGES[1],
+    ],
+)
+def test_short_of_torque_he_keeps_his_clearance_over_rising_ground(
+    rise: tuple[float, float, float],
+) -> None:
+    res = _over_ground("hover_at(92.0)", rise, _agl(15.0), 15.0, seconds=120.0)
+    before = _over_ground(
+        "hover_at(92.0)", rise, _agl(15.0), 15.0, _NO_START, seconds=120.0
+    )
+    assert res["low"] >= before["low"] - (3.0 if rise[1] == 20.0 else 0.1), (
+        res,
+        before,
+    )
+    assert rise in _RIDGES or res["low"] > 10.0, res
+
+
+@_CELLS
+@pytest.mark.parametrize("h_m", [15.0, 50.0])
+def test_over_flat_ground_the_start_is_the_same(h_m: float, cells: float) -> None:
+    flat = (0.0, 0.0, 0.0)
+    res = _over_ground("slowly(0.0)", flat, _agl(h_m), h_m, cells=cells)
+    assert res == pytest.approx(
+        _over_ground("slowly(0.0)", flat, _agl(h_m), h_m, _NO_LOOK_AHEAD, cells),
+        abs=0.1,
+    )
+    assert res["t97"] < 16.5, res
+
+
+def test_the_ground_slows_him_firmly() -> None:
+    """The ground's own pace alone slows him at 1.5 m/s^2 here."""
+    res = _over_ground("slowly(150.0)", (0.35, 300.0, 1e9), _agl(50.0, 150.0), 50.0)
+    assert res["slow"] > 2.2, res
+    assert res["low"] > 49.0, res
+
+
+@_CELLS
+def test_the_end_of_the_slowing_is_firm(cells: float) -> None:
+    """From 20 km/h the end's value sets the nose and the time: 0.5 m/s^2 gives 4.4 deg and 10.5 s.
+    Over about 1.2 the jerk limit does."""
+    res = _slow(cells, 20.0, 0.0)
+    assert res["nose_hi"] > 6.0, res
+    assert res["t_stop"] < 8.5, res
+
+
+@pytest.mark.parametrize("look", ["nil", "12.0"])
+def test_a_goal_the_ground_has_raised_gives_no_speed_away(look: str) -> None:
+    """A sea-level goal of 20 m from 46 m: the floor over the ground is the height flown, so the
+    climb is the ground's and the speed gives as ever."""
+    change = f"function(c) c.ground_speed_ahead_s = {look} end"
+    goal = '{ ias_kmh = 100.0, alt_m = 20.0, alt_ref = "baro" }'
+    res = _over_ground(
+        "hover_at(87.5)", (0.05, 60.0, 40.0), goal, 46.0, change, seconds=15.0
+    )
+    assert res["slack_f"] > 0.95, res
+
+
+@pytest.mark.parametrize("ref", ["baro", "agl"])
+@pytest.mark.parametrize("top_m", [45.0, 55.0])
+def test_the_climb_to_a_goal_over_the_ridge_is_partly_the_grounds(
+    top_m: float, ref: str
+) -> None:
+    """With rising ground slowing him as of old (120 km/h, read at the speed flown), where alone the
+    rule could cost clearance: under either goal he keeps what he has without it."""
+    goal = f'{{ ias_kmh = 100.0, alt_m = 60.0, alt_ref = "{ref}" }}'
+    rule_off = _NO_LOOK_AHEAD.replace(" end", " c.speed_first_climb_mps = nil end")
+    res = _over_ground("slowly(0.0)", (0.3, 150.0, top_m), goal, 15.0, _NO_LOOK_AHEAD)
+    before = _over_ground("slowly(0.0)", (0.3, 150.0, top_m), goal, 15.0, rule_off)
+    assert res["low"] >= before["low"] - 0.5, (res, before)
+
+
 _NO_FIRM_SLOWING = "function(c) c.slow_run_accel_mps2 = nil end"
 _ROUTINE = (
     "function(c) c.run_out_accel_mps2, c.hover_out_accel_mps2 = nil, nil"
