@@ -275,8 +275,10 @@ from perception.source import (
     RelativeDirection,
 )
 from perception.unit_sight import (
+    UnitAssociationHistory,
     UnitSight,
     current_sample,
+    follows_cutover,
     mission_ids_by_object,
     within_mask,
 )
@@ -448,13 +450,6 @@ _PROVENANCE_BY_EMITTER_KIND: Final[dict[str, str]] = {
 _DERIVED_POSITION_METHOD: Final[str] = "visibility_filter"
 
 
-@dataclass(frozen=True, slots=True)
-class _LosAssociation:
-    unit_id: int
-    seen_at: float
-    cutover: tuple[float, float] | None = None
-
-
 @dataclass
 class NakedEyePerceptionSource:
     """See module docstring. `world_model_conn` is a read-only world-model
@@ -612,8 +607,8 @@ class NakedEyePerceptionSource:
 
     mission_receipt: float | None = None
     unit_sight: UnitSight = field(default_factory=UnitSight, init=False)
-    _los_associations: dict[str, _LosAssociation] = field(
-        default_factory=dict, init=False, repr=False
+    _unit_associations: UnitAssociationHistory = field(
+        default_factory=UnitAssociationHistory, init=False, repr=False
     )
 
     def reset_for_new_mission(self) -> None:
@@ -645,7 +640,7 @@ class NakedEyePerceptionSource:
         self._previously_seen_at.clear()
         self._acquired_at.clear()
         self._acquisition_unit_ids.clear()
-        self._los_associations.clear()
+        self._unit_associations.reset()
         self._object_id_to_last_observation_id.clear()
         self._observation_count = 0
         self.live_los_coverage = LiveLosCoverage()
@@ -661,59 +656,6 @@ class NakedEyePerceptionSource:
             for object_id, observation_id in self._object_id_to_last_observation_id.items()
             if observation_id in wanted
         )
-
-    def _stale_replacement_los(
-        self,
-        objects: list[dict[str, Any]],
-        mission_ids: dict[int, int],
-        association_clock: tuple[float, float] | None,
-        los_sample: dict[str, Any] | None,
-        now_sim: float,
-    ) -> set[int]:
-        """A name-only LOS sample predating a known replacement cannot see it."""
-        if not self._los_associations and not mission_ids:
-            return set()
-        names = {
-            name for obj in objects if isinstance(name := obj.get("unit_name"), str)
-        }
-        verdicts = los_sample.get("verdicts") if los_sample is not None else None
-        if isinstance(verdicts, dict):
-            names.update(verdicts)
-        los_clock = (
-            (los_sample["dcs_model_time_s"], los_sample["received_wall_clock_s"])
-            if los_sample is not None
-            else None
-        )
-        self._los_associations = {
-            name: row
-            for name, row in self._los_associations.items()
-            if name in names or 0 <= now_sim - row.seen_at <= LOS_MAX_AGE_S
-        }
-        blocked: set[int] = set()
-        for obj in objects:
-            name, key = obj.get("unit_name"), obj.get("object_id")
-            if not isinstance(name, str) or type(key) is not int:
-                continue
-            previous = self._los_associations.get(name)
-            unit_id = mission_ids.get(key)
-            cutover = previous.cutover if previous is not None else None
-            if unit_id is not None:
-                if (
-                    association_clock is not None
-                    and previous is not None
-                    and previous.unit_id != unit_id
-                ):
-                    cutover = association_clock
-                self._los_associations[name] = _LosAssociation(
-                    unit_id, now_sim, cutover
-                )
-            if cutover is not None and (
-                los_clock is None
-                or los_clock[0] < cutover[0]
-                or los_clock[1] <= cutover[1]
-            ):
-                blocked.add(key)
-        return blocked
 
     def poll(self, now_sim: float, ownship_state: OwnshipState) -> list[Observation]:
         self.unit_sight = UnitSight()
@@ -815,22 +757,19 @@ class NakedEyePerceptionSource:
         live_sight = current_sample(
             line_of_sight, self.mission_receipt, now_sim, LOS_MAX_AGE_S
         )
-        association_clock = (
-            (
-                unit_velocity["dcs_model_time_s"],
-                unit_velocity["received_wall_clock_s"],
-            )
-            if mission_ids and unit_velocity is not None
-            else None
-        )
-        for key in self._stale_replacement_los(
-            raw_objects,
+        current_los = line_of_sight if live_sight else None
+        for key, cutover in self._unit_associations.cutovers(
+            world_objects,
+            unit_velocity,
             mission_ids,
-            association_clock,
-            line_of_sight if live_sight else None,
             now_sim,
-        ):
-            los_by_object_id.pop(key, None)
+            LOS_MAX_AGE_S,
+            los_sample=current_los,
+        ).items():
+            if not follows_cutover(world_objects, cutover) or not follows_cutover(
+                current_los, cutover
+            ):
+                los_by_object_id.pop(key, None)
         # `[[BL-B67]]` -- our own in-flight ATGM/rocket, dropped before
         # `filter_ownship`/clustering ever see it (own missiles must not
         # become contacts). Cheap and unconditional:

@@ -307,6 +307,7 @@ class WingmanPerception:
         # Reported altitude must not perturb detection or optic-follow-up draws.
         self._altitude_rng = random.Random()
         self._detected: dict[int, _Detection] = {}
+        self._detection_observer: tuple[int, int | None] | None = None
         self._last_scan: float | None = None
         self._scan_slot = 0
         self._sweep_step = 0
@@ -358,7 +359,13 @@ class WingmanPerception:
         self,
         candidates: tuple[WorldObjectCandidate, ...],
         mission_ids: dict[int, int],
+        *,
+        observer: tuple[int, int | None] | None,
     ) -> frozenset[int]:
+        if observer is None:
+            self._detected.clear()
+            return frozenset()
+        self._bind_detection_observer(observer)
         if not self._detected:
             return frozenset()
         self._detected = {
@@ -368,6 +375,12 @@ class WingmanPerception:
             and row == (mission_ids.get(key), _candidate_identity(candidate))
         }
         return frozenset(row[0] for row in self._detected.values())
+
+    def _bind_detection_observer(self, observer: tuple[int, int | None]) -> None:
+        if observer != self._detection_observer:
+            self._detection_observer = observer
+            self._detected.clear()
+            self._deferred.clear()
 
     def invalidate_lead_sightings(self) -> None:
         """Break continuity after loss of the observer's current world sample."""
@@ -411,6 +424,9 @@ class WingmanPerception:
             self._detected.clear()
             self.invalidate_lead_sightings()
             return []
+        self._bind_detection_observer(
+            (own_object_id, mission_ids.get(own_object_id) if mission_ids else None)
+        )
         observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
         observations: list[Observation] = []
         released: set[int] = set()

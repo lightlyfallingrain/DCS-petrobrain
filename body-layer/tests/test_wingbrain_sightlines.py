@@ -374,12 +374,17 @@ def test_retained_reply_uses_its_own_timestamps(reply_in_current_mission: bool) 
     )
 
 
-def test_scoped_wingman_geometry_can_pass_before_detection() -> None:
+@pytest.mark.parametrize("observer_changes", [False, True])
+def test_scoped_wingman_geometry_can_pass_before_detection(
+    observer_changes: bool,
+) -> None:
     class MissionIds(_SightlineFlight):
+        observer_id = 41
+
         def get_unit_velocity_latest(self) -> dict[str, Any]:
             payload = super().get_unit_velocity_latest()
             assert payload is not None
-            payload["unit_ids"] = {"Contact": 4321}
+            payload["unit_ids"] = {"Two": self.observer_id, "Contact": 4321}
             payload["wingman_attitude"] = {
                 "sequence": 1,
                 "wingmen": {"Two": {"pitch_rad": 0.0, "bank_rad": 0.0}},
@@ -418,8 +423,19 @@ def test_scoped_wingman_geometry_can_pass_before_detection() -> None:
     poll(3)
     assert read() == ({4321}, {4321})
     assert brain.belief.observations
+
+    scheduled = brain.next_tick_at
+    if observer_changes:
+        feeds.observer_id = 42
+        feeds.received_wall_clock_s = 0.1
+    feeds.t_sim = 103.1
+    manager.poll(1, 3.1, now_sim=feeds.t_sim, mission_receipt=0.0)
+    assert brain.next_tick_at == scheduled
+    assert read() == ((set(), set()) if observer_changes else ({4321}, {4321}))
+    assert brain.belief.observations
+
     poll(4)
-    assert read() == ({4321}, set())
+    assert read() == ((set(), set()) if observer_changes else ({4321}, set()))
     assert brain.belief.observations
     assert not manager.rule_unit_sight(2, 2, 0.0, feeds.t_sim).visible
     assert not manager.rule_unit_sight(2, 1, 0.0, 999.0).visible
@@ -594,3 +610,69 @@ def test_unit_sight_drops_pending_ray_when_the_observer_association_changes(
     new_request, rays = feeds.requests[-1]
     assert new_request != old_request
     assert rays[0][:3] == (10.0, 0.0, 510.0)
+
+
+@pytest.mark.parametrize("replacement", ["Two", "Contact"])
+def test_wingman_warming_waits_for_current_replacement_geometry(
+    replacement: str,
+) -> None:
+    class MissionIds(_SightlineFlight):
+        def __init__(self) -> None:
+            super().__init__()
+            self.ids = {"Two": 41, "Contact": 4321}
+            self.id_receipt = 200.0
+            self.world_time: float | None = None
+            self.observer_altitude = 300.0
+
+        def get_unit_velocity_latest(self) -> dict[str, Any]:
+            payload = super().get_unit_velocity_latest()
+            assert payload is not None
+            payload["received_wall_clock_s"] = self.id_receipt
+            payload["unit_ids"] = self.ids.copy()
+            payload["wingman_attitude"] = {
+                "sequence": 1,
+                "wingmen": {"Two": {"pitch_rad": 0.0, "bank_rad": 0.0}},
+            }
+            return payload
+
+        def get_world_objects_latest(self) -> dict[str, Any]:
+            payload = super().get_world_objects_latest()
+            if self.world_time is not None:
+                payload["dcs_model_time_s"] = self.world_time
+            for obj in payload["objects"]:
+                if obj["unit_name"] == "Two":
+                    obj["altitude_m"] = self.observer_altitude
+            return payload
+
+    feeds = MissionIds()
+    feeds.received_wall_clock_s = 200.0
+    manager = WingbrainManager(feeds, theatre=lambda: THEATRE, sightline_feeds=feeds)
+    manager.poll(1, 0.0, now_sim=0.0, mission_receipt=199.0)
+    manager.wingbrains[0].perception = WingmanPerception(_Miss())
+    feeds.t_sim = 101.0
+    manager.poll(1, 1.0, now_sim=101.0, mission_receipt=199.0)
+    [(old_id, old_rays)] = feeds.requests
+
+    feeds.t_sim = 102.0
+    feeds.world_time = 101.0
+    feeds.ids[replacement] += 1
+    feeds.id_receipt = 201.0
+    feeds.answer(result=(old_id, [True] * len(old_rays)), t_sim=102.0)
+    manager.poll(1, 2.0, now_sim=102.0, mission_receipt=199.0)
+    assert len(feeds.requests) == 1
+    assert not manager.rule_unit_sight(2, 1, 199.0, 102.0).visible
+
+    feeds.t_sim = 103.0
+    feeds.world_time = None
+    feeds.received_wall_clock_s = 202.0
+    if replacement == "Two":
+        feeds.observer_altitude = 320.0
+    else:
+        feeds.contact_altitude = 320.0
+    manager.poll(1, 3.0, now_sim=103.0, mission_receipt=199.0)
+    assert len(feeds.requests) == 2
+    new_id, [ray] = feeds.requests[-1]
+    assert new_id != old_id
+    assert (ray[2], ray[5]) == (
+        (320.0, 300.0) if replacement == "Two" else (300.0, 320.0)
+    )

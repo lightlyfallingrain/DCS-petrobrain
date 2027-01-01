@@ -45,7 +45,12 @@ from aircraft_client import AircraftLayerError
 from dcs_coords import dcs_to_wgs84
 from perception.association import WorldObjectCandidate
 from perception.motion import MOTION_VELOCITY_MAX_SKEW_S
-from perception.unit_sight import UnitSight, mission_ids_by_object
+from perception.unit_sight import (
+    UnitAssociationHistory,
+    UnitSight,
+    follows_cutover,
+    mission_ids_by_object,
+)
 from perception.wingman_source import FOLLOW_UP_MAX_AGE_S
 from wingbrain.commands import (
     MAX_COORD_ABS_M,
@@ -253,6 +258,7 @@ class WingbrainManager:
             tuple[int, int | None, tuple[tuple[int, int], ...]] | None
         ) = None
         self._unit_sight: _UnitSightSnapshot | None = None
+        self._unit_associations = UnitAssociationHistory()
         self._warned_goal: dict[str, int] = {}
         self._triggers: list[tuple[str, int]] = []
 
@@ -629,6 +635,7 @@ class WingbrainManager:
         self.player_number = None
         self._rule_unit_ids = None
         self._unit_sight = None
+        self._unit_associations.reset()
         self._element = None
         self._four_ship = False
         with self._command_lock:
@@ -897,6 +904,21 @@ class WingbrainManager:
             if candidates is not None and now_sim is not None
             else {}
         )
+        if candidates is not None and world_objects is not None and now_sim is not None:
+            cutovers = self._unit_associations.cutovers(
+                world_objects,
+                unit_velocity,
+                mission_ids,
+                now_sim,
+                WORLD_SAMPLE_MAX_SKEW_S,
+            )
+            if cutovers:
+                candidates = tuple(
+                    candidate
+                    for candidate in candidates
+                    if (cutover := cutovers.get(candidate.object_id)) is None
+                    or follows_cutover(world_objects, cutover)
+                )
         due = tuple(
             brain for brain in self._wingbrains.values() if now >= brain.next_tick_at
         )
@@ -1023,10 +1045,12 @@ class WingbrainManager:
                     and brain.state.life <= 0
                 )
             ):
-                brain.perception.retain_current_detections((), {})
+                brain.perception.retain_current_detections((), {}, observer=None)
                 continue
             own_id, ownship, has_attitude = pose
-            detected = brain.perception.retain_current_detections(targets, mission_ids)
+            detected = brain.perception.retain_current_detections(
+                targets, mission_ids, observer=(own_id, mission_ids.get(own_id))
+            )
             visible = (
                 sightlines.rule_visible_units(brain, ownship, own_id, targets)
                 if sightlines is not None

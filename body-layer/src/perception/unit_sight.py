@@ -97,6 +97,95 @@ def mission_ids_by_object(
     return result
 
 
+@dataclass(frozen=True, slots=True)
+class _UnitAssociation:
+    unit_id: int
+    seen_at: float
+    cutover: tuple[float, float] | None = None
+
+
+class UnitAssociationHistory:
+    """Track when name-keyed geometry can first describe a replacement unit."""
+
+    def __init__(self) -> None:
+        self._by_name: dict[str, _UnitAssociation] = {}
+
+    def reset(self) -> None:
+        self._by_name.clear()
+
+    def cutovers(
+        self,
+        world: dict[str, Any],
+        velocity: dict[str, Any] | None,
+        mission_ids: dict[int, int],
+        now_sim: float,
+        retention_s: float,
+        *,
+        los_sample: dict[str, Any] | None = None,
+    ) -> dict[int, tuple[float, float]]:
+        if not self._by_name and not mission_ids:
+            return {}
+        objects = world.get("objects")
+        if not isinstance(objects, list):
+            return {}
+        names = {
+            name
+            for obj in objects
+            if isinstance(obj, dict) and isinstance(name := obj.get("unit_name"), str)
+        }
+        verdicts = los_sample.get("verdicts") if los_sample is not None else None
+        if isinstance(verdicts, dict):
+            names.update(verdicts)
+        self._by_name = {
+            name: row
+            for name, row in self._by_name.items()
+            if name in names or 0 <= now_sim - row.seen_at <= retention_s
+        }
+        result: dict[int, tuple[float, float]] = {}
+        for obj in objects:
+            if not isinstance(obj, dict):
+                continue
+            name, key = obj.get("unit_name"), obj.get("object_id")
+            if not isinstance(name, str) or type(key) is not int:
+                continue
+            previous = self._by_name.get(name)
+            unit_id = mission_ids.get(key)
+            cutover = previous.cutover if previous is not None else None
+            if unit_id is not None:
+                if (
+                    velocity is not None
+                    and previous is not None
+                    and previous.unit_id != unit_id
+                ):
+                    cutover = (
+                        velocity["dcs_model_time_s"],
+                        velocity["received_wall_clock_s"],
+                    )
+                self._by_name[name] = _UnitAssociation(unit_id, now_sim, cutover)
+            if cutover is not None:
+                result[key] = cutover
+        return result
+
+
+def follows_cutover(
+    sample: dict[str, Any] | None, cutover: tuple[float, float]
+) -> bool:
+    if sample is None:
+        return False
+    model_time, receipt = (
+        sample.get("dcs_model_time_s"),
+        sample.get("received_wall_clock_s"),
+    )
+    return (
+        isinstance(model_time, (int, float))
+        and not isinstance(model_time, bool)
+        and cutover[0] <= model_time < math.inf
+        and isinstance(receipt, (int, float))
+        and not isinstance(receipt, bool)
+        and cutover[1] < receipt < math.inf
+    )
+
+
 def within_mask(
     ownship: OwnshipState, candidate: WorldObjectCandidate, mask: OcclusionMask
 ) -> bool:

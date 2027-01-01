@@ -2410,7 +2410,7 @@ _RESET_FIELDS: frozenset[str] = frozenset(
         "_previously_seen_at",
         "_acquired_at",
         "_acquisition_unit_ids",
-        "_los_associations",
+        "_unit_associations",
         "_object_id_to_last_observation_id",
         "_observation_count",
         "live_los_coverage",
@@ -2581,4 +2581,51 @@ def test_player_los_must_be_sampled_after_a_known_name_replacement(
 
     [fresh] = source.poll(ownship.t_sim, ownship)
     assert source.object_ids_for([fresh.id]) == {1}
+    assert source.unit_sight.visible == source.unit_sight.detected == {500}
+
+
+@pytest.mark.parametrize(("world_time", "world_receipt"), [(0.0, 202.0), (1.0, 200.0)])
+def test_player_los_cannot_admit_geometry_from_before_a_known_replacement(
+    world_time: float, world_receipt: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ownship = dataclasses.replace(_ownship(), t_sim=0.0)
+    world = {
+        "dcs_model_time_s": 0.0,
+        "received_wall_clock_s": 200.0,
+        "objects": [_world_object(1, "T-72B", lat_deg=250, lon_deg=0)],
+    }
+    velocity = {
+        "dcs_model_time_s": 0.0,
+        "received_wall_clock_s": 200.0,
+        "unit_ids": {"unit_1": 101},
+    }
+    source, client = _source(world, unit_velocity=velocity)
+    source.mission_receipt = 199.0
+    source.poll(ownship.t_sim, ownship)
+    assert source.unit_sight.visible == source.unit_sight.detected == {101}
+    fresh_los = client.get_line_of_sight_latest()
+    assert fresh_los is not None
+
+    ownship = dataclasses.replace(ownship, t_sim=1.0)
+    velocity.update(
+        dcs_model_time_s=1.0, received_wall_clock_s=201.0, unit_ids={"unit_1": 500}
+    )
+    fresh_los.update(dcs_model_time_s=1.0, received_wall_clock_s=202.0)
+    world.update(dcs_model_time_s=world_time, received_wall_clock_s=world_receipt)
+    monkeypatch.setattr(client, "get_line_of_sight_latest", lambda: fresh_los)
+
+    assert not source.poll(ownship.t_sim, ownship)
+    assert not source.unit_sight.visible
+    assert not source.unit_sight.detected
+
+    world.update(
+        dcs_model_time_s=1.0,
+        received_wall_clock_s=203.0,
+        objects=[_world_object(1, "T-72B", lat_deg=-275, lon_deg=0)],
+    )
+    assert not source.poll(ownship.t_sim, ownship)
+    assert not source.unit_sight.visible
+    assert not source.unit_sight.detected
+
+    source.poll(ownship.t_sim, dataclasses.replace(ownship, heading_true_deg=180.0))
     assert source.unit_sight.visible == source.unit_sight.detected == {500}
