@@ -1,6 +1,6 @@
 # BL-22 stage 3: implementation
 
-DCS World video game add-on. **Role:** implementer. **Base:** `b5ce00871`.
+DCS World video game add-on. **Role:** implementer. **Base:** `7362e7ffc`.
 
 ## Coverage
 
@@ -11,7 +11,8 @@ DCS World video game add-on. **Role:** implementer. **Base:** `b5ce00871`.
 | U9, U10, U11, U12, U13, U14 | Built as the plan's defaults |
 | U15 | Built: the ground holds him down to 70 km/h |
 | U16 | Deferred: the Mi-8's own roadmap entry |
-| R1, R2, R3 | Fixed; R2 misses below |
+| U17 | Accepted limit, below |
+| R1, R2, R3 | Fixed, within the limits below |
 
 F1 (release and take in one frame): ignored by user decision.
 
@@ -19,31 +20,36 @@ F1 (release and take in one frame): ignored by user decision.
 
 - `tq_zero_pct` 93.5, `k_tq` 0.03, `lead_speed_mps` 4.0 (at 3.0 the nose stops at -14.7°).
 - A new speed order enters its direction with the ordinary jerk; gaps under 0.5 m/s are left alone.
-- R3's bench case runs at 120 km/h too: at 70 nothing shows.
-- `slow_end_accel_mps2` acts only under about 1.2: its test catches 0.5, not 1.0.
+- R3's bench case runs at 120 km/h: at 70 nothing shows.
+- `slow_end_accel_mps2` only softens, under about 1.2.
 
-## Rising ground (lowest clearance, m: before/without the start/now, worst cell)
+## Rising ground (lowest clearance, m: before/slow start/now, worst cell)
 
 | "Speed 100" over | from 15 m | from 50 m |
 |---|---|---|
-| 20 % from 60 m | -6.7/8.8/14.8 | 26.5/39.2/47.4 |
-| 20 % from 20 m | -4.9/14.9/11.9 | 23.1/41.7/45.2 |
+| 20 % from 60 m | -6.7/8.8/14.2 | 26.5/39.2/47.4 |
+| 20 % from 20 m | -4.9/14.9/**11.8** | 23.1/41.7/**43.9** |
 | 20 % from 150 m | 1.3/9.3/14.8 | 34.8/42.7/49.8 |
 | 10 % from 60 m | 7.8/12.5/14.8 | 41.6/43.6/49.8 |
 | 35 % from 60 m | -63/-27/14.8 | -31/-0.3/49.8 |
-| 20 % to a 30 m ridge | -6.0/7.3/8.0 | 28.6/39.2/41.7 |
+| 20 % to a 30 m ridge | -6.0/7.3/7.4 | 28.6/39.2/41.7 |
 | 30 % to a 45 m ridge | -7.1/4.6/7.3 | 25.9/38.9/40.7 |
 
-Level start over flat ground: same to 0.1.
+Flat ground: same to 0.1.
 
-**Misses, hover at 92 %** (strict xfails):
+Bold: strict xfails, 3.1 m under the slow start (3 allowed) and under 45 m.
 
-- **30 and 35 %: he hangs at 13 km/h and the ground reaches him** (-15, -33 m). Before: -46, -117.
-- 30 m ridge: 5.9 m; 7.5 without the start.
-- Look-ahead 8 clears them by 14.7 and 9.8, but leaves the ridge 6.0 m at normal torque.
+**Hover at 92 %, from 15 m:** 25/30/35 % slope 14.6/14.6/7.2 m, 60 km/h after 20/23/24 s.
 
-**Costs:** climbing from 15 m over flat ground, 60 km/h comes 0.3 to 2.2 s later, 4.2 s at 92 %;
-climbing toward a ridge at 92 %, 100 s (was 22).
+**Accepted limits** (strict xfails):
+
+- **Hover at 93 % (U17):** 20 % leaves 4.2 m, 30 % reaches him (-5.1 m). No start
+  there toward ground over 10 % within 300 m.
+- 30 m ridge at 92 %: 5.1 m, 7.5 without the start.
+
+**Cost:** a climb from 15 m over flat ground reaches 60 km/h up to 2.2 s later.
+
+**Seen:** holding 100 km/h up 15 to 20 %, torque ripples by 1.5 %; not new.
 
 ## Slowing, turn-round, speed before climb (worst cell)
 
@@ -53,12 +59,11 @@ climbing toward a ridge at 92 %, 100 s (was 22).
 
 ## Checks
 
-- **Identity** against `2c54713fd`, every commit: 1206 shared tests, **0 differing**.
-- Flight control set 1318 passed; bench and debug API 329, 10 xfails; body-layer flight tests 367.
-- Full suites: outstanding by user decision.
+- **Identity** against `6162199cc`, every commit: 1206 shared tests, **0 differing**.
+- Flight control set 1318 passed; bench and debug API 330, 14 xfails.
+- Full suites: outstanding (user).
 
 ## Limits
 
-- **A hover that needs more than 93.5 % torque** ignores a speed order.
+- **A hover needing over 93.5 % torque** ignores a speed order.
 - **Rotor speed in a flare is not modelled.**
-- "Move back" 10 km/h from the hover: nose 3.9° (was 2.7°).
