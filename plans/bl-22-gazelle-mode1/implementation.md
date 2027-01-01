@@ -40,7 +40,7 @@ Bold: strict xfails. Hover at 92 %, 35 % slope: 7.2 m.
 
 ## Values after the fourth flight (not flown, except the slowing)
 
-Slowing 3.0 m/s². Turn bank 30°, the flight tool trips at 38°.
+Slowing 3.0 m/s². Turn bank 30°, flight tool trips at 38°.
 
 **"Speed 0" in a descent** (worst bench case):
 
@@ -61,8 +61,8 @@ ordinary turn.
 
 ## Checks
 
-- **Identity** against `36cb334dc`: 1206 shared tests, **0 differing**.
-- Flight control set 1318 passed; bench and debug API 430, 14 xfails; body-layer flight tests 400.
+- **Identity** against `36cb334dc`: 1208 shared tests, **0 differing**.
+- Flight control set 1318 passed; bench and debug API 430, 14 xfails; body-layer untouched, not rerun.
 - Full suites: outstanding (user).
 
 ## Limits
