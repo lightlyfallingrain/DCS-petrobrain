@@ -22,7 +22,7 @@ U = user requirement, V = evidence, I = inference.
 
 - **F1 (E3).** *"Up to 100% ok, if the light lits, back off collective"*: the lamp blinks at 95 %, steady at 100 %. Triggering on the steady lamp reacts at the ceiling and overshoots (probe peak 104 %), breaking "up to 100 %". Both statements fit only if blinking counts as lit and 100 % is the ceiling. Orchestrator reading holds so qualified. The findings' "under 95 %" is a margin for measurement flights, not the profile limit.
 - **F2 (E2, E9).** Measurements need him below 100 km/h on untuned values, where the hand-flown probe upset (54° bank, 39° nose down). So 100 to 150 is the checked range, not a goal limit: step speed down, with `flight_test.py`'s hover guards. The skill still says "under 60 km/h ends it"; reconcile with the tool.
-- **F3 (E4, E6).** Who switches PA off is undecided. A player flying with PA on hands over with it on; switching it changes the feel exactly at the change of hands (Q1).
+- **F3 (E4, E6).** Settled by Q1. A player flying with PA on hands over with it on; switching it changes the feel exactly at the change of hands.
 - **F4 (E7).** Missing type entries silently fall back to Mi-24P limits (notes).
 
 ### Deferred
@@ -30,6 +30,6 @@ U = user requirement, V = evidence, I = inference.
 - Player behaviour below 100 km/h, and whether this profile ships before the hover is measured: treated as a measurement branch state; decide at plan check.
 - Loaded weight (not logged), SA342L and Minigun, E9.
 
-### Question for the user
+### Answered by the user (2027-01-01)
 
-- **Q1.** PA on when you hand over: should Petrovich switch it off himself and restore it at handback, or refuse until you have switched it off?
+- **Q1, PA on at the take:** Petrovich switches the PA master off himself, and back on at handback if it was on before.
