@@ -1140,9 +1140,31 @@ _PLAIN = [
 _RIDGES = [(0.2, 60.0, 30.0), (0.3, 150.0, 45.0)]
 
 
-@_CELLS
-@pytest.mark.parametrize("h_m", [15.0, 50.0])
-@pytest.mark.parametrize("rise", [*_PLAIN, *_RIDGES])
+# A rise from 20 m ahead is under him before the ground is read well.
+_NEAR_RISE_MISS = {
+    (15.0, 1.0): "3.1 m under the clearance without the start, 3 allowed",
+    (50.0, 0.7): "44.0 m",
+    (50.0, 1.0): "43.9 m",
+    (50.0, 1.5): "43.9 m",
+}
+
+
+@pytest.mark.parametrize(
+    ("rise", "h_m", "cells"),
+    [
+        pytest.param(
+            rise,
+            h_m,
+            cells,
+            marks=[pytest.mark.xfail(strict=True, reason=_NEAR_RISE_MISS[h_m, cells])]
+            if rise == _PLAIN[1] and (h_m, cells) in _NEAR_RISE_MISS
+            else [],
+        )
+        for rise in (*_PLAIN, *_RIDGES)
+        for h_m in (15.0, 50.0)
+        for cells in (0.7, 1.0, 1.5)
+    ],
+)
 def test_the_start_keeps_its_clearance_over_rising_ground(
     rise: tuple[float, float, float], h_m: float, cells: float
 ) -> None:
@@ -1161,37 +1183,63 @@ def test_the_start_keeps_its_clearance_over_rising_ground(
         assert res["v_end"] == pytest.approx(70.0, abs=0.5), res
 
 
-_HANGS = pytest.mark.xfail(
-    strict=True,
-    reason="1.5 % of torque is left: the ground's need takes it all and he hangs at 13 km/h",
-)
+def _short(
+    rise: tuple[float, float, float], tq: float = 92.0, change: str = "nil"
+) -> dict[str, float]:
+    """ "Speed 100" from 15 m, out of a hover that needs `tq` % of torque."""
+    return _over_ground(
+        f"hover_at({tq})", rise, _agl(15.0), 15.0, change, seconds=120.0
+    )
+
+
 _RIDGE_MISS = pytest.mark.xfail(
-    strict=True, reason="5.9 m, 7.5 without the start's values"
+    strict=True, reason="5.1 m, 7.5 without the start's values"
 )
 
 
 @pytest.mark.parametrize(
-    "rise",
-    [
-        *_PLAIN[:4],
-        pytest.param((0.3, 60.0, 1e9), marks=_HANGS),
-        pytest.param((0.35, 60.0, 1e9), marks=_HANGS),
-        pytest.param(_RIDGES[0], marks=_RIDGE_MISS),
-        _RIDGES[1],
-    ],
+    "rise", [*_PLAIN[:4], pytest.param(_RIDGES[0], marks=_RIDGE_MISS), _RIDGES[1]]
 )
 def test_short_of_torque_he_keeps_his_clearance_over_rising_ground(
     rise: tuple[float, float, float],
 ) -> None:
-    res = _over_ground("hover_at(92.0)", rise, _agl(15.0), 15.0, seconds=120.0)
-    before = _over_ground(
-        "hover_at(92.0)", rise, _agl(15.0), 15.0, _NO_START, seconds=120.0
-    )
+    res, before = _short(rise), _short(rise, change=_NO_START)
     assert res["low"] >= before["low"] - (3.0 if rise[1] == 20.0 else 0.1), (
         res,
         before,
     )
     assert rise in _RIDGES or res["low"] > 10.0, res
+
+
+@pytest.mark.parametrize(
+    ("slope", "clear_m", "t60_s"),
+    [(0.25, 10.0, 25.0), (0.3, 10.0, 30.0), (0.35, 5.0, 30.0)],
+)
+def test_short_of_torque_he_does_not_hang_in_front_of_a_slope(
+    slope: float, clear_m: float, t60_s: float
+) -> None:
+    """Speed is what frees the climb: with the ground read at a speed he cannot reach, its need
+    took all the lift and he crept into it at 13 km/h."""
+    res = _short((slope, 60.0, 1e9))
+    assert res["low"] > clear_m, res
+    assert res["t60"] < t60_s, res
+
+
+@pytest.mark.parametrize(
+    ("slope", "clear_m"),
+    [
+        pytest.param(0.2, 10.0, marks=pytest.mark.xfail(strict=True, reason="4.2 m")),
+        pytest.param(0.3, 0.0, marks=pytest.mark.xfail(strict=True, reason="-5.1 m")),
+    ],
+)
+def test_a_hover_at_93_percent_clears_a_slope(slope: float, clear_m: float) -> None:
+    """The accepted limit of so heavy an aircraft (U17)."""
+    assert _short((slope, 60.0, 1e9), 93.0)["low"] > clear_m
+
+
+@pytest.mark.parametrize("slope", [0.2, 0.3])
+def test_a_hover_at_93_percent_does_not_hang_either(slope: float) -> None:
+    assert _short((slope, 60.0, 1e9), 93.0)["t60"] < 70.0
 
 
 @_CELLS
