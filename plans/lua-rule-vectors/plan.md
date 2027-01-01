@@ -60,8 +60,10 @@ just the boresight/velocity ones. `v.x`/`v.y`/`v.z` are plain, directly readable
   does not change where the nose points (a finding, not a new assumption — rotating about the
   boresight axis cannot move that axis), so `x = cos(pitch)*cos(heading)`, `z =
   cos(pitch)*sin(heading)`, `y = sin(pitch)`.
-- `vec.speed()` — ownship's current ground velocity (m/s, DCS frame) from
-  `param.ownship_velocity()`, or `nil` before the derivative has enough history.
+- `vec.speed()` — ownship's current ground velocity (m/s, DCS frame): smoothed **magnitude**
+  times the **current** direction (user decision: length stays smoothed, direction must track a
+  turn immediately — see "Velocity: split magnitude and direction" below). `nil` before enough
+  history, or at hover, where direction is meaningless (see there).
 
 ### Methods
 
@@ -84,21 +86,48 @@ Two new `PARAMS` entries (`rules/actions.py`), each zero-argument like every exi
 - `ownship_attitude` → `{heading_deg, pitch_deg, bank_deg}` or `nil` before the first ownship
   sample (`ctx.ownship_attitude`, a closure over `crew_runner.last_ownship_state` built at the
   same `body.py` call site as `look=`, ~line 10717).
-- `ownship_velocity` → `{x, y, z}` m/s in the DCS frame, or `nil` before enough history.
+- `ownship_velocity` → `{magnitude_mps, dir_x, dir_y, dir_z}` or `nil` (see below); `dir_*` is
+  the **raw, unnormalised** short-step displacement, not a unit vector — normalising, and the
+  hover/zero-direction check, are `vec.speed()`'s own job in Lua, not Python's (keeps the "only
+  two readers cross the boundary" rule; no per-operation round trip).
 
-**Velocity smoothing.** A new small ring on the runner, `(t_sim, x, z, alt_m)` oldest-first
-(separate from `ownship_history`, which is wall-clock-keyed for `mark.here()` and carries no
-altitude — reusing it would change a working contract for an unrelated reason). The velocity is
-the **endpoint difference over the whole ring divided by its time span**, not the last two
-samples: a single 1 s poll step at this project's altitude/speed envelope (50–800 m AGL, BL
-memory) is noisy relative to the signal, so averaging over a several-second window is the
-smoothing choice — equivalent to a simple moving average of instantaneous velocity, cheaper than
-a real filter, and already the shape `ownship_at_or_before` uses for staleness. Two new tuning
-keys, `agreed-guess` status like `body.OWNSHIP_HISTORY_DEPTH`:
+### Velocity: split magnitude and direction (U3, amended)
+
+**User decision:** the speed vector's *length* stays smoothed over the existing 2.0 s/5-sample
+window; its *direction* must be current — it changes fast in a turn, where a several-second
+average would lag and cut corners. The mechanism below (a short-step pair, its own minimum-age
+tuning key, `nil` rather than a fabricated direction at hover) is this plan's own inference, not
+independently re-confirmed by the user, and stays open to correction.
+
+A new small ring on the runner, `(t_sim, x, z, alt_m)` oldest-first (separate from
+`ownship_history`, which is wall-clock-keyed for `mark.here()` and carries no altitude — reusing
+it would change a working contract for an unrelated reason). Two readings come out of the same
+ring:
+
+- **Magnitude** — endpoint difference over the *whole* ring divided by its time span (unchanged):
+  a single 1 s poll step at this project's 50–800 m AGL envelope is noisy relative to the signal,
+  so averaging over a several-second window is the smoothing choice — a simple moving average,
+  cheaper than a real filter.
+- **Direction** — the newest sample and the newest-but-one sample at least
+  `OWNSHIP_VELOCITY_MIN_DT_S` older than it (walking back through the ring until that age is
+  met), so a direction is never computed from two samples so close together that ordinary
+  sample-rate jitter would dominate the result, but is otherwise as current as the poll loop
+  allows.
+
+**Hover (near-zero displacement): `nil`, not a zero vector.** When the short step's own
+displacement is too small to fix a direction (within `vec.lua`'s own zero-length guard —
+`v:normalize()`'s existing floor, not a second constant), the *whole* `ownship_velocity` reading
+is `nil`: direction is genuinely unknown, not merely small, and `nil` is this API's existing
+"don't know" signal — unlike a bad `NaN`/`inf` input, an undetermined direction is not a
+rule-file bug, so it does not `error()`. `vec.speed()` checks this itself, before normalising.
+
+Three tuning keys, `agreed-guess` status like `body.OWNSHIP_HISTORY_DEPTH`:
 
 - `body.OWNSHIP_VELOCITY_MIN_SPAN_S` (default 2.0, lo 0.5, hi 10.0) — minimum ring age before a
-  velocity is reported; `nil` below it.
+  magnitude is reported.
 - `body.OWNSHIP_VELOCITY_HISTORY_LEN` (default 5, lo 2, hi 20) — ring depth.
+- `body.OWNSHIP_VELOCITY_MIN_DT_S` (default 0.2, lo 0.05, hi 1.0) — minimum age of the short step
+  used for direction.
 
 ## Stages
 
@@ -118,24 +147,23 @@ keys, `agreed-guess` status like `body.OWNSHIP_HISTORY_DEPTH`:
 
 ## Risks and verification
 
-- **`vec.lua` must stay stateless** (no file-level mutable `local`) since it is a process-wide
-  singleton, unlike `tools.lua`'s per-file instances — call this out in code review; nothing
-  automated currently catches a file-level `local` creeping in.
-- **Velocity is fast-time-insensitive**: if DCS time ever runs faster than wall clock, `t_sim`
-  keeps the derivative correct where a wall-clock ring would not — already the reason `t_sim` is
-  used elsewhere (`now_sim`).
+- **`vec.lua` must stay stateless** (no file-level mutable `local`), being a process-wide
+  singleton unlike `tools.lua`'s per-file instances — call out in code review; nothing automated
+  catches a stray file-level `local`.
+- **`t_sim`, not wall clock**, for the velocity ring: keeps the derivative correct if DCS time
+  ever runs faster than real time — the same reason `now_sim` exists.
+- **Split windows can disagree** (decelerating hard while turning): still physically sane
+  (smoothed speed, current heading) since each factor answers a different question — cover a
+  turning-while-slowing case in the tests.
 - Verify with `body-layer`'s fast test subset (the touched modules) plus
   `tools/check_rules.py` (dry-runs every rule file, catching a `vec.lua` load error immediately).
 
 ## Decisions Requiring User Input
 
 - **U1** — `vec.lua` as a real singleton file beside `tools.lua`, wired into `engine.py` like
-  `coord`, rather than extending `require()` to a second module name. *Recommendation: as
-  designed above* — keeps `loader.py`'s one-module `require` restriction untouched and needs no
-  per-file instance for stateless math.
+  `coord` ("`vec` is a global" above), not a second `require()` module name. **Answered: yes.**
 - **U2** — `angle_to`'s horizontal sign: positive = second vector clockwise of the first, matching
-  `geometry.py`'s existing `signed_angular_delta_deg`. *Recommendation: yes*, for consistency
-  with the rest of the codebase's bearing-delta convention.
-- **U3** — Velocity smoothing window: 2.0 s minimum span, 5-sample ring, both `agreed-guess`
-  tuning. *Recommendation: accept as a starting guess*, adjustable without code changes once a
-  real flight shows it too jumpy or too laggy.
+  `geometry.py`'s `signed_angular_delta_deg`. **Answered: yes.**
+- **U3** — Velocity smoothing, amended: length stays smoothed (2.0 s/5-sample window); direction
+  is current, from the newest short step ("Velocity: split magnitude and direction" above).
+  **Answered: yes, as amended.**
