@@ -36,9 +36,6 @@ The user: *"test flight would tell more than guessing if the test model correct"
 
 - **Positions are readable** (arguments 74 / 71 / 266 / 104) and the commands work; signs in the findings.
 - **Torque limits before the rotor does**, and no law limit for it exists.
-- **RPM reading.** `configure` in `flight_control.lua` switches Mode 1 off unless left and right engine
-  arguments and one linear scale exist. Needed: one engine, piecewise tables, and a decision which rotor
-  rpm counts as 100 %, because every law limit is in percent.
 - **Three types, one profile.** `aircraft.lua`, `aircraft_config.py`, `flight_profile.lua` and the
   `*_BY_TYPE` limits all look up the exact type name. Unlisted types get the Mi-24P's limits, so a
   missing entry is silent and unsafe.
@@ -66,8 +63,10 @@ Until `PROFILES[type].one_law` exists a take is refused.
 - **Torque (2027-01-01):** *"it's actually the over torque warning that must be watched, I remembered
   wrong"*; *"up to 100% ok, if the light lits, back off collective"*. Torque lamp 17 blinks from 95 %,
   steady from 100 %. So: full use of power until the lamp lights, then collective down.
-- **First profile (2027-01-01, agreed):** cautious, 100 to 150 km/h, then the missing measurements flown
-  through the debug API, down to 50 km/h and the hover. The character above is the end goal.
+- **After the flight to the hover (2027-01-01):** *"flight was very smooth, this is already very good
+  flight control. Acceleration [out] of hover is slow, what I do: initially nose to about -10 deg, limited
+  by torque limit. If torque limits, nose a bit higher. When speed gains, ~25 km/h, nose down to -15..-20
+  deg. again limited by torque limits. That gets good acceleration."*
 - **How it flies (user):** light, small, nimble, responds fast, a bit underpowered. So shorter lags and
   higher bandwidths than either Mi. The rotor sag the user also named did not show in the probe flight.
 - Not asked, assumed from the Mi-8 (common code): entering the hover keeps a commanded barometric

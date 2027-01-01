@@ -12,7 +12,8 @@ torque lamp; torque at most 89 %, rotor 98.8 to 100.2 %. He flew steadily until 
 
 - **Holds:** height within 0.2 m once settled; in the hover 0.1 m and under 1 km/h.
 - **Hover turn:** 30° left in about 6 s at up to 8 °/s, height unchanged.
-- **Hover to 100 km/h:** about 50 s, near 2 km/h per second, torque falling all the way.
+- **Hover to 100 km/h:** about 50 s, near 2 km/h per second. Too slow (user). The nose stayed at about
+  -4° while torque fell from 88 % at 12 km/h to about 60 % from 60 km/h: the power was not used.
 
 ## Trim (means over each 20 s hold, arguments)
 
