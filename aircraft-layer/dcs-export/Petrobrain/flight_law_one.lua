@@ -2430,12 +2430,14 @@ local function step_references(nx, inp, dt, limits, profile, g)
     if nx.ref_spd.v * e_spd < 0.0 then
         wait.spd = 1.0
         -- Optional `speed_turn_jerk_mps3`: a rate pointing away from its
-        -- goal is shed at least this fast, the snap in the plan's own ratio.
+        -- goal is shed at least this fast, the snap in the plan's own ratio;
+        -- not for the corrections around a held speed (0.5 m/s, as in
+        -- `slack_targets`).
         -- The plan enters its new direction with no more than its ordinary
         -- jerk (`own`): near the hover it could not unwind more in time and
         -- would run past the goal, backward.
         local turn = cfg.speed_turn_jerk_mps3
-        if finite(turn) then
+        if finite(turn) and math.abs(e_spd) > 0.5 then
             own = s_row.a_max
             s_row = copy(s_row)
             s_row.a_max = math.max(s_row.a_max, turn)
