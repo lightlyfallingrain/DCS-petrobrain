@@ -1320,12 +1320,12 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         -- At 3.0 m/s^2 he trails the plan by 2.5 m/s, where a lead of 3.0
         -- already slows the plan's clock and holds the nose at -14.7.
         lead_speed_mps = 4.0,
-        -- Slowing, the mirror of it: flown at 2.4 m/s^2 from 150 km/h with
-        -- the nose at +11 deg and the collective at 0.14 of its travel;
+        -- Slowing, the mirror of it: flown at 3.0 m/s^2 from 150 km/h with
+        -- the nose at +16 deg and the collective at 0.12 of its travel;
         -- near the hover g x tan 10 deg, a value that only softens the end:
         -- over about 1.2 the jerk limit shapes it. By the plan's speed,
         -- which he is about 9 km/h above.
-        slow_run_accel_mps2 = 2.4,
+        slow_run_accel_mps2 = 3.0,
         slow_end_accel_mps2 = 1.7,
         slow_kmh = { 15.0, 30.0 },
         -- A new speed order while the speed still runs the other way (a stop

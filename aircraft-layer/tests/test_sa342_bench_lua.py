@@ -873,11 +873,11 @@ def test_slowing_to_the_hover_holds_the_height(v_kmh: float, cells: float) -> No
 
 @_CELLS
 @pytest.mark.parametrize(
-    ("v_kmh", "t_stop"), [(50.0, 12.0), (100.0, 18.0), (150.0, 23.0)]
+    ("v_kmh", "t_stop"), [(50.0, 12.0), (100.0, 16.0), (150.0, 21.0)]
 )
 def test_slowing_to_the_hover(v_kmh: float, t_stop: float, cells: float) -> None:
     res = _slow(cells, v_kmh, 0.0)
-    assert 12.0 < res["nose_hi"] < 16.0, res
+    assert 12.0 < res["nose_hi"] < 18.0, res
     assert res["t_stop"] < t_stop, res
     assert res["v_min"] > -2.0, res
     assert res["1_tq"] < 94.5, res
@@ -938,7 +938,7 @@ def test_speeding_up_again_halfway_down(cells: float) -> None:
     """ "Speed 0" from 150, "speed 100" near 60 km/h."""
     res = _fly(
         f"fly_legs({cells}, slowly(150.0), {{ {{ 1.0, {{ ias_kmh = 0.0 }} }},"
-        " { 14.0, { ias_kmh = 100.0 } } }, 60.0, slow_watch)\n"
+        " { 12.5, { ias_kmh = 100.0 } } }, 60.0, slow_watch)\n"
     )
     assert res["v_min"] > 20.0, res
     assert max(res["1_tq"], res["2_tq"]) < 94.5, res
