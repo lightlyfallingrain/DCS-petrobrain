@@ -14,11 +14,8 @@ DCS World video game add-on. **Role:** implementer. **Base:** `7362e7ffc`.
 | U17 | Accepted limit, below |
 | U18 | Built: 7.5 m/s, up to 10 settable in flight |
 | F1 | Ignored (user) |
-| R1, R2, R3 | Fixed, within the limits below |
-
-## Departures from the plan
-
-- `tq_zero_pct` 93.5, `k_tq` 0.03, `lead_speed_mps` 4.0.
+| R1, R2, R3, R7 | Fixed, within the limits below |
+| R6 | Open: hand-over above 190 km/h |
 
 ## Rising ground (not flown; lowest clearance, m: before/now, worst cell)
 
@@ -52,17 +49,17 @@ Slowing 3.0 m/s². Turn bank 30°, flight tool trips at 38°.
 
 - Each rule alone fails tests.
 - Level stops, also with 1 m/s gusts: unchanged to 0.1 s.
-- At 10, 8 m/s headwind: 1.3 over, no hand-back.
+- At 10, 12 m/s headwind: 2.4 over, no hand-back (R5).
 - Lowest collective: 0.10 at 7.5, 0.02 at 10; on its stop on the pessimistic plant.
 - Flight tool: 0.8 m/s below its sink trip.
 
-**Turns.** 90° at 100 / 150 km/h: torque 75 / 76 %, overshoot up to 5.7°. A break flies as an
-ordinary turn.
+**Turns.** 90° at 100 / 150 km/h: torque 75 / 76 %, overshoot up to 5.7° level,
+10° while stopping from 150. A break flies alike.
 
 ## Checks
 
 - **Identity** against `36cb334dc`: 1208 shared tests, **0 differing**.
-- Flight control set 1318 passed; bench and debug API 430, 14 xfails; body-layer untouched, not rerun.
+- Flight control set 1318 passed; bench and debug API 430, 14 xfails; body-layer 275.
 - Full suites: outstanding (user).
 
 ## Limits
