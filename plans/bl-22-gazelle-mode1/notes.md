@@ -2,7 +2,8 @@
 
 DCS World video game add-on: the simulated SA342 Gazelle; no real hardware. Input for the plan of
 [BL-22](../../body-layer/ROADMAP/BL-22.md) stage 3, from [BL-21](../../body-layer/ROADMAP/BL-21.md).
-Not started, nothing here is measured on the Gazelle.
+First Gazelle data:
+[probe findings](../../aircraft-layer/research/2027-01-01-bl22-gazelle-mode1-probe-findings.md).
 
 Read next: Mi-8 [plan](../bl-21-mi8-mode1/plan.md),
 [probe findings](../../aircraft-layer/research/2026-12-29-bl21-mi8-mode1-probe-findings.md), flights
@@ -37,9 +38,8 @@ The user: *"test flight would tell more than guessing if the test model correct"
 
 ## What the Gazelle needs that the Mi-8 did not
 
-- **Positions may not be readable.** Whether 74 / 71 / 266 / 104 or the per-seat set 407 to 414 move is
-  open, and Mode 1 cannot capture the controls without them. **Settle this first**; likewise whether
-  commands 2013 / 2014 / 2015 / 2087 move the controls, and their signs.
+- **Positions are readable** (arguments 74 / 71 / 266 / 104) and the commands work; signs in the findings.
+- **Torque limits before the rotor does**, and no law limit for it exists.
 - **RPM reading.** `configure` in `flight_control.lua` switches Mode 1 off unless left and right engine
   arguments and one linear scale exist. Needed: one engine, piecewise tables, and a decision which rotor
   rpm counts as 100 %, because every law limit is in percent.
@@ -50,8 +50,6 @@ The user: *"test flight would tell more than guessing if the test model correct"
   held stick may settle at an attitude (Mi-8) or not (Mi-24P): nudge the stick 3 s in both states.
 - **Much lighter and quicker, one engine, enclosed tail rotor** (general knowledge). Bandwidths, lags and
   jerks copied from the Mi-24P's profile are the least trustworthy; watch pedal travel left in the hover.
-- **Talk trigger:** none found in the cockpit, [AC-9](../../aircraft-layer/ROADMAP/AC-9.md) not started. The
-  Mi-8 was flown with a joystick talk button and local playback.
 
 ## Files to touch
 

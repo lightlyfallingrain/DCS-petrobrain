@@ -2,7 +2,7 @@
 
 DCS World video game add-on; simulated SA342 Gazelle, no real hardware.
 
-**Role:** investigator. **Revision:** the commit holding this file. **Verdict:** probe ready; one ground start so far.
+**Role:** investigator. **Revision:** the commit holding this file. **Verdict:** probe flown, first data in.
 No Mode 1 mechanism or values before its data.
 
 ## What the probe settles
@@ -24,19 +24,10 @@ PA master must be off before either part starts.
 ## Facts from the SA342M flight manual and module files
 
 - Regulated speeds: rotor 387 rpm, turbine 43500; the two are mechanically bound.
-- RLT lamp, argument 301: lit below 41500 turbine rpm, so about 369 rotor rpm. Candidate for the
-  user's low-rpm light. The module also has a rotor rpm alarm sound.
+- RLT lamp, argument 301: the manual says lit below 41500 turbine rpm; measured 43120.
 - LIM (12) is not simulated. The alarm lamp (303) includes turbine overspeed, not low rotor rpm.
 - Torque lamp (17) blinks at 95 %, steady at 100 %; the engine breaks after 8 to 12 s there.
 - VNE of the M with Viviane: 280 km/h.
-
-## Seen on the ground, 2027-01-01 (no command written yet)
-
-- Collective is argument 104: it followed the lever, 0 fully down. 411 and 407 stood still at 1.0 and 0.5.
-- 74 and 266 change slightly all the time, at -0.88 and -0.48; 71 stood at 0. Not yet tied to a control.
-- Rotor 382 rpm, turbine 42700 with the collective down. RLT (301) was lit throughout, above the
-  manual's 41500, so its meaning is open.
-- PA master, pitch, roll and yaw read 1.
 
 ## Guards
 
@@ -53,4 +44,5 @@ and high torque. It proves the probe's logic, nothing about DCS.
 
 ## Next action
 
-Fly it and read `Saved Games\DCS\Logs\petrobrain-probe-sa342-mode1.log`.
+Flown 2027-01-01; results in `aircraft-layer/research/2027-01-01-bl22-gazelle-mode1-probe-findings.md`.
+Next: a first cautious Mode 1 profile from them, then measurements flown through the debug API.
