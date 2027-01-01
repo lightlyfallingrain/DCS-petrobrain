@@ -19,3 +19,14 @@ The player should be able to talk to crew and flight using their existing DCS as
 - **E1** AC-9 records one device-name match. Windows button reading and live seat routing remain unverified. Distinguish offline coverage from live results.
 
 No owner question remains at goal level. Next, establish saved binding and active-seat evidence for design.
+
+## Plan check
+
+**Goal Aligner · ALIGNED · 2bf207595a8bd1064e17fed93428a1c5e48934a9**
+
+- **E1** The native seat observation follows the occupied station independently of camera movement. Normal startup uses the active DCS profile and existing `--ptt dcs` launch. A custom root can be specified locally. The saved plain-button scope and rejection of ambiguous devices limit unintended transmission. See [investigator evidence](investigator.md).
+- **E1** Focus, device or seat loss must discard an interrupted clip even if capture misses the release between polls. Check this through the real capture loop, including loss of the Gazelle sample, followed by a fresh call on the opposite channel. The existing radio latch can otherwise misaddress intercom speech. Require neutral before rearming interrupted buttons.
+- **E1/E2** Receiving calls before a press, preserving reception independently of focus and joystick availability, and using the existing simulated flight exchange satisfy the inferred two-way goals. Verify Mi-8 and Mi-24P releases retain their existing handling.
+- Native Windows device matching, foreground recognition in VR, actual saved signatures, pause behavior and audible DCS conversation remain unverified.
+
+No owner decision remains. Proceed to implementation and independent checks.
