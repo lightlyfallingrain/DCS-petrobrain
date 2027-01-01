@@ -14,7 +14,7 @@ stage 2 `8d561f3cf`.
 | U5 order | Kept |
 | U6 one model for three variants | All three names get this profile and these limits |
 | U7 | Open: asked at merge |
-| U8 | Open. `ap_restore_may_start(cause, t)` is the only condition on the start |
+| U8 PA on at every hand-back | Built, flown |
 | R1 to R4, stuck PA | Fixed |
 
 F1 (release and take within one frame): not possible in play, ignored by user decision.

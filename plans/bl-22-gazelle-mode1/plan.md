@@ -55,7 +55,7 @@ stateDiagram-v2
   (`flight_desired.lua:546`).
 - **Every exit:** one step ending `run_flight_control` compares the mode with last frame's, covering
   `request_release` (2645), every `release_take` reason (3000) and link loss. One place decides
-  when the restore starts: at every handback, as asked, until U8 adds its condition there (P2). It
+  when the restore starts: at every handback, always (U8). It
   is then retried 3 s from its first write and logged. A mission stop writes nothing; switches 32
   to 34 stay untouched.
 
@@ -99,7 +99,7 @@ holds from 0.7 to 1.5 of the true effect. **Below 100 km/h** cells and level nos
   Mi-24P's margin) and 30° nose (10° past the nose limit). Last resort: the player cannot hold
   this aircraft steady.
 
-Slow steps, 80 km/h to the hover, only once U8 is answered and built (C4): 500 m AGL, floor 300 m,
+Slow steps, 80 km/h to the hover, 500 m AGL, floor 300 m,
 PA off at the take; speed must come down gently; each held 20 s; the first trip ends the sequence. A player's slow goal has only the first and third layer: hence U7.
 
 ## Stages
@@ -138,7 +138,4 @@ PA off at the take; speed must come down gently; each held 20 s; the first trip 
 - **U6.** One model for all three variants: *"Use the model developed now for all three."*
 - **U7. Default, asked at merge:** the profile stays on the branch until slow flight and the hover
   are measured.
-- **U8. Open.** After an abnormal hand-back (bank, nose, yaw, sink), restore the PA at once as asked,
-  or only once inside 20° bank and 10° nose? Recommended: the second, if the 15° test shows the PA
-  holds the bank. If the aircraft then never gets level, the PA stays off and only its lamp shows
-  it: acceptable?
+- **U8.** *"PA on immediately at hand back, always"*: also after an abnormal hand-back, at any attitude.
