@@ -18,8 +18,10 @@ Context: Petrobrain is a single-player DCS World video-game add-on; no real hard
 
 The pilot sees the copilot's panel and seat on the cross-cab side, so `OcclusionMask` carries an
 optional `left` mask for negative azimuth (top-level tables = right side). Wired in
-`cockpit_mask.py` for Mi-8MT, SA342M/L/Minigun/Mistral and Ka-50/Ka-50_3. Ka-50 is single seat and
-registered under the `co_pilot` key, which is what Wingbrain reads for a wingman.
+`cockpit_mask.py` for Mi-8MT, SA342M/L/Minigun/Mistral and Ka-50/Ka-50_3. Wingbrain uses one combined mask per
+wingman type (`wingbrain_mask_for`): each side from the seat that looks out that side (Mi-8: pilot
+left + copilot right; SA342: pilot right + copilot left); Ka-50 as is. Types without a mask:
+Mi-2x/Mi-3x -> Mi-24P copilot, Mi-8x/Mi-1x -> Mi-8, anything else (NATO) -> SA342.
 Bottom = `(|az| deg, depression deg, + down)`; top = `(|az| deg, elevation deg, + up)`.
 Left = negative az, right = positive az.
 

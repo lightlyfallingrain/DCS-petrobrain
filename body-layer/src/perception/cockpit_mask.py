@@ -43,7 +43,7 @@ table stays non-negative.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Final, Literal
 
@@ -297,8 +297,7 @@ _SA342_COPILOT_MASK: Final[OcclusionMask] = OcclusionMask(  # left seat
     ),
 )
 
-#: Single seat: used only for a Ka-50 wingman (Wingbrain reads the
-#: `co_pilot` station), so it is registered under that key.
+#: Single seat: used only for a Ka-50 wingman (`WINGBRAIN_MASKS`).
 _KA50_MASK: Final[OcclusionMask] = OcclusionMask(
     breakpoints=(
         (0.0, 3.0),
@@ -353,8 +352,50 @@ COCKPIT_MASKS: Final[dict[str, OcclusionMask]] = {
     cockpit_station("Mi-8MT", "copilot"): _MI8_COPILOT_MASK,
     **{cockpit_station(t, "pilot"): _SA342_PILOT_MASK for t in _SA342_TYPES},
     **{cockpit_station(t, "copilot"): _SA342_COPILOT_MASK for t in _SA342_TYPES},
-    **{cockpit_station(t, "copilot"): _KA50_MASK for t in _KA50_TYPES},
 }
+
+#: **Wingbrain masks, one per aircraft type.** A wingman's crew is not
+#: modelled seat by seat: each side uses whichever seat looks out that side
+#: (Mi-8: pilot sits left, copilot right; SA342: pilot right, copilot left).
+_MI8_WINGBRAIN_MASK: Final[OcclusionMask] = replace(
+    _MI8_COPILOT_MASK, left=_MI8_PILOT_MASK.left
+)
+_SA342_WINGBRAIN_MASK: Final[OcclusionMask] = replace(
+    _SA342_PILOT_MASK, left=_SA342_COPILOT_MASK.left
+)
+
+WINGBRAIN_MASKS: Final[dict[str, OcclusionMask]] = {
+    "Mi-8MT": _MI8_WINGBRAIN_MASK,
+    **{t: _SA342_WINGBRAIN_MASK for t in _SA342_TYPES},
+    **{t: _KA50_MASK for t in _KA50_TYPES},
+}
+
+#: Type-name prefixes for wingman types without a stored mask, first match
+#: wins; anything else (NATO types: UH-1, AH-1, AH-64, ...) gets the SA342.
+_WINGBRAIN_PREFIX_FALLBACKS: Final[tuple[tuple[tuple[str, ...], str], ...]] = (
+    (("Mi-2", "Mi-3"), "Mi-24P"),
+    (("Mi-8", "Mi-1"), "Mi-8MT"),
+)
+
+
+def wingbrain_mask_for(aircraft_type: str | None) -> OcclusionMask:
+    """The single mask Wingbrain applies to a wingman of `aircraft_type`:
+    the combined-seat mask, else the type's stored copilot mask (Mi-24P),
+    else a prefix family's (Mi-2x/Mi-3x -> Mi-24P copilot, Mi-8x/Mi-1x ->
+    Mi-8), else the SA342's. `None` (type not latched) is the Mi-24P copilot
+    mask, as for Petrovich's own."""
+    if aircraft_type is None:
+        return COCKPIT_MASKS[STATION_CO_PILOT]
+    stored = WINGBRAIN_MASKS.get(aircraft_type) or COCKPIT_MASKS.get(
+        cockpit_station(aircraft_type, "copilot")
+    )
+    if stored is not None:
+        return stored
+    for prefixes, family in _WINGBRAIN_PREFIX_FALLBACKS:
+        if aircraft_type.startswith(prefixes):
+            return wingbrain_mask_for(family)
+    return _SA342_WINGBRAIN_MASK
+
 
 #: No mask (BL-18 U4): every direction down to straight below, no top
 #: limit; the rear cutoff at 180 deg blocks only dead astern, a single

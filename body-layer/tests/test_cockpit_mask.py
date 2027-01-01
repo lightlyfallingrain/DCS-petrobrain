@@ -165,12 +165,35 @@ def test_one_sided_mask_mirrors_and_reports_its_own_cutoff() -> None:
     assert _TEST_MASK.widest_rear_cutoff_deg == pytest.approx(120.0)
 
 
-def test_side_by_side_and_single_seat_stations_are_registered() -> None:
+def test_side_by_side_stations_are_registered() -> None:
     for station in (
         "Mi-8MT/pilot",
         "Mi-8MT/co_pilot",
         "SA342M/pilot",
         "SA342L/co_pilot",
-        "Ka-50/co_pilot",
     ):
         assert station in COCKPIT_MASKS
+
+
+def test_wingbrain_mask_combines_the_outboard_seats() -> None:
+    from perception.cockpit_mask import wingbrain_mask_for
+
+    mi8 = wingbrain_mask_for("Mi-8MT")
+    assert mi8.left is COCKPIT_MASKS["Mi-8MT/pilot"].left
+    assert mi8.breakpoints == COCKPIT_MASKS["Mi-8MT/co_pilot"].breakpoints
+    sa342 = wingbrain_mask_for("SA342L")
+    assert sa342.breakpoints == COCKPIT_MASKS["SA342L/pilot"].breakpoints
+    assert sa342.left is COCKPIT_MASKS["SA342L/co_pilot"].left
+
+
+def test_wingbrain_mask_fallbacks_by_type_family() -> None:
+    from perception.cockpit_mask import wingbrain_mask_for
+
+    assert wingbrain_mask_for("Mi-24P") is COCKPIT_MASKS[STATION_CO_PILOT]
+    assert wingbrain_mask_for("Mi-28N") is COCKPIT_MASKS[STATION_CO_PILOT]
+    assert wingbrain_mask_for(None) is COCKPIT_MASKS[STATION_CO_PILOT]
+    assert wingbrain_mask_for("Mi-8MTV2") is wingbrain_mask_for("Mi-8MT")
+    assert wingbrain_mask_for("Mi-10K") is wingbrain_mask_for("Mi-8MT")
+    assert wingbrain_mask_for("Ka-50_3") is wingbrain_mask_for("Ka-50")
+    for nato in ("UH-1H", "AH-64D_BLK_II", "AH-1W"):
+        assert wingbrain_mask_for(nato) is wingbrain_mask_for("SA342M")

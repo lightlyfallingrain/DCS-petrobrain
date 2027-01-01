@@ -165,8 +165,8 @@ def test_statistical_miss_never_requests_los() -> None:
     ("aircraft_type", "contact_altitude", "visible"),
     [
         ("Mi-24P", 150.0, False),
-        ("unprofiled", 150.0, False),
-        ("unprofiled", 250.0, True),
+        ("Mi-28N", 150.0, False),
+        ("Mi-28N", 250.0, True),
         ("profiled", 150.0, True),
     ],
 )
