@@ -1321,6 +1321,9 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
         slow_run_accel_mps2 = 2.4,
         slow_end_accel_mps2 = 1.7,
         slow_kmh = { 15.0, 30.0 },
+        -- A new speed order while the speed still runs the other way (a stop
+        -- during the start) sheds that run this fast.
+        speed_turn_jerk_mps3 = 2.0,
 
         -- The player cannot hold this aircraft steady by hand, so the
         -- hand-back is a last resort: over twice the turn bank.

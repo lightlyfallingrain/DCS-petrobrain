@@ -750,17 +750,60 @@ def test_a_short_start_stays_gentle(v_kmh: float, cells: float) -> None:
     assert res["1_v"] == pytest.approx(v_kmh, abs=0.5), res
 
 
+def _reversed_start(
+    cells: float, v_goal: float, at_s: float = 10.8
+) -> dict[str, float]:
+    """A new speed in the start; 10.8 s is 50 km/h. Counts how often the nose turns back by over 1
+    degree after the order."""
+    return _fly(
+        f"""
+local dir, ext, turns = 1, -99.0, 0
+fly_legs({cells}, slowly(0.0), {{ {{ 1.0, {{ ias_kmh = 100.0 }} }},
+    {{ {at_s}, {{ ias_kmh = {v_goal} }} }} }}, 60.0, function(p, out)
+    slow_watch(p, out)
+    out.v_max = math.max(out.v_max or 0.0, p.V * 3.6)
+    out.up, out.down = math.max(out.up or 0.0, p.h - 500.0), math.max(out.down or 0.0, 500.0 - p.h)
+    if p.t < {at_s} + 1.5 then return end
+    if dir * (p.theta - ext) > 0.0 then
+        ext = p.theta
+    elseif dir * (ext - p.theta) > 1.0 then
+        dir, ext, turns = -dir, p.theta, turns + 1
+    end
+    out.turns = turns
+end)
+"""
+    )
+
+
 @_CELLS
 def test_a_stop_during_the_start(cells: float) -> None:
-    """About 50 km/h at the order: he eases off, so the speed still climbs, and comes to rest."""
-    res = _start(
-        cells,
-        legs="{ { 1.0, { ias_kmh = 100.0 } }, { 10.5, { ias_kmh = 0.0 } } }",
-        seconds=70.0,
-    )
-    assert res["v_max"] < 95.0, res
+    """He sheds the run at once: one sweep of the nose up, one down, and comes to rest."""
+    res = _reversed_start(cells, 0.0)
+    assert res["v_max"] < 82.0, res
+    assert res["nose_rate"] < 6.5, res
     assert max(res["up"], res["down"]) < 3.0, res
-    assert res["2_v"] < 1.0, res
+    assert res["turns"] == 1, res
+    assert res["v_min"] > -2.0, res
+    assert max(res["1_tq"], res["2_tq"]) < 94.5, res
+    assert abs(res["2_v"]) < 0.5, res
+
+
+@pytest.mark.parametrize("at_s", [4.0, 5.0, 6.0, 7.0, 8.0, 9.5, 13.0, 15.0])
+def test_a_stop_early_or_late_in_the_start_never_runs_backward(at_s: float) -> None:
+    """Shedding the run must not carry the plan past its goal."""
+    res = _reversed_start(1.0, 0.0, at_s)
+    assert res["v_min"] > -2.0, res
+    assert res["nose_rate"] < 6.5, res
+    assert abs(res["2_v"]) < 0.5, res
+
+
+@_CELLS
+def test_a_lower_speed_during_the_start_ends_on_it(cells: float) -> None:
+    res = _reversed_start(cells, 60.0)
+    assert res["v_max"] < 82.0, res
+    assert res["nose_hi"] < 10.0, res
+    assert res["turns"] == 1, res
+    assert res["2_v"] == pytest.approx(60.0, abs=0.5), res
 
 
 @_CELLS

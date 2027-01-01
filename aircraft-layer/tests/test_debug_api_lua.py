@@ -598,6 +598,7 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
         "run_out_accel_mps2",
         "slow_run_accel_mps2",
         "slow_end_accel_mps2",
+        "speed_turn_jerk_mps3",
     }
     assert gazelle_keys <= {name for name, _, _ in keys}
     assert len(keys) == 44 + len(gazelle_keys)
