@@ -104,7 +104,7 @@ creating/deleting the flag file.
 -- indefinitely (once, a sortie's data was traced for an hour to a bug
 -- already fixed in the repository, because nothing recorded which version
 -- of this file had produced it).
-local EXPORT_SCRIPT_VERSION = "2026-12-31"
+local EXPORT_SCRIPT_VERSION = "2027-01-01"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 
@@ -221,6 +221,7 @@ function LuaExportStart()
     if fresh then
         call_if(effectors, "force_resend")
         call_if(radio, "force_resend")
+        call_if(ptt_ics, "force_resend")
     end
     call_if(commands, "on_start")
 end
@@ -388,6 +389,7 @@ function LuaExportAfterNextFrame()
         -- Same reasoning as the LuaExportStart call site above.
         call_if(effectors, "force_resend")
         call_if(radio, "force_resend")
+        call_if(ptt_ics, "force_resend")
     end
 
     -- `telemetry.send_ownship` returns `true` only once the ownship line

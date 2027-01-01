@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from threading import Condition, Thread
 
+from aircraft_client import AircraftLayerError
 from perception.radio_report import TargetReport
 from wingbrain.radio_client import (
     RADIO_MATCH_HZ,
@@ -30,6 +31,7 @@ class _Roster:
     members: tuple[tuple[int, object, int], ...]
     startup_hz: int | None = None
     mission_receipt: float | None = None
+    simulated_flight: bool = False
 
 
 @dataclass(frozen=True)
@@ -59,12 +61,19 @@ class RadioWorker:
     to the crew thread. Only the worker touches RadioClient's polling state.
     """
 
-    def __init__(self, client: RadioClient) -> None:
+    def __init__(
+        self,
+        client: RadioClient,
+        *,
+        read_simulated_frequency: Callable[[], int | None] | None = None,
+    ) -> None:
         self._client = client
+        self._read_simulated_frequency = read_simulated_frequency
         self._condition = Condition()
         self._roster = _Roster(None, ())
         self._poll_due = False
-        self._waiting_for_preset = False
+        self._waiting_for_frequency = False
+        self._simulated_frequency_hz: int | None = None
         self._outbound: deque[_PlayerTransmission | _PetrovichTransmission] = deque(
             maxlen=16
         )
@@ -85,16 +94,19 @@ class RadioWorker:
         identities: Mapping[int, object] | None = None,
         mission_receipt: float | None = None,
         player_startup_hz: int | None = None,
+        simulated_flight: bool = False,
     ) -> list[RadioReception]:
         """Publish the current roster and take completed commands without waiting."""
         with self._condition:
             if self._closed:
                 return []
-            if (mission, mission_receipt) != (
+            if (mission, mission_receipt, simulated_flight) != (
                 self._roster.mission,
                 self._roster.mission_receipt,
+                self._roster.simulated_flight,
             ):
-                self._waiting_for_preset = False
+                self._waiting_for_frequency = False
+                self._simulated_frequency_hz = None
                 self._outbound.clear()
                 self._received.clear()
                 previous = {}
@@ -103,6 +115,11 @@ class RadioWorker:
                     number: (identity, hz)
                     for number, identity, hz in self._roster.members
                 }
+            seed_hz = (
+                self._simulated_frequency_hz
+                if simulated_flight
+                else initial_frequency_hz
+            )
             members = []
             retained = {}
             for number in numbers:
@@ -111,16 +128,23 @@ class RadioWorker:
                 if old is not None and old[0] is identity:
                     members.append((number, identity, old[1]))
                     retained[number] = old[1]
-                elif initial_frequency_hz is not None:
-                    members.append((number, identity, initial_frequency_hz))
-            waiting_for_preset = len(members) < len(numbers)
-            if waiting_for_preset and not self._waiting_for_preset:
+                elif seed_hz is not None:
+                    members.append((number, identity, seed_hz))
+            waiting_for_frequency = len(members) < len(numbers)
+            if waiting_for_frequency and not self._waiting_for_frequency:
                 logger.warning(
-                    "wingman radio waiting for mission R-863 channel 0 frequency"
+                    "wingman radio waiting for %s",
+                    "Mi-8 simulated flight channel"
+                    if simulated_flight
+                    else "mission R-863 channel 0 frequency",
                 )
-            self._waiting_for_preset = waiting_for_preset
+            self._waiting_for_frequency = waiting_for_frequency
             self._roster = _Roster(
-                mission, tuple(members), player_startup_hz, mission_receipt
+                mission,
+                tuple(members),
+                player_startup_hz,
+                mission_receipt,
+                simulated_flight,
             )
             self._poll_due = True
             results = list(self._received)
@@ -364,7 +388,27 @@ class RadioWorker:
                 not self._closed
                 and self._roster.mission == roster.mission
                 and self._roster.mission_receipt == roster.mission_receipt
+                and self._roster.simulated_flight == roster.simulated_flight
             )
+
+    def _discover_simulated_frequency(self, roster: _Roster) -> None:
+        read = self._read_simulated_frequency
+        if read is None or roster.mission is None or not roster.simulated_flight:
+            return
+        with self._condition:
+            if (
+                not self._still_current(roster)
+                or self._simulated_frequency_hz is not None
+            ):
+                return
+        try:
+            hz = read()
+        except AircraftLayerError:
+            logger.debug("could not read Mi-8 simulated flight channel", exc_info=True)
+            return
+        with self._condition:
+            if self._still_current(roster):
+                self._simulated_frequency_hz = hz
 
     def _poll(self, roster: _Roster) -> None:
         commands = self._client.poll(
@@ -409,10 +453,15 @@ class RadioWorker:
                     self._poll_due = False
                     call = self._outbound.popleft() if self._outbound else None
 
+                self._discover_simulated_frequency(roster)
                 peer_send = (
                     isinstance(call, _PlayerTransmission) and call.origin is not None
                 )
-                if call is not None and (roster != last_polled_roster or peer_send):
+                if (
+                    call is not None
+                    and (roster != last_polled_roster or peer_send)
+                    and self._still_current(roster)
+                ):
                     # Establish the current mission and members before sending.
                     self._poll(roster)
                     last_polled_roster = roster

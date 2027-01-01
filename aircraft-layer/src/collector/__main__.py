@@ -36,7 +36,7 @@ thread:
 
 Export.lua-fed caches (via `CollectorServer`): telemetry, world objects,
 Petrovich indication/wheel, PTT, SPU-8 (`/spu8/state`, also gating
-`/ptt/state`'s `"intercom"` field), sight servo, payload, AI-pilot wheel,
+Mi-24P intercom), sight servo, payload, AI-pilot wheel,
 flight control, flight desired, and `WatchedArgsCache`.
 
 `ArgReadBroker` is different in kind from every cache: it is not fed by
@@ -83,6 +83,7 @@ from collector.cache import (
     UnitVelocityCache,
     WatchedArgsCache,
     WorldObjectsCache,
+    intercom_gate_state,
 )
 from collector.command_sender import DEFAULT_HOST as COMMAND_DEFAULT_HOST
 from collector.command_sender import DEFAULT_PORT as COMMAND_DEFAULT_PORT
@@ -320,10 +321,6 @@ def main() -> None:
     # Export.lua's ptt lines and the API serves it to the capture process.
     ptt_cache = PttCache()
 
-    # Same shape as ptt_cache above, plus `AudioPlaybackSender`'s gate/
-    # volume provider -- real wiring passes `spu8_cache.gate_state`
-    # (fail-safe-closed when no SPU-8 sample has arrived yet), unlike
-    # `AudioPlaybackSender`'s own constructor default (`_always_open`).
     spu8_cache = Spu8Cache()
     radio_cache = RadioCache()
     playback_events: PlaybackEventSender | None = None
@@ -331,8 +328,8 @@ def main() -> None:
         playback_events = PlaybackEventSender(args.playback_events_url)
         playback_events.open()
     audio_sender = AudioPlaybackSender(
-        gate_state=spu8_cache.gate_state,
-        radio_gate_state=radio_cache.gate_state,
+        gate_state=lambda: intercom_gate_state(ptt_cache.latest(), spu8_cache),
+        radio_gate_state=lambda hz: radio_cache.gate_state(hz, ptt_cache.latest()),
         on_event=playback_events.emit if playback_events is not None else None,
     )
     audio_sender.open()

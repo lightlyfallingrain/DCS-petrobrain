@@ -13,11 +13,11 @@ body-layer's job.
   `GET /petrovich_indication/latest` (parsed `list_indication(6)`
   `{leaf_name: text}` fields), `GET /petrovich_wheel/latest`
   (`list_indication(10)`, AI-Wheel state).
-- `GET /ptt/state` -- the push-to-talk trigger, `null` before it has moved.
+- `GET /ptt/state` -- the push-to-talk trigger, `null` while unavailable.
   A pure, idempotent read of a *state*, not a queue: the capture process
   polls it tens of times a second and must never consume anything by
-  asking. **The served `"intercom"` field is gated by the SPU-8 switches**
-  (`_handle_ptt_state`); `"radio"` is untouched.
+  asking. The served `"intercom"` field follows the aircraft's intercom
+  gate; `"radio"` reports the trigger directly.
 - `GET /spu8/state` -- the SPU-8 intercom panel (pilot NET-1, co-pilot ICS
   power, volume).
 - `GET /unit_velocity/latest`, `GET /line_of_sight/latest` -- **separate
@@ -174,6 +174,7 @@ from collector.cache import (
     UnitVelocityCache,
     WatchedArgsCache,
     WorldObjectsCache,
+    intercom_gate_state,
 )
 from collector.command_sender import (
     CommandSender,
@@ -596,27 +597,14 @@ def _handle_firing_latest(tracker: EmitterTracker) -> dict[str, Any]:
 
 
 def _handle_ptt_state(cache: PttCache, spu8_cache: Spu8Cache) -> dict[str, Any] | None:
-    """`null` until the trigger first moves. That is the ordinary startup
-    state, not an error -- `Export.lua` sends a line only on change, so an
-    untouched trigger produces nothing. A consumer reads `null` as "not
-    pressed", which is also what it means.
-
-    **The served `"intercom"` field is gated by the SPU-8 switches**:
-    `"intercom"` is `sample.intercom and spu8_gate_open`, where
-    `spu8_gate_open` is `False` whenever `spu8_cache.latest() is None` --
-    fail-safe-closed, an unknown intercom state must not let capture
-    through.
-    `"radio"` is untouched -- a full press is talking to ATC/another
-    player, independent of the SPU-8 gate. This is the entire capture-
-    gating mechanism: `audio-adapter`'s `DcsPTT` already reads `"intercom"`
-    verbatim off the wire."""
+    """Return one trigger snapshot with the same intercom gate as playback."""
     sample = cache.latest()
     if sample is None:
         return None
-    spu8_sample = spu8_cache.latest()
-    spu8_gate_open = spu8_sample is not None and spu8_sample.gate_open
     payload = sample.to_api_dict()
-    payload["intercom"] = sample.intercom and spu8_gate_open
+    payload["intercom"] = (
+        sample.intercom and intercom_gate_state(sample, spu8_cache).gate_open
+    )
     return payload
 
 
@@ -830,7 +818,7 @@ def _make_handler(
                 self._respond_json(200, _handle_ptt_state(ptt_cache, spu8_cache))
                 return
             if path == "/radio/state":
-                snapshot = radio_state.snapshot
+                snapshot = radio_state.effective_snapshot(ptt_cache.latest())
                 mission = mission_start_cache.latest()
                 awaiting_mission = (
                     [mission.sequence, mission.received_wall_clock_s]

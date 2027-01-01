@@ -1,15 +1,9 @@
 """Either seat's push-to-talk trigger, as read from the cockpit.
 
-Arg 738 is the Mi-24P pilot's stick trigger: **1.0 full press (radio), 0.5
-right press (intercom), 0.0 released** -- first-party from the module's
-own `clickabledata.lua` and confirmed live
-(`aircraft-layer/research/2026-09-19-ptt-gate-feasibility.md`). Arg 856
-(`OP-STICK-PTT-PTR`) is the operator seat's trigger, identical encoding.
-Both triggers are treated equally, since the player may speak from
-either seat. One combined sample rather than a per-seat pair:
-`intercom`/`radio` are an OR across both raw values, which is what the
-one consumer (`audio-adapter/src/ptt_source.py`'s `DcsPTT.is_down`) wants
--- "the crew channel is open", regardless of which seat opened it.
+Both mapped aircraft report **1.0 full press (radio), 0.5 half press
+(intercom), 0.0 released**. The Mi-24P uses arguments 738 and 856, the
+Mi-8 uses 182 and 225. `intercom` and `radio` combine the readings from
+both seats so the player may speak from either one.
 
 **This layer carries the raw values and decides nothing.** That is the same
 rule every other schema here follows, and it has a specific payoff for this
@@ -24,6 +18,7 @@ Games to change.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -46,8 +41,7 @@ INTERCOM_VALUE = 0.5
 
 @dataclass(frozen=True)
 class PttSample:
-    """One reading of arg 738 (pilot) plus arg 856 (operator), with the
-    dual-clock provenance every sample in this layer carries.
+    """One pair of trigger readings with simulation and receipt timestamps.
 
     `raw_operator` defaults to `0.0` so an old deployed `Export.lua` line
     (sent before Stage P-ICS, carrying no `"ptt_op"` key) still parses --
@@ -58,6 +52,7 @@ class PttSample:
     received_wall_clock_s: float
     raw: float
     raw_operator: float = 0.0
+    aircraft: Literal["Mi-24P", "Mi-8MT"] = "Mi-24P"
 
     @property
     def intercom(self) -> bool:
@@ -115,6 +110,10 @@ class PttSample:
             raise PttParseError(
                 f"field 't' must be a number, got {type(model_time).__name__}"
             )
+        try:
+            model_time = float(model_time)
+        except OverflowError as exc:
+            raise PttParseError("field 't' exceeds the supported range") from exc
 
         raw = data.get("ptt")
         if isinstance(raw, bool) or not isinstance(raw, (int, float)):
@@ -128,11 +127,21 @@ class PttSample:
                 f"field 'ptt_op' must be a number, got {type(raw_operator).__name__}"
             )
 
+        aircraft = data.get("ptt_aircraft", "Mi-24P")
+        if aircraft == "Mi-8MT":
+            if not math.isfinite(model_time) or not (
+                0 <= raw <= 1 and 0 <= raw_operator <= 1 and "ptt_op" in data
+            ):
+                raise PttParseError("invalid Mi-8 trigger observation")
+        elif aircraft != "Mi-24P":
+            raise PttParseError("unsupported PTT aircraft")
+
         return PttSample(
-            dcs_model_time_s=float(model_time),
+            dcs_model_time_s=model_time,
             received_wall_clock_s=received_wall_clock_s,
             raw=float(raw),
             raw_operator=float(raw_operator),
+            aircraft=aircraft,
         )
 
     @staticmethod

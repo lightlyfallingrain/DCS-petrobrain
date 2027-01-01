@@ -363,6 +363,7 @@ _SHARED = {
     "telemetry.send_ownship",
     "ptt_ics.push_ptt_state",
     "ptt_ics.push_spu8_state",
+    "ptt_ics.force_resend",
     "ptt_ics.on_mission_start_tick",
     "effectors.push_watched_args_state",
     "commands.poll_command_socket",
