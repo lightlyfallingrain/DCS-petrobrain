@@ -11161,3 +11161,46 @@ def test_mission_start_without_a_clock_fires_after_sim_time(tmp_path: Path) -> N
         poll_thread.join(timeout=5.0)
     assert not poll_thread.is_alive()
     assert aircraft_client.cockpit_switch_writes == [_MISSION_START_WRITE]
+
+
+def test_run_once_publishes_unit_sight_until_ground_or_mission_reset() -> None:
+    class SightFeeds(FakeConsoleAircraftClient):
+        def get_unit_velocity_latest(self) -> dict[str, Any]:
+            return {
+                "dcs_model_time_s": self._world_objects["dcs_model_time_s"],
+                "received_wall_clock_s": 200.0,
+                "unit_ids": {"unit_1": 817},
+            }
+
+        def get_line_of_sight_latest(self) -> dict[str, Any]:
+            result = super().get_line_of_sight_latest()
+            assert result is not None
+            return {**result, "received_wall_clock_s": 200.0}
+
+    telemetry = _console_telemetry_dict()
+    feeds = SightFeeds(
+        telemetry,
+        {
+            "dcs_model_time_s": telemetry["dcs_model_time_s"],
+            "received_wall_clock_s": 200.0,
+            "objects": [_t72_world_object()],
+        },
+    )
+    runner = ConsolePerceptionRunner(
+        aircraft_client=feeds, last_mission_start_receipt=199.0
+    )  # type: ignore[arg-type]
+    with sqlite3.connect(":memory:") as conn:
+        runner.sources = _build_sources(feeds, "Syria", conn, emit_mode="on_change")
+        runner.run_once()
+        assert runner.player_unit_sight().visible == {817}
+
+        telemetry["altitude_agl_m"] = 0.0
+        runner.run_once()
+        assert not runner.player_unit_sight().visible
+        assert not runner.player_unit_sight().detected
+
+        telemetry["altitude_agl_m"] = 500.0
+        runner.run_once()
+        assert runner.player_unit_sight().visible == {817}
+        runner.reset_for_new_mission()
+        assert not runner.player_unit_sight().visible

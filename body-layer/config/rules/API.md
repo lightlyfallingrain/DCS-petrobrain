@@ -7,7 +7,7 @@ Square brackets indicate optional arguments. Pass `nil` to skip an optional argu
 - **Action result** means a Lua table with `ok = true` and any fields listed for the call. A failed action normally ends the handler and speaks the refusal. Invalid argument types, counts or ranges cause an action file error.
 - **Line result** means an action result with `count` (integer) and one string per readback line at keys `"1"`, `"2"`, and so on. Use `say(r[tostring(i)])` to speak each line. A result can contain refusal wording.
 
-[Registration](#registration) · [Speech helpers](#speech-helpers) · [Parameters](#parameters) · [Effectors](#effectors) · [Coordinates](#coordinates) · [Marks and waypoints](#marks-and-waypoints) · [Flight](#flight) · [Crew](#crew) · [Scans and reports](#scans-and-reports) · [Targeting and tasks](#targeting-and-tasks) · [Wingmen](#wingmen)
+[Registration](#registration) · [Speech helpers](#speech-helpers) · [Parameters](#parameters) · [Unit sight](#unit-sight) · [Effectors](#effectors) · [Coordinates](#coordinates) · [Marks and waypoints](#marks-and-waypoints) · [Flight](#flight) · [Crew](#crew) · [Scans and reports](#scans-and-reports) · [Targeting and tasks](#targeting-and-tasks) · [Wingmen](#wingmen)
 
 ## Registration
 
@@ -191,6 +191,20 @@ These readers use mission unit IDs. Export telemetry uses a separate runtime obj
 Reads the current pedal margin gate.
 
 **Returns** A boolean indicating whether the right pedal has stayed at or below its margin while Petrovich is outside an active climb. Defaults to `false` before the first reading.
+
+## Unit sight
+
+Use a DCS mission unit ID (`Unit:getID()`) from a firing record or the flight roster. `param.player_unit_id()` and `param.wingbrain_unit_ids()` return IDs in this namespace. Each query returns a Lua boolean for Petrovich in crew rules or the individual actor in a scoped wingman rule. A wingman rule without a living scoped actor returns `false`.
+
+### `can_see_unit(unitDcsId)`
+
+Returns `true` when the actor's cockpit mask admits the direction and a current DCS terrain and building line-of-sight result is clear. A unit can pass this check before the actor detects it. Petrovich uses the LOS feed's sampled wedge. Wingman coverage depends on the available independent ray budget.
+
+### `is_detected(unitDcsId)`
+
+Returns `true` when the actor's current perception has acquired the unit. This reading updates at the actor's perception cadence. A retained contact can outlast detection. `is_deteceted(unitDcsId)` is an alias.
+
+Both queries return `false` for invalid IDs, unknown units, or unavailable, stale or ambiguous evidence. Reading them uses the latest published results. The mission unit ID feed requires the updated mission telemetry Hook and aircraft collector.
 
 ## Effectors
 

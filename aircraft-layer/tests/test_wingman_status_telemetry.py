@@ -54,6 +54,8 @@ local function pose(pitch, bank)
 end
 byName["Two:|"].getPosition = pose(-0.2, 0.4)
 byName["Three"].getPosition = pose(0.3, -0.5)
+byName["Two:|"].getID = function() return 2 ^ 53 - 1 end
+byName["Three"].getID = function() return 33 end
 make("Four", nil, {{count = 1, desc = {typeName = "Shell"}}})
 make("Five", 0.5, nil)
 make("Human", 0.2, {}, "Pilot")
@@ -98,18 +100,28 @@ def test_lua_telemetry_companion_preserves_status_and_velocity() -> None:
     cache = UnitVelocityCache()
     receiver = UnitVelocityReceiver(cache)
     raw, _, groups = frame[end:].partition(b";")
-    groups, _, attitude = groups.partition(b";")
+    groups, _, rest = groups.partition(b";")
+    attitude, _, ids = rest.partition(b";")
     envelope = {
         "payload": frame[:end].decode(),
         "bridge_call_ms": 1.0,
         "wingman_status": raw.decode(),
         "wingman_ammo_groups": groups.decode(),
         "wingman_attitude": attitude.decode(),
+        "unit_ids": ids.decode(),
     }
     receiver._handle_datagram(json.dumps(envelope).encode())
     snapshot = cache.latest()
     assert snapshot is not None
     assert snapshot.samples["Two:|"].life == 75
+    assert snapshot.to_dict()["unit_ids"] == {"Two:|": 2**53 - 1, "Three": 33}
+    receiver._handle_datagram(
+        json.dumps({**envelope, "unit_ids": "41|1\n42|1\n43|2\n43|3\n44|4"}).encode()
+    )
+    deduplicated = cache.latest()
+    assert deduplicated is not None
+    assert deduplicated.to_dict()["unit_ids"] == {"D": 4}
+
     parsed = snapshot.to_dict()["wingman_attitude"]
     assert parsed["sequence"] == 7
     assert set(parsed["wingmen"]) == {"Two:|", "Three"}
@@ -188,3 +200,46 @@ def test_lua_telemetry_companion_preserves_status_and_velocity() -> None:
         assert degraded is not None
         assert degraded.samples == snapshot.samples
         assert "wingman_status" not in degraded.to_dict()
+
+
+@pytest.mark.parametrize("large", (False, True))
+def test_lua_hook_drops_the_unit_id_map_before_existing_companions(large: bool) -> None:
+    lua = shutil.which("lua5.1") or shutil.which("luajit")
+    if lua is None:
+        pytest.skip("Lua interpreter unavailable")
+    script = r"""
+local callbacks
+package.preload.socket = function()
+    return {udp = function()
+        return {sendto = function(_, payload) io.write(payload); return true end}
+    end}
+end
+package.preload.DCS = function()
+    return {setUserCallbacks = function(value) callbacks = value end,
+        getRealTime = function() return 0 end}
+end
+loadfile = function()
+    return function()
+        return {encode = function(_, row)
+            assert(row.wingman_status == "7" and row.wingman_attitude == "7|A")
+            if LARGE and row.unit_ids then return string.rep("x", 65508) end
+            return row.unit_ids or "legacy fields only"
+        end}
+    end
+end
+log = {write = function() end}
+net = {dostring_in = function()
+    return "6|1|0.0|" .. "7;7;7|A;41|99", true
+end}
+dofile(HOOK)
+callbacks.onSimulationStart()
+callbacks.onSimulationFrame()
+"""
+    output = subprocess.run(
+        [lua, "-"],
+        input=f"HOOK = {json.dumps(str(_HOOK))}\nLARGE = {str(large).lower()}\n{script}",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert output == ("legacy fields only" if large else "41|99")

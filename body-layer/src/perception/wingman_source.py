@@ -283,6 +283,9 @@ def _within_sight_regard(direction: BodyRelativeDirection) -> bool:
     )
 
 
+_Detection = tuple[int, tuple[str | None, str, bool | None]]
+
+
 @dataclass(frozen=True)
 class _VisualDraw:
     ownship: OwnshipState
@@ -293,6 +296,7 @@ class _VisualDraw:
     bearing_deg: float
     look: _Look
     independent: bool = False
+    mission_unit_id: int | None = None
 
 
 class WingmanPerception:
@@ -302,6 +306,8 @@ class WingmanPerception:
         self._rng = rng if rng is not None else random.Random()
         # Reported altitude must not perturb detection or optic-follow-up draws.
         self._altitude_rng = random.Random()
+        self._detected: dict[int, _Detection] = {}
+        self._detection_observer: tuple[int, int | None] | None = None
         self._last_scan: float | None = None
         self._scan_slot = 0
         self._sweep_step = 0
@@ -349,6 +355,33 @@ class WingmanPerception:
         ]
         return matching[0] if len(matching) == 1 else None
 
+    def retain_current_detections(
+        self,
+        candidates: tuple[WorldObjectCandidate, ...],
+        mission_ids: dict[int, int],
+        *,
+        observer: tuple[int, int | None] | None,
+    ) -> frozenset[int]:
+        if observer is None:
+            self._detected.clear()
+            return frozenset()
+        self._bind_detection_observer(observer)
+        if not self._detected:
+            return frozenset()
+        self._detected = {
+            key: row
+            for candidate in candidates
+            if (row := self._detected.get(key := candidate.object_id)) is not None
+            and row == (mission_ids.get(key), _candidate_identity(candidate))
+        }
+        return frozenset(row[0] for row in self._detected.values())
+
+    def _bind_detection_observer(self, observer: tuple[int, int | None]) -> None:
+        if observer != self._detection_observer:
+            self._detection_observer = observer
+            self._detected.clear()
+            self._deferred.clear()
+
     def invalidate_lead_sightings(self) -> None:
         """Break continuity after loss of the observer's current world sample."""
         self._aircraft.clear()
@@ -372,6 +405,7 @@ class WingmanPerception:
         flares: tuple[ModeledFlare, ...] = (),
         point_sightline: PointSightlineGate | None = None,
         flare_visibility_m: float | None = None,
+        mission_ids: dict[int, int] | None = None,
     ) -> list[Observation]:
         if not all(
             map(
@@ -387,11 +421,16 @@ class WingmanPerception:
                 ),
             )
         ):
+            self._detected.clear()
             self.invalidate_lead_sightings()
             return []
+        self._bind_detection_observer(
+            (own_object_id, mission_ids.get(own_object_id) if mission_ids else None)
+        )
         observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
         observations: list[Observation] = []
         released: set[int] = set()
+        detections: dict[int, _Detection] = {}
         if self._deferred or self._aircraft:
             current = {candidate.object_id: candidate for candidate in candidates}
             self._aircraft = {
@@ -414,6 +453,8 @@ class WingmanPerception:
                     or gate is None
                     or _candidate_identity(candidate)
                     != _candidate_identity(draw.candidate)
+                    or draw.mission_unit_id
+                    != (mission_ids.get(object_id) if mission_ids else None)
                     or (
                         draw.independent
                         and (
@@ -442,7 +483,7 @@ class WingmanPerception:
                 if verdict is not Sightline.WAITING:
                     del self._deferred[object_id]
                 if verdict is Sightline.CLEAR:
-                    self._record_draw(draw, observations, bool(lead_ids))
+                    self._record_draw(draw, observations, bool(lead_ids), detections)
                     released.add(object_id)
                 elif verdict is Sightline.BLOCKED:
                     self._aircraft.pop(object_id, None)
@@ -452,10 +493,12 @@ class WingmanPerception:
             else ownship.t_sim - self._last_scan
         )
         if elapsed < SCAN_INTERVAL_S:
+            self._detected.update(detections)
             self._observe_flares(
                 ownship, own_object_id, flares, point_sightline, flare_visibility_m
             )
             return observations
+        self._detected = detections
         self._last_scan = ownship.t_sim
         exposure = min(elapsed, MAX_SCAN_ELAPSED_S)
         mask = wingbrain_mask_for(ownship.aircraft_type or "")
@@ -541,19 +584,29 @@ class WingmanPerception:
                     bearing,
                     look,
                     independent,
+                    mission_ids.get(candidate.object_id) if mission_ids else None,
                 )
                 if verdict is Sightline.WAITING:
                     self._deferred[candidate.object_id] = draw
                     self._last_ray_candidate = candidate.object_id
                 else:
-                    self._record_draw(draw, observations, bool(lead_ids))
+                    self._record_draw(draw, observations, bool(lead_ids), detections)
             elif verdict is Sightline.BLOCKED:
                 self._aircraft.pop(candidate.object_id, None)
         return observations
 
     def _record_draw(
-        self, draw: _VisualDraw, observations: list[Observation], track_aircraft: bool
+        self,
+        draw: _VisualDraw,
+        observations: list[Observation],
+        track_aircraft: bool,
+        detections: dict[int, _Detection],
     ) -> None:
+        if draw.mission_unit_id is not None:
+            detections[draw.candidate.object_id] = (
+                draw.mission_unit_id,
+                _candidate_identity(draw.candidate),
+            )
         observation = self._estimate(draw)
         # Affiliated player visibility is only used for formation recovery.
         if draw.candidate.is_ownship is not True:

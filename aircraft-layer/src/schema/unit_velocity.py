@@ -42,6 +42,10 @@ An empty ammo list means known empty. The companion shares the snapshot's
 timestamps and is decoded independently of velocity. The Hook omits a
 companion larger than 8192 bytes or one that would overflow the UDP datagram.
 
+The optional `unit_ids` companion carries `<hex UTF-8 unit name>|<mission ID>`
+rows separated by newlines. It shares the snapshot timestamps and is omitted
+first if the envelope would overflow the UDP datagram.
+
 The optional `wingman_ammo_groups` companion uses the same row framing with
 unused fuel fields and matches the same mission and weapon count. Older peers
 continue to use the unchanged named ammunition counts.
@@ -72,6 +76,7 @@ schema can raise past without breaking `from_wire`'s single-pass parse."""
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -211,6 +216,37 @@ def _parse_wingman_attitude(
     return int(sequence), wingmen
 
 
+def _parse_unit_ids(raw: object) -> dict[str, int]:
+    if not isinstance(raw, str) or not 0 < len(raw) <= 32768:
+        return {}
+    rows: list[tuple[str, int]] = []
+    for row in raw.split("\n"):
+        encoded_name, sep, raw_id = row.partition("|")
+        if not (
+            sep
+            and encoded_name
+            and 0 < len(raw_id) <= 16
+            and raw_id.isascii()
+            and raw_id.isdecimal()
+        ):
+            return {}
+        try:
+            name = bytes.fromhex(encoded_name).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return {}
+        unit_id = int(raw_id)
+        if not name or not 0 < unit_id < 2**53:
+            return {}
+        rows.append((name, unit_id))
+    names = Counter(name for name, _ in rows)
+    ids = Counter(unit_id for _, unit_id in rows)
+    return {
+        name: unit_id
+        for name, unit_id in rows
+        if names[name] == 1 and ids[unit_id] == 1
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class UnitVelocitySnapshot:
     """All unit velocities from one mission-scripting poll, plus that poll's
@@ -225,6 +261,7 @@ class UnitVelocitySnapshot:
     samples: dict[str, UnitVelocitySample]
     wingman_status: tuple[int, dict[str, WingmanStatus]] | None = None
     wingman_attitude: tuple[int, dict[str, tuple[float, float]]] | None = None
+    unit_ids: dict[str, int] | None = None
 
     @staticmethod
     def from_wire(
@@ -235,6 +272,7 @@ class UnitVelocitySnapshot:
         wingman_status: object = None,
         wingman_ammo_groups: object = None,
         wingman_attitude: object = None,
+        unit_ids: object = None,
     ) -> UnitVelocitySnapshot:
         """Parse one `"<unit_count>|<dcs_model_time_s>|<entries>"` compact
         string (module docstring) into a typed snapshot. `entries` may be
@@ -286,6 +324,7 @@ class UnitVelocitySnapshot:
             samples=samples,
             wingman_status=status,
             wingman_attitude=_parse_wingman_attitude(wingman_attitude),
+            unit_ids=_parse_unit_ids(unit_ids) or None,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -299,6 +338,8 @@ class UnitVelocitySnapshot:
             },
         }
 
+        if self.unit_ids is not None:
+            data["unit_ids"] = self.unit_ids
         if self.wingman_status is not None:
             sequence, wingmen = self.wingman_status
             data["wingman_status"] = {

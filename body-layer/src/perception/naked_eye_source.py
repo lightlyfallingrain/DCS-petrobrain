@@ -227,7 +227,7 @@ from perception.association import (
     filter_player_bubble,
 )
 from perception.clustering import Cluster, ClusterCandidate, cluster_candidates
-from perception.cockpit_mask import STATION_CO_PILOT
+from perception.cockpit_mask import STATION_CO_PILOT, mask_for
 from perception.detection_trace import (
     DetectionTrace,
     DetectionTraceCollector,
@@ -273,6 +273,14 @@ from perception.source import (
     OwnshipState,
     PositionUncertainty,
     RelativeDirection,
+)
+from perception.unit_sight import (
+    UnitAssociationHistory,
+    UnitSight,
+    current_sample,
+    follows_cutover,
+    mission_ids_by_object,
+    within_mask,
 )
 from perception.visibility import LiveLosCoverage, VisibilityResult, check_visibility
 
@@ -585,6 +593,9 @@ class NakedEyePerceptionSource:
     #: point 5); unused under `emit_mode="on_change"`. Same `object_id ->
     #: last-seen t_sim` shape and eviction rule as `_previously_seen_at`.
     _acquired_at: dict[int, float] = field(default_factory=dict, init=False, repr=False)
+    _acquisition_unit_ids: dict[int, int] = field(
+        default_factory=dict, init=False, repr=False
+    )
     #: Object-permanence correlation state (module docstring point 6) --
     #: deliberately a third, independent piece of state from
     #: `_previously_seen_at`/`_acquired_at` above: never cleared,
@@ -593,6 +604,12 @@ class NakedEyePerceptionSource:
         default_factory=dict, init=False, repr=False
     )
     _observation_count: int = field(default=0, init=False, repr=False)
+
+    mission_receipt: float | None = None
+    unit_sight: UnitSight = field(default_factory=UnitSight, init=False)
+    _unit_associations: UnitAssociationHistory = field(
+        default_factory=UnitAssociationHistory, init=False, repr=False
+    )
 
     def reset_for_new_mission(self) -> None:
         """Clear this source's own dedup/acquisition/counter state on a
@@ -618,8 +635,12 @@ class NakedEyePerceptionSource:
         evaluations into one end-of-run summary line that no longer
         corresponds to any single log file. A fresh `LiveLosCoverage()` per
         mission is what makes the counter match what it is logged beside."""
+        self.mission_receipt = None
+        self.unit_sight = UnitSight()
         self._previously_seen_at.clear()
         self._acquired_at.clear()
+        self._acquisition_unit_ids.clear()
+        self._unit_associations.reset()
         self._object_id_to_last_observation_id.clear()
         self._observation_count = 0
         self.live_los_coverage = LiveLosCoverage()
@@ -637,6 +658,7 @@ class NakedEyePerceptionSource:
         )
 
     def poll(self, now_sim: float, ownship_state: OwnshipState) -> list[Observation]:
+        self.unit_sight = UnitSight()
         if (
             self.suppressed_until_sim is not None
             and now_sim < self.suppressed_until_sim
@@ -655,6 +677,7 @@ class NakedEyePerceptionSource:
             # middle_list_text (see that module's poll() docstring).
             self._previously_seen_at = {}
             self._acquired_at = {}
+            self._acquisition_unit_ids.clear()
             return []
 
         raw_objects = world_objects.get("objects", [])
@@ -723,6 +746,30 @@ class NakedEyePerceptionSource:
                 raw_objects, world_objects.get("dcs_model_time_s"), line_of_sight
             )
         )
+        mission_ids = mission_ids_by_object(
+            world_objects,
+            unit_velocity,
+            self.mission_receipt,
+            now_sim,
+            LOS_MAX_AGE_S,
+            MOTION_VELOCITY_MAX_SKEW_S,
+        )
+        live_sight = current_sample(
+            line_of_sight, self.mission_receipt, now_sim, LOS_MAX_AGE_S
+        )
+        current_los = line_of_sight if live_sight else None
+        for key, cutover in self._unit_associations.cutovers(
+            world_objects,
+            unit_velocity,
+            mission_ids,
+            now_sim,
+            LOS_MAX_AGE_S,
+            los_sample=current_los,
+        ).items():
+            if not follows_cutover(world_objects, cutover) or not follows_cutover(
+                current_los, cutover
+            ):
+                los_by_object_id.pop(key, None)
         # `[[BL-B67]]` -- our own in-flight ATGM/rocket, dropped before
         # `filter_ownship`/clustering ever see it (own missiles must not
         # become contacts). Cheap and unconditional:
@@ -916,10 +963,46 @@ class NakedEyePerceptionSource:
             UNAIDED_OPTIC.presence_range_mult,
         )
 
+        # A recycled export key must compete for acquisition as a new unit.
+        for key, unit_id in mission_ids.items():
+            previous = self._acquisition_unit_ids.get(key)
+            if unit_id != previous:
+                self._previously_seen_at.pop(key, None)
+                self._acquired_at.pop(key, None)
+                if previous is not None:
+                    self._object_id_to_last_observation_id.pop(key, None)
         if self.emit_mode == "every_poll":
             to_emit = self._acquire_every_poll(now_sim, clusters, currently_visible_ids)
+            known = self._acquired_at
         else:
             to_emit = self._acquire_on_change(now_sim, clusters, currently_visible_ids)
+            known = self._previously_seen_at
+
+        self._acquisition_unit_ids = {
+            key: unit_id
+            for key, unit_id in self._acquisition_unit_ids.items()
+            if key in known
+        }
+        self._acquisition_unit_ids.update(
+            (key, unit_id) for key, unit_id in mission_ids.items() if key in known
+        )
+        if mission_ids and live_sight:
+            mask = mask_for(self.station)
+            self.unit_sight = UnitSight(
+                visible=frozenset(
+                    mission_ids[candidate.object_id]
+                    for candidate in all_candidates
+                    if candidate.object_id in mission_ids
+                    and candidate.live_los_clear
+                    and within_mask(ownship_state, candidate, mask)
+                ),
+                detected=frozenset(
+                    mission_ids[key]
+                    for key in currently_visible_ids
+                    if key in mission_ids
+                    and mission_ids[key] == self._acquisition_unit_ids.get(key)
+                ),
+            )
 
         # One more per-candidate verdict carried alongside motion into the cluster-level fold,
         # same shape/timing as `motion_by_object_id` above.

@@ -202,7 +202,17 @@ local function wingmanStatus()
     return table.concat(records, "\n") .. ";" .. table.concat(grouped, "\n")
         .. ";" .. (#attitudes > 1 and table.concat(attitudes, "\n") or "")
 end
-local parts = {}
+local parts, ids = {}, {}
+local idBytes = 0
+local function collectId(obj, name)
+    if idBytes > 32768 then return end
+    local ok, id = pcall(function() return obj:getID() end)
+    if ok and type(id) == "number" and id > 0 and id < 2 ^ 53 and id % 1 == 0 then
+        local row = hex(name) .. "|" .. string.format("%.0f", id)
+        idBytes = idBytes + #row + 1
+        ids[#ids + 1] = row
+    end
+end
 local count = 0
 for _, coa in pairs({coalition.side.NEUTRAL, coalition.side.RED, coalition.side.BLUE}) do
     for _, grp in ipairs(coalition.getGroups(coa) or {}) do
@@ -210,10 +220,15 @@ for _, coa in pairs({coalition.side.NEUTRAL, coalition.side.RED, coalition.side.
             if unit and unit:isExist() then
                 local ok, v = pcall(function() return unit:getVelocity() end)
                 if ok and v ~= nil then
+                    local name = unit:getName()
+                    collectId(unit, name)
                     count = count + 1
-                    parts[#parts + 1] = unit:getName() .. ":" .. tostring(v.x)
+                    parts[#parts + 1] = name .. ":" .. tostring(v.x)
                         .. ":" .. tostring(v.y) .. ":" .. tostring(v.z)
                         .. ":" .. lifeFields(unit)
+                else
+                    local nameOk, name = pcall(function() return unit:getName() end)
+                    if nameOk and type(name) == "string" then collectId(unit, name) end
                 end
             end
         end
@@ -221,14 +236,17 @@ for _, coa in pairs({coalition.side.NEUTRAL, coalition.side.RED, coalition.side.
     for _, obj in ipairs(coalition.getStaticObjects(coa) or {}) do
         if obj and obj:isExist() then
             count = count + 1
-            parts[#parts + 1] = obj:getName() .. ":0:0:0:" .. lifeFields(obj)
+            local name = obj:getName()
+            collectId(obj, name)
+            parts[#parts + 1] = name .. ":0:0:0:" .. lifeFields(obj)
         end
     end
 end
 -- A length prefix keeps the legacy payload independent of the optional companion.
 local velocity = tostring(count) .. "|" .. tostring(timer.getTime()) .. "|" .. table.concat(parts, ";")
 local ok, status = pcall(wingmanStatus)
-return tostring(#velocity) .. "|" .. velocity .. (ok and status or "")
+return tostring(#velocity) .. "|" .. velocity .. (ok and status ~= "" and status or ";;")
+    .. ";" .. (idBytes <= 32768 and table.concat(ids, "\n") or "")
 ]]
 
 local petrobrainMissionTelemetry = {}
@@ -261,6 +279,12 @@ local function sendPayload(payload, bridgeCallMs, status)
     local attitudeSplit = groups:find(";", 1, true)
     if attitudeSplit then
         local attitudeRows = groups:sub(attitudeSplit + 1)
+        local idSplit = attitudeRows:find(";", 1, true)
+        if idSplit then
+            local idRows = attitudeRows:sub(idSplit + 1)
+            if idRows ~= "" and #idRows <= 32768 then data.unit_ids = idRows end
+            attitudeRows = attitudeRows:sub(1, idSplit - 1)
+        end
         if attitudeRows ~= "" and #attitudeRows <= 8192 then
             data.wingman_attitude = attitudeRows
         end
@@ -271,6 +295,10 @@ local function sendPayload(payload, bridgeCallMs, status)
         if groups ~= "" and #groups <= 8192 then data.wingman_ammo_groups = groups end
     end
     local envelope = JSON:encode(data)
+    if #envelope > 65507 and data.unit_ids then
+        data.unit_ids = nil
+        envelope = JSON:encode(data)
+    end
     if #envelope > 65507 and data.wingman_attitude then
         data.wingman_attitude = nil
         envelope = JSON:encode(data)

@@ -45,6 +45,12 @@ from aircraft_client import AircraftLayerError
 from dcs_coords import dcs_to_wgs84
 from perception.association import WorldObjectCandidate
 from perception.motion import MOTION_VELOCITY_MAX_SKEW_S
+from perception.unit_sight import (
+    UnitAssociationHistory,
+    UnitSight,
+    follows_cutover,
+    mission_ids_by_object,
+)
 from perception.wingman_source import FOLLOW_UP_MAX_AGE_S
 from wingbrain.commands import (
     MAX_COORD_ABS_M,
@@ -131,6 +137,14 @@ def _world_sample_matches_clock(now_sim: float | None, world_time: float) -> boo
 class _PublishedFlight:
     rows: tuple[dict[str, object], ...] = ()
     members: tuple[Wingbrain, ...] = ()
+
+
+@dataclass(frozen=True)
+class _UnitSightSnapshot:
+    sequence: int | None
+    mission_receipt: float
+    t_sim: float
+    rows: tuple[tuple[Wingbrain, UnitSight], ...]
 
 
 @dataclass(frozen=True)
@@ -235,7 +249,7 @@ class WingbrainManager:
         self._command_lock = RLock()
         self._preset_lock = Lock()
         self._published = _PublishedFlight()
-        self._candidate_key: tuple[str, float] | None = None
+        self._candidate_key: tuple[str, float, float | None] | None = None
         self._candidates: tuple[WorldObjectCandidate, ...] = ()
         self._roster_started_at: float | None = None
         self.player_number: int | None = None
@@ -243,6 +257,8 @@ class WingbrainManager:
         self._rule_unit_ids: (
             tuple[int, int | None, tuple[tuple[int, int], ...]] | None
         ) = None
+        self._unit_sight: _UnitSightSnapshot | None = None
+        self._unit_associations = UnitAssociationHistory()
         self._warned_goal: dict[str, int] = {}
         self._triggers: list[tuple[str, int]] = []
 
@@ -486,6 +502,7 @@ class WingbrainManager:
             roster = self._feeds.get_flight_roster_latest()
         except AircraftLayerError:
             self._rule_unit_ids = None
+            self._unit_sight = None
             with self._command_lock:
                 self._formation_flight = None
                 self._pending_formation = None
@@ -569,8 +586,10 @@ class WingbrainManager:
         self._drain_commands(now_sim)
         if self._wingbrains:
             self._tick(now, now_sim)
-        elif self._sightlines is not None:
-            self._sightlines.reset()
+        else:
+            self._unit_sight = None
+            if self._sightlines is not None:
+                self._sightlines.reset()
         self._flush_formation()
         self._publish()
         if (
@@ -615,6 +634,8 @@ class WingbrainManager:
         self._unit_velocity_request_started_s = None
         self.player_number = None
         self._rule_unit_ids = None
+        self._unit_sight = None
+        self._unit_associations.reset()
         self._element = None
         self._four_ship = False
         with self._command_lock:
@@ -865,11 +886,39 @@ class WingbrainManager:
                 or (received_at is not None and received_at >= self._roster_started_at)
             )
         ):
-            key = (theatre, world_time)
+            key = (theatre, world_time, received_at)
             if self._candidate_key != key:
                 self._candidates = _decode_candidates(world_objects, theatre)
                 self._candidate_key = key
             candidates = self._candidates
+        receipt = self._mission_receipt
+        mission_ids = (
+            mission_ids_by_object(
+                world_objects,
+                unit_velocity,
+                receipt,
+                now_sim,
+                WORLD_SAMPLE_MAX_SKEW_S,
+                MOTION_VELOCITY_MAX_SKEW_S,
+            )
+            if candidates is not None and now_sim is not None
+            else {}
+        )
+        if candidates is not None and world_objects is not None and now_sim is not None:
+            cutovers = self._unit_associations.cutovers(
+                world_objects,
+                unit_velocity,
+                mission_ids,
+                now_sim,
+                WORLD_SAMPLE_MAX_SKEW_S,
+            )
+            if cutovers:
+                candidates = tuple(
+                    candidate
+                    for candidate in candidates
+                    if (cutover := cutovers.get(candidate.object_id)) is None
+                    or follows_cutover(world_objects, cutover)
+                )
         due = tuple(
             brain for brain in self._wingbrains.values() if now >= brain.next_tick_at
         )
@@ -887,6 +936,7 @@ class WingbrainManager:
                     self._roster_started_at,
                     self.wingbrains,
                     due,
+                    mission_ids=mission_ids,
                 )
             else:
                 sightlines.reset()
@@ -933,6 +983,7 @@ class WingbrainManager:
                         and assignment.lead_unit_id not in flight.slots.values()
                     ),
                     belief_time=now_sim if now_sim is not None else world_time,
+                    mission_ids=mission_ids,
                     sightline=partial(sightlines.check, brain)
                     if sightlines is not None
                     else None,
@@ -958,8 +1009,62 @@ class WingbrainManager:
         for brain in released:
             if brain not in due:
                 self._send(brain)
+        self._publish_unit_sight(candidates, mission_ids, now_sim, world_time, receipt)
         if sightlines is not None:
             sightlines.send()
+
+    def _publish_unit_sight(
+        self,
+        candidates: tuple[WorldObjectCandidate, ...] | None,
+        mission_ids: dict[int, int],
+        now_sim: float | None,
+        world_time: float | None,
+        receipt: float | None,
+    ) -> None:
+        targets = tuple(
+            candidate
+            for candidate in candidates or ()
+            if candidate.object_id in mission_ids
+        )
+        current_names = {
+            candidate.object_id: candidate.unit_name for candidate in candidates or ()
+        }
+        rows: list[tuple[Wingbrain, UnitSight]] = []
+        sightlines = self._sightlines
+        for brain in self._wingbrains.values():
+            pose = brain.rule_sight_pose
+            if (
+                pose is None
+                or now_sim is None
+                or brain.gone
+                or current_names.get(pose[0]) != brain.unit_name
+                or not _world_sample_matches_clock(now_sim, pose[1].t_sim)
+                or (
+                    brain.state is not None
+                    and brain.state.life is not None
+                    and brain.state.life <= 0
+                )
+            ):
+                brain.perception.retain_current_detections((), {}, observer=None)
+                continue
+            own_id, ownship, has_attitude = pose
+            detected = brain.perception.retain_current_detections(
+                targets, mission_ids, observer=(own_id, mission_ids.get(own_id))
+            )
+            visible = (
+                sightlines.rule_visible_units(brain, ownship, own_id, targets)
+                if sightlines is not None
+                and has_attitude
+                and self._attitude_for(brain.unit_name, world_time) is not None
+                else frozenset()
+            )
+            if visible or detected:
+                rows.append((brain, UnitSight(visible=visible, detected=detected)))
+        self._unit_sight = (
+            _UnitSightSnapshot(self._sequence, receipt, world_time, tuple(rows))
+            if receipt is not None and world_time is not None and rows
+            else None
+        )
 
     def _formation_idle(self, brain: Wingbrain) -> bool:
         recovery = self._recovery.get(brain)
@@ -1542,6 +1647,29 @@ class WingbrainManager:
             return next(
                 (brain for brain in flight.members if brain.number == number), None
             )
+
+    def rule_unit_sight(
+        self,
+        number: int,
+        sequence: int | None,
+        receipt: float | None,
+        now_sim: float | None,
+    ) -> UnitSight:
+        snapshot = self._unit_sight
+        if (
+            snapshot is None
+            or now_sim is None
+            or sequence != snapshot.sequence
+            or receipt != snapshot.mission_receipt
+            or not _world_sample_matches_clock(now_sim, snapshot.t_sim)
+        ):
+            return UnitSight()
+        brain = self._rule_contact_actor(number, sequence, receipt)
+        if brain is not None and not brain.gone:
+            return next(
+                (sight for actor, sight in snapshot.rows if actor is brain), UnitSight()
+            )
+        return UnitSight()
 
     def rule_contacts(
         self,
