@@ -42,6 +42,7 @@ import time
 from dataclasses import replace
 from typing import NamedTuple
 
+from collector.gazelle_ptt import GazelleState
 from schema import (
     AiPilotWheelState,
     FlightControlState,
@@ -61,6 +62,7 @@ from schema import (
     WorldObjectsSnapshot,
 )
 from schema.gather import GatherAnswer
+from schema.ptt import GazellePttSample, PttObservation
 from schema.roads_airbases import AirbasesAnswer, RoadsAnswer
 from schema.scenery import SceneryAnswer
 
@@ -135,21 +137,28 @@ class PetrovichWheelCache:
 
 
 class PttCache:
-    """The latest cockpit trigger pair for the current Export session."""
+    """The latest trigger for the current Export session."""
 
     def __init__(self) -> None:
         self._latest: PttSample | None = None
+        self.gazelle = GazelleState()
 
     def push(self, sample: PttSample) -> None:
-        """Record a newly-received sample as the current trigger state."""
+        self.gazelle.clear()
         self._latest = sample
+
+    def observe_gazelle(
+        self, aircraft: object, seat: object, profile: object, model_time: object
+    ) -> None:
+        if self.gazelle.observe(aircraft, seat, profile, model_time):
+            self._latest = None
 
     def clear(self) -> None:
         self._latest = None
+        self.gazelle.clear()
 
-    def latest(self) -> PttSample | None:
-        """Return the current trigger snapshot, or `None` while unavailable."""
-        return self._latest
+    def latest(self) -> PttObservation | None:
+        return self.gazelle.latest() or self._latest
 
 
 class Spu8GateState(NamedTuple):
@@ -193,10 +202,12 @@ class Spu8Cache:
 
 
 def intercom_gate_state(
-    trigger: PttSample | None, spu8_cache: Spu8Cache
+    trigger: PttObservation | None, spu8_cache: Spu8Cache
 ) -> Spu8GateState:
     """Resolve the current intercom path for both capture and playback."""
-    if trigger is not None and trigger.aircraft == "Mi-8MT":
+    if isinstance(trigger, GazellePttSample) or (
+        isinstance(trigger, PttSample) and trigger.aircraft == "Mi-8MT"
+    ):
         return Spu8GateState(gate_open=True, volume=1.0)
     return spu8_cache.gate_state()
 

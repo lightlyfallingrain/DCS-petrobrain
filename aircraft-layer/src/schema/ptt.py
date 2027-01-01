@@ -169,3 +169,34 @@ class PttSample:
             "radio": self.radio,
             "last_seat": self._last_seat(),
         }
+
+
+GAZELLE_TYPES = frozenset({"SA342M", "SA342L", "SA342Minigun"})
+
+
+@dataclass(frozen=True)
+class GazellePttSample:
+    """Independent saved joystick buttons in an observed Gazelle seat."""
+
+    dcs_model_time_s: float
+    received_wall_clock_s: float
+    seat: Literal[0, 1]
+    intercom: bool
+    radio: bool
+    capture_id: str
+
+    def to_api_dict(self) -> dict[str, Any]:
+        seat = "pilot" if self.seat == 0 else "operator"
+        return {
+            "t": self.dcs_model_time_s,
+            "received_wall_clock_s": self.received_wall_clock_s,
+            "raw": None,
+            "intercom": self.intercom,
+            "radio": self.radio,
+            "last_seat": seat if self.intercom or self.radio else None,
+            "seat": seat,
+            "capture_id": self.capture_id,
+        }
+
+
+PttObservation = PttSample | GazellePttSample

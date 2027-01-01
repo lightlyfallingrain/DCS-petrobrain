@@ -7919,7 +7919,14 @@ def _run_crew_text_poll_loop(
                             else None
                         ),
                         simulated_flight=(
-                            aircraft is not None and aircraft.type_name == "Mi-8MT"
+                            aircraft is not None
+                            and aircraft.type_name
+                            in (
+                                "Mi-8MT",
+                                "SA342M",
+                                "SA342L",
+                                "SA342Minigun",
+                            )
                         ),
                     )
                     if contact_radio is not None:

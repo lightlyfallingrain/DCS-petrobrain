@@ -71,7 +71,49 @@ local function read_triggers()
         device:get_argument_value(ARG_OPERATOR_PTT)
 end
 
-local function push_ptt_state(t)
+local GAZELLE_TYPES = { SA342M = true, SA342L = true, SA342Minigun = true }
+local GAZELLE_HEARTBEAT_S = 0.2
+local last_gazelle_seat = nil
+local last_gazelle_heartbeat = nil
+local saved_profile = nil
+
+local function push_gazelle_seat(t, aircraft_type, wall_time)
+    local current = safe_call(LoGetSelfData)
+    local seat = current and current.Name == aircraft_type
+        and safe_call(LoGetPlayerSeat) or nil
+    if seat ~= 0 and seat ~= 1 then
+        if last_gazelle_seat ~= nil then
+            last_gazelle_seat, last_gazelle_heartbeat = nil, nil
+            send_ptt('{"gazelle_seat":null}\n')
+        end
+        return
+    end
+
+    local now = wall_time()
+    if seat == last_gazelle_seat and now >= last_gazelle_heartbeat
+        and now - last_gazelle_heartbeat < GAZELLE_HEARTBEAT_S then
+        return
+    end
+    last_gazelle_seat, last_gazelle_heartbeat = seat, now
+    if saved_profile == nil then
+        local path = lfs.writedir():gsub("[/\\]+$", "")
+        local leaf = path:match("([^/\\]+)$")
+        -- Transmit a profile name only. The collector chooses the local root.
+        saved_profile = leaf and #leaf <= 52 and (
+            leaf:lower() == "dcs" or leaf:lower():match("^dcs%.[%w_-]+$")
+        ) and leaf or false
+    end
+    send_ptt(encode_json_line({
+        gazelle_seat = seat, gazelle_aircraft = aircraft_type,
+        saved_profile = saved_profile or nil, t = t,
+    }, { "gazelle_seat", "gazelle_aircraft", "saved_profile", "t" }))
+end
+
+local function push_ptt_state(t, aircraft_type, wall_time)
+    if client ~= nil and GAZELLE_TYPES[aircraft_type] then
+        push_gazelle_seat(t, aircraft_type, wall_time)
+        return
+    end
     if ARG_PILOT_PTT == nil then
         return -- this aircraft has no mapped cockpit trigger (BL-18)
     end
@@ -255,6 +297,7 @@ end
 -- that part) leaves the matching push off.
 local function force_resend()
     last_ptt_sent, last_ptt_op_sent = nil, nil
+    last_gazelle_seat, last_gazelle_heartbeat = nil, nil
     last_spu8_net1_sent, last_spu8_ics_power_sent, last_spu8_vol_sent = nil, nil, nil
 end
 

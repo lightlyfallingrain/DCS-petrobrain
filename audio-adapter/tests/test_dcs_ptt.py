@@ -29,6 +29,7 @@ class _State:
     def __init__(self) -> None:
         self.payload: object = None
         self.status = 200
+        self.reads = 0
 
 
 def _make_handler(state: _State) -> type[BaseHTTPRequestHandler]:
@@ -38,6 +39,7 @@ def _make_handler(state: _State) -> type[BaseHTTPRequestHandler]:
                 self.send_response(404)
                 self.end_headers()
                 return
+            state.reads += 1
             body = json.dumps(state.payload).encode("utf-8")
             self.send_response(state.status)
             self.send_header("Content-Type", "application/json")
@@ -218,3 +220,106 @@ def test_an_unreachable_collector_raises_rather_than_reading_released() -> None:
     ptt = DcsPTT("http://127.0.0.1:1", timeout_s=0.5)
     with pytest.raises(PTTError):
         ptt.is_down()
+
+
+def _gazelle(capture_id: str, channel: str | None = None) -> dict[str, object]:
+    return {
+        "capture_id": capture_id,
+        "intercom": channel == "ics",
+        "radio": channel == "radio",
+    }
+
+
+@pytest.mark.parametrize(
+    "interruption",
+    [None, _gazelle("new"), _gazelle("new", "radio"), _gazelle("old", "radio")],
+    ids=["no-seat", "focus-loss", "new-seat-already-held", "switch-between-polls"],
+)
+def test_gazelle_interruption_discards_whole_clip_and_next_call_routes(
+    collector: tuple[str, _State], interruption: dict[str, object] | None
+) -> None:
+    from test_capture_loop import FakeRecorder, FakeSink
+
+    from audio_capture import ClipGate
+    from capture_loop import CaptureLoop
+
+    url, state = collector
+    ptt = DcsPTT(url)
+    recorder, sink = FakeRecorder(), FakeSink()
+    tails: list[float] = []
+    loop = CaptureLoop(
+        ptt=ptt,
+        recorder=recorder,
+        gate=ClipGate(),
+        sink=sink,
+        sleep=tails.append,
+        channel_of=ptt.take_channel,
+        discard_if=ptt.take_interruption,
+        release_is_current=ptt.release_is_current,
+    )
+    state.payload = _gazelle("old", "ics")
+    assert loop.tick()[0].kind == "press"
+    state.payload = interruption
+    assert loop.tick()[0].kind == "dropped"
+    assert recorder.stops == 1 and not loop.recording and not tails and not sink.sent
+    assert loop.tick() == []
+
+    state.payload = _gazelle("new")
+    assert loop.tick() == []
+    state.payload = _gazelle("new", "radio")
+    assert loop.tick()[0].kind == "press"
+    state.payload = _gazelle("new")
+    assert loop.tick()[0].kind == "sent"
+    assert sink.channels == ["radio"]
+
+
+@pytest.mark.parametrize(
+    ("pressed", "released", "during_tail", "expected", "reads"),
+    [
+        (_gazelle("old", "radio"), _gazelle("old"), None, None, 2),
+        (_gazelle("old", "radio"), _gazelle("old"), _gazelle("new"), None, 2),
+        (_gazelle("old", "ics"), _gazelle("old"), _gazelle("new", "radio"), None, 2),
+        (_gazelle("old", "radio"), _gazelle("old"), _gazelle("old"), "radio", 2),
+        (_radio(), _released(), _intercom(), "radio", 1),
+    ],
+    ids=["seat-loss", "continuity-change", "next-press", "latched-channel", "legacy"],
+)
+def test_release_tail_rechecks_gazelle_continuity_without_repolling_legacy(
+    collector: tuple[str, _State],
+    pressed: dict[str, object],
+    released: dict[str, object],
+    during_tail: dict[str, object] | None,
+    expected: str | None,
+    reads: int,
+) -> None:
+    from test_capture_loop import FakeRecorder, FakeSink
+
+    from audio_capture import ClipGate
+    from capture_loop import CaptureLoop
+
+    url, state = collector
+    recorder, sink = FakeRecorder(), FakeSink()
+    ptt = DcsPTT(url)
+
+    def tail(_seconds: float) -> None:
+        assert recorder.stops == 0
+        state.payload = during_tail
+
+    loop = CaptureLoop(
+        ptt=ptt,
+        recorder=recorder,
+        gate=ClipGate(),
+        sink=sink,
+        sleep=tail,
+        channel_of=ptt.take_channel,
+        discard_if=ptt.take_interruption,
+        release_is_current=ptt.release_is_current,
+    )
+    state.payload = pressed
+    assert loop.tick()[0].kind == "press"
+    state.payload = released
+    before = state.reads
+    event = loop.tick()[0]
+    assert event.kind == ("sent" if expected else "dropped")
+    assert sink.channels == ([expected] if expected else [])
+    assert state.reads - before == reads

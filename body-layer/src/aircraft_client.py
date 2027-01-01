@@ -462,11 +462,12 @@ class AircraftLayerClient:
         return result
 
     def get_simulated_flight_frequency_hz(self) -> int | None:
-        """Read the Mi-8's software flight channel on the radio worker."""
+        """Read the software flight channel on the radio worker."""
         state = self._get_json("/radio/state")
         transmit = state.get("transmit") if isinstance(state, dict) else None
-        if not isinstance(transmit, dict) or transmit.get("radio") != (
-            "Mi-8MT simulated flight"
+        if not isinstance(transmit, dict) or transmit.get("radio") not in (
+            "Mi-8MT simulated flight",
+            "SA342 simulated flight",
         ):
             return None
         hz = transmit.get("frequency_hz")

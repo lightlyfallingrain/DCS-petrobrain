@@ -134,7 +134,7 @@ class RadioWorker:
             if waiting_for_frequency and not self._waiting_for_frequency:
                 logger.warning(
                     "wingman radio waiting for %s",
-                    "Mi-8 simulated flight channel"
+                    "simulated flight channel"
                     if simulated_flight
                     else "mission R-863 channel 0 frequency",
                 )
@@ -404,7 +404,7 @@ class RadioWorker:
         try:
             hz = read()
         except AircraftLayerError:
-            logger.debug("could not read Mi-8 simulated flight channel", exc_info=True)
+            logger.debug("could not read simulated flight channel", exc_info=True)
             return
         with self._condition:
             if self._still_current(roster):
