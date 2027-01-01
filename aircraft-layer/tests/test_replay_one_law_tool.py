@@ -327,6 +327,42 @@ def test_flown_seat_uses_the_aircrafts_own_affine_not_a_bare_sign() -> None:
     assert float(rows[0].split()[k]) == pytest.approx(out_c)
 
 
+@pytest.mark.parametrize(
+    ("gauges", "raises"),
+    [
+        ({"tq": 60.0, "tq_lamp": 0.0}, True),
+        ({"tq": 60.0, "tq_lamp": 1.0}, False),
+        ({}, False),
+    ],
+)
+def test_the_gazelles_own_gauges_reach_the_law(
+    gauges: dict[str, float], raises: bool
+) -> None:
+    """The Gazelle's rotor, engine and torque come from the trace's own percentages: the raw
+    arguments 42, 40 and 41 are other instruments there (here: a stopped rotor). Sinking under a
+    level goal, the law raises the collective -- not with the lamp lit, nor without a gauge."""
+    if tool._lua_executable() is None:
+        pytest.skip("no Lua interpreter on PATH")
+    rows: list[tool.Record] = []
+    for i in range(50):
+        row: tool.Record = {
+            "t": i / 26.0, "pitch": -1.0, "bank": 0.0, "psi": 10.0, "m_ias": 130.0 / 3.6,
+            "m_tas": 130.0 / 3.6, "vec_u": -3.0, "m_agl": 300.0, "m_alt": 400.0,
+            "qb": 0.0, "pb": 0.0, "rb": 0.0, "a_f": 0.0, "a_r": 0.0, "a_u": 0.0,
+            "ball": 0.0, "aoss": 0.0, "au_y": 1.0, "aoa": -1.0,
+            "rot42": 0.0, "eng40": 0.0, "eng41": 0.0, "rpm": 99.0, "eng": 100.0,
+            "a74": 0.05, "a71": -0.1, "a104": 0.4, "a266": 0.0, **gauges,
+        }  # fmt: skip
+        rows.append(row)
+    steps = tool.run_law(rows, "SA342")
+    assert len(steps) > 30
+    assert all(s.handback is None for s in steps)
+    last = steps[-1]
+    assert last.cockpit == pytest.approx((-0.05, -0.1, -0.2, 0.0), abs=1e-4)
+    assert last.cmd[2] is not None and last.cockpit[2] is not None
+    assert (last.cmd[2] > last.cockpit[2] + 1e-4) is raises, last
+
+
 def test_movements_follow_the_stickpace_run_definition() -> None:
     """Two movements: 0.1 up over 0.5 s, then 0.02 down over 0.1 s; a still stretch between."""
     xs = [0.0] * 10

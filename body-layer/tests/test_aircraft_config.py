@@ -194,7 +194,7 @@ def test_every_mode1_aircraft_has_its_own_limits() -> None:
         for name in known_aircraft_types()
         if load_aircraft_config(name).has(EQUIPMENT_FLIGHT_MODE1)
     }
-    assert {"Mi-24P", "Mi-8MT"} <= flown
+    assert {"Mi-24P", "Mi-8MT", "SA342"} <= flown
     for table_name, table in tables.items():
         assert flown <= set(table), table_name
 

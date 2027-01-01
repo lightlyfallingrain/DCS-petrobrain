@@ -117,7 +117,8 @@ MAX_IAS_KMH_BY_TYPE: Final[dict[str, float]] = tuning.table(
     # (`step_references`, `init_at_take`), so a goal commanded above it,
     # or a speed already flown above it at the take, is pulled back the
     # same way.
-    {"Mi-24P": 280.0, "Mi-8MT": 220.0},
+    # "SA342": just above the fastest trim flown (177).
+    {"Mi-24P": 280.0, "Mi-8MT": 220.0, "SA342": 180.0},
     lo=100.0,
     hi=500.0,
     status="judgement",
@@ -146,7 +147,7 @@ MAX_TURN_BANK_DEG: Final[float] = tuning.real(
 #: degree bank in normal turns") -- a flown choice, not a measurement.
 MAX_TURN_BANK_DEG_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.MAX_TURN_BANK_DEG_BY_TYPE",
-    {"Mi-24P": 20.0, "Mi-8MT": 22.0},
+    {"Mi-24P": 20.0, "Mi-8MT": 22.0, "SA342": 20.0},
     lo=5.0,
     hi=45.0,
     status="judgement",
@@ -280,7 +281,9 @@ RETREATING_BLADE_STALL_IAS_KMH_BY_TYPE: Final[dict[str, float]] = tuning.table(
     # "Mi-8MT": the manual gives no separate stall figure -- plan.md's
     # Limits table carries it at the top-speed bound itself (250),
     # stage 2f review point 5.
-    {"Mi-24P": 335.0, "Mi-8MT": 250.0},
+    # "SA342": keeps the law's own line (20 km/h under it) 10 km/h above
+    # the top speed; not flown.
+    {"Mi-24P": 335.0, "Mi-8MT": 250.0, "SA342": 210.0},
     lo=100.0,
     hi=400.0,
     status="derived",
@@ -315,7 +318,8 @@ VRS_MAX_DESCENT_MPS_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.VRS_MAX_DESCENT_MPS_BY_TYPE",
     # "Mi-8MT": U4's own number ("1.5 m/s in the hover rising to 3 m/s
     # at 50 km/h"), stage 2f review point 5.
-    {"Mi-24P": 4.0, "Mi-8MT": 3.0},
+    # "SA342": the Mi-8's, unmeasured.
+    {"Mi-24P": 4.0, "Mi-8MT": 3.0, "SA342": 3.0},
     lo=1.0,
     hi=10.0,
     status="agreed-guess",
@@ -339,7 +343,7 @@ VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE: Final[dict[str, float]] = tuning.table(
     "belief.flight_control.VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE",
     # "Mi-8MT": U4's own number, the hover end of the same ramp as
     # `VRS_MAX_DESCENT_MPS_BY_TYPE` above.
-    {"Mi-24P": 2.0, "Mi-8MT": 1.5},
+    {"Mi-24P": 2.0, "Mi-8MT": 1.5, "SA342": 1.5},
     lo=0.5,
     hi=10.0,
     status="agreed-guess",

@@ -564,7 +564,8 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     value sits inside the key's bounds (so `reset` returns to a value the aid would accept).
 
     Checked against the Mi-8MT's own profile, not the Mi-24P's -- it carries every pre-existing
-    key too, so this still covers both aircraft."""
+    key too, so this still covers both aircraft -- and the torque line's two against the
+    Gazelle's, the only aircraft with them."""
     lua = _lua_executable()
     if lua is None:
         pytest.skip("no Lua interpreter on PATH")
@@ -592,12 +593,13 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # added the torque line's two, which neither Mi has (the debug API refuses an absent key).
     torque_keys = {"tq_zero_pct", "k_tq"}
     assert torque_keys <= {name for name, _, _ in keys}
-    keys = [key for key in keys if key[0] not in torque_keys]
-    assert len(keys) == 44
+    assert len(keys) == 44 + len(torque_keys)
     script = f"""
-local P = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES["Mi-8MT"].one_law
+local PROFILES = dofile({str(_PETROBRAIN_DIR / "flight_profile.lua")!r}).PROFILES
+local P, GAZELLE = PROFILES["Mi-8MT"].one_law, PROFILES["SA342"].one_law
 for _, name in ipairs({{ {", ".join(repr(k[0]) for k in keys)} }}) do
-    io.write(name, " ", tostring(P[name]), "\\n")
+    local of = (name == "tq_zero_pct" or name == "k_tq") and GAZELLE or P
+    io.write(name, " ", tostring(of[name]), "\\n")
 end
 """
     result = subprocess.run(
