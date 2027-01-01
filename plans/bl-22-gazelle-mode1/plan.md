@@ -1,130 +1,134 @@
 # BL-22 stage 3: Mode 1 for the Gazelle (plan)
 
 DCS World video game add-on: the simulated SA342 Gazelle; no real hardware. Inputs: `alignment.md`,
-`notes.md`, `implementation.md`, `review.md`. Architect, on `8ca694946`.
+`notes.md`, `implementation.md`, `review.md`. Architect, on `f38942484`.
 
 ## Goal
 
 Petrovich flies the Gazelle, PA off, from the hover to 150 km/h. Mi-24P and Mi-8 fly
 bit-identically. Out of scope: E9, seats, engine failure.
 
-**This increment:** the start out of the hover as the user flies it (`notes.md`): nose about -10°
-at first, -15 to -20° from about 25 km/h, both eased by the torque limit; smoothness elsewhere kept.
+**This increment:** a new speed order during the brisk start is obeyed visibly and at once.
 
 ## Built (details: `implementation.md`, the code)
 
-One `"SA342"` profile, gains, config directory and limits for the three types; rotor and turbine
-tables; the torque line on the gauge (`tq_zero_pct` 93.5, `k_tq` 0.03) with the lamp as backstop; PA
-off at the take and on at every hand-back, in Lua; the control mapping; first values; the tool's
-`--gazelle` watch. Flown from 150 km/h to the hover, smooth (user).
+- One `"SA342"` profile, gains, config directory and limits for the three types; rotor and turbine
+  tables; the torque line on the gauge (93.5 %) with the lamp as backstop; PA off at the take and on
+  at every hand-back, in Lua; the control mapping; the tool's `--gazelle` watch. Flown from 150 km/h
+  to the hover, smooth (user).
+- **Start out of the hover** (`speed_row`, `flight_law_one.lua`): while the plan gains, its forward
+  bound is `hover_out_accel_mps2` 1.7 (nose -10°) up to 30 km/h of plan speed, `run_out_accel_mps2`
+  3.0 (-17°) from 40 to 90, fading to the routine pace by 130 (`run_out_kmh`). Torque short: the
+  existing lift sharing gives up speed, the nose rises. Bench: 100 km/h in 16 s, torque 91.8 %,
+  no hunting. Not flown.
+- **`lead_speed_mps` 4.0: agreed.** He trails the plan by `speed_trail_s` x its acceleration = 3.0
+  m/s, and the clock starts waiting at `lead_wait_from` 0.8 x the lead: 2.4 m/s at the carried 3.0,
+  3.2 at 4.0. Rule: lead at least trail x run value / 0.8, so a run value of 3.5 needs 4.4. It adds
+  at most 2 km/h to the run-on below.
 
-## Design: the start out of the hover
+## Design: a new speed order during the start
 
-**Why it is slow.** `speed_row` (`flight_law_one.lua:1624`) bounds the speed plan's acceleration.
-The profile has no `hover_out_accel_mps2`, so at the hover the bound is the carried top-level
-`speed_accel_cap_mps2` 1.4 x the schedule's 0.3 = 0.42 m/s². Trace: 0.55 m/s² asked, nose -4°,
-`ol_lim` "torque" then "pace", sharing never active, 50 s to 100 km/h.
+**Finding.** Bench: "speed 0" at 47 km/h, he still reaches 87 km/h and rises 2.8 m. Two parts:
 
-**Values alone do not do it.** The existing start value is highest at the hover and fades by λ to the
-routine pace at 80 km/h: the opposite of the technique.
-
-**Addition** (about 15 lines in `speed_row`, none in `flight_control.lua`): optional
-`one_law.run_out_accel_mps2` and `one_law.run_out_kmh = { k1, k2, k3, k4 }`. With both, while
-`gaining`, at any λ, the forward bound is `max(routine, shape)`, shape read at the **plan's own
-speed** (`nx.ref_spd.x`; nothing measured, so nothing to hunt on): `hover_out_accel_mps2` up to k1,
-linear to `run_out_accel_mps2` at k2, held to k3, linear to 0 at k4. Jerk and snap keep today's rule.
-Without `run_out_accel_mps2` today's branch runs untouched (Mi-8; the Mi-24P has neither). The
-speed-up for control keeps precedence. `run_out_accel_mps2 = { 1.0, 3.5 }` joins `ONE_LAW_KEYS`, so
-both levels are set in flight.
-
-| Value | Set | Derivation |
+| Part | km/h | Cause |
 |---|---|---|
-| `hover_out_accel_mps2` | 1.7 | g x tan 10° (user). Power: about 90 % at 10 km/h, 3.5 % under the line |
-| `run_out_accel_mps2` | 3.0 | g x tan 17°, middle of -15 to -20; 3° left to the -20° nose limit for the speed correction |
-| k1, k2 | 30, 40 | Plan speed; it leads the aircraft by about 6 km/h (`speed_trail_s` x 1.7), so about 25 flown (user). The step builds at 0.85 m/s³, under the jerk's 1.0 and the 6 °/s nose rate |
-| k3, k4 | 90, 130 | Power for 3.0 m/s² reaches the line near 100 km/h; the shape meets the routine pace near 120 |
+| He trails the plan | 11 | by design: the plan is at 58 when he is at 47, and he ends on the plan |
+| The plan eases off | 25 to 29 | from 3.0 m/s² at the jerk of 1.0 x the schedule, 0.8 m/s³ at 50 km/h: 4.5 s |
 
-Power estimate (rough): 1 % torque is about 2.15 W/kg (climb of 5 m/s at 150 km/h: 76 against 53 %);
-need = flown trim + a x v / 2.15 + the tilt's share. 3.0 m/s² gives 92 % at 30 km/h, 84 at 40 to 60,
-91 at 90, 94 at 100; at 20 km/h it would be 93, hence k1. Expected: 0 to 100 km/h in about 17 s.
-Speed-ups starting under 130 km/h become brisker too; slowing is untouched.
+The nose does start up within a second, at 4.6 °/s; what the player sees is the speed still rising
+for 5 s. Floor of any fix: the nose is never asked faster than 6 °/s, changing by 8 °/s²
+(`nose_rate_max_deg_s`, `nose_accel_max_deg_s2`, the smoothness the user praised); at those, from -17°,
+he gains at least 20 km/h.
 
-**Torque eases the nose (existing).** `share_lift` takes a lift shortage from the wanted
-accelerations; a speed change gives fully, a held height less the further it is off its goal. Lift available
-falls continuously to the measured load as the gauge nears 93.5 %, so the nose rises in proportion:
-the user's "nose a bit higher". For these accelerations it starts 1 to 3 % under the line. The plan's
-clock waits when he trails by 3 m/s (`lead_speed_mps`), so nothing winds up. A hover that needs 94 %
-still does not start (`implementation.md`): unchanged.
+**Change** (about 6 lines in `step_references`, `flight_law_one.lua:2407`, where "the plan's rate
+points away from its goal" already stops the clock's wait): optional `one_law.speed_turn_jerk_mps3`.
+While that condition holds, the speed row's jerk is at least this value and its snap at least 1.37 x
+it. Once the plan's rate has crossed zero the ordinary row returns. Without the key nothing changes
+(Mi-24P, Mi-8). It joins `ONE_LAW_KEYS`, `{ 1.0, 3.0 }`.
 
-**Nose back up (existing).** The plan brakes by its own stop distance: from 3.0 m/s² it starts easing
-about 40 km/h before the goal, at 0.7 m/s³, the nose rising about 4 °/s. Small goals never reach the
-run value. A goal in a turn or climb shares lift by the same table; each gives in proportion.
+- **Value 2.0 m/s³:** the plan is level in 1.9 s and gains 13 km/h, ending near 71. That is
+  quicker than the nose's own bounds, so the nose comes up at its ordinary 6 °/s and 8 °/s², no
+  faster than any manoeuvre today, and closes on the wanted nose by `k_att`, without overshoot.
+- **Expected, "speed 0" at 47 km/h:** nose rising within 0.5 s, through -10° after 1.5 s, level
+  after 3.5 to 4 s; peak 72 to 75 km/h (25 above, was 40); height within 3 m.
+- **Less is not cheap:** a nose rate of 9 °/s would save 4 km/h more and touches every manoeuvre.
+  Not proposed.
+- **After the peak** he slows at the routine pace, 0.4 to 0.5 m/s² there: about 50 s to the hover.
+  That is the "quicker speed changes" value below, not this change, and is what the player will
+  notice next.
 
-**Pedals.** Flown: 0.50 at the hover, peak 0.57 at 27 km/h and 77 % torque. At 93.5 % there:
-16 % more is 0.36 of command x `rho_d` 0.25 to 0.3 = about 0.68. Under the 0.78 flown; the stop itself
-is unverified. The pedal line protects only against the seeded 1.0: read the stop on the ground first.
+**Related cases, same condition, same change:**
 
-**Near the ground (existing).** The floor in force is the lower of the floor limit and an AGL goal;
-10 % under it the floor's need takes the lift and speed gives. Ground ahead bounds the speed goal and
-asks the climb. Not covered: obstacles; the rotor tip is 1.5 m lower at -17°.
+- "Speed 60" at 50 km/h: the plan (61) is above the goal; he peaks near 75 and comes back to 60.
+- "Hover": a speed goal of 0; as "speed 0".
+- Ground ahead bounding the goal under the plan: as above, and slowing for ground keeps its own pace.
+- The tool's trip asks the speed flown, which is 11 km/h under the plan: the nose rises at once, the
+  torque falls with it, he peaks about 25 km/h above and returns. Keep the trip as it is.
+- Normal flight: only an order that reverses a speed change still building is affected ("speed 150",
+  then "speed 100" before he is there). Holds, turns, climbs and single speed changes are untouched.
 
-**Limits for the test** (`flight_test.py`, orchestrator): nose trip stays 25° (law limit 20,
-hand-back 30). The 90 % slow trip would stop this: use 94.5 % and the lamp at every speed. Add height
-5 m under the goal. A trip commands the speed flown, at least 60 km/h: "100" is what is being flown.
+**Mi-8: same fault, milder, not changed.** Its start (2.2 m/s², same jerk rule) runs on by about
+25 km/h after a stop order; its bench accepts that. Mi-24P has no brisk start.
 
-**Secondary, values alone, each flown before shipped:**
+**Balloon.** The nose rises 17° while the collective is high; the height loop brought 2.8 m at
+4.6 °/s. At 6 °/s expect no less. Up is the safe side; bound 3 m on the bench. If it is more, lower
+the value: nothing else is added.
+
+## Secondary, values alone, each flown before shipped
 
 - Turn bank 30: `flight_control.py:150` 20 to 30, regenerated `defaults.toml`; tool's bank trip 38.
-  Break stays 30, hand-back 45. Missing: any turn above 20°, its torque and height hold.
-- Quicker speed changes, both ways: the Mi-8's 2.4 (top level and `one_law`) and
-  `perf_slow_accel_mps2` 3.0. Missing: a 10° flare (balloon, rotor speed with the collective
-  falling, pedals), and the pitch effect under 100 km/h (true value up to 1.5 x the shipped).
-  `one_law__speed_accel_cap_mps2` is live, so step it in flight first.
+  Missing: any turn above 20°.
+- Quicker speed changes, both ways: the Mi-8's 2.4 (top level and `one_law`), `perf_slow_accel_mps2`
+  3.0. Missing: a 10° flare (balloon, rotor speed, pedals). `one_law__speed_accel_cap_mps2` is live.
 
 ## Stages
 
-1. to 3. Mechanism, values, slow flight: done.
-4. The start: mechanism with identity check (one commit); values and bench (one commit); tool limits.
-5. Flight, then the secondary values.
+1. to 4. Mechanism, values, slow flight, the start: done.
+5. Flight (below).
+6. The order during the start: mechanism with identity check; value and bench. Then the secondary values.
 
 ## Verification
 
-- **Identity:** `lua_recorder.py` against `8ca694946`, Mi-24P and Mi-8: 0 differing. Flight control
+- **Identity:** `lua_recorder.py` against `f38942484`, Mi-24P and Mi-8: 0 differing. Flight control
   tests only; full suites once the flight model is finished (user).
-- **Bench** (`test_sa342_bench_lua.py`, toy with the flown torque by speed, lag 0.05 and 0.2 s, cells
-  0.7 to 1.5), gross faults only:
-  - 0 to 100, hover at 86 %: nose -8 to -12° until 25 km/h flown, -15 to -20° by 45; at 97 km/h
-    within 22 s; overshoot under 3 km/h; height within 2 m; torque at most 94.5 %, lamp dark.
-  - Hover at 90, 92, 93 %: nose higher, settled (ripple under 1° and 1 % torque); 100 reached.
-  - 0 to 20 and 0 to 40: nose above -12°; "speed 0" at 50 km/h ends it without 2 m of climb.
-  - Goal in a hover turn, in a 20° turn at 60 km/h, in a 5 m/s climb: no hand-back, torque as above.
-  - AGL goal 10 m: never under 9 m.
-  - 100 to 150 and every slowing case: nose and time reported against today's.
-- **Flight** (500 m AGL, PA off, new tool limits):
+- **Flight** (500 m AGL, PA off):
   1. Ground: full right pedal, read argument 266.
   2. Hover to 100 with `run_out_accel_mps2` 2.2, then 3.0: nose, torque, height, pedals.
-  3. Hover to 40; hover to 100 with "speed 0" at 50.
-  4. The goal in a hover turn and in a climb.
-  5. 50 m, then 15 m AGL over flat ground (U10).
-  6. Secondary values, stepped.
+  3. Hover to 40; the goal in a hover turn and in a climb.
+  4. 50 m, then 15 m AGL over flat ground (U10).
+  5. Secondary values, stepped.
+- **The flight measures for stage 6:**
+  - Hover to 100 with "speed 0" at 50, and "speed 60" at 50, as built: peak speed, time to the peak,
+    height gain, nose rate reached. Does the bench's 87 km/h and 2.8 m hold?
+  - How far he trails the plan in the run (`ol_ref_spd` less `ol_vm`) and whether the clock waits
+    (`ol_wait_spd`).
+  - Collective, torque and rotor speed while the nose rises.
+  - Does the nose follow 6 °/s from -17° (the pitch effect under 100 km/h is unverified)?
+  - The user's words on how the stop looks.
+- **Bench, stage 6** (`test_a_stop_during_the_start`, cells 0.7 to 1.5): "speed 0" at 47 km/h peaks
+  under 77 km/h, height within 3 m, nose rate at most 6.5 °/s, no nose overshoot over 1°; "speed 60"
+  at 50 ends at 60; a ground bound; 150-then-100 at 120 km/h reported against today's; every other
+  case unchanged.
 
 ## Risks
 
-- **Power estimate rough:** one climb and five trims. The sharing covers the error; if nose and
-  collective hunt at the line, lower `run_out_accel_mps2` in flight.
-- Lift available reads high at the hover (trace: 11 % against about 7 % at the line), so sharing
-  starts late and the collective's raise is slow there: a brief sag is possible. The bench bounds it.
+- **The power estimate is rough** and the start is unflown: if nose and collective hunt at the
+  line, lower `run_out_accel_mps2` in flight.
+- Stage 6 leans on the nose bounds to shape the motion, not the plan: the bench toy may flatter it.
+- The run-on stays about 25 km/h: near obstacles he still cannot stop short.
 - Pedal stop, loaded weight and the pitch effect under 100 km/h unverified.
 - A failed PA restore is silent: only the PA lamp shows it.
 
 ## Decisions Requiring User Input
 
-**Answered** (U1 to U6, U8); U7, U9, U10 run on their defaults:
+**Answered** (U1 to U6, U8); U7, U9 to U11 run on their defaults:
 
 - **U1** to **U5**, as in `notes.md`: variant, PA, torque lamp, cautious first profile, order.
 - **U6.** One model for all three variants: *"Use the model developed now for all three."*
 - **U7. Default, asked at merge:** the profile stays on the branch until the flight model is finished.
 - **U8.** *"PA on immediately at hand back, always"*: also after an abnormal hand-back.
-- **U9. How long is the low nose held, and is -10° at the hover a target?** Default: -10° is the
-  target even with torque to spare; -17° until the plan eases toward the goal, fading from 90 km/h.
-- **U10. The brisk start at any height?** Default: yes, no height rule; flown at 500, 50, then 15 m.
+- **U9.** Default: -10° at the hover is a target; -17° until the plan eases, fading from 90 km/h.
+- **U10.** Default: the brisk start at any height; flown at 500, 50, then 15 m.
+- **U11. How quickly must he stop a start?** Default: nose up at once at the ordinary 6 °/s, speed
+  peaking within 4 s about 25 km/h above, then the routine slowing. Shorter needs a faster nose
+  everywhere.
