@@ -58,6 +58,7 @@ from rules.loader import (
 )
 from rules.sandbox import RuleBudgetExceeded, RuleRuntimeError, RuleSandbox
 from rules.sandbox import RuleUnable as RuleUnable  # noqa: PLC0414
+from wingbrain.recovery_message import COCKPIT_RECOVERY_TRIGGER
 from wingbrain.triggers import WINGMAN_TRIGGER_NAMES
 
 logger = logging.getLogger(__name__)
@@ -154,7 +155,7 @@ FIRING_EVENTS_TRIGGER: Final = "firing-events"
 TRIGGER_NAMES: Final[frozenset[str]] = (
     frozenset(t.value for t in EffectorTrigger)
     | WINGMAN_TRIGGER_NAMES
-    | {FIRING_EVENTS_TRIGGER}
+    | {FIRING_EVENTS_TRIGGER, COCKPIT_RECOVERY_TRIGGER}
 )
 
 

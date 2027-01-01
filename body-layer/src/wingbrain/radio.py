@@ -41,6 +41,7 @@ from wingbrain.radio_client import (
     RadioContactCall,
     RadioMarkCall,
     RadioReception,
+    RadioRecoveryCall,
     member_id,
 )
 from wingbrain.radio_replies import (
@@ -310,6 +311,8 @@ class WingmanRadio:
         self._scope_guard = scope_guard
 
     def receive(self, call: RadioReception) -> bool:
+        if isinstance(call, RadioRecoveryCall):
+            return False  # Dispatched with checked recovery authority on the crew poll.
         if isinstance(call, RadioMarkCall):
             if self._receive_mark is not None:
                 self._receive_mark(call)

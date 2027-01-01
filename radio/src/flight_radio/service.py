@@ -29,6 +29,7 @@ Transmission = TypedDict(
         "frequency_hz": int | None,
         "correlation_id": NotRequired[str],
         "sender_host": NotRequired[str],
+        "wingman_recovery_cockpit_heard": NotRequired[bool],
     },
 )
 
@@ -185,6 +186,16 @@ class Radio:
         cockpit = sender in {"player", "petrovich"}
         with self._routing() as player:
             frequency_hz = player.transmit_hz if cockpit else None
+            if (
+                cockpit
+                and data.get("kind") == "wingman_recovery"
+                and expected_frequency_hz is not None
+                and (
+                    frequency_hz is None
+                    or abs(frequency_hz - expected_frequency_hz) > MATCH_HZ
+                )
+            ):
+                frequency_hz = None
             if recall:
                 replay = self._latest_recall(frequency_hz, data, host)
                 if replay is None:
@@ -257,6 +268,24 @@ class Radio:
                 row["sender_host"] = host
             if sender == "petrovich" and correlation_id is not None:
                 row["correlation_id"] = correlation_id
+            player_hears = (
+                sender != "player"
+                and frequency_hz is not None
+                and player.receive_hz is not None
+                and abs(player.receive_hz - frequency_hz) <= MATCH_HZ
+            )
+            # A request to flight lead can be received even if no wingmen share
+            # this frequency. Only the transmitting flight can see its receipt.
+            if (
+                player_hears
+                and host is not None
+                and host in self._members
+                and not cockpit
+                and data.get("kind") == "wingman_recovery"
+                and data.get("cockpit") is True
+            ):
+                row["wingman_recovery_cockpit_heard"] = True
+                audiences.setdefault(host, [])
             recipients = [
                 member for matches in audiences.values() for member in matches
             ]
@@ -267,12 +296,6 @@ class Radio:
             except OSError:
                 logger.exception("radio stdout write failed")
 
-            player_hears = (
-                sender != "player"
-                and frequency_hz is not None
-                and player.receive_hz is not None
-                and abs(player.receive_hz - frequency_hz) <= MATCH_HZ
-            )
             if self._transmission_log is not None:
                 audit = json.dumps({**row, "recipients": audiences}, ensure_ascii=True)
                 try:
@@ -304,7 +327,21 @@ class Radio:
                 "epoch": self._epoch,
                 "seq": self._seq,
                 "transmissions": [
-                    {**row, "recipients": audiences[host]}
+                    {
+                        **(
+                            row
+                            if (
+                                "wingman_recovery_cockpit_heard" not in row
+                                or row.get("sender_host") == host
+                            )
+                            else {
+                                key: value
+                                for key, value in row.items()
+                                if key != "wingman_recovery_cockpit_heard"
+                            }
+                        ),
+                        "recipients": audiences[host],
+                    }
                     for row, audiences in self._ring
                     if row["seq"] > after and host in audiences
                 ],

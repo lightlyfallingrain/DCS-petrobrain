@@ -306,6 +306,10 @@ class ActionContext:
         Callable[[str, dict[str, object], frozenset[int] | None], dict[str, object]]
         | None
     ) = None
+    wingman_recovery_state: Callable[[int | None], dict[str, object]] | None = None
+    wingman_recovery_action: (
+        Callable[[int | None, str, int | None], dict[str, object]] | None
+    ) = None
     wingman_flight: Callable[[int], dict[str, int | float] | None] = lambda _: None
     flight_unit_ids: Callable[[], tuple[int | None, tuple[tuple[int, int], ...]]] = (
         lambda: (None, ())
@@ -2242,10 +2246,41 @@ _SPEED = _optional_int("speed_kmh", 0, 2000)
 _ALTITUDE = _optional_int("altitude_m", 0, 20_000)
 _REF = ActionParam(name="ref", kind="str", optional=True)
 
+
 #: WB-3 wingman flight control. Every parameter is optional so a rule
 #: passes only what it wants changed (`nil` for a gap); `wingman` is the
 #: flight number, left out for every wingman.
+def _recovery_state(ctx: ActionContext, _args: dict[str, object]) -> dict[str, object]:
+    scope = ctx.wingman_scope
+    if scope.lost or scope.recipients is not None or ctx.wingman_recovery_state is None:
+        return {}
+    return ctx.wingman_recovery_state(scope.number)
+
+
+def _recovery_action(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    scope = ctx.wingman_scope
+    if (
+        scope.lost
+        or scope.recipients is not None
+        or ctx.wingman_recovery_action is None
+    ):
+        return {"ok": False}
+    action, episode = args["action"], args["episode"]
+    assert isinstance(action, str)
+    assert episode is None or type(episode) is int
+    return ctx.wingman_recovery_action(scope.number, action, episode)
+
+
 WINGMAN_ACTIONS: tuple[Action, ...] = (
+    Action(name="recovery_state", params=(), invoke=_recovery_state),
+    Action(
+        name="recovery",
+        params=(
+            ActionParam(name="action", kind="str"),
+            _optional_int("episode", 1, 2**53 - 1),
+        ),
+        invoke=_recovery_action,
+    ),
     _wingman_action(
         "set_target",
         *_TARGET_FILTER_PARAMS[:-1],

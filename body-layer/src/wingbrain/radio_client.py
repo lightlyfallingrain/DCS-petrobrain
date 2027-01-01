@@ -15,6 +15,7 @@ from uuid import uuid4
 from perception.radio_report import TargetReport
 from wingbrain.commands import WingmanCommandError, parse_command
 from wingbrain.radio_mark import MarkReport
+from wingbrain.recovery_message import RECOVERY_KIND, RecoveryMessage
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,17 @@ class RadioMarkCall:
     correlation_id: str
 
 
-RadioReception = RadioCommand | RadioContactCall | RadioMarkCall
+@dataclass(frozen=True)
+class RadioRecoveryCall:
+    message: RecoveryMessage
+    sender: str
+    recipients: frozenset[int]
+    transmission: tuple[str, int]
+    frequency_hz: int
+    cockpit_heard: bool = False
+
+
+RadioReception = RadioCommand | RadioContactCall | RadioMarkCall | RadioRecoveryCall
 
 
 @dataclass(frozen=True)
@@ -333,6 +344,41 @@ class RadioClient:
                 or type(frequency_hz) is not int
                 or frequency_hz <= 0
             ):
+                continue
+            if data.get("kind") == RECOVERY_KIND:
+                message = RecoveryMessage.from_wire(data, sender)
+                if (
+                    message is None
+                    or row_seq > seq
+                    or not self._consume_command(
+                        epoch, row_seq, sender, frequency_hz, speech, data
+                    )
+                ):
+                    continue
+                cockpit_heard = (
+                    message.cockpit
+                    and peer is not None
+                    and row.get("wingman_recovery_cockpit_heard") is True
+                )
+                addressed = frozenset(
+                    n
+                    for n, _ in members
+                    if n != peer
+                    and member_id(n) in recipients
+                    and message.recipient in (n, "flight")
+                    and not message.cockpit
+                )
+                if addressed or cockpit_heard:
+                    commands.append(
+                        RadioRecoveryCall(
+                            message,
+                            sender,
+                            addressed,
+                            (epoch, row_seq),
+                            frequency_hz,
+                            cockpit_heard,
+                        )
+                    )
                 continue
             if sender != "player" and "command" not in data:
                 if sender != "petrovich":

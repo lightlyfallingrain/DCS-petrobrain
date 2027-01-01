@@ -1070,6 +1070,21 @@ Hovers or circles at the specified point or current position.
 
 **Returns** An action result.
 
+### Formation recovery over radio
+
+Use “rendezvous mark N”, “rendezvous waypoint N”, or “rejoin here” with an
+individual callsign or the flight. Rendezvous and recall transmit a position
+resolved at the sender. A receiving Wingbrain must acquire visual before
+joining. An aircraft that missed the call continues its own assignment.
+
+`wingman.recovery_state()` reads the current wingman’s recovery episode.
+`wingman.recovery(action [, episode])` lets the rule act on that episode.
+Use `search`, `request`, `flare`, `fallback`, `handoff`, and `flare_cue`
+from wingman triggers. `receive` and `respond` require the currently
+dispatched radio receipt. A cockpit `cockpit-recovery-request` trigger can
+call `respond` for the aircraft Petrovich is aboard. All actions return
+whether the requested operation was accepted.
+
 ### `wingman.hold_position([wingman])`
 
 Circles a temporary steering waypoint at each addressed wingman's current
