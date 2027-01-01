@@ -590,9 +590,15 @@ def test_every_one_law_key_names_a_profile_number_inside_its_bounds() -> None:
     # `lift_short_test`). BL-B162 took out the six stage switches. BL-21 stage 3 added 15
     # move-and-hold cyclic keys (Mi-8-only) and later removed them again, the owner having
     # chosen the continuous law for the Mi-8, and added `hover_out_accel_mps2` (Mi-8-only). BL-22
-    # added the torque line's two and `run_out_accel_mps2`, which neither Mi has (the debug API
-    # refuses an absent key).
-    gazelle_keys = {"tq_zero_pct", "k_tq", "run_out_accel_mps2"}
+    # added the torque line's two and the start's and the slowing's own, which neither Mi has (the
+    # debug API refuses an absent key).
+    gazelle_keys = {
+        "tq_zero_pct",
+        "k_tq",
+        "run_out_accel_mps2",
+        "slow_run_accel_mps2",
+        "slow_end_accel_mps2",
+    }
     assert gazelle_keys <= {name for name, _, _ in keys}
     assert len(keys) == 44 + len(gazelle_keys)
     script = f"""

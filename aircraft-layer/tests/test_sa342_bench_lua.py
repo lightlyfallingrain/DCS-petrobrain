@@ -330,14 +330,14 @@ NEED_D = {{ {{ 0.0, 0.49 }}, {{ 20.0, 0.55 }}, {{ 27.0, 0.57 }}, {{ 40.0, 0.51 }
     {{ 100.0, 0.10 }}, {{ 120.0, 0.02 }}, {{ 150.0, -0.05 }} }}
 NEED_C = {{ {{ 0.0, 0.50 }}, {{ 10.0, 0.51 }}, {{ 20.0, 0.34 }}, {{ 30.0, 0.19 }}, {{ 40.0, -0.02 }},
     {{ 60.0, -0.14 }}, {{ 80.0, -0.20 }}, {{ 120.0, -0.20 }}, {{ 150.0, -0.14 }} }}
--- The slow plant; `slow` overrides its yaw numbers and wind. `accel_c` is 1 % of torque per 2.15
--- W/kg, off a climb; the flown start out of the hover agrees within 2 %. The pedal's effect is the probe's,
--- the fin's from its pedal at 25 deg of slip either way (0.002 per deg).
+-- The slow plant; `slow` overrides its yaw numbers and wind. `accel_c`,
+-- `brake_c` and the lift a climb costs are off the flown start, slowing and climb of the brisk
+-- flight; no flare in the rotor speed. The pedal's effect is the probe's, the fin's from its pedal at 25 deg of slip either way (0.002 per deg).
 function slowly(v_kmh, slow)
-    local o = gazelle(v_kmh, {{ h_m = 500.0 }})
+    local o = gazelle(v_kmh, {{ h_m = 500.0, lift_per_vs = 0.42 }})
     o.c = nil
     o.slow = {{ stop = 1.0, n_d = 30.0, n_r = 0.6, kap = 0.28, n_b = 0.15, learnt = false,
-        need_d = NEED_D, need_c = NEED_C, accel_c = 0.0103 }}
+        need_d = NEED_D, need_c = NEED_C, accel_c = 0.0125, brake_c = 0.0055 }}
     for k, v in pairs(slow or {{}}) do o.slow[k] = v end
     return o
 end
@@ -409,6 +409,17 @@ function start_watch(p, out)
     elseif math.abs(p.theta - out.ext) > 1.0 then
         out.ext, out.dir, out.turns = p.theta, -out.dir, out.turns + 1
     end
+end
+-- `watch` of a slowing: the highest nose, the lowest speed over the ground along it, the lowest
+-- collective (share of its travel), the highest rotor speed, the fastest nose, and the last time
+-- he was over 3 km/h, from the order at 1 s.
+function slow_watch(p, out)
+    local v = T.ground_speeds(p) * 3.6
+    out.nose_hi, out.v_min = math.max(out.nose_hi or -99.0, p.theta), math.min(out.v_min or 999.0, v)
+    out.c_min = math.min(out.c_min or 1.0, (p.ck.c + 1.0) / 2.0)
+    out.rpm_hi = math.max(out.rpm_hi or 0.0, p.rpm)
+    out.nose_rate = math.max(out.nose_rate or 0.0, math.abs(p.theta_dot or 0.0))
+    if v > 3.0 then out.t_stop = p.t - 1.0 end
 end
 -- A hover that needs `tq` % of torque: more collective up to 40 km/h.
 function hover_at(tq, lag_s)
@@ -786,9 +797,137 @@ def test_the_start_at_10_metres_keeps_the_height(cells: float) -> None:
     assert res["t97"] < 20.0, res
 
 
+# ---- Slowing down, the mirror of the start.
+
+
+def _slow(
+    cells: float, v0: float, v1: float, seconds: float = 45.0
+) -> dict[str, float]:
+    return _fly(
+        f"fly_legs({cells}, slowly({v0}), {{ {{ 1.0, {{ ias_kmh = {v1} }} }} }}, {seconds},"
+        " slow_watch)\n"
+    )
+
+
+_HEIGHT_MISS = pytest.mark.xfail(
+    strict=True, reason="3.2 m of sink with a lift cell 1.5 times the true one"
+)
+
+
+@pytest.mark.parametrize(
+    ("v_kmh", "cells"),
+    [
+        *((v, c) for v in (50.0, 100.0, 150.0) for c in (0.7, 1.0)),
+        (50.0, 1.5),
+        (100.0, 1.5),
+        pytest.param(150.0, 1.5, marks=_HEIGHT_MISS),
+    ],
+)
+def test_slowing_to_the_hover_holds_the_height(v_kmh: float, cells: float) -> None:
+    assert _slow(cells, v_kmh, 0.0)["1_dh"] < 3.0
+
+
+@_CELLS
+@pytest.mark.parametrize(
+    ("v_kmh", "t_stop"), [(50.0, 12.0), (100.0, 18.0), (150.0, 23.0)]
+)
+def test_slowing_to_the_hover(v_kmh: float, t_stop: float, cells: float) -> None:
+    res = _slow(cells, v_kmh, 0.0)
+    assert 12.0 < res["nose_hi"] < 16.0, res
+    assert res["t_stop"] < t_stop, res
+    assert res["v_min"] > -2.0, res
+    assert res["1_tq"] < 94.5, res
+    assert res["1_pedal"] < 0.85, res
+    assert res["c_min"] > 0.1, res
+    assert abs(res["1_v"]) < 0.5, res
+
+
+@_CELLS
+def test_slowing_between_speeds_ends_on_the_new_one(cells: float) -> None:
+    for v0, v1 in ((150.0, 100.0), (100.0, 60.0)):
+        res = _slow(cells, v0, v1)
+        assert res["nose_hi"] < 16.0, res
+        assert res["v_min"] > v1 - 2.0, res
+        assert res["1_v"] == pytest.approx(v1, abs=0.5), res
+
+
+@_CELLS
+def test_a_small_slowing_stays_gentle(cells: float) -> None:
+    assert _slow(cells, 20.0, 0.0)["nose_hi"] < 8.0
+
+
+@pytest.mark.parametrize("v_kmh", [150.0, 175.0])
+@pytest.mark.parametrize("slope", [0.2, 0.35])
+def test_the_ground_slows_him_no_more_gently_than_the_routine(
+    v_kmh: float, slope: float
+) -> None:
+    rate: list[float] = []
+    for change in ("nil", "function(c) c.slow_run_accel_mps2 = nil end"):
+        res = _fly(
+            f"""
+local change, P = {change}, profile_at(1.0)
+if change ~= nil then change(P.one_law) end
+local o = slowly({v_kmh})
+o.h_m = 40.0
+o.ground = function(x) return math.max(0.0, math.min(400.0, (x - 900.0) * {slope})) end
+local rate, frames = 0.0, 0
+local r = T.run_case(L, S, P, o, function(st)
+    return flight_control.law_apply_goal(st, {{ alt_m = 40.0, alt_ref = "agl", ias_kmh = {v_kmh} }},
+        LIMITS, P)
+end, 40.0, function(_, state)
+    if state.ground_slowing then
+        frames, rate = frames + 1, math.max(rate, -state.ref_spd.v)
+    end
+end)
+print("frames " .. frames)
+print("rate " .. rate)
+print("handback " .. tostring(r.handback))
+"""
+        )
+        assert res["frames"] > 50, res
+        rate.append(res["rate"])
+    assert rate[0] >= rate[1] - 1e-6, rate
+
+
+@_CELLS
+def test_speeding_up_again_halfway_down(cells: float) -> None:
+    """ "Speed 0" from 150, "speed 100" near 60 km/h."""
+    res = _fly(
+        f"fly_legs({cells}, slowly(150.0), {{ {{ 1.0, {{ ias_kmh = 0.0 }} }},"
+        " { 14.0, { ias_kmh = 100.0 } } }, 60.0, slow_watch)\n"
+    )
+    assert res["v_min"] > 20.0, res
+    assert max(res["1_tq"], res["2_tq"]) < 94.5, res
+    assert max(res["1_nose"], res["2_nose"]) < 20.0, res
+    assert res["2_v"] == pytest.approx(100.0, abs=0.5), res
+
+
+@_CELLS
+@pytest.mark.parametrize(
+    "order",
+    [
+        "{ turn_by = 90.0 }",
+        "{ turn_by = -90.0 }",
+        '{ alt_m = 550.0, alt_ref = "agl" }',
+        '{ alt_m = 450.0, alt_ref = "agl" }',
+    ],
+)
+def test_a_turn_or_a_height_while_slowing(order: str, cells: float) -> None:
+    res = _fly(
+        f"fly_legs({cells}, slowly(150.0), {{ {{ 1.0, {{ ias_kmh = 0.0 }} }}, {{ 10.0, {order} }} }},"
+        " 70.0, slow_watch)\n"
+    )
+    assert res["v_min"] > -2.0, res
+    assert res["nose_hi"] < 20.0, res
+    assert res["2_tq"] < 94.5, res
+    assert res["2_pedal"] < 0.9, res
+    assert abs(res["2_v"]) < 0.5, res
+
+
+_NO_FIRM_SLOWING = "function(c) c.slow_run_accel_mps2 = nil end"
 _ROUTINE = (
     "function(c) c.run_out_accel_mps2, c.hover_out_accel_mps2 = nil, nil"
-    " c.lead_speed_mps = 3.0 end"
+    " c.slow_run_accel_mps2, c.lead_speed_mps = nil, 3.0 end"
 )
 
 
@@ -797,16 +936,23 @@ _ROUTINE = (
     [
         (0.0, "{ turn_by = -30.0 }"),
         (100.0, "{ turn_by = 120.0 }"),
-        (150.0, "{ ias_kmh = 100.0 }"),
-        (80.0, "{ ias_kmh = 0.0 }"),
         (100.0, '{ alt_m = 550.0, alt_ref = "agl" }'),
         (120.0, "{ ias_kmh = 150.0 }"),
     ],
 )
-def test_the_start_changes_nothing_else(v_kmh: float, goal: str) -> None:
-    """Turns, slowing, climbs, and a speed-up from 120 km/h."""
+def test_the_start_and_the_slowing_change_nothing_else(v_kmh: float, goal: str) -> None:
+    """Turns, climbs, and a speed-up from 120 km/h."""
+    _same_as_routine(v_kmh, goal, "nil")
+
+
+@pytest.mark.parametrize(("v_kmh", "goal_kmh"), [(150.0, 100.0), (80.0, 0.0)])
+def test_the_start_alone_does_not_change_slowing(v_kmh: float, goal_kmh: float) -> None:
+    _same_as_routine(v_kmh, f"{{ ias_kmh = {goal_kmh} }}", _NO_FIRM_SLOWING)
+
+
+def _same_as_routine(v_kmh: float, goal: str, change: str) -> None:
     legs = f"{{ {{ 1.0, {goal} }} }}"
-    brisk = _start(1.0, f"slowly({v_kmh})", legs)
+    brisk = _start(1.0, f"slowly({v_kmh})", legs, change=change)
     assert brisk == pytest.approx(
         _start(1.0, f"slowly({v_kmh})", legs, change=_ROUTINE), abs=0.01
     )
