@@ -2274,8 +2274,11 @@ end
 -- a non-finite point leaves only the ground under him (`g0`): plain
 -- radar-altitude following. "Ahead" is along the direction of flight: the
 -- grid, laid along the nose, is turned by the measured sideslip (the nose
--- itself when the sideslip is missing). Writes the trace fields; stores
--- nothing the next step reads.
+-- itself when the sideslip is missing). `g.v`, the speed every reading of it
+-- takes, is the speed flown; with the optional `ground_speed_ahead_s` it is
+-- the speed the plan's acceleration gives that much later, never past the
+-- commanded one: a brisk start reaches a rise long before the speed flown
+-- says. Writes the trace fields; stores nothing the next step reads.
 local function step_ground(nx, inp, measured, limits, profile)
     local cfg = profile.one_law
     local g = { ok = false }
@@ -2284,6 +2287,12 @@ local function step_ground(nx, inp, measured, limits, profile)
     local v = valid(measured, "v_g")
     if inp.asl == nil or inp.h == nil or v == nil or v < profile.terrain_min_speed_mps then
         return g
+    end
+    local look = cfg.ground_speed_ahead_s
+    if finite(look) and finite(inp.v_m) then
+        local goal = finite(nx.dbg_hover_f) and nx.dbg_hover_f
+            or M.speed_goal_bounded(nx.speed_goal_mps, cfg, limits) or nx.ref_spd.x
+        v = v + math.max(math.min(look * nx.ref_spd.v, goal - inp.v_m), 0.0)
     end
     g.g0, g.v = inp.asl - inp.h, v
     local alpha = 0.0
