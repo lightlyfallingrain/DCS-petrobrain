@@ -2412,13 +2412,29 @@ local function step_references(nx, inp, dt, limits, profile, g)
     local e_spd = speed_goal - nx.ref_spd.x
     wait.spd = M.wait_factor(ahead_of(nx.ref_spd.x, inp.v_m, nx.ref_spd.v, e_spd, false),
         cfg.lead_speed_mps, wait_from)
+    local own = nil
     -- Nor while its own rate points away from its goal. Card 12: stopped
     -- going down after "speed 25", the plan kept that sign under
     -- "speed 100" and never ran again.
     if nx.ref_spd.v * e_spd < 0.0 then
         wait.spd = 1.0
+        -- Optional `speed_turn_jerk_mps3`: a rate pointing away from its
+        -- goal is shed at least this fast, the snap in the plan's own ratio.
+        -- The plan enters its new direction with no more than its ordinary
+        -- jerk (`own`): near the hover it could not unwind more in time and
+        -- would run past the goal, backward.
+        local turn = cfg.speed_turn_jerk_mps3
+        if finite(turn) then
+            own = s_row.a_max
+            s_row = copy(s_row)
+            s_row.a_max = math.max(s_row.a_max, turn)
+            s_row.j_max = math.max(s_row.j_max, turn * cfg.snap_speed_mps4 / cfg.jerk_speed_mps3)
+        end
     end
     nx.ref_spd = M.advance_reference(nx.ref_spd, e_spd, 0.0, s_row, dt, pace * wait.spd, k_end)
+    if own ~= nil and nx.ref_spd.v * e_spd >= 0.0 then
+        nx.ref_spd.a = clamp(nx.ref_spd.a, -own, own)
+    end
     nx.d_v_ref_kmh = (nx.ref_spd.x - prev_spd) * 3.6
 
     -- Height, in the frame wanted: the goal's, except that an AGL goal with a
