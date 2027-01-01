@@ -385,6 +385,31 @@ local function read_sau_lamp_raw()
     return raw
 end
 
+-- The torque gauge and its limit lamp (`mode1_axes.torque_arg`,
+-- `torque_table`, `torque_lamp_arg`) as `{ arg, points, lamp_arg }`; `nil`
+-- on an aircraft without them, and nothing is read.
+local TORQUE = nil
+-- How far under the dial's lowest point, in argument units, still reads as
+-- the needle at rest; further down is a gauge that is not running, whose
+-- "no torque" would let the collective rise.
+local TORQUE_REST_TOLERANCE = 0.01
+
+-- Torque in percent and the lamp's raw reading, each `nil` when missing.
+local function read_torque()
+    local raw = safe_call(function() return GetDevice(0):get_argument_value(TORQUE.arg) end)
+    local pct = nil
+    if type(raw) == "number" and raw == raw and math.abs(raw) ~= math.huge
+        and raw >= TORQUE.points[1][1] - TORQUE_REST_TOLERANCE
+    then
+        pct = gauge_value(raw, TORQUE.points, nil)
+    end
+    local lamp = nil
+    if TORQUE.lamp_arg ~= nil then
+        lamp = safe_call(function() return GetDevice(0):get_argument_value(TORQUE.lamp_arg) end)
+    end
+    return pct, lamp
+end
+
 -- Binds this aircraft's Mode 1 axis mapping from its profile
 -- (`profiles/<type>.lua` `mode1_axes`), called by `aircraft.lua` on
 -- resolve and reset (BL-18). Without one every axis-mapping local is
@@ -411,6 +436,10 @@ local function configure(profile)
     ENGINE_RPM_ARG_SCALE_MAX_PCT = ax.rpm_arg_scale_max_pct
     ROTOR_RPM_TABLE = ax.rotor_rpm_table
     ENGINE_RPM_TABLE = ax.engine_rpm_table
+    TORQUE = nil
+    if ax.torque_arg ~= nil then
+        TORQUE = { arg = ax.torque_arg, points = ax.torque_table, lamp_arg = ax.torque_lamp_arg }
+    end
     local function calibrated(points, scale)
         if points == nil then
             return scale ~= nil
@@ -421,7 +450,8 @@ local function configure(profile)
         or LAW_DIR == nil or FC_AXES_ENABLED == nil or ROTOR_RPM_ARG_PILOT == nil
         or ENGINE_RPM_ARG_PILOT_L == nil or ENGINE_RPM_ARG_PILOT_R == nil
         or not calibrated(ROTOR_RPM_TABLE, ROTOR_RPM_ARG_SCALE_MAX_PCT)
-        or not calibrated(ENGINE_RPM_TABLE, ENGINE_RPM_ARG_SCALE_MAX_PCT) then
+        or not calibrated(ENGINE_RPM_TABLE, ENGINE_RPM_ARG_SCALE_MAX_PCT)
+        or (TORQUE ~= nil and not is_gauge_table(TORQUE.points)) then
         if profile ~= nil and profile.mode1_axes ~= nil then
             debug_log("flight_control: incomplete mode1_axes in the "
                 .. tostring(profile.type) .. " profile; Mode 1 off")
@@ -432,6 +462,7 @@ local function configure(profile)
         ROTOR_RPM_ARG_PILOT, ROTOR_RPM_ARG_SCALE_MAX_PCT = nil, nil
         ENGINE_RPM_ARG_PILOT_L, ENGINE_RPM_ARG_PILOT_R, ENGINE_RPM_ARG_SCALE_MAX_PCT = nil, nil, nil
         ROTOR_RPM_TABLE, ENGINE_RPM_TABLE = nil, nil
+        TORQUE = nil
         SAU_LOSS_ARG = nil
         SAU_BRIGHTNESS_ARG = nil
         return
@@ -2015,6 +2046,9 @@ local function read_estimator_raw(t, velocity_source)
     raw.aoa = safe_call(LoGetAngleOfAttack)
     raw.rotor_rpm_pct, raw.rotor_rpm_valid = read_rotor_rpm_pct()
     raw.engine_rpm_pct, raw.engine_rpm_valid = read_engine_rpm_pct()
+    if TORQUE ~= nil then
+        raw.torque_pct, raw.torque_lamp = read_torque()
+    end
     -- While active the seat follows the live set; during a cross-fade
     -- the axis is where it was last written (pre-wobble, minus the write
     -- bias: the same command domain as the affine read above), since
@@ -2172,6 +2206,14 @@ local function format_trace_line(t, est, raw, law, mode, last_command)
             or nil
         line = line .. " " .. string.format(
             "sau_lamp=%s sau_bright=%s", num(read_sau_lamp_raw()), num(bright))
+    end
+    -- The same rule for the torque gauge: its read, its lamp, the boxed
+    -- value and latched lamp the law uses, and the law's torque line.
+    if TORQUE ~= nil then
+        line = line .. " " .. string.format(
+            "tq=%s tq_lamp=%s tq_hat=%s tq_lit=%s ol_line_tq=%s",
+            num(raw.torque_pct), num(raw.torque_lamp), num(sig.torque), tostring(sig.tq_lit),
+            num(l.dbg_lines and l.dbg_lines.torque))
     end
     return line
 end

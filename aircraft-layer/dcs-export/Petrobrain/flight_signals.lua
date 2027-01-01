@@ -32,9 +32,16 @@ one_law` and `n` its `filter_n`:
 - `rpm_rate`: the boxed rotor RPM's change over `cfg.rpm_rate_window_s`,
   % per second, bounded to +-`cfg.rpm_rate_bound_pct_s`; missing with less
   than the window of unbroken samples.
+- `torque`: engine torque %, mean of `n`; `tq_lit`: the torque limit lamp,
+  held lit for `cfg.tq_lamp_hold_s` after the last step it was seen lit, so
+  its blinking reads as one steady warning. Only with a torque line
+  (`cfg.k_tq`).
 --]]
 
 local M = {}
+
+-- The torque lamp reads 0 (dark) to 1 (lit).
+local TQ_LAMP_LIT = 0.5
 
 -- Steps kept per signal. Larger than the longest look-back in the
 -- profile's ranges: the RPM rate's 0.6 s top at 30 Hz needs 19 boxed
@@ -156,6 +163,7 @@ function M.new()
             q = hist_new(), p = hist_new(), r = hist_new(),
             vu = hist_new(), load = hist_new(), aoa = hist_new(),
             rpm = hist_new(), rpm_box = hist_new(), eng = hist_new(),
+            torque = hist_new(),
             ctl = {},
         },
         ctl = {},
@@ -169,7 +177,8 @@ end
 -- One estimator step. `raw` is `read_estimator_raw`'s table: body rates
 -- `p_deg_s`/`q_deg_s`/`r_deg_s` (with `ang_ok`), `vec_u`, `ctl_<axis>`,
 -- `accel_units_y`, `aoa`, `rotor_rpm_pct`/`rotor_rpm_valid`,
--- `engine_rpm_pct`/`engine_rpm_valid`. With no `cfg` (a profile without
+-- `engine_rpm_pct`/`engine_rpm_valid`, and with a torque gauge
+-- `torque_pct`/`torque_lamp`. With no `cfg` (a profile without
 -- the `one_law` block) nothing is computed and every signal is missing.
 function M.sample(sig, t, raw, cfg)
     local h = sig.hist
@@ -189,6 +198,7 @@ function M.sample(sig, t, raw, cfg)
     if type(cfg) ~= "table" then
         sig.q_dot, sig.p_dot, sig.r_dot, sig.a_u_lift = nil, nil, nil, nil
         sig.load, sig.aoa, sig.rpm, sig.eng, sig.rpm_rate = nil, nil, nil, nil, nil
+        sig.torque, sig.tq_lit = nil, nil
         sig.ctl = {}
         return
     end
@@ -203,6 +213,15 @@ function M.sample(sig, t, raw, cfg)
     sig.rpm = hist_box(h.rpm, n, 0)
     hist_push(h.rpm_box, t, sig.rpm)
     sig.rpm_rate = hist_rate_over(h.rpm_box, cfg.rpm_rate_window_s, cfg.rpm_rate_bound_pct_s)
+    if finite(cfg.k_tq) then
+        hist_push(h.torque, t, raw.torque_pct)
+        sig.torque = hist_box(h.torque, n, 0)
+        if finite(raw.torque_lamp) and raw.torque_lamp > TQ_LAMP_LIT then
+            sig.tq_lit_t = t
+        end
+        sig.tq_lit = sig.tq_lit_t ~= nil and finite(cfg.tq_lamp_hold_s)
+            and t - sig.tq_lit_t <= cfg.tq_lamp_hold_s
+    end
     local lags = type(cfg.lag_steps) == "table" and cfg.lag_steps or {}
     local ctl = {}
     for _, axis in ipairs(CONTROL_AXES) do
