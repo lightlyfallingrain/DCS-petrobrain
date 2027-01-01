@@ -1626,6 +1626,11 @@ end
 -- `run_out_accel_mps2` at k2, held to k3 and linear to 0 at k4, never under
 -- the routine one. Read at the plan's own speed `v_plan` (m/s), nothing
 -- measured, so the bound cannot hunt.
+-- With `slow_run_accel_mps2`, `slow_end_accel_mps2` and `slow_kmh` = { k1,
+-- k2 } the slowing bound is likewise never under the end value up to k1,
+-- linear to the run value at k2 and held above; the row then carries it as
+-- `slow`, which the ground's slowing pace may not undercut. Jerk and snap
+-- stay scheduled: they are what releases the nose into the hover.
 local function speed_row(profile, g_s, lam, speed_up, gaining, v_plan)
     local cfg = profile.one_law
     local cap = cfg.speed_accel_cap_mps2
@@ -1640,6 +1645,12 @@ local function speed_row(profile, g_s, lam, speed_up, gaining, v_plan)
         }
     end
     local v_max = cap * g_s
+    local slow = nil
+    local s_run, s_end, s_k = cfg.slow_run_accel_mps2, cfg.slow_end_accel_mps2, cfg.slow_kmh
+    if finite(s_run) and finite(s_end) and s_k ~= nil then
+        slow = math.max(v_max, interp({ { s_k[1], s_end }, { s_k[2], s_run } }, v_plan * 3.6))
+    end
+    local v_slow = slow or v_max
     local out = cfg.hover_out_accel_mps2
     local run, k = cfg.run_out_accel_mps2, cfg.run_out_kmh
     if gaining and finite(out) and finite(run) and k ~= nil then
@@ -1647,19 +1658,19 @@ local function speed_row(profile, g_s, lam, speed_up, gaining, v_plan)
         local shape = interp({ { k[1], out }, { k[2], run }, { k[3], run }, { k[4], 0.0 } },
             v_plan * 3.6)
         return {
-            v_lo = -v_max, v_hi = math.max(v_max, shape),
+            v_lo = -v_slow, v_hi = math.max(v_max, shape), slow = slow,
             a_max = cfg.jerk_speed_mps3 * g_out, j_max = cfg.snap_speed_mps4 * g_out,
         }
     end
     if gaining and lam < 1.0 and finite(out) then
         local g_out = lam * g_s + (1.0 - lam)
         return {
-            v_lo = -v_max, v_hi = math.max(v_max, lam * v_max + (1.0 - lam) * out),
+            v_lo = -v_slow, v_hi = math.max(v_max, lam * v_max + (1.0 - lam) * out), slow = slow,
             a_max = cfg.jerk_speed_mps3 * g_out, j_max = cfg.snap_speed_mps4 * g_out,
         }
     end
     return {
-        v_lo = -v_max, v_hi = v_max,
+        v_lo = -v_slow, v_hi = v_max, slow = slow,
         a_max = cfg.jerk_speed_mps3 * g_s, j_max = cfg.snap_speed_mps4 * g_s,
     }
 end
@@ -2394,7 +2405,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
             nx.dbg_perf_v = inp.ias - speed_goal
             nx.dbg_slow_pace = M.slow_pace(inp.ias, speed_goal, cfg)
             s_row = copy(s_row)
-            s_row.v_lo = -nx.dbg_slow_pace * g_s
+            s_row.v_lo = -math.max(nx.dbg_slow_pace * g_s, s_row.slow or 0.0)
         end
     end
     local prev_spd = nx.ref_spd.x
