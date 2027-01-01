@@ -276,6 +276,200 @@ def test_oversized_radio_channel_is_silent(channel: int) -> None:
     assert presets == tuning == []
 
 
+@pytest.mark.parametrize(
+    ("radio", "aircraft", "expected_radio", "readback"),
+    [
+        (None, "Mi-24P", "R-863", "Two, channel 3."),
+        ("R-828", "Mi-24P", "R-828", "Two, channel 3 on R 8 2 8."),
+        (None, "Mi-8MT", None, "Two, channel 3."),
+    ],
+)
+def test_shipped_lua_looks_up_each_preset_after_its_own_playback(
+    radio: str | None,
+    aircraft: str,
+    expected_radio: str | None,
+    readback: str,
+) -> None:
+    harness = Radio(DEFAULT_RULES_DIR, _manager(FakeFeeds(), "Two", "Three"))
+    replies, speech, clock, _ = _session()
+    old_hz, new_hz = 125_000_000, 126_000_000
+    lookups = []
+    tuning = []
+
+    def preset_frequency(name: str, channel: int) -> int:
+        lookups.append((name, channel))
+        return new_hz
+
+    dispatcher = WingmanRadio(
+        lambda: harness.rule_set,
+        harness.sandbox,
+        harness.ctx.wingman_scope,
+        None,
+        replies=replies,
+        preset_frequency=preset_frequency,
+        retune=lambda number, origin, destination: tuning.append(
+            (number, origin, destination)
+        ),
+        wingman_type=lambda _: aircraft,
+    )
+    slots = {"channel": 3} if radio is None else {"channel": 3, "radio": radio}
+    dispatcher.receive(
+        RadioCommand(
+            "Flight, set radio channel 3",
+            "wingman_radio_channel",
+            slots,
+            frozenset({2, 3}),
+            "flight",
+            ("radio", 1),
+            old_hz,
+        )
+    )
+    for index, (number, text) in enumerate(((2, readback), (3, "Three."))):
+        replies.poll()
+        delivery = speech.queued[-1]
+        assert (delivery.number, delivery.text) == (number, text)
+        assert delivery.claim()
+        delivery.done(True)
+        replies.poll()
+        assert len(tuning) == len(lookups) == (index if expected_radio else 0)
+        replies.playback_ended(delivery.correlation_id, clock.now)
+        replies.poll()
+        if expected_radio is None:
+            error = speech.queued[-1]
+            assert error.text == "petrobrain error - no radio channel data"
+            assert error.claim()
+            error.done(True)
+            replies.playback_ended(error.correlation_id, clock.now)
+        clock.now += 2
+    if expected_radio:
+        assert lookups == [(expected_radio, 3)] * 2
+        assert tuning == [(2, old_hz, new_hz), (3, old_hz, new_hz)]
+    else:
+        assert lookups == tuning == []
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "interrupted",
+        "unqueued",
+        "failed",
+        "superseded",
+        "replaced",
+        "mission",
+        "reload",
+        "expired",
+    ],
+)
+def test_shipped_lua_ignores_invalid_playback_completions(failure: str) -> None:
+    harness = Radio(DEFAULT_RULES_DIR, _manager(FakeFeeds(), "Two"))
+    replies, speech, clock, members = _session()
+    lookups = []
+    tuning = []
+    dispatcher = WingmanRadio(
+        lambda: harness.rule_set,
+        harness.sandbox,
+        harness.ctx.wingman_scope,
+        None,
+        replies=replies,
+        preset_frequency=lambda name, channel: lookups.append((name, channel)),
+        retune=lambda number, old, new: tuning.append((number, old, new)),
+        wingman_type=harness.manager.aircraft_type,
+    )
+    dispatcher.receive(
+        RadioCommand(
+            "Two, set radio channel 3",
+            "wingman_radio_channel",
+            {"channel": 3},
+            frozenset({2}),
+            2,
+            ("radio", 1),
+            125_000_000,
+        )
+    )
+    replies.poll()
+    (reply,) = speech.queued
+    assert reply.claim()
+    reply.done({"unqueued": False, "failed": None}.get(failure, True))
+    replies.poll()
+    if failure == "superseded":
+        dispatcher.receive(
+            RadioCommand(
+                "Two, status", "wingman_status", None, frozenset({2}), 2, ("radio", 2)
+            )
+        )
+    elif failure == "replaced":
+        replies.refresh(1, {**members, 2: object()})
+    elif failure == "mission":
+        replies.refresh(2, members)
+    elif failure == "reload":
+        harness.rule_set = Radio(DEFAULT_RULES_DIR, harness.manager).rule_set
+    elif failure == "expired":
+        clock.now = 6
+    replies.playback_ended(
+        reply.correlation_id, clock.now, finished=failure != "interrupted"
+    )
+    replies.poll()
+    assert lookups == tuning == []
+
+
+def test_after_readback_error_rolls_back_staged_retune(tmp_path: Path) -> None:
+    rules = _rules(
+        tmp_path,
+        """
+when.speech("backup_radio", "switch to backup", "wingman", function()
+    if radio.set_frequency(126000000).queued then return end
+    if radio.after_readback(function()
+        if radio.after_readback(function() end).queued then return end
+        local frequency = radio.channel_frequency("R-863", 3).frequency_hz
+        if radio.set_frequency(frequency).queued then
+            local unavailable
+            say(unavailable + 1)
+        end
+    end).queued then say("Going to backup.") end
+end)
+""",
+    )
+    harness = Radio(rules, _manager(FakeFeeds(), "Two"))
+    replies, speech, clock, _ = _session()
+    tuning = []
+    lookups = []
+
+    def preset_frequency(name: str, channel: int) -> int:
+        lookups.append((name, channel))
+        return 126_000_000
+
+    dispatcher = WingmanRadio(
+        lambda: harness.rule_set,
+        harness.sandbox,
+        harness.ctx.wingman_scope,
+        None,
+        replies=replies,
+        preset_frequency=preset_frequency,
+        retune=lambda number, old, new: tuning.append((number, old, new)),
+    )
+    assert not dispatcher.receive(
+        RadioCommand(
+            "Two, switch to backup",
+            "backup_radio",
+            None,
+            frozenset({2}),
+            2,
+            ("radio", 1),
+            125_000_000,
+        )
+    )
+    replies.poll()
+    (reply,) = speech.queued
+    assert reply.claim()
+    reply.done(True)
+    replies.playback_ended(reply.correlation_id, clock.now)
+    replies.poll()
+    assert lookups == [("R-863", 3)]
+    assert tuning == []
+    assert speech.queued == [reply]
+
+
 def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> None:
     # Loop back through the independent radio's real HTTP implementation.
     monkeypatch.syspath_prepend(
@@ -291,11 +485,13 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
     release_registration = threading.Event()
     commands: list[tuple[str, frozenset[int]]] = []
 
+    playback: list[str] = []
+
     def speak(text: str, frequency_hz: int, correlation_id: str | None) -> bool:
         registered = frequencies()["wingman-2"]
         heard.append((text, frequency_hz, registered))
         if correlation_id is not None:
-            replies.playback_ended(correlation_id, now)
+            playback.append(correlation_id)
         return correlation_id is not None
 
     radio = radio_type(lambda: player_hz, speak)
@@ -365,8 +561,16 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
                 {"channel": 9, "radio": "R-863"},
                 2,
             )
-            _until(tick, lambda: len(commands) == 1)
-            assert heard == []
+            _until(tick, lambda: len(playback) == 1)
+            assert heard == [("Two, channel 9 on R 8 6 3.", old_hz, old_hz)]
+            assert frequencies()["wingman-2"] == old_hz
+            replies.playback_ended(playback[0], now)
+            _until(tick, lambda: len(playback) == 2)
+            assert heard[-1] == (
+                "petrobrain error - no radio channel data",
+                old_hz,
+                old_hz,
+            )
             assert frequencies()["wingman-2"] == old_hz
 
             worker.transmit(
@@ -375,8 +579,11 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
                 {"channel": 3, "radio": "R-863"},
                 2,
             )
+            _until(tick, lambda: len(playback) == 3)
+            assert heard[-1] == ("Two, channel 3 on R 8 6 3.", old_hz, old_hz)
+            assert not changing.is_set()
+            replies.playback_ended(playback[-1], now)
             _until(tick, changing.is_set)
-            assert heard == [("Two, Channel 3, R 8 6 3.", old_hz, old_hz)]
             assert frequencies()["wingman-2"] == old_hz
 
             stale = radio.transmit(
@@ -401,11 +608,11 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
             now = 3
             tick()
             assert harness.queued() == []
-            assert len(heard) == 1
+            assert len(heard) == 3
 
             player_hz = new_hz
             worker.transmit("Flight", RADIO_CHECK_IN, None, "flight")
-            _until(tick, lambda: len(heard) == 2)
+            _until(tick, lambda: len(heard) == 4)
             assert commands[-1] == (RADIO_CHECK_IN, frozenset({2}))
             assert heard[-1] == ("Two.", new_hz, new_hz)
             assert harness.queued() == []

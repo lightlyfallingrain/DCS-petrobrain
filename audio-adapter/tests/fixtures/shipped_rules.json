@@ -833,7 +833,7 @@
  {
   "id": "wingman_radio_channel",
   "patterns": [
-   "set radio channel <channel:quantity> <radio:radio_name>"
+   "set radio channel <channel:quantity> [<radio:radio_name>]"
   ],
   "category": "wingman",
   "channel": "radio"

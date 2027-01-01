@@ -63,18 +63,36 @@ when.speech("wingman_break", "break <direction:left|right>", "wingman",
     end
   end)
 
--- Each wingman changes channel after sending its readback on the old frequency.
+-- Each wingman finishes its own readback on the old frequency before retuning.
 when.speech("wingman_radio_channel",
-    "set radio channel <channel:quantity> <radio:radio_name>",
+    "set radio channel <channel:quantity> [<radio:radio_name>]",
     "wingman",
   function(s)
-    if type(s.radio) ~= "string" or math.type(s.channel) ~= "integer" or
-       s.channel < 0 or s.channel > 9007199254740991 then
+    if math.type(s.channel) ~= "integer" or s.channel < 0 or
+       s.channel > 9007199254740991 or
+       (s.radio ~= nil and type(s.radio) ~= "string") then
       return
     end
-    if wingman.set_radio_channel(s.radio, s.channel).queued then
-      local radio = s.radio == "R-863" and "R 8 6 3" or "R 8 2 8"
-      say("Channel " .. s.channel .. ", " .. radio .. ".")
+    local channel, explicit_radio = s.channel, s.radio
+    if explicit_radio == "" then explicit_radio = nil end
+    local completion = radio.after_readback(function(_, aircraft_type)
+      local name = explicit_radio
+      if not name and aircraft_type == "Mi-24P" then name = "R-863" end
+      local frequency = name and radio.channel_frequency(name, channel).frequency_hz
+      if frequency then
+        radio.set_frequency(frequency)
+      else
+        say("petrobrain error - no radio channel data")
+      end
+    end)
+    if completion.queued then
+      local line = "channel " .. channel
+      if explicit_radio then
+        local model = explicit_radio:match("^R%-(%d+)$")
+        local spoken = model and ("R" .. model:gsub("%d", " %0")) or explicit_radio
+        line = line .. " on " .. spoken
+      end
+      say(line .. ".")
     end
   end)
 
@@ -88,9 +106,27 @@ when.speech("wingman_formation",
       shape = shape or s.formation
     end
     if spacing == "" then spacing = nil end
+    local layout = wingman.formation_layout(shape or "")
+    local suffix = spacing and ", " .. spacing .. " spacing" or ""
+    if layout.controller == 1 then
+      local call = radio.reception()
+      if call.addressee ~= "flight" or not layout.slots then return end
+      local factor = layout.spacing[spacing or "normal"]
+      if not factor then return end
+      local applied = false
+      for _, number in ipairs(call.recipients) do
+        local slot = layout.slots[number]
+        if slot then
+          local result = wingman.set_formation_offset(number, slot.lead,
+              slot.forward_m * factor, slot.right_m * factor)
+          applied = applied or result.applied
+        end
+      end
+      if applied then say("Requested " .. shape .. " formation" .. suffix .. ".") end
+      return
+    end
     local result = wingman.request_formation(shape or "", spacing)
     if result.requested then
-      local suffix = spacing and ", " .. spacing .. " spacing" or ""
       say("Requested " .. shape .. " formation" .. suffix .. ".")
     elseif result.reason == "WHOLE_FLIGHT_REQUIRED" then
       say("Call the whole flight for formation.")

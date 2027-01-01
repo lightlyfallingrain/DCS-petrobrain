@@ -26,6 +26,7 @@ from rules.engine import (
     DelayedDelivery,
     RuleSet,
     TriggerOutcome,
+    run_radio_readback,
     run_rule,
     run_trigger_handlers,
 )
@@ -42,7 +43,11 @@ from wingbrain.radio_client import (
     RadioReception,
     member_id,
 )
-from wingbrain.radio_replies import PLAYBACK_TIMEOUT_S, WingmanReplies
+from wingbrain.radio_replies import (
+    PLAYBACK_TIMEOUT_S,
+    ReadbackContinuation,
+    WingmanReplies,
+)
 from wingbrain.status import status_report
 from wingbrain.triggers import WINGMAN_LOST
 
@@ -253,6 +258,7 @@ class _RuleRadioReply:
     # Radio actions can speak without superseding a pending flight order.
     recipients: set[int] = field(default_factory=set)
     on_sent: Callable[[int], None] | None = None
+    after_readback: ReadbackContinuation | None = None
 
 
 class WingmanRadio:
@@ -277,6 +283,7 @@ class WingmanRadio:
         request_formation: Callable[[str], bool] | None = None,
         request_cover_me: Callable[[], None] | None = None,
         receive_mark: Callable[[RadioMarkCall], None] | None = None,
+        wingman_type: Callable[[int], str | None] = lambda _: None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -293,6 +300,7 @@ class WingmanRadio:
         self._request_formation = request_formation
         self._request_cover_me = request_cover_me
         self._receive_mark = receive_mark
+        self._wingman_type = wingman_type
 
     def receive(self, call: RadioReception) -> bool:
         if isinstance(call, RadioMarkCall):
@@ -384,22 +392,31 @@ class WingmanRadio:
             four_heard_element_order=four_heard,
         )
         radio_reply = _RuleRadioReply()
+        rule_set = self._rule_set()
         try:
             outcome = run_rule(
-                self._rule_set(),
+                rule_set,
                 token,
                 slots,
                 self._sandbox,
                 self._aircraft_type(),
                 role="wingman",
                 deliver_delayed=self._delayed_delivery(),
-                radio_actions=self._radio_actions(received, radio_reply)
+                radio_actions=self._radio_actions(
+                    received, radio_reply, rule_set, token
+                )
                 if received is not None
                 else None,
             )
         finally:
             numbers = self._scope.end()
-        if outcome.error or (outcome.trigger_error and radio_reply.on_sent is not None):
+        if outcome.error or (
+            outcome.trigger_error
+            and (
+                radio_reply.on_sent is not None
+                or radio_reply.after_readback is not None
+            )
+        ):
             self._respond([], [], received)
             return True
         if self._contacts is not None:
@@ -409,7 +426,11 @@ class WingmanRadio:
         if not replies:
             logger.info("radio: %s reached no wingman, nobody answers", token)
         self._respond(
-            sorted(replies), outcome.lines, received, on_sent=radio_reply.on_sent
+            sorted(replies),
+            outcome.lines,
+            received,
+            on_sent=radio_reply.on_sent,
+            after_readback=radio_reply.after_readback,
         )
         return False
 
@@ -496,7 +517,7 @@ class WingmanRadio:
         return error
 
     def _radio_actions(
-        self, call: RadioCommand, reply: _RuleRadioReply
+        self, call: RadioCommand, reply: _RuleRadioReply, rule_set: RuleSet, token: str
     ) -> RadioRuleActions:
         formation_attempted = False
 
@@ -529,6 +550,7 @@ class WingmanRadio:
                 or self._preset_frequency is None
                 or retune is None
                 or reply.on_sent is not None
+                or reply.after_readback is not None
             ):
                 return False
             destination = self._preset_frequency(radio, channel)
@@ -543,7 +565,68 @@ class WingmanRadio:
             reply.on_sent = on_sent
             return True
 
-        return RadioRuleActions(set_radio_channel, request_formation)
+        def after_readback(handler: Callable[[int, str | None], None]) -> bool:
+            origin = call.frequency_hz
+            retune = self._retune
+            if (
+                not call.recipients
+                or origin is None
+                or self._replies is None
+                or retune is None
+                or reply.after_readback is not None
+                or reply.on_sent is not None
+            ):
+                return False
+
+            def run(number: int) -> str | None:
+                destination = None
+
+                def set_frequency(hz: int) -> bool:
+                    nonlocal destination
+                    if destination is not None:
+                        return False
+                    destination = hz
+                    return True
+
+                recipients = frozenset({number})
+                self._scope.begin(number, recipients=recipients)
+                try:
+                    outcome = run_radio_readback(
+                        rule_set,
+                        self._sandbox,
+                        handler,
+                        number,
+                        self._wingman_type(number),
+                        RadioRuleActions(
+                            addressee=call.addressee,
+                            recipients=recipients,
+                            channel_frequency=self._preset_frequency,
+                            set_frequency=set_frequency,
+                        ),
+                        rule_set.rules[token].file,
+                    )
+                finally:
+                    self._scope.end()
+                if outcome.error:
+                    return None
+                if destination is not None:
+                    retune(number, origin, destination)
+                return " ".join(outcome.lines) or None
+
+            reply.recipients.update(call.recipients)
+            reply.after_readback = ReadbackContinuation(
+                run, lambda: self._rule_set() is rule_set
+            )
+            return True
+
+        return RadioRuleActions(
+            set_channel=set_radio_channel,
+            request_formation=request_formation,
+            addressee=call.addressee,
+            recipients=call.recipients,
+            formation_readback=reply.recipients.add,
+            after_readback=after_readback,
+        )
 
     def _respond(
         self,
@@ -553,6 +636,7 @@ class WingmanRadio:
         *,
         check_in: bool = False,
         on_sent: Callable[[int], None] | None = None,
+        after_readback: ReadbackContinuation | None = None,
     ) -> None:
         if self._replies is not None and received is not None:
             self._replies.start(
@@ -561,6 +645,7 @@ class WingmanRadio:
                 lambda reply: readback([reply.number], lines if reply.full else [])[0],
                 check_in=check_in,
                 on_sent=on_sent,
+                after_readback=after_readback,
             )
             return
         numbers.sort()

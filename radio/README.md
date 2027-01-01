@@ -25,21 +25,33 @@ addresses from the existing environment file. For launcher setup, set
 radio URL option.
 
 On the current frequency, say “Flight, set radio channel three R eight six
-three” or address one wingman by number. Wingmen acknowledge on their old
-frequency before switching. Tune the cockpit to the destination and say
-“Flight” for a check-in. Channel changes use the current mission's authored
-Mi-24P presets. An unavailable preset leaves the wingmen on their frequency.
+three” or address one wingman by number. For Mi-24 wingmen, “Flight, set
+radio channel three” defaults to R-863. Each wingman finishes its readback
+on the old frequency before looking up the current mission’s preset and
+switching. When channel data is unavailable, the wingman says
+“petrobrain error - no radio channel data” and stays on the old frequency.
+Tune the cockpit to the destination and say “Flight” to check in.
 
 Say “say again” over radio to hear the latest full message on the selected
 frequency from its original sender. Say “Three, say again” or use an
 individual callsign to hear that wingman’s latest full message. Callsign-only replies and check-ins leave
 the last full message eligible. The sender must still be on that frequency.
 
-For direct runs, enable body-layer's `--audio-events-host` on an address
-reachable by audio-adapter, and set audio-adapter's `--body-layer-url` to
-that listener (port 7806 by default). These playback events let replies
-use a gap measured from the end of the previous line. Without events,
-the gap begins after the bounded playback timeout.
+Run audio-adapter with `--target aircraft-layer` for simulated radio.
+For direct runs, configure playback completion events on the path back
+to body-layer.
+
+1. Set the aircraft-layer collector’s `--playback-events-url` to
+   `http://<audio-adapter-host>:7795/playback/events` using the adapter’s
+   reachable address and port.
+2. Set audio-adapter’s `--body-layer-url` to the body-layer event listener’s
+   base URL, typically `http://<body-layer-host>:7806`.
+3. Set body-layer’s `--audio-events-host` to a listener address reachable
+   from audio-adapter. Its `--audio-events-port` defaults to 7806.
+
+The reply gap starts at playback completion. If the event is missing,
+replies can continue after the playback timeout. The wingman whose readback
+timed out stays on its original frequency.
 
 Use `GET /state` to see registered wingmen. Set `--transmission-log` to append
 frequencies, speech, data and recipients to a JSONL file. Each transmission
