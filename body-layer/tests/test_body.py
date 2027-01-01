@@ -3882,6 +3882,8 @@ def test_run_once_flying_clamps_the_optic_to_naked_eye(
     aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
     runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
 
+    runner.sources = [_naked_eye_source()]
+
     def fake_decide_optic(
         state: OpticState, **_kwargs: object
     ) -> tuple[OpticState, OpticDecision]:
@@ -3891,10 +3893,37 @@ def test_run_once_flying_clamps_the_optic_to_naked_eye(
 
     runner.run_once(flying=False)
     assert runner.optic is BINOCULAR_OPTIC
+    assert runner.rule_look is not None
+    assert runner.rule_look["optic"] == "binoculars"
 
     telemetry["dcs_model_time_s"] = 1.0
     runner.run_once(flying=True)
     assert runner.optic is UNAIDED_OPTIC
+    gaze = gaze_at(1.0, runner.scan_plan)
+    assert runner.rule_look == {
+        "azimuth_deg": gaze.center_azimuth_deg,
+        "elevation_deg": gaze.center_elevation_deg,
+        "optic": "eye",
+    }
+
+    runner.optic_state = replace(runner.optic_state, hands_busy_until_sim=3.0)
+    telemetry["dcs_model_time_s"] = 2.0
+    runner.run_once()
+    assert runner.rule_look is None
+
+    telemetry["dcs_model_time_s"] = 3.0
+    runner.run_once()
+    assert runner.rule_look is not None
+
+    telemetry["altitude_agl_m"] = 0.0
+    runner.run_once()
+    assert runner.rule_look is None
+
+    telemetry["altitude_agl_m"] = 500.0
+    runner.run_once()
+    assert runner.rule_look is not None
+    runner.reset_for_new_mission()
+    assert runner.rule_look is None
 
 
 def test_run_once_pilot_seat_caps_sight_to_binoculars_not_flying(
@@ -4100,6 +4129,8 @@ def test_run_once_perceives_through_the_world_stabilised_head_not_the_desired_ai
 
     aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
     runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+    runner.sources = [_naked_eye_source()]
+    assert runner.rule_look is None
     runner.guidance_unit_state = GuidanceUnitState(
         observ_observed=True, align_observed=True
     )
@@ -4120,6 +4151,11 @@ def test_run_once_perceives_through_the_world_stabilised_head_not_the_desired_ai
         telemetry["dcs_model_time_s"] = sim_t
         runner.run_once()
         actual_az.append(runner.optic_state.actual_aim_azimuth_deg)
+        assert runner.rule_look == {
+            "azimuth_deg": pytest.approx(actual_az[-1], abs=1e-9),
+            "elevation_deg": pytest.approx(0.0),
+            "optic": "9k113",
+        }
         sim_t += 1.0
 
     assert actual_az == [

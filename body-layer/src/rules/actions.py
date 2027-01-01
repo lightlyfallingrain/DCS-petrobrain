@@ -287,6 +287,7 @@ class ActionContext:
     #: `param.light()`: this poll's sun elevation in degrees, `None` without a mission-clock
     #: reading. `None` here (a bare context) reads `nil`.
     sun_elevation_deg: Callable[[], float | None] | None = None
+    look: Callable[[], dict[str, str | float] | None] | None = None
     #: `wingman.*`'s hand-off (WB-3): `WingbrainManager.submit`, which
     #: checks the command and queues it for the poll thread. `None` (a bare
     #: context) answers `"NOT_READY"`.
@@ -1876,6 +1877,10 @@ def _param_light(ctx: ActionContext) -> str | None:
     return None if elevation is None else light_period(elevation)
 
 
+def _param_look(ctx: ActionContext) -> dict[str, str | float] | None:
+    return None if ctx.look is None else ctx.look()
+
+
 #: `param.<name>()` -- read-only state a rule branches on (the start of
 #: `[[BL-B94]]`'s catalogue). Own-flight roster identities are separate from
 #: crew belief and contact data.
@@ -1883,7 +1888,13 @@ PARAMS: dict[
     str,
     Callable[
         [ActionContext],
-        str | int | bool | dict[int, int] | dict[str, int | float] | None,
+        str
+        | int
+        | bool
+        | dict[int, int]
+        | dict[str, int | float]
+        | dict[str, str | float]
+        | None,
     ],
 ] = {
     "flying": _param_flying,
@@ -1902,6 +1913,7 @@ PARAMS: dict[
     "player_unit_id": _param_player_unit_id,
     "wingbrain_unit_ids": _param_wingbrain_unit_ids,
     "light": _param_light,
+    "look": _param_look,
 }
 
 
