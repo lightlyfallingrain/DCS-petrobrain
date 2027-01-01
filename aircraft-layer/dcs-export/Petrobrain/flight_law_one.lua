@@ -207,6 +207,8 @@ local function read_inputs(measured, cfg)
     inp.rpm = finite(sig.rpm) and sig.rpm or nil
     inp.rpm_rate = finite(sig.rpm_rate) and sig.rpm_rate or nil
     inp.eng = finite(sig.eng) and sig.eng or nil
+    inp.torque = finite(sig.torque) and sig.torque or nil
+    inp.tq_lit = sig.tq_lit == true
     inp.theta = valid(measured, "pitch_deg", "pitch_valid")
     inp.phi = valid(measured, "bank_deg", "bank_valid")
     inp.phi_bar = valid(measured, "phi_bar") or inp.phi
@@ -335,6 +337,25 @@ function M.line_rpm(rpm, rpm_rate, eng, cfg)
             return 0.0
         end
         return line / factor
+    end
+    return line
+end
+
+-- The engine torque line, for an aircraft whose torque runs out before its
+-- rotor; nil (no line) without its keys. The gauge sets the collective's
+-- rate, 0 at `tq_zero_pct`; a missing reading allows no raise. The limit
+-- lamp (`lit`, latched by `flight_signals.lua`) backs up a gauge that reads
+-- low: while lit the collective comes down at `tq_lamp_rate` or faster.
+function M.line_torque(torque, lit, cfg)
+    if not finite(cfg.k_tq) or not finite(cfg.tq_zero_pct) then
+        return nil
+    end
+    local line = 0.0
+    if finite(torque) then
+        line = clamp(cfg.k_tq * (cfg.tq_zero_pct - torque), -cfg.c_pace, cfg.c_pace)
+    end
+    if lit and finite(cfg.tq_lamp_rate) then
+        line = math.min(line, -cfg.tq_lamp_rate)
     end
     return line
 end
@@ -519,12 +540,13 @@ function M.collective_rates(left, inp, limits, profile, ped)
         stall = M.line_stall(inp.ias_kmh, v_line, cfg),
         ped = ped,
         top = top_line,
+        torque = M.line_torque(inp.torque, inp.tq_lit, cfg),
     }
     if lines.rpm == nil then
         return 0.0, 0.0, "rpm_missing", lines, top
     end
     local up, reason = cfg.c_pace, "pace"
-    for _, name in ipairs({ "left", "rpm", "stall", "ped", "top" }) do
+    for _, name in ipairs({ "left", "rpm", "stall", "ped", "top", "torque" }) do
         if lines[name] ~= nil and lines[name] < up then
             up, reason = lines[name], name
         end

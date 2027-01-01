@@ -40,6 +40,7 @@ from typing import Any, Final, Literal
 
 import tuning
 from aircraft_client import AircraftLayerClient
+from belief.effector_registry import aircraft_key
 
 AltitudeRef = Literal["agl", "baro"]
 #: A hover slide's direction, on the nose (BL-B144).
@@ -351,8 +352,9 @@ VRS_TIGHT_MAX_DESCENT_MPS_BY_TYPE: Final[dict[str, float]] = tuning.table(
 #: of. An unrecognised aircraft flies exactly as the Mi-24P always has,
 #: never a guessed-at number.
 def _by_type(table: dict[str, float], aircraft_type: str | None) -> float:
-    if aircraft_type is not None and aircraft_type in table:
-        return table[aircraft_type]
+    key = aircraft_key(aircraft_type) if aircraft_type is not None else None
+    if key is not None and key in table:
+        return table[key]
     return table["Mi-24P"]
 
 

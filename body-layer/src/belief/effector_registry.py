@@ -49,9 +49,24 @@ DEFAULT_RAW_DUMP_DIR = (
 )
 
 
+#: DCS types that share one definition, by the key that names it. Equal to
+#: the Lua side's `PROFILE_KEYS` (`Petrobrain/aircraft.lua`, parity test).
+AIRCRAFT_KEYS: Final[Mapping[str, str]] = {
+    "SA342M": "SA342",
+    "SA342L": "SA342",
+    "SA342Minigun": "SA342",
+}
+
+
+def aircraft_key(aircraft: str) -> str:
+    """The name `aircraft`'s configuration, limits and rules go by: its
+    shared definition's, or the DCS type itself."""
+    return AIRCRAFT_KEYS.get(aircraft, aircraft)
+
+
 def aircraft_dir_name(aircraft: str) -> str:
     """Map an aircraft type to its per-aircraft config directory name."""
-    return aircraft.lower()
+    return aircraft_key(aircraft).lower()
 
 
 #: Shapes confirmed live as an absolute set (`performClickableAction(cmd,

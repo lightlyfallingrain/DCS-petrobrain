@@ -394,6 +394,10 @@ local ONE_LAW_KEYS = {
     break_arrest_mps2 = { 0.5, 3.0 },
     break_spare = { 0, 1 },
     lift_short_test = { 0.0, 0.4 },
+    -- The torque line; a profile without one refuses both. `k_tq` tops out
+    -- before the gauge's 0.2 s lag makes the collective hunt.
+    tq_zero_pct = { 80.0, 99.0 },
+    k_tq = { 0.01, 0.06 },
 }
 
 -- The one value the one law reads from the profile's own top level that a

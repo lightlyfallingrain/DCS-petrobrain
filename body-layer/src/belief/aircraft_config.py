@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from belief.effector_registry import aircraft_dir_name
+from belief.effector_registry import aircraft_dir_name, aircraft_key
 from rules import RULES_CONFIG_DIR
 
 logger = logging.getLogger(__name__)
@@ -80,12 +80,13 @@ def load_aircraft_config(
         logger.error("aircraft config: %s unreadable (%s); no equipment", path, exc)
         return bare
     declared = data.get("type")
-    if declared != type_name:
+    key = aircraft_key(type_name)
+    if declared != key:
         logger.error(
             "aircraft config: %s declares type %r, expected %r; no equipment",
             path,
             declared,
-            type_name,
+            key,
         )
         return bare
     raw_equipment = data.get("equipment", [])
@@ -117,10 +118,7 @@ def _declared_type(aircraft_dir: Path) -> str | None:
         declared = tomllib.loads(path.read_text(encoding="utf-8")).get("type")
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return None
-    if (
-        not isinstance(declared, str)
-        or aircraft_dir_name(declared) != aircraft_dir.name
-    ):
+    if not isinstance(declared, str) or declared.lower() != aircraft_dir.name:
         return None
     return declared
 
@@ -136,8 +134,8 @@ def equipment_in_dir(aircraft_dir: Path) -> frozenset[str]:
 
 
 def known_aircraft_types(config_dir: Path = RULES_CONFIG_DIR) -> frozenset[str]:
-    """Every aircraft type with a configuration directory: the names a
-    rule's `aircraft` option may use."""
+    """Every aircraft with a configuration directory, by its key
+    (`aircraft_key`): the names a rule's `aircraft` option may use."""
     if not config_dir.is_dir():
         return frozenset()
     return frozenset(

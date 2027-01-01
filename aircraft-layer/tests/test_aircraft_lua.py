@@ -136,6 +136,26 @@ class TestResolve:
         )
         assert out == ["true\t..\\mi-24p\tfalse\tfalse\tfalse\tfalse"]
 
+    def test_gazelle_variants_share_one_profile_and_keep_their_type(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "profiles").mkdir()
+        (tmp_path / "profiles" / "sa342.lua").write_text(
+            'return { type = "SA342", equipment = { "flight_mode1" } }', "utf-8"
+        )
+        driver = _LOAD_AIRCRAFT + f"PETRO_DIR = {json.dumps(str(tmp_path))}\n"
+        names = ("SA342M", "SA342L", "SA342Minigun", "SA342Mistral")
+        for name in names:
+            driver += (
+                f'aircraft.on_start()\nSELF = {{ Name = "{name}" }}\naircraft.resolve()\n'
+                "print(aircraft.type_name(), (aircraft.profile() or {}).type,"
+                " aircraft.has('flight_mode1'))\n"
+            )
+        out = _run(driver)
+        assert out == [f"{name}\tSA342\ttrue" for name in names[:3]] + [
+            "SA342Mistral\tnil\tfalse"
+        ]
+
     def test_type_is_held_for_the_mission(self) -> None:
         out = _run(
             _LOAD_AIRCRAFT
@@ -290,11 +310,13 @@ def test_every_profile_maps_what_its_equipment_needs() -> None:
             "if has.flight_mode1 then\n"
             "    local fp = dofile('C:\\\\x\\\\Scripts\\\\Petrobrain\\\\flight_profile.lua')\n"
             "    local ax = p.mode1_axes or {}\n"
-            "    ok = ok and fp.PROFILES[p.type] ~= nil and ax.seat_args ~= nil\n"
+            "    ok = ok and fp.PROFILES[p.type] ~= nil\n"
+            "        and type(fp.PROFILES[p.type].one_law) == 'table' and ax.seat_args ~= nil\n"
             "        and ax.slip_ball_args ~= nil and ax.cmd ~= nil and ax.sign ~= nil\n"
             "        and ax.law_dir ~= nil and ax.axes_enabled ~= nil\n"
             "        and ax.rotor_rpm_arg ~= nil and ax.engine_rpm_args ~= nil\n"
-            "        and ax.rpm_arg_scale_max_pct ~= nil\n"
+            "        and (ax.rpm_arg_scale_max_pct ~= nil\n"
+            "            or (ax.rotor_rpm_table ~= nil and ax.engine_rpm_table ~= nil))\n"
             "end\n"
             "if has.ai_pilot_wheel then ok = ok and p.seats ~= nil end\n"
             f"print('{profile.name}', tostring(ok))\n"
