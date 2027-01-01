@@ -8,7 +8,7 @@ DCS World video game add-on. **Role:** implementer. **Base:** `145dee26f`.
 |---|---|
 | U1 to U6, U8, R1 to R4 | Built; one profile, `PROFILES["SA342"]`, for the three variants |
 | U7 | Open: asked at merge |
-| U9 to U14 | Plan's defaults |
+| U9, U10, U11, U12, U13, U14 | Built as the plan's defaults |
 | Plan 1, 2, 3 | Built, with the planned values |
 
 F1 (release and take in one frame): ignored by user decision.
@@ -48,4 +48,4 @@ F1 (release and take in one frame): ignored by user decision.
 - **A hover that needs more than 93.5 % torque** ignores a speed order.
 - **Rotor speed in a flare is not modelled:** the bench cannot clear 3.0 or 3.5 for overspeed.
 - "Move back" 10 km/h from the hover is brisker: nose 3.9° (was 2.7°).
-- Accelerating to 100 from 10 m over ground rising 20 % ahead, he hits it, with or without (3).
+- Accelerating from a low hover over ground rising 20 % ahead, he hits it: since the brisk start (R2).
