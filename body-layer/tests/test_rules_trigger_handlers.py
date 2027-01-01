@@ -488,6 +488,41 @@ def test_param_light_without_a_source_is_nil(tmp_path: Path) -> None:
     ]
 
 
+def test_param_look_returns_a_fresh_snapshot_or_nil(tmp_path: Path) -> None:
+    (tmp_path / "look.lua").write_text(
+        """
+        when.trigger("seat-pilot", "any", function()
+          local look = param.look()
+          if look == nil then
+            say("nil")
+            return
+          end
+          say(string.format("%s %.1f %.1f", look.optic, look.azimuth_deg, look.elevation_deg))
+          look.optic = "changed"
+          say(param.look().optic)
+        end)
+        """,
+        encoding="utf-8",
+    )
+    ctx = ActionContext(console=CrewConsole(store=ContactStore()))
+    sandbox = RuleSandbox()
+    rule_set = RuleSet.load(tmp_path, sandbox, ACTION_NAMESPACES, ctx, None)
+    assert run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox).lines == [
+        "nil"
+    ]
+
+    snapshot: dict[str, str | float] = {
+        "optic": "binoculars",
+        "azimuth_deg": 24.5,
+        "elevation_deg": -3.0,
+    }
+    ctx.look = lambda: snapshot
+    assert run_trigger_handlers(rule_set, "seat-pilot", "copilot", sandbox).lines == [
+        "binoculars 24.5 -3.0",
+        "binoculars",
+    ]
+
+
 def test_param_with_an_argument_is_an_error(tmp_path: Path) -> None:
     rule_set, sandbox, *_ = _load(
         tmp_path,

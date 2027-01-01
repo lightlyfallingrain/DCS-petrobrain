@@ -767,6 +767,8 @@ class ConsolePerceptionRunner:
     #: pilot where Petrovich is currently looking without recomputing it or
     #: reaching into `self.sources` to find the naked-eye one back out.
     scan_plan: ScanPlan = field(default_factory=lambda: FREE_SCAN_PLAN)
+    #: Replaced as one snapshot so rule handlers cannot mix poll directions and optics.
+    rule_look: dict[str, str | float] | None = None
 
     #: The binocular cycle's own state, carried across polls because the
     #: cycle spans them -- a glass phase begins at the end of one scan and
@@ -1956,6 +1958,11 @@ class ConsolePerceptionRunner:
         # in this method.
         _resolve_expected_area_checks(self, ownship)
         self.last_t_sim = ownship.t_sim
+        self.rule_look = (
+            _rule_look_snapshot(self.sources, ownship.t_sim)
+            if ownship.alt_agl_m > ON_GROUND_AGL_THRESHOLD_M
+            else None
+        )
         if self.output is not None:
             print(
                 f"t_sim={ownship.t_sim:.2f} "
@@ -3682,6 +3689,33 @@ def _apply_active_gaze(
             source.light_factor = light_factor
             source.station = station
     return updated_state
+
+
+def _rule_look_snapshot(
+    sources: list[PerceptionSource], t_sim: float
+) -> dict[str, str | float] | None:
+    """Read the visual source's resolved body-relative look for this poll."""
+    for source in sources:
+        if not isinstance(source, NakedEyePerceptionSource):
+            continue
+        if (
+            source.suppressed_until_sim is not None
+            and t_sim < source.suppressed_until_sim
+        ):
+            return None
+        gaze = gaze_at(t_sim, source.scan_plan)
+        optic = {
+            UNAIDED_OPTIC.name: "eye",
+            BINOCULAR_OPTIC.name: "binoculars",
+            SIGHT_WIDE_OPTIC.name: "9k113",
+            SIGHT_NARROW_OPTIC.name: "9k113",
+        }[source.optic.name]
+        return {
+            "azimuth_deg": gaze.center_azimuth_deg,
+            "elevation_deg": gaze.center_elevation_deg,
+            "optic": optic,
+        }
+    return None
 
 
 def _warn_live_los_coverage_gap_once(
@@ -10680,6 +10714,7 @@ def main() -> None:
         now_sim=lambda: crew_runner.last_t_sim,
         theatre=lambda: crew_runner.theatre,
         mission_phase=lambda: _mission_phase_name(crew_runner),
+        look=lambda: crew_runner.rule_look,
         waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
         sun_elevation_deg=lambda: (
             crew_runner.light_level_sun_elevation_deg

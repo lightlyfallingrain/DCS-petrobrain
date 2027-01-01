@@ -128,6 +128,16 @@ Each reader takes zero arguments and reports the simulated crew’s current stat
 
 **Returns** `"day"`, `"dusk"` (dawn too) or `"night"`, from the sun's elevation: day from +6° up, night from −12° down (the tuning `EYE_FULL_DAYLIGHT_SUN_ELEV_DEG` / `SIGHT_FULL_DARK_SUN_ELEV_DEG`, the same limits his eyes and optics use). `nil` until the mission clock has been read, and while it is lost.
 
+### `param.look()`
+
+**Returns** A table with Petrovich's look direction and active optic from the
+latest visual poll, or `nil` before a look is available, on the ground, or
+while he briefly pauses scanning to operate a switch.
+
+- `azimuth_deg` — aircraft-relative degrees, positive right.
+- `elevation_deg` — aircraft-relative degrees, positive up.
+- `optic` — `"eye"`, `"binoculars"`, or `"9k113"` (either sight magnification).
+
 ### `param.wingman()`
 
 **Returns** in a `wingman`-role trigger, that wingman's flight number; else `nil`.
