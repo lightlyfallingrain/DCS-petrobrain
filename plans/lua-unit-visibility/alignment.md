@@ -25,11 +25,11 @@ No outstanding user decision. BL-B185's warnings and responses remain separate. 
 ## Plan check
 
 Role — Goal Aligner  
-Revision — e599bdda44fa77bd7d6c794ff7f0fef28a62cd37  
-Verdict — CONCERNS
+Revision — 5cccea623a9bc7ba13e55d5a61ab297433112a11  
+Verdict — ALIGNED
 
 - E1–E2. The scoped observer, mission ID join and bounded DCS coverage fit the goal. Document false for unavailable coverage, including outside Petrovich's sampled wedge and pending wingman rays. Test a clear view before any acquisition for each actor.
 - E3. Successful draws through the latest complete scan, including deferred releases between scans, fit the simulated cadence. Verify replacement on a missed scan and immediate invalidation on loss of current data or identity. Detection can outlive an individual notification.
-- E3 requires a correction. In `wingbrain/sightlines.py`, an outstanding batch prevents allocation of ordinary rays. A delayed or dropped warm-only reply could suppress other actors' subsequent visual draws for the cache lifetime. Preserve ordinary capacity across polls by allowing ordinary requests to supersede a batch containing only warm work. Ignore superseded replies and keep warm-only observations out of ordinary perception, including the fog sample. Verify with a delayed reply and another actor due on the next poll.
+- E3. Plan item 4 preserves the next actor's ordinary ray budget while a warm-only reply is outstanding. A successful ordinary send supersedes that batch. The design protects valid ordinary requests and isolates late replies and warm-only fog data. The delayed-reply case in verification exercises this priority across polls.
 
-Next action — Architect should incorporate the cross-poll priority condition before implementation. No user decision is necessary.
+Next action — Implement the aligned design and verify that the next actor's ordinary rays proceed within budget despite a delayed warm-only reply.
