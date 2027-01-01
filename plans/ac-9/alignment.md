@@ -19,4 +19,12 @@ The owner directed “Mi-8 first”. Deliver an independently usable Mi-8 conver
 - **E1/E3** Check an audible crew reply. Mi-8 lacks an SPU-8 sample. Both `_handle_ptt_state` and collector playback via `Spu8Cache.gate_state` currently close without it.
 - **E2** Check a delivered command and audible flight reply in a Mi-8 mission without Mi-24P presets. Aircraft `schema/radio.py` accepts only Mi-24P, `body.py` offers player startup tuning only for Mi-24P, and `flight_radio/service.py` requires matching frequencies. Trigger state alone cannot establish this outcome.
 
-No outstanding owner question at goal level. Next, the architect should trace both directions of speech and identify any consequential choice about simulated flight tuning for plan review.
+## Plan check
+
+**Goal Aligner · ALIGNED · 2756c9e4c9aa123ccfeed729bf0e3b6a76049676**
+
+- **E1/E3** The plan keeps the shared trigger and separates Mi-8 audio availability from Mi-24P switch and volume readings. Audibility of crew replies is an inferred part of usable intercom. The independent playback gate in `AudioPlaybackSender._play_item` would otherwise discard every crew response.
+- **E2** BL-21 explicitly says “fake that radio can transmit and play audio.” The simulated flight channel meets this decision without modelling Mi-8 tuning. Applying it to both the player and initial flight roster is necessary because `RadioWorker.poll` omits new members without a frequency. Verify an idle cockpit can hear a call before the first press and a matching reply after release.
+- **E3/E4** Explicit Mi-8 source identity, session resets and the existing Mi-24P checks bound the bypass. The Gazelle remains a separate batch.
+
+No consequential owner decision remains. Proceed to implementation and verify the planned two-way exchanges and aircraft transitions.
