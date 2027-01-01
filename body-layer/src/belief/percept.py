@@ -41,7 +41,7 @@ field, and keep `test_percept.py`'s forbidden set intact.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from math import atan2, degrees, hypot
+from math import atan2, degrees, hypot, isfinite
 
 from belief.cardinality import OP_GROUP
 from perception.emitters import EmitterKind
@@ -237,6 +237,7 @@ class Percept:
     targets_ownship: bool = False
     firing_visible: bool = False
     surface_alt_m: float | None = None
+    estimated_altitude_m: float | None = None
 
 
 def percept_of(observation: Observation) -> Percept:
@@ -245,6 +246,7 @@ def percept_of(observation: Observation) -> Percept:
     `Observation.id`-as-a-truth-key and then *discards* them -- every other
     function in `belief/` receives a `Percept`, never the `Observation`
     itself."""
+    altitude = observation.estimated_altitude_m
     return Percept(
         t_sim=observation.t_sim,
         source=observation.source,
@@ -265,6 +267,9 @@ def percept_of(observation: Observation) -> Percept:
         targets_ownship=observation.provenance in _TARGETS_OWNSHIP_PROVENANCE,
         firing_visible=observation.provenance in _VISIBLE_FIRING_PROVENANCE,
         surface_alt_m=observation.surface_alt_m,
+        estimated_altitude_m=(
+            altitude if altitude is not None and isfinite(altitude) else None
+        ),
     )
 
 

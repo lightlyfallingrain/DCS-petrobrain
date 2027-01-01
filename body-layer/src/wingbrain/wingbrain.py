@@ -42,6 +42,7 @@ import math
 import time
 from collections import deque
 from dataclasses import dataclass
+from threading import Lock
 from typing import Any, Final
 
 import tuning
@@ -214,6 +215,8 @@ class Wingbrain:
         self.rule_generation = next(_ACTOR_GENERATIONS)
         self.next_tick_at = next_tick_at
         self.belief = ContactStore()
+        # The poll thread writes; typed crew rules can read from the REPL thread.
+        self.contact_state_lock = Lock()
         self.perception = WingmanPerception()
         self._sight_attitudes: deque[tuple[float, float, float, float]] = deque(
             maxlen=2
