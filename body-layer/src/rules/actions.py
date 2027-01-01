@@ -58,6 +58,7 @@ from wingbrain.radio_mark import MARK_INDEX_MAX, mark_grid_words
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
     from belief.crew_console import CrewConsole
+    from wingbrain.contact_view import WingmanContactView
 
 #: Cap on any free-text spoken line a rule produces via this module's own
 #: action wrappers -- today, `effector.write`'s `says`. The same bound
@@ -312,6 +313,7 @@ class ActionContext:
     ) = None
     wingman_recall_follower: Callable[[int, int], bool] | None = None
     wingman_flight: Callable[[int], dict[str, int | float] | None] = lambda _: None
+    wingman_contacts: Callable[[int], WingmanContactView | None] = lambda _: None
     flight_unit_ids: Callable[[], tuple[int | None, tuple[tuple[int, int], ...]]] = (
         lambda: (None, ())
     )
@@ -355,7 +357,7 @@ class Action:
     increment_heading`, the namespace plus this `name`). `invoke` receives
     already-validated arguments (every `params` entry checked against its
     own type/bounds first; an omitted optional trailing parameter arrives
-    as `None`) and returns a flat `{"ok": bool, "reason": str | None,
+    as `None`) and returns an `{"ok": bool, "reason": str | None,
     ...}`-shaped dict. On `ok = false`, `engine.py` raises
     `RuleUnable(reason)` and the handler never sees the dict (user's
     rule); on success it is converted to a genuine Lua table before
@@ -2288,7 +2290,27 @@ def _recall_follower(ctx: ActionContext, args: dict[str, object]) -> dict[str, o
     }
 
 
+def _wingman_contacts(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    scope = ctx.wingman_scope
+    number = cast(int | None, args["wingman"])
+    if number is None:
+        number = scope.number
+    if (
+        scope.lost
+        or number is None
+        or (scope.number is not None and scope.number != number)
+        or (
+            scope.recipients is not None
+            and (scope.number is None or number not in scope.recipients)
+        )
+    ):
+        return {"ok": True}
+    view = ctx.wingman_contacts(number)
+    return {**view, "ok": True} if view is not None else {"ok": True}
+
+
 WINGMAN_ACTIONS: tuple[Action, ...] = (
+    Action(name="get_contacts", params=(_WINGMAN,), invoke=_wingman_contacts),
     Action(name="recovery_state", params=(), invoke=_recovery_state),
     Action(
         name="recall_follower",

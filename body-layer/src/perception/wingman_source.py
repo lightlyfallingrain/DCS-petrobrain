@@ -306,6 +306,8 @@ class WingmanPerception:
 
     def __init__(self, rng: random.Random | None = None) -> None:
         self._rng = rng if rng is not None else random.Random()
+        # Reported altitude must not perturb detection or optic-follow-up draws.
+        self._altitude_rng = random.Random()
         self._last_scan: float | None = None
         self._scan_slot = 0
         self._sweep_step = 0
@@ -726,6 +728,7 @@ class WingmanPerception:
         angle_sigma = math.degrees(sigma_cross / draw.horizontal_m)
         estimate = max(0.0, self._rng.gauss(draw.horizontal_m, sigma_down))
         estimated_bearing = self._rng.gauss(draw.bearing_deg, angle_sigma) % 360.0
+        estimated_altitude = self._altitude_rng.gauss(candidate.alt_m, sigma_cross)
         self._count += 1
         observation_id = f"WING_VIS_{self._count}"
         observation = Observation(
@@ -740,6 +743,7 @@ class WingmanPerception:
             ownship_at_observation=draw.ownship,
             derived_world_position=None,
             provenance=_PROVENANCE,
+            estimated_altitude_m=estimated_altitude,
             classification_level=level,
             continues_observation_id=self._last_observation.get(candidate.object_id),
             position_uncertainty=PositionUncertainty(

@@ -10703,6 +10703,12 @@ def main() -> None:
             crew_runner.last_t_sim,
             crew_runner.last_ownship_state,
         ),
+        wingman_contacts=lambda number: wingbrain_manager.rule_contacts(
+            number,
+            crew_runner.last_mission_start_sequence,
+            crew_runner.last_mission_start_receipt,
+            crew_runner.last_t_sim,
+        ),
         flight_unit_ids=lambda: wingbrain_manager.rule_unit_ids(
             crew_runner.last_mission_start_sequence
         ),

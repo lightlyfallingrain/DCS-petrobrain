@@ -193,7 +193,8 @@ class ContactRadio:
             member = self._members.get(number)
             if member is None:
                 continue
-            contact = member.belief.ingest_radio_report(call.report, observer, now)
+            with member.contact_state_lock:
+                contact = member.belief.ingest_radio_report(call.report, observer, now)
             if contact is None:
                 continue
             if (

@@ -57,6 +57,7 @@ from wingbrain.commands import (
     parse_command,
     resolve,
 )
+from wingbrain.contact_view import WingmanContactView, contact_view
 from wingbrain.formation import (
     CONTROLLER,
     SPACING_FACTORS,
@@ -672,7 +673,9 @@ class WingbrainManager:
                         brain.unit_name,
                     )
                     continue
-                if brain.command(command, now_sim):
+                with brain.contact_state_lock:
+                    applied = brain.command(command, now_sim)
+                if applied:
                     self._recovery.pop(brain, None)
                     if command.kind == "rejoin":
                         self._detached.discard(brain)
@@ -896,43 +899,44 @@ class WingbrainManager:
             brain.next_tick_at += WINGBRAIN_TICK_S
             if brain.next_tick_at <= now:
                 brain.next_tick_at = now + WINGBRAIN_TICK_S
-            brain.tick(
-                world_objects,
-                unit_velocity,
-                now,
-                theatre,
-                candidates=candidates,
-                attitude_rad=self._attitude_for(name, world_time),
-                lead_ids=self._visual_ids(brain)
-                if self._visual_rejoin
-                else frozenset(),
-                lead_sightline=partial(sightlines.check, brain, independent=True)
-                if sightlines is not None and self._visual_rejoin
-                else None,
-                flares=flares,
-                flare_visibility_m=sightlines.flare_visibility(world_time)
-                if sightlines is not None and flares
-                else None,
-                point_sightline=partial(sightlines.check_point, brain)
-                if sightlines is not None and flares
-                else None,
-                detached=brain in self._detached
-                or (
-                    self._element is not None
-                    and self._element.goals[1] is not None
-                    and brain is self._element.members[1]
+            with brain.contact_state_lock:
+                brain.tick(
+                    world_objects,
+                    unit_velocity,
+                    now,
+                    theatre,
+                    candidates=candidates,
+                    attitude_rad=self._attitude_for(name, world_time),
+                    lead_ids=self._visual_ids(brain)
+                    if self._visual_rejoin
+                    else frozenset(),
+                    lead_sightline=partial(sightlines.check, brain, independent=True)
+                    if sightlines is not None and self._visual_rejoin
+                    else None,
+                    flares=flares,
+                    flare_visibility_m=sightlines.flare_visibility(world_time)
+                    if sightlines is not None and flares
+                    else None,
+                    point_sightline=partial(sightlines.check_point, brain)
+                    if sightlines is not None and flares
+                    else None,
+                    detached=brain in self._detached
+                    or (
+                        self._element is not None
+                        and self._element.goals[1] is not None
+                        and brain is self._element.members[1]
+                    )
+                    or (
+                        (assignment := assignments.get(brain)) is not None
+                        and assignment.lead_unit_id is not None
+                        and flight is not None
+                        and assignment.lead_unit_id not in flight.slots.values()
+                    ),
+                    belief_time=now_sim if now_sim is not None else world_time,
+                    sightline=partial(sightlines.check, brain)
+                    if sightlines is not None
+                    else None,
                 )
-                or (
-                    (assignment := assignments.get(brain)) is not None
-                    and assignment.lead_unit_id is not None
-                    and flight is not None
-                    and assignment.lead_unit_id not in flight.slots.values()
-                ),
-                belief_time=now_sim if now_sim is not None else world_time,
-                sightline=partial(sightlines.check, brain)
-                if sightlines is not None
-                else None,
-            )
             self._triggers.extend(
                 (trigger, brain.number) for trigger in brain.take_triggers()
             )
@@ -1523,6 +1527,52 @@ class WingbrainManager:
         ):
             return None
         return resolve(WingmanCommand(kind="fly"), None, state)
+
+    def _rule_contact_actor(
+        self, number: int, sequence: int | None, receipt: float | None
+    ) -> Wingbrain | None:
+        with self._command_lock:
+            flight = self._formation_flight
+            if (
+                flight is None
+                or flight.sequence != sequence
+                or self._mission_receipt != receipt
+            ):
+                return None
+            return next(
+                (brain for brain in flight.members if brain.number == number), None
+            )
+
+    def rule_contacts(
+        self,
+        number: int,
+        sequence: int | None,
+        receipt: float | None,
+        now_sim: float | None,
+    ) -> WingmanContactView | None:
+        """Copy one actor's belief for a poll-thread or typed crew rule."""
+        brain = self._rule_contact_actor(number, sequence, receipt)
+        if brain is None:
+            return None
+        with brain.contact_state_lock:
+            state = brain.state
+            if brain.gone or (state and state.life is not None and state.life <= 0):
+                return None
+            state = _rule_wingman_state(brain, now_sim) if now_sim is not None else None
+            origin = None
+            if (
+                state is not None
+                and state.x_m is not None
+                and state.z_m is not None
+                and math.isfinite(state.x_m)
+                and math.isfinite(state.z_m)
+            ):
+                origin = (state.x_m, state.z_m)
+            result = contact_view(brain.belief, brain.target_contact, now_sim, origin)
+        # Recheck after the copy in case the poll retired this actor during the read.
+        if self._rule_contact_actor(number, sequence, receipt) is brain:
+            return result
+        return None
 
     def rule_flight(
         self,

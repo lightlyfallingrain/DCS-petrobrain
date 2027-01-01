@@ -911,6 +911,33 @@ issue commands through `radio.send_command`.
 For flight goals, omitted heading, speed and altitude retain existing goals or
 fall back to current flight values. Use `nil` for gaps.
 
+### `wingman.get_contacts([wingman])`
+
+Reads one active Wingbrain's own contact belief. Pass its flight number in a
+crew rule. A Wingbrain's trigger or per-actor radio handler can omit the
+number or pass its own. Radio handlers with only a recipient list and
+`wingman-lost` handlers receive no contact data.
+
+- `selected_targets` is an array of applied selections. A queued selection
+  appears after it is applied. Each entry has a `belief_id`, a `group` of
+  resolved unit rows, and a `unit` row when the selection is an individually
+  resolved unit. A Wingbrain currently has at most one applied selection.
+  Its group's resolved members are available at any range.
+- `groups` is an array of groups with at least one resolved member within
+  5 km horizontally of the queried Wingbrain. Each group is an array of all
+  its resolved unit rows. An ungrouped unit appears as a group of one.
+  `groups` is `nil` without a fresh Wingbrain position.
+- A unit row has `belief_id`, `x` and `z` in DCS grid metres, plus
+  `altitude_m` in metres MSL, `iff`, `unit_class`, `unit_type`, and boolean
+  `destroyed` where known. Belief IDs are local to the individual Wingbrain.
+  Unknown fields are `nil`. Direct visual altitudes are estimates. An
+  airborne radio report alone currently supplies no altitude estimate, and
+  Wingbrain belief currently supplies no per-unit destruction verdict.
+
+The result always has `ok = true`. If the actor or mission is unavailable, the
+other fields are `nil`. Available arrays can be empty, and their tables are
+fresh on each call. Editing them leaves Wingbrain belief and selections intact.
+
 ### `radio.mark_address(recipient)`
 
 Resolves a spoken mark recipient such as `"flight"`, `"2"`, or `"dragonfly12"`.
