@@ -332,7 +332,8 @@ NEED_C = {{ {{ 0.0, 0.50 }}, {{ 10.0, 0.51 }}, {{ 20.0, 0.34 }}, {{ 30.0, 0.19 }
     {{ 60.0, -0.14 }}, {{ 80.0, -0.20 }}, {{ 120.0, -0.20 }}, {{ 150.0, -0.14 }} }}
 -- The slow plant; `slow` overrides its yaw numbers and wind. `accel_c`,
 -- `brake_c` and the lift a climb costs are off the flown start, slowing and climb of the brisk
--- flight; no flare in the rotor speed. The pedal's effect is the probe's, the fin's from its pedal at 25 deg of slip either way (0.002 per deg).
+-- flight; no flare in the rotor speed. The pedal's effect is the probe's, the
+-- fin's from its pedal at 25 deg of slip either way (0.002 per deg).
 function slowly(v_kmh, slow)
     local o = gazelle(v_kmh, {{ h_m = 500.0, lift_per_vs = 0.42 }})
     o.c = nil
