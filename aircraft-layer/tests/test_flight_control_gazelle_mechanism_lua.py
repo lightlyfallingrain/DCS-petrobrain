@@ -87,6 +87,15 @@ class TestOneEngineAndTableDials:
         out = fc._run(driver)
         assert [float(v) for v in out] == pytest.approx([v for _, v in cases], abs=1e-5)
 
+    def test_a_second_engine_still_counts_through_a_table(self) -> None:
+        out = fc._run(
+            _FIXTURE
+            + "ax.engine_rpm_args = { left = 135, right = 136 }\n"
+            + "ARGS[135], ARGS[136] = 0.802, 0.748\nflight_control.configure(BASE)\n"
+            + "print((flight_control.read_engine_rpm_pct()))\n"
+        )
+        assert float(out[0]) == pytest.approx(40000.0 / 435.0)
+
     def test_a_bad_read_is_invalid(self) -> None:
         out = fc._run(
             _FIXTURE
@@ -495,6 +504,65 @@ print(flight_control.mode_info().refuse_cause, AXIS_WRITES)
         )
         assert out == ["MODE armed", "MODE off", "pa_on\t0"]
 
+    @pytest.mark.parametrize(
+        "state",
+        [
+            "ARGS[31] = 0.0\nflight_control.request_take(1, 0.0)\nframes(0.5)\nARGS[31] = 0/0",
+            "flight_control.request_take(1, 0.0)\nframes(0.5)\nAP_STUCK = true",
+        ],
+        ids=["missing reading", "restore under way"],
+    )
+    def test_an_unpark_is_refused_unless_it_surely_reads_off(self, state: str) -> None:
+        out = fc._run(
+            _FIXTURE
+            + _TAKE
+            + _AP
+            + f"""
+local lease = '{{"op":"flight_lease","epoch":1}}'
+{state}
+ap_parked = true
+flight_control.handle_flight_lease_command(lease, T)
+frames(0.1)
+mode()
+ap_parked = false
+local before = AXIS_WRITES
+frames(0.1)
+mode()
+print(flight_control.mode_info().refuse_cause, AXIS_WRITES - before)
+"""
+        )
+        assert out[-1] == "pa_on\t0"
+        assert [line for line in out if line.startswith("MODE")][-2:] == [
+            "MODE armed",
+            "MODE off",
+        ]
+
+    def test_a_second_take_after_a_refusal_waits_its_whole_time(self) -> None:
+        out = fc._run(
+            _FIXTURE
+            + _TAKE
+            + _AP
+            + "AP_STUCK = true\nflight_control.request_take(1, 0.0)\nframes(5.0)\nmode()\n"
+            + "AP_STUCK, AP_LAG = false, 0.3\nflight_control.request_take(2, T)\n"
+            + "frames(0.2)\nmode()\nframes(0.3)\nmode()\n"
+        )
+        assert [line for line in out if line.startswith("MODE")] == [
+            "MODE off",
+            "MODE taking",
+            "MODE active",
+        ]
+
+    @pytest.mark.parametrize(("raw", "mode"), [(0.49, "active"), (0.5, "taking")])
+    def test_it_reads_on_from_a_half(self, raw: float, mode: str) -> None:
+        out = fc._run(
+            _FIXTURE
+            + _TAKE
+            + _AP
+            + f"AP_STUCK = true\nARGS[31] = {raw}\nflight_control.request_take(1, 0.0)\n"
+            + "frames(0.02)\nmode()\n"
+        )
+        assert out[-1] == f"MODE {mode}"
+
     def test_an_incomplete_switch_turns_mode_1_off(self) -> None:
         out = fc._run(
             _FIXTURE
@@ -636,18 +704,38 @@ class TestAutopilotInFlight:
         assert [value for _, value in _ap_writes(out)] == [0, 0]
         assert out[-2:] == ["MODE active", "true"]
 
-    def test_stuck_on_it_is_written_each_second_and_the_envelope_still_ends_it(
-        self,
-    ) -> None:
+    def test_the_law_and_the_bias_learner_start_afresh_after_it(self) -> None:
+        """The 0.3 s he did not fly is no law step, and no settled time for the bias learner."""
         out = fc._run(
             _AP_FLYING
-            + "AP_STUCK = true\nARGS[31] = 1.0\nframes(2.5)\nmode()\n"
-            + "self_data_present = false\nframes(0.1)\nmode()\n"
+            + """
+local update = flight_law_one.update
+flight_law_one.update = function(law, dt, ...)
+    LAW_DT = math.max(LAW_DT or 0.0, dt)
+    return update(law, dt, ...)
+end
+frames(2.0)
+AP_LAG = 0.3
+ARGS[31] = 1.0
+frames(0.3)
+pilot_args.pedals = 0.5
+LAW_DT = nil
+for _ = 1, 8 do
+    frames(0.02)
+    print("BIAS", bias_text():match("bias_pedals=(%S+)"))
+end
+print("DT", LAW_DT)
+""",
+            patches={
+                "local function release_take(reason)\n": (
+                    "_G.bias_text = trace_write_bias\n"
+                    "local function release_take(reason)\n"
+                )
+            },
         )
-        writes = _ap_writes(out)
-        assert [value for _, value in writes] == [0, 0, 0, 0, 1]
-        assert writes[3][0] - writes[1][0] == pytest.approx(2.0, abs=0.1)
-        assert out[-1] == "MODE off"
+        biases = [line.split()[1] for line in out if line.startswith("BIAS")]
+        assert len(biases) == 8 and len(set(biases)) == 1
+        assert float(out[-1].split()[1]) < 0.1
 
     def test_a_paused_frame_writes_no_axis_either(self) -> None:
         """`frames` is real time; a pause repeats the same model time."""
@@ -688,30 +776,315 @@ def test_without_the_switch_nothing_of_it_is_read_or_written() -> None:
     assert not any("ap_master" in row for row in _trace(out))
 
 
+_EXPORTED = "\n".join(f"_G.{name} = {name}" for name in fc._CORE_HELPERS)
+_DESIRED_LUA = (fc._PETROBRAIN_DIR / "flight_desired.lua").as_posix()
+
+#: The same aircraft with the real `flight_desired.lua`. `send` is a numbered request (`until` 1.5 s
+#: on, as body-layer sends it), `both` runs frames as `Export.lua` does, `LAW` is the law's state.
+_CHANNEL = (
+    _FIXTURE
+    + _TAKE
+    + _AP
+    + _EXPORTED
+    + f"""
+_G.debug_log = function() end
+_G.flight_control = flight_control
+flight_desired = dofile("{_DESIRED_LUA}")
+flight_desired.reset(1)
+local outputs = flight_law_one.outputs
+flight_law_one.outputs = function(law, ...) LAW = law return outputs(law, ...) end
+SEQ = 0
+function send(kind, fields, age)
+    SEQ = SEQ + 1
+    flight_desired.handle_flight_command(string.format(
+        '{{"op":"flight","epoch":1,"seq":%d,"until":%.3f,"kind":"%s"%s}}',
+        SEQ, T + 1.5 - (age or 0.0), kind, fields and "," .. fields or ""), T)
+end
+function both(seconds)
+    for _ = 1, math.floor(seconds / 0.02 + 0.5) do
+        frames(0.02)
+        flight_desired.tick(T)
+    end
+end
+function status()
+    flight_desired.push_flight_desired_state(T)
+    print(sent_lines[#sent_lines])
+end
+function law(...)
+    local out = {{ "LAW" }}
+    for _, key in ipairs({{ ... }}) do out[#out + 1] = tostring(LAW[key]) end
+    print(table.concat(out, " "))
+end
+"""
+)
+
+
 def test_the_refused_take_reaches_the_request_as_precondition() -> None:
     """Through the real `flight_desired.lua`: a take command, the wait, the refusal's ack."""
-    exported = "\n".join(f"_G.{name} = {name}" for name in fc._CORE_HELPERS)
-    desired_lua = (fc._PETROBRAIN_DIR / "flight_desired.lua").as_posix()
     out = fc._run(
-        _FIXTURE
-        + _TAKE
-        + _AP
-        + exported
-        + f"""
-_G.debug_log = debug_log
-_G.flight_control = flight_control
-flight_desired = dofile("{desired_lua}")
-AP_STUCK = true
-flight_desired.reset(1)
-flight_desired.handle_flight_command('{{"op":"flight","epoch":1,"seq":1,"until":9,"kind":"take"}}', T)
-for _ = 1, 50 do
-    frames(0.02)
-    flight_desired.tick(T)
-end
-flight_desired.push_flight_desired_state(T)
-print(sent_lines[#sent_lines])
-"""
+        _CHANNEL + "AP_STUCK = true\nsend('take')\nboth(1.0)\nstatus()\n",
     )
     assert _ap_writes(out) == [(0.02, 0), (0.52, 1)]
     assert "precondition" in out[-1], out[-1]
     assert fc._field(out[-1], "fd_mode") == "off"
+
+
+class TestGoalsDuringTheWait:
+    """R1: what he accepts while he waits for the autopilot is flown, and the status says so."""
+
+    _WAIT = _CHANNEL + "AP_LAG = 0.3\nheading_rad = 0.0\nsend('take')\nboth(0.06)\n"
+
+    def test_heading_speed_and_height_are_kept(self) -> None:
+        out = fc._run(
+            self._WAIT
+            + """
+send('set', '"heading_deg":90')
+both(0.04)
+send('set', '"ias_kmh":150')
+both(0.04)
+send('set', '"alt_m":200,"alt_ref":"baro"')
+status()
+both(1.0)
+status()
+law("heading_goal_deg", "speed_goal_mps", "alt_goal_m", "alt_goal_ref")
+"""
+        )
+        waiting, flying = [line for line in out if line.startswith("{")]
+        assert fc._field(waiting, "fd_mode") == "taking"
+        assert fc._field(flying, "fd_mode") == "m1"
+        for line in (waiting, flying):
+            assert float(fc._field(line, "fd_heading")) == 90.0
+            assert float(fc._field(line, "fd_ias")) == 150.0
+            assert float(fc._field(line, "fd_alt")) == 200.0
+            assert fc._field(line, "fd_alt_ref") == "baro"
+        _, heading, speed, height, ref = out[-1].split()
+        assert [float(heading), float(speed), float(height)] == pytest.approx(
+            [90.0, 150.0 / 3.6, 200.0]
+        )
+        assert ref == "baro"
+
+    def test_a_part_he_was_not_given_is_the_measured_one(self) -> None:
+        out = fc._run(
+            self._WAIT
+            + "send('set', '\"heading_deg\":90')\nboth(1.0)\nstatus()\n"
+            + "print(LoGetAltitudeAboveGroundLevel())\n"
+        )
+        assert float(fc._field(out[-2], "fd_heading")) == 90.0
+        assert float(fc._field(out[-2], "fd_alt")) == pytest.approx(float(out[-1]))
+
+    def test_a_turn_is_flown(self) -> None:
+        out = fc._run(
+            self._WAIT
+            + "send('set', '\"turn\":1')\nboth(1.0)\nstatus()\nlaw('turn_mode')\n"
+        )
+        assert fc._field(out[-2], "fd_hdg_mode") == "turn"
+        assert out[-1] == "LAW true"
+
+    def test_a_break_is_flown_with_its_own_speed(self) -> None:
+        out = fc._run(
+            self._WAIT
+            + """
+flight_profile.ACTIVE.break_speed_goal_kmh = 222.0
+send('set', '"heading_deg":90,"turn_rate_deg_s":12,"turn_style":"break"')
+both(1.0)
+status()
+law("rate_override_deg_s", "speed_goal_mps")
+"""
+        )
+        assert float(fc._field(out[-2], "fd_heading")) == 90.0
+        assert float(fc._field(out[-2], "fd_ias")) == pytest.approx(222.0)
+        _, rate, speed = out[-1].split()
+        assert float(rate) != 0.0
+        assert float(speed) * 3.6 == pytest.approx(222.0)
+
+    def test_a_second_take_keeps_a_goal_given_before_it(self) -> None:
+        out = fc._run(
+            self._WAIT
+            + "send('set', '\"heading_deg\":90')\nboth(0.04)\nsend('take')\nboth(1.0)\n"
+            + "status()\nlaw('heading_goal_deg')\n"
+        )
+        assert float(fc._field(out[-2], "fd_heading")) == 90.0
+        assert float(out[-1].split()[1]) == pytest.approx(90.0)
+
+    def test_a_refused_take_leaves_no_goal_behind(self) -> None:
+        out = fc._run(
+            self._WAIT
+            + "AP_STUCK = true\nsend('set', '\"heading_deg\":90')\nboth(2.0)\nstatus()\n"
+            + "AP_STUCK, AP_LAG = false, 0.05\nsend('take')\nboth(1.0)\nstatus()\n"
+        )
+        refused, flying = [line for line in out if line.startswith("{")]
+        assert fc._field(refused, "fd_heading") is None
+        assert fc._field(flying, "fd_mode") == "m1"
+        assert float(fc._field(flying, "fd_heading")) == pytest.approx(0.0)
+
+
+class TestTheTakeDeadline:
+    """R4: he never takes the controls after body-layer has given the take up."""
+
+    def test_a_late_request_ends_before_the_ordinary_wait(self) -> None:
+        """It reaches Lua 1.4 s old: 0.1 s to its deadline and 0.25 s of grace."""
+        out = fc._run(
+            _CHANNEL
+            + "both(2.0)\nAP_LAG = 0.4\nsend('take', nil, 1.4)\nboth(0.34)\nmode()\n"
+            + "both(0.04)\nmode()\nprint(flight_control.mode_info().refuse_cause)\n"
+            + "both(3.0)\nmode()\nprint(AXIS_WRITES, ARGS[31])\nstatus()\n"
+        )
+        assert [line for line in out if line.startswith("MODE")] == [
+            "MODE taking",
+            "MODE off",
+            "MODE off",
+        ]
+        assert "late" in out
+        assert out[-2] == "0\t1"
+        assert "precondition" in out[-1]
+
+    def test_a_long_frame_past_the_deadline_refuses_though_it_reads_off(self) -> None:
+        out = fc._run(
+            _CHANNEL
+            + "send('take')\nboth(0.02)\nT = T + 1.8\nboth(0.02)\nmode()\n"
+            + "print(ARGS[31], AXIS_WRITES)\n"
+        )
+        assert out[-2:] == ["MODE off", "0\t0"]
+
+
+class TestTheWaitNeedsFrames:
+    """R3: one long frame is not the switch's fault."""
+
+    def test_one_long_frame_does_not_refuse_the_take(self) -> None:
+        out = fc._run(
+            _FIXTURE
+            + _TAKE
+            + _AP
+            + "flight_control.request_take(1, 0.0)\nframes(0.02)\nAP_LAG = 0.0\n"
+            + "pending[1][1] = 0.66\nT = 0.6\nframes(0.02)\nmode()\nframes(0.06)\nmode()\n"
+        )
+        assert out[-2:] == ["MODE taking", "MODE active"]
+
+    def test_it_is_refused_once_the_frames_have_run_too(self) -> None:
+        out = fc._run(
+            _FIXTURE
+            + _TAKE
+            + _AP
+            + "AP_STUCK = true\nflight_control.request_take(1, 0.0)\nframes(0.02)\nT = 0.6\n"
+            + "frames(0.08)\nmode()\nfor _ = 1, 9 do flight_control.run_flight_control(T) end\n"
+            + "mode()\nframes(0.02)\nmode()\n"
+        )
+        assert [line for line in out if line.startswith("MODE")] == [
+            "MODE taking",
+            "MODE taking",
+            "MODE off",
+        ]
+
+    def test_one_long_frame_in_flight_does_not_hand_back(self) -> None:
+        out = fc._run(
+            _AP_FLYING
+            + "ARGS[31] = 1.0\nAP_LAG = 0.62\nframes(0.02)\nT = T + 0.58\nframes(0.02)\n"
+            + "mode()\nframes(0.1)\nmode()\n"
+        )
+        assert out[-2:] == ["MODE active", "MODE active"]
+
+
+class TestLinkLostWhileTaking:
+    """R2."""
+
+    @pytest.mark.parametrize("ap", [True, False])
+    def test_it_ends_the_take_and_restores_only_what_he_switched(
+        self, ap: bool
+    ) -> None:
+        """The switch is off in time, but a control cannot be read, so he never gets to fly."""
+        out = fc._run(
+            _FIXTURE
+            + _TAKE
+            + _AP
+            + ("" if ap else "ax.ap_master = nil\nflight_control.configure(BASE)\n")
+            + "pilot_args = {}\nflight_control.request_take(1, 0.0)\n"
+            + "frames(3.0)\nmode()\nharness_link_up = false\nframes(12.0)\nmode()\n"
+            + "print(flight_control.mode_info().release_reason, AXIS_WRITES)\n"
+        )
+        assert [value for _, value in _ap_writes(out)] == ([0, 1] if ap else [])
+        assert [line for line in out if line.startswith("MODE")] == [
+            "MODE taking",
+            "MODE off",
+        ]
+        assert out[-1] == "link_lost\t0"
+
+
+class TestStuckInFlight:
+    """The switch will not go off: he hands back at once and switches it on again."""
+
+    def _out(self, driver: str, **patches: str) -> list[str]:
+        return fc._run(_AP_FLYING + driver, patches=patches or None)
+
+    def test_he_hands_back_after_half_a_second_with_his_own_cause(self) -> None:
+        out = self._out(
+            "AP_STUCK = true\nARGS[31] = 1.0\nlocal before = AXIS_WRITES\n"
+            "frames(0.5)\nmode()\nframes(0.02)\nmode()\n"
+            "print(flight_control.mode_info().release_reason, AXIS_WRITES - before)\n"
+        )
+        assert _ap_writes(out) == [(0.02, 0), (1.02, 0), (1.52, 1)]
+        assert out[1:] == [
+            "MODE active",
+            "AP 1.02 0",
+            "MODE active",
+            "AP 1.52 1",
+            "MODE off",
+            "handback_pa\t0",
+        ]
+
+    def test_the_status_carries_the_cause(self) -> None:
+        out = fc._run(
+            _CHANNEL
+            + "send('take')\nboth(1.0)\nAP_STUCK = true\nARGS[31] = 1.0\nboth(1.0)\nstatus()\n"
+        )
+        assert fc._field(out[-1], "fd_mode_cause") == "handback_pa"
+
+    def test_on_again_though_off_at_the_take_and_a_late_write_off_is_undone(
+        self,
+    ) -> None:
+        """The first write off lands after the hand-back, over an "on" that read true."""
+        out = fc._run(
+            _FIXTURE
+            + _TAKE
+            + _AP
+            + """
+ARGS[31] = 0.0
+flight_control.request_take(1, 0.0)
+frames(1.0)
+AP_STUCK, ARGS[31] = true, 1.0
+frames(0.6)
+mode()
+frames(1.9)
+ARGS[31] = 0.0
+AP_STUCK = false
+frames(0.2)
+print("PA", ARGS[31])
+frames(5.0)
+"""
+        )
+        assert "MODE off" in out
+        assert out[-1] == "PA\t1"
+        assert [value for _, value in _ap_writes(out)] == [0, 1, 1]
+
+    def test_it_is_watched_for_the_restore_window_only(self) -> None:
+        out = self._out(
+            "AP_STUCK = true\nARGS[31] = 1.0\nframes(3.6)\nARGS[31] = 0.0\nframes(5.0)\n"
+        )
+        assert [value for _, value in _ap_writes(out)] == [0, 0, 1]
+        assert not [line for line in out if line.startswith("LOG")]
+
+    def test_the_start_condition_does_not_hold_it_back(self) -> None:
+        out = self._out(
+            "AP_STUCK = true\nARGS[31] = 1.0\nframes(0.6)\n",
+            **{
+                "local function ap_restore_may_start(cause, t)\n    return true\n": (
+                    "local function ap_restore_may_start(cause, t)\n    return false\n"
+                )
+            },
+        )
+        assert [value for _, value in _ap_writes(out)] == [0, 0, 1]
+
+    def test_two_short_presses_do_not_add_up(self) -> None:
+        out = self._out(
+            "AP_LAG = 0.3\nARGS[31] = 1.0\nframes(0.4)\nARGS[31] = 1.0\nframes(0.4)\nmode()\n"
+        )
+        assert out[-1] == "MODE active"

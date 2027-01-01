@@ -416,17 +416,23 @@ end
 -- elsewhere, and nothing of this step runs. He never writes an axis while
 -- the switch reads on.
 local AP_MASTER = nil
--- A take waits this long for the switch to read off, then is refused.
-local AP_TAKE_WAIT_S = 0.5
--- A switch that does not follow is written again this often; the restore
--- gives up this long after its first write.
-local AP_REWRITE_S = 1.0
-local AP_RESTORE_S = 3.0
+-- - `wait_s`, `wait_frames`: a switch still not off after both has failed:
+--   a take is refused, a flying Petrovich hands back. Frames count too, for
+--   one long frame gives the switch no chance to move.
+-- - `late_s`: a take not through this long after its request's own `until`
+--   is refused, because body-layer says "Unable" soon after
+--   (`HANDOVER_ACK_TIMEOUT_S`; `test_flight_authority.py` pins the margin).
+-- - `rewrite_s`: a switch that does not follow is written again this often.
+-- - `restore_s`: the restore ends this long after its first write.
+local AP_TIMES = {
+    wait_s = 0.5, wait_frames = 5, late_s = 0.25, rewrite_s = 1.0, restore_s = 3.0,
+}
 
 -- `was_on`: it was on at this take, so a hand-back owes the restore.
--- `wait_t`: since when a take has been waiting. `off_t`: the last write off
--- that has not shown yet. `restore`: the restore owed or running,
--- `{ cause, first_t, last_t }`.
+-- `wait_t`, `wait_n`, `wait_last_t`: when the present wait for "off" began,
+-- the frames that advanced since, and the last of them. `until_t`: the take
+-- request's deadline. `off_t`: the last write off that has not shown yet.
+-- `restore`: the restore owed or running, `{ cause, first_t, last_t }`.
 local fc_ap = {}
 
 -- Whether the switch reads on; `nil` when the reading is missing.
@@ -446,19 +452,34 @@ end
 
 -- Switches it off unless the last write is still on its way.
 local function ap_switch_off(t)
-    if fc_ap.off_t == nil or t - fc_ap.off_t >= AP_REWRITE_S then
+    if fc_ap.off_t == nil or t - fc_ap.off_t >= AP_TIMES.rewrite_s then
         fc_ap.off_t = t
         ap_write(0.0)
     end
 end
 
+-- Called on every frame the switch does not read off: whether it has had its
+-- time. A paused frame (the same `t`) does not count.
+local function ap_waited(t)
+    if fc_ap.wait_t == nil then
+        fc_ap.wait_t, fc_ap.wait_n, fc_ap.wait_last_t = t, 0, t
+    elseif t > fc_ap.wait_last_t then
+        fc_ap.wait_n, fc_ap.wait_last_t = fc_ap.wait_n + 1, t
+    end
+    return fc_ap.wait_n >= AP_TIMES.wait_frames and t - fc_ap.wait_t >= AP_TIMES.wait_s
+end
+
 -- Called every frame of a take before any control is captured: "ready" once
--- the switch reads off, "wait", or "refused". A missing reading is not off.
+-- the switch reads off, "wait", or the cause of a refusal ("pa_on", "late").
+-- A missing reading is not off.
 local function ap_take_gate(t)
     -- A restore that has not shown yet passes its debt to this take.
     if fc_ap.restore ~= nil then
         fc_ap.restore = nil
         fc_ap.was_on = true
+    end
+    if fc_ap.until_t ~= nil and t > fc_ap.until_t + AP_TIMES.late_s then
+        return "late"
     end
     local on = ap_reads_on()
     if on == false then
@@ -469,29 +490,24 @@ local function ap_take_gate(t)
         fc_ap.was_on = true
         ap_switch_off(t)
     end
-    if fc_ap.wait_t == nil then
-        fc_ap.wait_t = t
-    end
-    if t - fc_ap.wait_t >= AP_TAKE_WAIT_S then
-        return "refused"
-    end
-    return "wait"
+    return ap_waited(t) and "pa_on" or "wait"
 end
 
--- While he flies: whether the switch reads on (the player's own doing), and
--- switches it off again.
+-- While he flies: "on" while the switch reads on (the player's own doing),
+-- switching it off again, "stuck" once it does not go off, else `nil`.
 local function ap_on_in_flight(t)
     if ap_reads_on() then
         ap_switch_off(t)
-        return true
+        return ap_waited(t) and "stuck" or "on"
     end
-    fc_ap.off_t = nil
-    return false
+    fc_ap.wait_t, fc_ap.off_t = nil, nil
+    return nil
 end
 
 -- The one place that decides when an owed restore starts, asked every frame
--- until it says yes; `AP_RESTORE_S` counts from the first write, not from
--- the hand-back. `cause` is why Mode 1 ended.
+-- until it says yes; `restore_s` counts from the first write, not from the
+-- hand-back. `cause` is why Mode 1 ended, never "handback_pa": a switch that
+-- would not go off is written on again at once (`ap_end_frame`).
 local function ap_restore_may_start(cause, t)
     return true
 end
@@ -2794,13 +2810,16 @@ end
 -- `flight_desired.tick` sees this module report `active`), or
 -- `{refused = <reason>}` (a closed-vocabulary reason, acked immediately,
 -- nothing changed).
-local function request_take(seq, t)
+-- `until_t` is the request's own deadline.
+local function request_take(seq, t, until_t)
     if fc_mode == "active" then
         fc_take_seq = seq
         return "accepted_active"
     end
     if fc_mode == "taking" then
-        fc_pending_take_seq = seq
+        -- The first request's seq stays: a goal accepted since is this
+        -- take's (`build_take_seed`).
+        fc_ap.until_t = until_t
         return "pending"
     end
     if fc_mode ~= "off" then
@@ -2824,6 +2843,7 @@ local function request_take(seq, t)
         return { refused = "precondition" }
     end
     fc_mode = "taking"
+    fc_ap.until_t = until_t
     fc_pending_take_seq = seq
     fc_take_origin = "voice"
     return "pending"
@@ -3318,6 +3338,13 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
     -- No write, and the law waits: its next step is a fresh start, and
     -- where the controls went meanwhile says nothing about the write bias.
     if ap_on then
+        if ap_on == "stuck" then
+            -- On again whatever it was at the take: nobody steers, and a
+            -- late write off may still land.
+            fc_ap.was_on = true
+            release_take("handback_pa")
+            return
+        end
         fc_law_last_update_t = nil
         fc_write_bias_anchor = {}
         return
@@ -3428,6 +3455,13 @@ local function run_active_frame(t, dt, just_took, estimator_due_this_frame)
         -- the just-seeded rate override above).
         if type(desired_at_take) == "table" then
             fc_applied_stamp_hdg = desired_at_take.stamp_hdg
+            -- A turn or a break given during a voice take is not in the
+            -- seed: the next frame applies it like any other.
+            if fc_take_origin ~= "unpark" and (desired_at_take.hdg_mode ~= "heading"
+                or desired_at_take.turn_rate_deg_s ~= nil)
+            then
+                fc_applied_stamp_hdg = nil
+            end
             fc_applied_stamp_alt = desired_at_take.stamp_alt
             fc_applied_stamp_spd = desired_at_take.stamp_spd
             -- A take never starts a hover goal (mode changes clear them).
@@ -3654,17 +3688,21 @@ local function ap_end_frame(t)
         return
     end
     if r.first_t == nil then
-        if ap_restore_may_start(r.cause, t) then
+        if r.cause == "handback_pa" or ap_restore_may_start(r.cause, t) then
             r.first_t, r.last_t = t, t
             ap_write(1.0)
         end
     elseif ap_reads_on() then
+        -- After "handback_pa" an "on" may be the old one, with a write off
+        -- still to land: watched to the end.
+        if r.cause ~= "handback_pa" or t - r.first_t >= AP_TIMES.restore_s then
+            fc_ap.restore = nil
+        end
+    elseif t - r.first_t >= AP_TIMES.restore_s then
         fc_ap.restore = nil
-    elseif t - r.first_t >= AP_RESTORE_S then
-        fc_ap.restore = nil
-        debug_log("flight_control: the autopilot still reads off " .. tostring(AP_RESTORE_S)
+        debug_log("flight_control: the autopilot still reads off " .. tostring(AP_TIMES.restore_s)
             .. " s after the restore (hand-back: " .. tostring(r.cause) .. ")")
-    elseif t - r.last_t >= AP_REWRITE_S then
+    elseif t - r.last_t >= AP_TIMES.rewrite_s then
         r.last_t = t
         ap_write(1.0)
     end
@@ -3872,21 +3910,28 @@ local function run_frame(t)
         return
     end
 
+    -- The lease is the take's precondition for the whole take. Lost,
+    -- the Mac can neither change a goal nor send a hand-back, so the
+    -- rule lives here. Model time keeps running in a pause, and so
+    -- does the lease channel, so a pause does not age the lease.
+    local link_lost = fc_arm_last_t == nil or (t - fc_arm_last_t) > fc_limits.link_lost_handback_s
+
     if fc_mode == "taking" then
-        if AP_MASTER ~= nil then
-            local gate = ap_take_gate(t)
-            if gate == "refused" then
+        local gate = AP_MASTER == nil and "ready" or ap_take_gate(t)
+        local values, source, seat
+        if gate == "ready" then
+            values, source, seat = resolve_capture_values()
+        end
+        if values == nil then
+            if gate ~= "ready" and gate ~= "wait" then
                 fc_mode = "off"
                 fc_pending_take_seq = nil
                 fc_release_reason = "refused"
-                fc_refuse_cause = "pa_on"
+                fc_refuse_cause = gate
+            elseif link_lost then
+                fc_pending_take_seq = nil
+                release_take("link_lost")
             end
-            if gate ~= "ready" then
-                return
-            end
-        end
-        local values, source, seat = resolve_capture_values()
-        if values == nil then
             -- else: stays "taking", retries next frame.
             return
         end
@@ -3904,11 +3949,7 @@ local function run_frame(t)
     end
 
     if fc_mode == "active" then
-        -- The lease is the take's precondition for the whole take. Lost,
-        -- the Mac can neither change a goal nor send a hand-back, so the
-        -- rule lives here. Model time keeps running in a pause, and so
-        -- does the lease channel, so a pause does not age the lease.
-        if fc_arm_last_t == nil or (t - fc_arm_last_t) > fc_limits.link_lost_handback_s then
+        if link_lost then
             release_take("link_lost")
             return
         end
