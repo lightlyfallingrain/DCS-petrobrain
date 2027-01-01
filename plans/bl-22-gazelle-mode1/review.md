@@ -1,63 +1,51 @@
-# BL-22: re-review of firm slowing, rising ground, the look-ahead's clock
+# BL-22: review of faster descent, safe stop, slowing 3.0, bank 30
 
-DCS World video game add-on. **Role:** reviewer. **Revision:** `6795b9103`.
+DCS World video game add-on. **Role:** reviewer. **Revision:** `497622668` (since `6795b9103`).
 
-| Flight | Verdict |
+| Item | Verdict |
 |---|---|
-| 500 m, run 2.4, then 3.0 (3.5 optional) | **APPROVED**; install it |
-| 50 m | **APPROVED** after a clean 500 m flight, conditions below |
-| 15 m | **APPROVED** after a clean 50 m flight, same conditions |
-| Merge | R4 first; nothing blocks the next flight |
+| Descent 7.5 m/s | **APPROVED** to fly, wind included |
+| Descent 10 m/s | **Trial only**: calm air, 500 m, from 100 km/h or more; not as default (R5) |
+| Turns, bank 30, 500 m | **APPROVED** |
+| Turns, bank 30, 15 m | **APPROVED** after a clean 500 m turn |
+| Merge | **NEEDS REVISION**: R6, R7, then the gates below |
 
 ## Findings
 
-- **R1, R2, R3: resolved** by my own reproductions.
-- **R4, required before rising ground or merge: the restriction for a heavy aircraft is unsound.** Hover
-  needing 93 %, "speed 100" from 15 m, rise from 10 to 35 m ahead: he hangs at 9 km/h, under the speed
-  at which ground is read, and creeps into it. 10 % slope: -1.9 m after 80 s; 5 %: 6.8 m and
-  falling. Older.
-  *Outcome:* plan and record say: over 92.5 %, no start toward any rising ground within 300 m; "no
-  hang" corrected.
+- **R4: resolved** in plan and record.
+- **R5, required before 10 is the default.** The hold compares airspeed, the limit reads the lower of
+  ground speed and airspeed. "Speed 0" at 10 m/s into a 12 m/s headwind from 80 km/h: sink at
+  50 km/h 4.6 (pessimistic plant 5.4), up to 2.4 over; the flight tool trips at 4.0. No hand-back.
+  At 7.5, wind to 16 m/s: at most 0.21 over.
+  *Outcome:* one speed for both, with a wind test.
+- **R6, required before merge; older.** Above about 195 km/h airspeed the stall line drives the
+  collective to zero and the slowing never starts. Taken at 200 km/h, calm, no order: he sinks
+  8 m/s; from 300 m to the ground, from 50 m to 4 m. Same on the flown law. This is the 16 m/s wind
+  case (208 km/h airspeed), same with the rules off. 192 km/h is fine.
+  *Outcome:* fix, or record as a limit the user accepts: no hand-over above 190 km/h.
+- **R7, required before merge: record.** `implementation.md`: overshoot "up to 5.7°" is level flight
+  only; turning left in a stop from 150 gives 10°. The headwind figure at 10 is 2.4, not 1.3.
+  "Body-layer untouched" is wrong for this range.
 
-## Answers
+## Settled
 
-- **Rising ground off the plan's table** (8 to 100 m high, 5 to 30 %, 20 to 250 m ahead): at most 0.4 m
-  under the slow start. A 50 % step to 40 m still hits from 8 m (-4 m; slow start -8).
-- **Met in a turn, cruising at 70 to 150 km/h, or slowing:** never lower than before. 30 % from cruise:
-  15 m kept.
-- **`best_climb_kmh` 70:** readers right. Over flat ground only climb with speed differs, slightly; no height
-  lost.
-- **The clock:** absent only at the take, where the look-ahead is 0. No flutter, orders changed every 3 s
-  included.
-- **New, minor:** starting toward falling ground he sinks before the crest: 1.1 m from 15, 3.3 m
-  from 50.
-- **Near-rise xfails:** accept both.
-- **Torque ripple:** older, 1 Hz, nose still. Harmless.
-- **Mi-24P, Mi-8:** identical in 8 flights of my own.
-- **Mutations:** 6 of 6 caught.
+- **Rules:** nothing carries over between steps. No permanent hold: climb order, take in a 7 m/s sink,
+  rising ground end as ordered. Rules off at 7.5: hand-backs in wind.
+- **Hover needing 100 to 110 % torque:** slows to 6 to 13 km/h and keeps sinking; the flown law handed
+  back.
+- **Pedals short, 60 km/h held:** same on the flown law.
+- **Plan's own sink in rule 2:** removing it fails no test and changes stops by 0.12 s. Test or drop,
+  optional.
+- **Turns:** level, torque 76 %, pedal 0.46, height within 1 m. At 15 m: 93.5 %, 0.89, lowest 13.8 m.
+- **mypy:** 34 errors with imported files, identical at `6795b9103` and here.
+- **Identity:** Mi-24P, Mi-8 against `36cb334dc`; Gazelle level stops, start, orders in the start, turn
+  against `d3868701c` at equal settings: identical.
 
-## Conditions
+## Before merge
 
-**500 m**
-
-- No descent order until he is under 50 km/h.
-- Climb-then-speed needs `--brisk`: the normal watch trips at 90 %.
-- 3.0 only if at 2.4: collective at least 0.10, rotor under 101 %, height within 3 m, no trip.
-- Note the hover's torque: over 91 %, no low flight.
-
-**50 m, then 15 m**
-
-- At 500 m: height lost under 2 m, torque under 93.5 %, no trip, for start and stop.
-- Level ground or sea, 1 km clear ahead. `--floor 0`, and `--brisk` for the stops too: else no height guard.
-- Run 2.4, or 3.0 if flown clean. No height orders while slowing.
-
-**Then rising ground:** from 50 m, at most 20 %, starting over 60 m ahead.
-
-## Optional
-
-`say` reads the said count before sending: a hang there still loses the recovery order, now with a
-warning.
+Clean flight; R6, R7; user's word on U7, U16 to U18; full suites and DoD at the final tip.
 
 ## Limits
 
-No ground effect or rotor flare in the bench.
+Own bench, 87 descent and 76 body-layer tests. Rotor speed is not modelled: 7.5 leaves collective 0.10
+(zero on the pessimistic plant): watch the rotor.
