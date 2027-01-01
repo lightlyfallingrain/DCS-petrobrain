@@ -21,7 +21,9 @@ Petrovich's normal command path (typed through the voice matcher):
     take | handback         "you have controls" / "I have controls"
     goal [--hdg H] [--agl A] [--speed S] [--wait]
                             absolute goals only; checks the matcher's slots and
-                            his readback; --wait waits until settled there
+                            his readback; --wait waits until settled there;
+                            --hold S then holds it that long under a watch and
+                            marks the window (a trip says "speed one zero zero")
 
 Manoeuvres (each: a settled start with collective headroom, a guard while it
 runs, a marker with metrics; axes in physical terms):
@@ -53,6 +55,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Self
@@ -79,6 +82,17 @@ GUARD_SINK_MPS = 15.0
 GUARD_SINK_MARGIN_MPS = 2.0
 GUARD_SINK_FULL_KMH = 120.0
 GUARD_YAW_DEG_S = 30.0
+#: The SA342's limits, set by the top-level `--gazelle` (its first profile turns
+#: with 20 deg of bank and hands back at 45 deg of bank, 30 deg of nose or 4.5 m/s
+#: of sink in slow flight; these trip before that).
+GAZELLE_PITCH_DEG = 25.0
+GAZELLE_BANK_DEG = 30.0
+GAZELLE_SLOW_KMH = 50.0
+GAZELLE_SINK_HOVER_MPS = 2.5
+GAZELLE_SINK_SLOW_MPS = 4.0
+_gazelle = False
+#: The speed a tripped goal watch asks for: back into the range flown first.
+WATCH_RECOVERY_KMH = 100
 GUARD_YAW_S = 1.0
 GUARD_PEDAL_S = 3.0
 #: Control left under this ends the row and the card (the break cards'
@@ -384,6 +398,38 @@ def cmd_handback(_: argparse.Namespace) -> None:
 
 
 def cmd_goal(args: argparse.Namespace) -> None:
+    if args.hold > 0:
+        goal_held(args)
+    else:
+        send_goal(args)
+        if args.wait:
+            settle(args.timeout, speed=args.speed, agl=args.agl)
+
+
+def goal_held(args: argparse.Namespace) -> None:
+    start = latest()
+    t0 = float(start["t"])
+    result = "ok"
+    try:
+        with GoalWatch(GUARD_FLOOR_M) as watch:
+            send_goal(args)
+            start = settle(
+                args.timeout, speed=args.speed, agl=args.agl, check=watch.check
+            )
+            t0 = float(start["t"])
+            sleep_guarded(watch, args.hold)
+    except Aborted as exc:
+        result = f"aborted: {exc}"
+    t1 = float(latest()["t"])
+    params = {k: getattr(args, k) for k in ("hdg", "agl", "speed", "hold")}
+    label = args.label or f"hold {args.speed or 0:.0f} km/h"
+    event(label, "goal", params, t0, t1, start, result)
+    print(f"[{label}] t {t0:.1f}-{t1:.1f}: {result}", flush=True)
+    if result != "ok":
+        sys.exit(3)
+
+
+def send_goal(args: argparse.Namespace) -> None:
     if args.hdg is not None:
         hdg = int(args.hdg) % 360
         say(
@@ -403,8 +449,6 @@ def cmd_goal(args: argparse.Namespace) -> None:
         )
     if args.speed is not None:
         say(f"speed {digits(int(args.speed))}", "set_speed")
-    if args.wait:
-        settle(args.timeout, speed=args.speed, agl=args.agl)
 
 
 # -- settle, guard ------------------------------------------------------------------
@@ -415,10 +459,13 @@ def settle(
     speed: float | None = None,
     agl: float | None = None,
     need_headroom: bool = True,
+    check: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     end, good_since = time.time() + timeout, None
     why = "no data"
     while time.time() < end:
+        if check is not None:
+            check()
         r = latest()
         checks = {
             "flying": r.get("mode") == "active",
@@ -446,6 +493,10 @@ def guard_sink_mps(speed_kmh: float) -> float:
     IAS is missing): the old law's sink limit by speed plus the margin,
     ramping to `GUARD_SINK_MPS` at speed. Continuous, no step."""
     v = max(0.0, speed_kmh)
+    if _gazelle and v < GAZELLE_SLOW_KMH:
+        return GAZELLE_SINK_HOVER_MPS + v / GAZELLE_SLOW_KMH * (
+            GAZELLE_SINK_SLOW_MPS - GAZELLE_SINK_HOVER_MPS
+        )
     if v >= 80.0:
         f = min(1.0, (v - 80.0) / (GUARD_SINK_FULL_KMH - 80.0))
         lim = 8.0 + GUARD_SINK_MARGIN_MPS
@@ -482,6 +533,10 @@ class Guard:
         if self.tripped:
             raise Aborted(self.tripped)
 
+    def _on_trip(self) -> None:
+        _call(f"{_collector()}/debug/release", {})
+        print(f"!!! {self.tripped} -- holds handed back, sequence stopped", flush=True)
+
     def _run(self) -> None:
         yaw_since: float | None = None
         pedal_since: float | None = None
@@ -491,9 +546,12 @@ class Guard:
                 why = None
                 now = time.time()
                 ias = r.get("ias")
-                speed = (
-                    ias if isinstance(ias, (int, float)) else (r.get("vg") or 1e9) * 3.6
-                )
+                vg = r.get("vg")
+                if _gazelle and isinstance(vg, (int, float)):
+                    # Airspeed counts the sink itself in slow flight.
+                    speed = float(vg) * 3.6
+                else:
+                    speed = ias if isinstance(ias, (int, float)) else (vg or 1e9) * 3.6
                 sink = guard_sink_mps(speed)
                 yaw = abs(r.get("psidot") or 0.0) > GUARD_YAW_DEG_S
                 yaw_since = (yaw_since or now) if yaw else None
@@ -519,15 +577,26 @@ class Guard:
                     why = f"{r['ias']:.0f} km/h"
                 if why:
                     self.tripped = f"guard at t={r['t']:.1f}: {why}"
-                    _call(f"{_collector()}/debug/release", {})
-                    print(
-                        f"!!! {self.tripped} -- holds handed back, sequence stopped",
-                        flush=True,
-                    )
+                    self._on_trip()
                     return
             except (SystemExit, Aborted):
                 pass
             time.sleep(0.25)
+
+
+class GoalWatch(Guard):
+    """The guard for a goal the law itself flies, where there is no hold to hand
+    back: on a limit it asks him for `WATCH_RECOVERY_KMH`, and he keeps flying."""
+
+    def __init__(self, floor: float) -> None:
+        super().__init__(floor, 0.0)
+
+    def _on_trip(self) -> None:
+        print(f"!!! {self.tripped} -- asking for {WATCH_RECOVERY_KMH} km/h", flush=True)
+        try:
+            say(f"speed {digits(WATCH_RECOVERY_KMH)}", "set_speed")
+        except (Aborted, SystemExit) as exc:
+            print(f"!!! NOT SENT ({exc}): take the controls", flush=True)
 
 
 def sleep_guarded(guard: Guard, seconds: float) -> None:
@@ -908,6 +977,12 @@ def _set_floor(floor_m: float) -> None:
     START_MIN_AGL_M = GUARD_FLOOR_M + 100.0 if GUARD_FLOOR_M > 0.0 else 0.0
 
 
+def _set_gazelle() -> None:
+    global _gazelle, GUARD_PITCH_DEG, GUARD_BANK_DEG
+    _gazelle = True
+    GUARD_PITCH_DEG, GUARD_BANK_DEG = GAZELLE_PITCH_DEG, GAZELLE_BANK_DEG
+
+
 def main() -> None:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -917,6 +992,9 @@ def main() -> None:
         type=float,
         default=300.0,
         help="guard floor, m AGL (0 = none); manoeuvres start from floor + 100",
+    )
+    p.add_argument(
+        "--gazelle", action="store_true", help="the SA342's tighter guard limits"
     )
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("record")
@@ -930,6 +1008,8 @@ def main() -> None:
     s.add_argument("--agl", type=float)
     s.add_argument("--speed", type=float)
     s.add_argument("--wait", action="store_true")
+    s.add_argument("--hold", type=float, default=0.0, help="s, under the goal watch")
+    s.add_argument("--label")
     s.add_argument("--timeout", type=float, default=120.0)
     s = sub.add_parser("settle")
     s.add_argument("--speed", type=float)
@@ -981,6 +1061,8 @@ def main() -> None:
     s.add_argument("value", type=float, nargs="?")
     args = p.parse_args()
     _set_floor(float(args.floor))
+    if args.gazelle:
+        _set_gazelle()
     handlers = {
         "record": cmd_record,
         "status": cmd_status,

@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import math
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -57,3 +59,74 @@ def test_law_refuses_a_missing_or_non_finite_value_before_sending(
     with pytest.raises(SystemExit):
         ft.cmd_law(argparse.Namespace(key="k_rate_pitch", value=value))
     assert sent == []
+
+
+def _row(**over: Any) -> dict[str, Any]:
+    row = {
+        "t": 1.0,
+        "mode": "active",
+        "pitch": 0.0,
+        "bank": 0.0,
+        "v_u": 0.0,
+        "thetadot": 0.0,
+        "psidot": 0.0,
+        "m_agl": 500.0,
+        "m_ias": 27.8,
+        "vg": 27.8,
+    }
+    result: dict[str, Any] = ft.with_ias({**row, **over})
+    return result
+
+
+@pytest.mark.parametrize(
+    "over, gazelle, trips",
+    [
+        ({"bank": 35.0}, True, True),
+        ({"bank": 35.0}, False, False),
+        ({"pitch": -27.0}, True, True),
+        ({"pitch": -27.0}, False, False),
+        # 10 km/h over the ground, 3.5 m/s sink: under his own 4.5 m/s hand-back.
+        ({"vg": 2.8, "v_u": -3.5}, True, True),
+        ({"vg": 2.8, "m_ias": 2.8, "v_u": -3.5}, False, False),
+        ({"vg": 2.8, "v_u": -2.0}, True, False),
+        ({"m_agl": 290.0}, True, True),
+    ],
+)
+def test_goal_watch_asks_for_recovery_speed_once(
+    over: dict[str, Any], gazelle: bool, trips: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load()
+    if gazelle:
+        tool._set_gazelle()
+    said: list[str] = []
+    calls: list[object] = []
+    monkeypatch.setattr(tool, "latest", lambda: _row(**over))
+    monkeypatch.setattr(tool, "say", lambda text, *_: said.append(text))
+    monkeypatch.setattr(tool, "_call", lambda *a: calls.append(a))
+    with tool.GoalWatch(300.0) as watch:
+        time.sleep(0.6)
+        if trips:
+            with pytest.raises(tool.Aborted):
+                watch.check()
+        else:
+            watch.check()
+    assert said == (["speed one zero zero"] if trips else [])
+    assert calls == []
+
+
+def test_held_goal_marks_its_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    tool = _load()
+    monkeypatch.setattr(tool, "latest", lambda: _row(out_collective=0.0))
+    monkeypatch.setattr(tool, "say", lambda *_: [])
+    monkeypatch.setattr(tool, "session_dir", lambda *_: tmp_path)
+    monkeypatch.setattr(tool, "SETTLE_S", 0.1)
+    monkeypatch.setattr(
+        sys, "argv", ["x", "--gazelle", "goal", "--speed", "100", "--hold", "0.3"]
+    )
+    tool.main()
+    (line,) = (tmp_path / "events.jsonl").read_text().splitlines()
+    marked = json.loads(line)
+    assert (marked["op"], marked["result"]) == ("goal", "ok")
+    assert marked["params"]["speed"] == 100.0

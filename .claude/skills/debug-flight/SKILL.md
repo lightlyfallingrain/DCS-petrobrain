@@ -66,6 +66,11 @@ tools/flight_test.py "$@"; }`); a command held in a variable does not split into
 - **Guard**: during every manoeuvre, nose beyond ±30°, bank beyond 60°, sinking faster than 15 m/s, under
   300 m AGL or under 60 km/h ends it: every hold is handed back to the law (ramped, 1 s) and the command
   exits 3. **Stop the sequence then** and tell the user what happened before anything else.
+- **Goals under a watch**: `goal --speed 80 --hold 20` settles there, holds 20 s and marks the window. Past a
+  limit it asks him for 100 km/h (there is no hold to release, he keeps flying) and exits 3. Plain `goal`
+  and `settle` have no guard.
+- **Gazelle**: put `--gazelle` before every command: nose 25°, bank 30°, sink 2.5 m/s in the hover to
+  4.0 at 50 km/h over the ground.
 - **Known hazards (2026-12-04, today's law):** a stick-held collective raise at 275 km/h diverges in
   pitch (47 °/s within ~3 s); a 45° commanded turn at 200 km/h upsets (bank to 57°, stick to its forward
   stop, nose +40°); after a large disturbance at 250 km/h or more the law can reach full forward stick and
