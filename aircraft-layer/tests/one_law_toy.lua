@@ -102,6 +102,14 @@ What it is, and every choice in it (implementation-stage1.md lists them):
   g to the upward acceleration, so a steady deceleration `a` adds V a / g to
   the climb the toy holds (the bench's own form: 0.8 m/s^2 at 250 km/h is
   5.7 m/s of climb).
+- Optional, off by default (the Gazelle): `true_lift_cell`, the plant's own
+  m/s^2 per 1.0 of collective in place of the profile's; `torque` = { at_0,
+  per_arg (% at the collective argument 0, and per 1.0 of it; the argument is
+  (collective + 1) / 2), lag_s, gauge_err (% the gauge reads over the truth),
+  lamp_pct, blink_s, steady_pct (the lamp, by the true torque: lit for the
+  first half of every `blink_s` from `lamp_pct`, steady from `steady_pct`),
+  lamp_from_s, lamp_to_s (lit by force, blinking), missing_from_s (the gauge
+  gives no reading from there) }.
 - The horizontal ground speed is handed over as `v_g` (the toy's speed) in
   every case; without `ground` the radar height is `h` and the sea-level height
   `h` + 100 as before, so the ground under it is flat (the sea). So are, since
@@ -366,6 +374,12 @@ function T.new(opts)
     -- profile's (`true_scale` only reaches pitch, and only as a single
     -- scalar): a measured mismatch between what the aircraft actually does
     -- and what the law's profile models it as.
+    p.true_lift_cell = opts.true_lift_cell
+    if opts.torque ~= nil then
+        p.torque = {}
+        for k, v in pairs(opts.torque) do p.torque[k] = v end
+        p.torque.now = T.torque_at(p.torque, c)
+    end
     p.true_gp_table = opts.true_gp_table
     p.true_gr_table = opts.true_gr_table
     if opts.yaw ~= nil then
@@ -388,6 +402,22 @@ function T.new(opts)
         T.lay_grid(p, p.x - back * math.cos(p.psi * RAD), p.z - back * math.sin(p.psi * RAD), r)
     end
     return p
+end
+
+-- The steady torque, %, at collective `c`.
+function T.torque_at(tq, c)
+    return tq.at_0 + tq.per_arg * (c + 1.0) / 2.0
+end
+
+-- What the torque gauge and the lamp show: percent (nil: no reading), 0 or 1.
+local function torque_shown(p)
+    local tq = p.torque
+    local pct = tq.now + (tq.gauge_err or 0.0)
+    if tq.missing_from_s ~= nil and p.t >= tq.missing_from_s then pct = nil end
+    local forced = tq.lamp_from_s ~= nil and p.t >= tq.lamp_from_s and p.t < tq.lamp_to_s
+    local lit = tq.now >= tq.steady_pct
+        or ((forced or tq.now >= tq.lamp_pct) and p.t % tq.blink_s < 0.5 * tq.blink_s)
+    return pct, lit and 1.0 or 0.0
 end
 
 -- The nose's heading, deg: the speed vector's unless a nose option is on.
@@ -524,7 +554,7 @@ function T.step(p, written)
         local ce = p.ck_hist[ef.c + 1].c
         local de = p.ck_hist[ef.d + 1].d
         local c_nose = p.c_hist[8] -- 0.3 s at 0.038 s steps
-        local n = p.n0 + cfg.lift_cell / G * (ce - p.c0)
+        local n = p.n0 + (p.true_lift_cell or cfg.lift_cell) / G * (ce - p.c0)
         if p.rpm_lift ~= nil then
             n = n - p.rpm_lift.g_per_pct * (p.rpm0 - p.rpm)
         end
@@ -574,6 +604,10 @@ function T.step(p, written)
         p.q_dot_true = q_dot
         local rpm_target = interp(p.rpm_by_c, ce)
         p.rpm = p.rpm + (rpm_target - p.rpm) * math.min(1.0, h / 1.0)
+    end
+    if p.torque ~= nil then
+        local tq = p.torque
+        tq.now = tq.now + (T.torque_at(tq, p.ck.c) - tq.now) * (1.0 - math.exp(-dt / tq.lag_s))
     end
     p.t = p.t + dt
     p.steps = p.steps + 1
@@ -646,7 +680,7 @@ step_slow = function(p, written)
         local ce = p.ck_hist[ef.c + 1].c
         local de = p.ck_hist[ef.d + 1].d
         local c_nose = p.c_hist[8]
-        local n = p.n0 + cfg.lift_cell / G * (ce - p.c0)
+        local n = p.n0 + (p.true_lift_cell or cfg.lift_cell) / G * (ce - p.c0)
         local u, v = T.slow_air(p)
         p.V = math.max(u, 0.0)
         local gp, gr = cells(p, n)
@@ -746,7 +780,10 @@ end
 -- What the estimator would read this step (`read_estimator_raw`'s fields).
 function T.raw(p)
     local gamma = math.atan2(p.w, p.V) * DEG
+    local torque_pct, torque_lamp = nil, nil
+    if p.torque ~= nil then torque_pct, torque_lamp = torque_shown(p) end
     return {
+        torque_pct = torque_pct, torque_lamp = torque_lamp,
         ang_ok = true, p_deg_s = p.p, q_deg_s = p.q, r_deg_s = p.r or 0.0, vec_u = p.w,
         accel_units_y = p.n or p.n0, aoa = p.theta - gamma + p.alpha_off,
         rotor_rpm_pct = p.rpm, rotor_rpm_valid = true,

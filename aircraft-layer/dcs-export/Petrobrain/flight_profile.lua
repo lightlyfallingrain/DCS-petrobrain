@@ -1237,6 +1237,76 @@ M.PROFILES["Mi-8MT"] = profile_with(M.PROFILES["Mi-24P"], {
     },
 })
 
+-- The Gazelle (SA342M, SA342L and SA342Minigun, one model), from the Mi-24P's
+-- as the Mi-8's is; a field not named here is carried, unmeasured. Flown with
+-- the autopilot off. "Measured" is the probe flight, 100 to 180 km/h
+-- (`research/2027-01-01-bl22-gazelle-mode1-probe-findings.md`); cells and the
+-- level nose stay flat below 100, where nothing has been measured. A cell set
+-- too high makes him sluggish, one set too low raises the loop's gain.
+M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
+    -- Writes land on the command: no trim to start from.
+    write_bias_seed = {},
+    ball_centre = 0.0,
+    break_max_bank_deg = 30.0,
+    -- Flown at 76 % torque at 150 km/h.
+    routine_climb_rate_mps = 5.0,
+    routine_descent_rate_mps = 5.0,
+    -- No stop has been found: the largest pedal flown is 0.78.
+    pedal_ceiling_seed_positive = 1.0,
+    pedal_ceiling_seed_negative = -1.0,
+
+    one_law = {
+        -- Roll, deg/s^2 per 1.0 of stick: measured 596 at 100 and 573 at 150
+        -- km/h at 1 g, less the carried `b_r` of 92.
+        a_r = 493.0,
+        -- Pitch: measured 155 at 100 km/h at 1 g (one rough fit), less the
+        -- carried `b_p` of 30.
+        a_p = 125.0,
+        k_v_table = { { 100.0, 1.0 }, { 150.0, 1.0 } },
+        -- m/s^2 per 1.0 of command: measured 7.9 and 8.2 per 1.0 of
+        -- argument, which is two of command.
+        lift_cell = 4.0,
+        -- Measured level nose, deg.
+        alpha_level_table = { { 100.0, -0.6 }, { 151.0, -1.9 }, { 177.0, -5.2 } },
+        -- Ball per degree of sideslip per (km/h)^2, measured.
+        ball_per_deg_k = 2.0e-6,
+        -- The sideslip at rest is learnt from the ball, from 0.
+        beta_rest_a = 0.0,
+        beta_rest_b = 0.0,
+        -- Pedal and stick per collective, rough fits over the flight.
+        rho_d_table = { { 50.0, 0.25 }, { 100.0, 0.30 }, { 150.0, 0.22 } },
+        rho_s_table = { { 100.0, 0.0 }, { 150.0, 0.03 } },
+        -- Not measured, so none assumed.
+        pitch_from_roll_stick = 0.0,
+        roll_from_stick = 0.0,
+        roll_from_pedal_left = 0.0,
+        turn_ped_scale = 0.0,
+
+        -- Torque, %: the gauge line closes here. The lamp starts to blink at
+        -- 94.9 to 95.3 on the gauge; 93.5 keeps even a gauge that reads 1 %
+        -- low clear of it, so the lamp does not cut in and out at full power.
+        tq_zero_pct = 93.5,
+        -- /s of command per %: the raise eases off from 13 % below the line.
+        -- Larger overshoots into the lamp when the torque lags by 0.2 s.
+        k_tq = 0.03,
+        -- Two periods of the blink, then /s of command while lit.
+        tq_lamp_hold_s = 0.5,
+        tq_lamp_rate = 0.1,
+        -- Just above the dial's 361 rpm mark (93.3 %); the lowest measured
+        -- rotor speed in flight is 97.6 %.
+        rpm_zero_pct = 94.0,
+        best_climb_kmh = 120.0,
+
+        -- The player cannot hold this aircraft steady by hand, so the
+        -- hand-back is a last resort: over twice the turn bank.
+        handback_bank_deg = 45.0,
+        handback_nose_deg = 30.0,
+        -- The Mi-8's sink bound and speed key.
+        handback_vrs_sink_mps = 4.5,
+        vrs_speed_source = "horizontal",
+    },
+})
+
 M.ACTIVE = nil
 
 function M.configure(profile)
