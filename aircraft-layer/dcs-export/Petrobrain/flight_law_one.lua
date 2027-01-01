@@ -2276,9 +2276,12 @@ end
 -- grid, laid along the nose, is turned by the measured sideslip (the nose
 -- itself when the sideslip is missing). `g.v`, the speed every reading of it
 -- takes, is the speed flown; with the optional `ground_speed_ahead_s` it is
--- the speed the plan's acceleration gives that much later, never past the
--- commanded one: a brisk start reaches a rise long before the speed flown
--- says. Writes the trace fields; stores nothing the next step reads.
+-- the speed the acceleration asked (the plan's rate x its clock of the step
+-- before, `spd_clock`) gives that much later, never past the commanded one:
+-- a brisk start reaches a rise long before the speed flown says. Without the
+-- clock a plan that waits, short of torque, would read the ground at a speed
+-- he never gets, whose need takes the lift he would gain speed with. Writes
+-- the trace fields; stores nothing the next step reads.
 local function step_ground(nx, inp, measured, limits, profile)
     local cfg = profile.one_law
     local g = { ok = false }
@@ -2292,7 +2295,7 @@ local function step_ground(nx, inp, measured, limits, profile)
     if finite(look) and finite(inp.v_m) then
         local goal = finite(nx.dbg_hover_f) and nx.dbg_hover_f
             or M.speed_goal_bounded(nx.speed_goal_mps, cfg, limits) or nx.ref_spd.x
-        v = v + math.max(math.min(look * nx.ref_spd.v, goal - inp.v_m), 0.0)
+        v = v + math.max(math.min(look * nx.ref_spd.v * (nx.spd_clock or 1.0), goal - inp.v_m), 0.0)
     end
     g.g0, g.v = inp.asl - inp.h, v
     local alpha = 0.0
@@ -2603,6 +2606,7 @@ local function step_references(nx, inp, dt, limits, profile, g)
         pace * wait.hdg, k_end)
     ref.x = wrap360(ref.x)
     nx.ref_hdg = ref
+    nx.spd_clock = wait.spd
     nx.dbg_wait, nx.dbg_wait_spd, nx.dbg_wait_h = wait.hdg, wait.spd, wait.h
     if nx.turn_mode and math.abs(nx.turn_goal_deg_s or 0.0) < 1e-6
         and math.abs(ref.v) < profile.turn_settle_deg_s
