@@ -1597,6 +1597,11 @@ local function height_row(inp, limits, profile, g_s)
     if key_kmh == nil then
         key_kmh = vrs_speed_kmh(inp, cfg)
     end
+    -- The lower of the speed flown and the speed ordered (`sink_goal_kmh`,
+    -- set by `step_references` with `sink_speed_tol_mps` only).
+    if key_kmh ~= nil and inp.sink_goal_kmh ~= nil then
+        key_kmh = math.min(key_kmh, inp.sink_goal_kmh)
+    end
     if key_kmh ~= nil and key_kmh < profile.routine_descent_full_ias_kmh then
         local lo_kmh = limits.vrs_ias_threshold_kmh
         local vrs = limits.vrs_max_descent_mps
@@ -1613,6 +1618,27 @@ local function height_row(inp, limits, profile, g_s)
         v_lo = -sink, v_hi = profile.routine_climb_rate_mps,
         a_max = a_max, j_max = cfg.jerk_height_mps3 * g_s,
     }
+end
+
+-- `height_row`'s sink bound read backwards: the speed, km/h, whose bound is
+-- `sink` m/s. 0 for a sink allowed at rest; no more than the speed from
+-- which the routine rate is allowed.
+function M.speed_for_sink(sink, limits, profile)
+    local knots = {
+        { 0.0, limits.vrs_tight_max_descent_mps },
+        { limits.vrs_ias_threshold_kmh, limits.vrs_max_descent_mps },
+        { profile.routine_descent_full_ias_kmh, profile.routine_descent_rate_mps },
+    }
+    if sink <= knots[1][2] then
+        return 0.0
+    end
+    for i = 2, #knots do
+        local lo, hi = knots[i - 1], knots[i]
+        if sink < hi[2] then
+            return lo[1] + (hi[1] - lo[1]) * (sink - lo[2]) / (hi[2] - lo[2])
+        end
+    end
+    return profile.routine_descent_full_ias_kmh
 end
 
 -- The height plan's bounds at a speed, outside a step: what the replay tool
@@ -2414,6 +2440,20 @@ local function step_references(nx, inp, dt, limits, profile, g)
             end
             nx.dbg_lift_w, nx.dbg_lift = ask, lift
             ground_ask = ask or 0.0
+        end
+    end
+    -- Optional `sink_speed_tol_mps`: the height plan may sink only as fast as
+    -- the ordered speed allows, and a slowing waits for the sink, the real
+    -- one or the plan's: no slower than the speed that allows it less this
+    -- tolerance. Bounded by the plan's present speed, so it holds the speed
+    -- and never raises it.
+    local sink_tol = cfg.sink_speed_tol_mps
+    if finite(sink_tol) then
+        inp.sink_goal_kmh = commanded * 3.6
+        local sink = math.max(-nx.ref_h.v, finite(inp.w) and -inp.w or 0.0) - sink_tol
+        local hold = M.speed_for_sink(sink, limits, profile) / 3.6
+        if hold > 0.0 and speed_goal < nx.ref_spd.x then
+            speed_goal = math.max(speed_goal, math.min(hold, nx.ref_spd.x))
         end
     end
     nx.speed_goal_flown_mps = speed_goal

@@ -991,6 +991,25 @@ def test_a_turn_or_a_height_while_slowing(order: str, cells: float) -> None:
     assert abs(res["2_v"]) < 0.5, res
 
 
+def test_the_speed_for_a_sink_is_the_sink_bound_read_backwards() -> None:
+    res = _fly(
+        """
+local P = profile_at(1.0)
+P.one_law.vrs_speed_source = nil
+P.routine_descent_rate_mps = 7.5
+for _, v in ipairs({ 10, 49, 51, 79 }) do
+    print("v" .. v .. " " .. L.speed_for_sink(-L.height_plan_row(v, LIMITS, P).v_lo, LIMITS, P))
+end
+print("rest " .. L.speed_for_sink(-L.height_plan_row(0, LIMITS, P).v_lo, LIMITS, P))
+print("full " .. L.speed_for_sink(12.0, LIMITS, P))
+print("handback nil")
+"""
+    )
+    assert res == pytest.approx(
+        {"v10": 10.0, "v49": 49.0, "v51": 51.0, "v79": 79.0, "rest": 0.0, "full": 80.0}
+    )
+
+
 def _stop_in_a_descent(v_kmh: float, cells: float, per_vs: float) -> dict[str, float]:
     """ "Speed 0" in a steady descent. `per_vs`: the lift a sink gives back, 0.23 as flown down at
     100 km/h, 0.42 as in the flown climb. `sink40`: the fastest under 40 km/h, where the hand-back
