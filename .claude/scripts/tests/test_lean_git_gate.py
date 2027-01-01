@@ -1,4 +1,6 @@
 import runpy
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -6,6 +8,55 @@ from pathlib import Path
 gate = runpy.run_path(str(Path(__file__).resolve().parents[1] / "lean-git-gate.py"))
 check = gate["check"]
 heredoc_lines = gate["literal_heredoc_command_lines"]
+
+
+class WorktreeStartTests(unittest.TestCase):
+    def test_create_from_existing_branches(self):
+        with tempfile.TemporaryDirectory() as repo:
+            subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    repo,
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "-qm",
+                    "Initial commit",
+                    "--allow-empty",
+                ],
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", repo, "branch", "feature/existing"], check=True
+            )
+            subprocess.run(
+                ["git", "-C", repo, "update-ref", "refs/remotes/origin/other", "HEAD"],
+                check=True,
+            )
+            subprocess.run(["git", "-C", repo, "tag", "release"], check=True)
+
+            for start in ("main", "feature/existing", "origin/other"):
+                with self.subTest(start=start):
+                    command = f"git worktree add -b feature/new checkout {start}"
+                    self.assertIsNone(
+                        check({"cwd": repo, "tool_input": {"command": command}})
+                    )
+
+            for args in (
+                "-b feature/new checkout release",
+                "-b feature/new checkout missing",
+                "-B feature/new checkout feature/existing",
+                "--force -b feature/new checkout feature/existing",
+            ):
+                with self.subTest(args=args):
+                    command = f"git worktree add {args}"
+                    self.assertIsNotNone(
+                        check({"cwd": repo, "tool_input": {"command": command}})
+                    )
 
 
 class QuotedHeredocTests(unittest.TestCase):
