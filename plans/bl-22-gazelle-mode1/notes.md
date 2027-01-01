@@ -18,7 +18,7 @@ Read next: Mi-8 [plan](../bl-21-mi8-mode1/plan.md),
 4. **Short debug flights** (`debug-flight` skill): hold, 10° and 30° turns, ±50 km/h, ±50 m; then
    100 down to 25 km/h, hover, turns and climbs there, start out of the hover.
 
-The user: *"test flight would tell more than guessing if the test model correct"*. Fly early.
+Fly early (user).
 
 ## Traps, each cost a flight or a review
 
@@ -35,7 +35,7 @@ The user: *"test flight would tell more than guessing if the test model correct"
 ## What the Gazelle needs that the Mi-8 did not
 
 - **Positions are readable** (arguments 74 / 71 / 266 / 104) and the commands work; signs in the findings.
-- **Torque limits before the rotor does**, and no law limit for it exists.
+- **Torque limits before the rotor does.**
 - **Three types, one profile.** `aircraft.lua`, `aircraft_config.py`, `flight_profile.lua` and the
   `*_BY_TYPE` limits all look up the exact type name. Unlisted types get the Mi-24P's limits, so a
   missing entry is silent and unsafe.
@@ -67,7 +67,9 @@ Until `PROFILES[type].one_law` exists a take is refused.
   flight control. Acceleration [out] of hover is slow, what I do: initially nose to about -10 deg, limited
   by torque limit. If torque limits, nose a bit higher. When speed gains, ~25 km/h, nose down to -15..-20
   deg. again limited by torque limits. That gets good acceleration."*
+- **Slowing down (2027-01-01):** *"Slowing down should use higher pitch angles, similar to acceleration
+  but up."* Seen at +1° to +2° and, from 150 km/h, at +11°; they have not said which size is right.
 - **How it flies (user):** light, small, nimble, responds fast, a bit underpowered. So shorter lags and
-  higher bandwidths than either Mi. The rotor sag the user also named did not show in the probe flight.
+  higher bandwidths than either Mi.
 - Not asked, assumed from the Mi-8 (common code): entering the hover keeps a commanded barometric
   height, otherwise the height above ground as flown.
