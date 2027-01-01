@@ -17,6 +17,7 @@ import math
 from dataclasses import dataclass
 
 import tuning
+from perception.gaze import ScanBox
 from perception.geometry import (
     BodyRelativeDirection,
     GeoPosition,
@@ -64,6 +65,15 @@ BORESIGHT_TARGET_SCAN_TIMEOUT_S: float = tuning.real(
     hi=60.0,
     status="agreed-guess",
 )
+
+
+def hud_scan_box() -> ScanBox:
+    return ScanBox(
+        -BORESIGHT_AZ_HALF_DEG,
+        BORESIGHT_AZ_HALF_DEG,
+        BORESIGHT_EL_DOWN_DEG,
+        BORESIGHT_EL_UP_DEG,
+    )
 
 
 @dataclass(frozen=True)

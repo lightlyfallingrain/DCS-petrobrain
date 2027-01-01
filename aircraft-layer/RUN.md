@@ -105,6 +105,20 @@ mission start.
 | `--body-events-url` | off | body-layer `POST /aircraft/events` URL; pushes cockpit events (9K113 launch permitted lit 1 s) |
 | `--dump-interval` | `1.0` | seconds between latest-sample prints to stdout |
 | `--debug` | off | log every received line and parse result |
+| `--dcs-saved-games` | active DCS profile | collector override for a custom DCS Saved Games profile directory |
+
+### Gazelle talk controls
+
+In DCS Controls, bind **SA342 Intercom1 PTT (VOIP Intercom)** and **SA342 Main PTT (VOIP)**
+under both **SA342 Pilot** and **SA342 Copilot**. Choose plain joystick buttons numbered 1–32.
+Use the normal `--ptt dcs` capture mode with the Windows collector and keep DCS in the
+foreground to speak. Restart Petrobrain after rebinding.
+
+The collector reads the saved assignments from the active profile in Windows Saved Games.
+Pass `--dcs-saved-games` the DCS profile directory containing `Config` if it is in a custom
+location. Device names must match uniquely between the saved profile and Windows joystick
+devices. The collector skips default-only assignments, modifier chords and ambiguous device
+names.
 
 ## 5. Check it is working
 

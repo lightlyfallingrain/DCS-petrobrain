@@ -29,9 +29,12 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from threading import local
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 from belief.ai_pilot_wheel import AI_PILOT_ALTITUDE_RADAR_CAP_AGL_M
+from belief.aircraft_config import EQUIPMENT_9K113
+from belief.boresight import hud_scan_box
 from belief.flight_control import HOVER_DIRECTIONS, HoverDirection
 from belief.speech import WINGMAN_NO_CONTACT_READBACK
 from belief.tools import BETWEEN_CORRIDOR_HALF_WIDTH_M
@@ -40,18 +43,23 @@ from dcs_coords.mgrs import mgrs_to_wgs84, wgs84_to_mgrs
 from dcs_coords.snail import MAX_DEPTH as SNAIL_MAX_DEPTH
 from dcs_coords.snail import dcs_to_snail, snail_to_dcs
 from mission_memory.mark_geometry import translate_grid
+from perception.gaze import ScanAzimuth, ScanBox
 from perception.geometry import GeoPosition
 from perception.light_level import light_period
+from rules.sandbox import RuleRuntimeError
 from wingbrain.commands import (
     MAX_FLIGHT_NUMBER,
     MAX_FORMATION_OFFSET_M,
     MAX_UNIT_ID,
     SPOKEN_WEAPONS,
 )
+from wingbrain.radio_mark import MARK_INDEX_MAX, mark_grid_words
 
 if TYPE_CHECKING:
     from belief.contacts import ContactStore
     from belief.crew_console import CrewConsole
+    from perception.source import OwnshipState
+    from wingbrain.contact_view import WingmanContactView
 
 #: Cap on any free-text spoken line a rule produces via this module's own
 #: action wrappers -- today, `effector.write`'s `says`. The same bound
@@ -103,11 +111,7 @@ class MarkActionOps:
     #: referent_target`'s own optional qualifiers.
     target_referent: Callable[[str | None, int | None], dict[str, object]]
     exists: Callable[[int], dict[str, object]]
-    from_mark: Callable[[int, int, int], dict[str, object]]
-    from_waypoint: Callable[[int, int, int], dict[str, object]]
     snail: Callable[[str, str, str], dict[str, object]]
-    #: "Fly to mark N".
-    fly_to: Callable[[int], dict[str, object]]
     #: "Set mark bearing B, D" from ownship (`[[BL-B167]]`). Optional like
     #: `add`/`get`/`count`; a missing closure answers `"NOT_READY"`.
     from_here: Callable[[int, int], dict[str, object]] | None = None
@@ -119,7 +123,6 @@ class MarkActionOps:
     add: Callable[[int, int, str | None], dict[str, object]] | None = None
     get: Callable[[int], dict[str, object]] | None = None
     count: Callable[[], dict[str, object]] | None = None
-    send_to: Callable[[int, str], str] | None = None
     #: Offset provenance keeps the translated coordinate at full precision.
     add_offset: Callable[[float, float, str | None], dict[str, object]] | None = None
 
@@ -134,24 +137,21 @@ class WaypointActionOps:
     waypoint, else `{"ok": True, "found": True, "index", "x", "z",
     "altitude" (DCS ground height or None), "label",
     "planned_altitude_m", "planned_altitude_ref", "speed_mps", "tot",
-    "notes", "action"}`. `fly_to` answers like `mark.fly_to`
-    (`heading_deg`, `already_there`) or the reason `"NO_SUCH_WAYPOINT"`."""
+    "notes", "action"}`."""
 
     get: Callable[[int], dict[str, object]]
     count: Callable[[], dict[str, object]]
-    fly_to: Callable[[int], dict[str, object]]
 
 
 @dataclass
-class WingmanScope:
+class WingmanScope(local):
     """Who a running rule speaks for and addresses (`[[WB-4]]`). Set by the
     caller around one rule or trigger dispatch on the poll thread, read by
     `wingman.*` and `param.wingman()`."""
 
     #: The wingman a `wingman`-role trigger runs for; `None` elsewhere.
     number: int | None = None
-    #: `wingman-lost`: `wingman.*` without a number addresses every
-    #: remaining wingman, not the lost one.
+    #: Lost-wingman handlers speak as Petrovich and have no direct wingman authority.
     lost: bool = False
     #: Flight numbers the dispatch's `wingman.*` calls reached, in order --
     #: who answers a radio command.
@@ -185,7 +185,6 @@ class WingmanScope:
 
 @dataclass(frozen=True)
 class RadioRuleActions:
-    set_channel: Callable[[str, int], bool] | None = None
     request_formation: Callable[[str, str | None], str | None] | None = None
     addressee: int | Literal["flight"] | None = None
     recipients: frozenset[int] = frozenset()
@@ -235,8 +234,10 @@ class ActionContext:
     request_effector_write: (
         Callable[[str, str, str | None], dict[str, object]] | None
     ) = None
+    read_effector: Callable[[str], str | None] | None = None
+    read_indicator: Callable[[str], bool | float | None] | None = None
     #: The real mission-memory write (and the belief-package reads
-    #: `mark.target`/`mark.from_mark` need) must stay on the
+    #: `mark.target` needs) must stay on the
     #: `belief`/`mission_memory` side of the import-direction wall, not
     #: inside `rules/` -- same reasoning as
     #: `request_effector_write` above. Built once in `body.py`, the same
@@ -245,6 +246,12 @@ class ActionContext:
     #: `--print-rules`'s own standalone load) -- every `mark.*` action
     #: degrades to `"NOT_READY"` rather than crashing in that case.
     mark_ops: MarkActionOps | None = None
+    radio_mark_address: Callable[[str], dict[str, object]] | None = None
+    radio_transmit_mark: Callable[[str, int, str, str], str | None] | None = None
+    radio_only_commands: bool = False
+    radio_send_command: (
+        Callable[[str, str, dict[str, int | str], int | str, int | None], bool] | None
+    ) = None
     #: The mission-waypoint closures behind `waypoint.*`, built in `body.py` the same way
     #: `mark_ops` is. `None` for a bare `ActionContext` -- every
     #: `waypoint.*` action then answers `"NOT_READY"`.
@@ -281,6 +288,12 @@ class ActionContext:
     #: `param.light()`: this poll's sun elevation in degrees, `None` without a mission-clock
     #: reading. `None` here (a bare context) reads `nil`.
     sun_elevation_deg: Callable[[], float | None] | None = None
+    look: Callable[[], dict[str, str | float] | None] | None = None
+    #: `param.ownship_attitude()` / `param.ownship_velocity()`: `(previous, latest)`
+    #: ownship poll snapshots, read together. `None` (a bare context) reads `nil`.
+    ownship_pair: (
+        Callable[[], tuple[OwnshipState | None, OwnshipState | None]] | None
+    ) = None
     #: `wingman.*`'s hand-off (WB-3): `WingbrainManager.submit`, which
     #: checks the command and queues it for the poll thread. `None` (a bare
     #: context) answers `"NOT_READY"`.
@@ -301,7 +314,13 @@ class ActionContext:
         Callable[[str, dict[str, object], frozenset[int] | None], dict[str, object]]
         | None
     ) = None
+    wingman_recovery_state: Callable[[int | None], dict[str, object]] | None = None
+    wingman_recovery_action: (
+        Callable[[int | None, str, int | None], dict[str, object]] | None
+    ) = None
+    wingman_recall_follower: Callable[[int, int], bool] | None = None
     wingman_flight: Callable[[int], dict[str, int | float] | None] = lambda _: None
+    wingman_contacts: Callable[[int], WingmanContactView | None] = lambda _: None
     flight_unit_ids: Callable[[], tuple[int | None, tuple[tuple[int, int], ...]]] = (
         lambda: (None, ())
     )
@@ -327,7 +346,7 @@ class ActionParam:
     name: str
     #: `"real"` (`coord.latlon`) -- a finite number checked
     #: against `lo`/`hi` and passed on as a `float`, not rounded.
-    kind: Literal["int", "str", "real", "function"] = "int"
+    kind: Literal["int", "str", "real", "bool", "function"] = "int"
     lo: float = 0
     hi: float = 0
     optional: bool = False
@@ -345,7 +364,7 @@ class Action:
     increment_heading`, the namespace plus this `name`). `invoke` receives
     already-validated arguments (every `params` entry checked against its
     own type/bounds first; an omitted optional trailing parameter arrives
-    as `None`) and returns a flat `{"ok": bool, "reason": str | None,
+    as `None`) and returns an `{"ok": bool, "reason": str | None,
     ...}`-shaped dict. On `ok = false`, `engine.py` raises
     `RuleUnable(reason)` and the handler never sees the dict (user's
     rule); on success it is converted to a genuine Lua table before
@@ -964,31 +983,6 @@ def _mark_exists(ctx: ActionContext, args: dict[str, object]) -> dict[str, objec
     return ctx.mark_ops.exists(_int_arg(args, "index"))
 
 
-def _mark_from_mark(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    if ctx.mark_ops is None:
-        return {"ok": False, "reason": "NOT_READY"}
-    return ctx.mark_ops.from_mark(
-        _int_arg(args, "origin_index"),
-        _int_arg(args, "bearing_deg"),
-        _int_arg(args, "distance_m"),
-    )
-
-
-def _mark_from_waypoint(
-    ctx: ActionContext, args: dict[str, object]
-) -> dict[str, object]:
-    """`mark.from_waypoint(origin_index, bearing_deg, distance_m)` --
-    an offset from a waypoint, like `_mark_from_mark`
-    but originating at a mission waypoint."""
-    if ctx.mark_ops is None:
-        return {"ok": False, "reason": "NOT_READY"}
-    return ctx.mark_ops.from_waypoint(
-        _int_arg(args, "origin_index"),
-        _int_arg(args, "bearing_deg"),
-        _int_arg(args, "distance_m"),
-    )
-
-
 def _mark_from_here(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     """`mark.from_here(bearing_deg, distance_m)` -- an offset from ownship."""
     if ctx.mark_ops is None or ctx.mark_ops.from_here is None:
@@ -1008,13 +1002,6 @@ def _mark_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
     if ctx.mark_ops is None:
         return {"ok": False, "reason": "NOT_READY"}
     return ctx.mark_ops.snail(letter1, letter2, digits)
-
-
-def _mark_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """`mark.fly_to(index) -> {"ok": ...}`."""
-    if ctx.mark_ops is None:
-        return {"ok": False, "reason": "NOT_READY"}
-    return ctx.mark_ops.fly_to(_int_arg(args, "index"))
 
 
 def _mark_add(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
@@ -1046,17 +1033,6 @@ def _mark_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
     return ctx.mark_ops.count()
 
 
-def _mark_send_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    recipient = args["recipient"]
-    assert isinstance(recipient, str)
-    if ctx.mark_ops is None or ctx.mark_ops.send_to is None:
-        return {"ok": True, "text": "Unable, radio unavailable."}
-    return {
-        "ok": True,
-        "text": ctx.mark_ops.send_to(_int_arg(args, "index"), recipient),
-    }
-
-
 def _mark_add_offset(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     if ctx.mark_ops is None or ctx.mark_ops.add_offset is None:
         return {"ok": False, "reason": "NOT_READY"}
@@ -1079,20 +1055,9 @@ def _mark_add_offset(ctx: ActionContext, args: dict[str, object]) -> dict[str, o
 #: body-layer are separate subprojects with no sanctioned in-process
 #: import between them (root `CLAUDE.md` "Subprojects" names only the
 #: body-layer<->world-model and `dcs_coords` exceptions), so this is a
-#: deliberately kept-in-sync duplicate of that number. The off-map bounds
-#: check inside `mark.from_mark`'s own closure, and
-#: `mark_geometry.offset_from_mark`'s own `math.isfinite` guards, are the
-#: actual backstop regardless of this ceiling.
+#: deliberately kept-in-sync duplicate of that number.
 MARK_ACTIONS: tuple[Action, ...] = (
     Action(name="here", params=(), invoke=_mark_here),
-    Action(
-        name="send_to",
-        params=(
-            ActionParam(name="index", lo=1, hi=9999),
-            ActionParam(name="recipient", kind="str"),
-        ),
-        invoke=_mark_send_to,
-    ),
     Action(
         name="add",
         params=(
@@ -1131,24 +1096,6 @@ MARK_ACTIONS: tuple[Action, ...] = (
         invoke=_mark_exists,
     ),
     Action(
-        name="from_mark",
-        params=(
-            ActionParam(name="origin_index", lo=1, hi=9999),
-            ActionParam(name="bearing_deg", lo=0, hi=359),
-            ActionParam(name="distance_m", lo=0, hi=1_000_000),
-        ),
-        invoke=_mark_from_mark,
-    ),
-    Action(
-        name="from_waypoint",
-        params=(
-            ActionParam(name="origin_index", lo=0, hi=9999),
-            ActionParam(name="bearing_deg", lo=0, hi=359),
-            ActionParam(name="distance_m", lo=0, hi=1_000_000),
-        ),
-        invoke=_mark_from_waypoint,
-    ),
-    Action(
         name="from_here",
         params=(
             ActionParam(name="bearing_deg", lo=0, hi=359),
@@ -1164,11 +1111,6 @@ MARK_ACTIONS: tuple[Action, ...] = (
             ActionParam(name="digits", kind="str"),
         ),
         invoke=_mark_snail,
-    ),
-    Action(
-        name="fly_to",
-        params=(ActionParam(name="index", lo=1, hi=9999),),
-        invoke=_mark_fly_to,
     ),
 )
 
@@ -1188,13 +1130,6 @@ def _waypoint_count(ctx: ActionContext, args: dict[str, object]) -> dict[str, ob
     return ctx.waypoint_ops.count()
 
 
-def _waypoint_fly_to(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-    """`waypoint.fly_to(index)` -- like `mark.fly_to`."""
-    if ctx.waypoint_ops is None:
-        return {"ok": False, "reason": "NOT_READY"}
-    return ctx.waypoint_ops.fly_to(_int_arg(args, "index"))
-
-
 #: `waypoint.*` -- read-only access
 #: to the mission's waypoints (waypoint 0 is the mission start, hence
 #: `lo=0` where mark bounds are `lo=1`). No write action exists: only
@@ -1206,11 +1141,6 @@ WAYPOINT_ACTIONS: tuple[Action, ...] = (
         invoke=_waypoint_get,
     ),
     Action(name="count", params=(), invoke=_waypoint_count),
-    Action(
-        name="fly_to",
-        params=(ActionParam(name="index", lo=0, hi=9999),),
-        invoke=_waypoint_fly_to,
-    ),
 )
 
 
@@ -1236,26 +1166,84 @@ def _silence(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     return {"ok": True}
 
 
-def _look_action(name: str, *params: ActionParam) -> Action:
-    def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
-        console = ctx.console
-        speech = console.rule_speech_context
-        now = speech[0] if speech else ctx.now_sim() if ctx.now_sim else None
-        if now is None:
-            return {"ok": False, "reason": "NOT_READY"}
-        if name == "relative":
-            return console.scan_relative(cast(str, args["direction"]), now)
-        if name == "sector":
-            return console.scan_sector(cast(str, args["direction"]), now)
-        if name == "clock":
-            return console._rule_scan(now, clock=_int_arg(args, "hour"))
-        if name == "boresight":
-            return console._rule_scan(now, clock=12, boresight=True)
-        if name == "bearing":
-            return console.scan_bearing(_int_arg(args, "bearing_degrees"), now)
-        raise ValueError(name)
+def _submit_scan(
+    ctx: ActionContext, goal: ScanAzimuth | ScanBox, callout: object
+) -> dict[str, object]:
+    speech = ctx.console.rule_speech_context
+    now = speech[0] if speech else ctx.now_sim() if ctx.now_sim else None
+    if now is None:
+        return {"ok": False, "reason": "NOT_READY"}
+    if isinstance(callout, str) and len(callout) > 60:
+        return {"ok": False, "reason": None}
+    return ctx.console.scan_angles(goal, cast(str | None, callout) or "", now)
 
-    return Action(name=name, params=params, invoke=invoke)
+
+def _scan_azimuth(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    left, right = cast(float, args["left_deg"]), cast(float, args["right_deg"])
+    frame = args["frame"]
+    if frame == "world" and 0 <= left < 360 and 0 <= right < 360:
+        width = (right - left) % 360
+    elif frame == "aircraft" and -180 <= left < right <= 180:
+        width = right - left
+    else:
+        return {"ok": False, "reason": None}
+    if not 0 < width <= 180:
+        return {"ok": False, "reason": None}
+
+    windows: list[tuple[float, float]] = []
+    for prefix in ("sight", "alternate"):
+        lo = cast(float | None, args[f"{prefix}_left_deg"])
+        hi = cast(float | None, args[f"{prefix}_right_deg"])
+        if lo is None and hi is None:
+            continue
+        if (
+            frame != "aircraft"
+            or lo is None
+            or hi is None
+            or not 0 < hi - lo <= 180
+            or prefix == "alternate"
+            and not windows
+        ):
+            return {"ok": False, "reason": None}
+        windows.append(((lo + hi) / 2, (hi - lo) / 2))
+
+    center = (left + width / 2) % 360 if frame == "world" else (left + right) / 2
+    return _submit_scan(
+        ctx,
+        ScanAzimuth(
+            center,
+            width / 2,
+            frame == "world",
+            args["glass_search"] is not False,
+            tuple(windows),
+        ),
+        args["callout"],
+    )
+
+
+def _scan_box(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    box = ScanBox(
+        *(
+            cast(float, args[name])
+            for name in ("left_deg", "right_deg", "down_deg", "up_deg")
+        )
+    )
+    if not (box.left_deg < box.right_deg and box.down_deg < box.up_deg):
+        return {"ok": False, "reason": None}
+    return _submit_scan(ctx, box, args["callout"])
+
+
+def _scan_hud_bounds(
+    _ctx: ActionContext, _args: dict[str, object]
+) -> dict[str, object]:
+    box = hud_scan_box()
+    return {
+        "ok": True,
+        "left_deg": box.left_deg,
+        "right_deg": box.right_deg,
+        "down_deg": box.down_deg,
+        "up_deg": box.up_deg,
+    }
 
 
 def _report_contacts(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
@@ -1596,15 +1584,21 @@ def _coord_mgrs(ctx: ActionContext, args: dict[str, object]) -> dict[str, object
 
 def _coord_snail(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
     theatre = _coord_theatre(ctx)
-    if theatre is None:
-        return {"ok": False, "reason": "NOT_READY"}
-    try:
-        ref = dcs_to_snail(
-            theatre, _int_arg(args, "x"), _int_arg(args, "z"), _int_arg(args, "depth")
-        )
-    except ValueError:
-        return {"ok": False, "reason": "NOT_ON_MAP"}
-    return {"ok": True, "snail": ref}
+    if theatre is not None:
+        try:
+            ref = dcs_to_snail(
+                theatre,
+                cast(float, args["x"]),
+                cast(float, args["z"]),
+                _int_arg(args, "depth"),
+            )
+        except ValueError:
+            pass
+        else:
+            return {"ok": True, "snail": ref}
+    if args["allow_missing"]:
+        return {"ok": True}
+    return {"ok": False, "reason": "NOT_READY" if theatre is None else "NOT_ON_MAP"}
 
 
 #: Longest MGRS/snail reference a rule may pass -- a 1 m MGRS is 18
@@ -1725,7 +1719,12 @@ COORD_CONVERSIONS: tuple[Action, ...] = (
     Action(name="mgrs", params=_COORD_XZ, invoke=_coord_mgrs),
     Action(
         name="snail",
-        params=(*_COORD_XZ, ActionParam(name="depth", lo=1, hi=SNAIL_MAX_DEPTH)),
+        params=(
+            ActionParam(name="x", kind="real", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+            ActionParam(name="z", kind="real", lo=-_COORD_LIMIT_M, hi=_COORD_LIMIT_M),
+            ActionParam(name="depth", lo=1, hi=SNAIL_MAX_DEPTH),
+            ActionParam(name="allow_missing", kind="bool", optional=True),
+        ),
         invoke=_coord_snail,
     ),
 )
@@ -1760,11 +1759,33 @@ def _param_player_seat(ctx: ActionContext) -> str:
     return "pilot"
 
 
+def _observ_available(ctx: ActionContext) -> bool:
+    config = ctx.console.aircraft_config
+    return (
+        config is not None
+        and config.type_name == "Mi-24P"
+        and config.has(EQUIPMENT_9K113)
+    )
+
+
+def _require_observ(ctx: ActionContext) -> None:
+    if not _observ_available(ctx):
+        raise RuleRuntimeError("OBSERV requires the Mi-24P's 9K113")
+
+
+def _request_observ(ctx: ActionContext, *, on: bool) -> dict[str, object]:
+    _require_observ(ctx)
+    if on:
+        return ctx.console._handle_observ_on()
+    return ctx.console._handle_observ_off()
+
+
 def _param_observ(ctx: ActionContext) -> str:
     """`param.observ()`: `"off"`, `"aligning"` (OBSERV
     commanded or on, gyros not yet aligned) or `"ready"` (on and aligned
     -- the 9K113 can serve a scan). From the switch under Petrovich's own
     hand and its lamps, never DCS truth he could not perceive."""
+    _require_observ(ctx)
     console = ctx.console
     if console.sight_phase_is_sighting or console.observ_transition == "on":
         if console.sight_phase_is_sighting and console.sight_aligned:
@@ -1862,6 +1883,42 @@ def _param_light(ctx: ActionContext) -> str | None:
     return None if elevation is None else light_period(elevation)
 
 
+def _param_look(ctx: ActionContext) -> dict[str, str | float] | None:
+    return None if ctx.look is None else ctx.look()
+
+
+def _param_ownship_attitude(ctx: ActionContext) -> dict[str, float] | None:
+    """`param.ownship_attitude()`: `{heading_deg, pitch_deg, bank_deg}` of the
+    latest ownship snapshot (true heading, nose-up and right-bank positive),
+    or `nil` before the first one."""
+    state = None if ctx.ownship_pair is None else ctx.ownship_pair()[1]
+    if state is None:
+        return None
+    return {
+        "heading_deg": state.heading_true_deg,
+        "pitch_deg": state.pitch_deg,
+        "bank_deg": state.bank_deg,
+    }
+
+
+def _param_ownship_velocity(ctx: ActionContext) -> dict[str, float] | None:
+    """`param.ownship_velocity()`: ground velocity `{x, y, z}` in m/s (DCS
+    frame: x north, z east, y up) from the two latest ownship snapshots,
+    position delta over `t_sim` delta, unsmoothed. `nil` before two snapshots
+    or when `t_sim` has not advanced."""
+    before, now = (None, None) if ctx.ownship_pair is None else ctx.ownship_pair()
+    if now is None or before is None:
+        return None
+    dt = now.t_sim - before.t_sim
+    if not dt > 0.0:
+        return None
+    return {
+        "x": (now.x - before.x) / dt,
+        "y": (now.alt_m - before.alt_m) / dt,
+        "z": (now.z - before.z) / dt,
+    }
+
+
 #: `param.<name>()` -- read-only state a rule branches on (the start of
 #: `[[BL-B94]]`'s catalogue). Own-flight roster identities are separate from
 #: crew belief and contact data.
@@ -1869,13 +1926,20 @@ PARAMS: dict[
     str,
     Callable[
         [ActionContext],
-        str | int | bool | dict[int, int] | dict[str, int | float] | None,
+        str
+        | int
+        | bool
+        | dict[int, int]
+        | dict[str, int | float]
+        | dict[str, str | float]
+        | None,
     ],
 ] = {
     "flying": _param_flying,
     "flight_mode": _param_flight_mode,
     "player_seat": _param_player_seat,
     "observ": _param_observ,
+    "observ_available": _observ_available,
     "ground_speed_kmh": _param_ground_speed_kmh,
     "hover": _param_hover,
     "hover_end": _param_hover_end,
@@ -1887,6 +1951,9 @@ PARAMS: dict[
     "player_unit_id": _param_player_unit_id,
     "wingbrain_unit_ids": _param_wingbrain_unit_ids,
     "light": _param_light,
+    "look": _param_look,
+    "ownship_attitude": _param_ownship_attitude,
+    "ownship_velocity": _param_ownship_velocity,
 }
 
 
@@ -1922,6 +1989,14 @@ def _wingman_action(kind: str, *params: ActionParam) -> Action:
                 data["number" if name == "wingman" else name] = value
         if "number" not in data and scope.number is not None and not scope.lost:
             data["number"] = scope.number
+        if (
+            ctx.radio_only_commands
+            and scope.recipients is None
+            and (
+                scope.number is None or scope.lost or data.get("number") != scope.number
+            )
+        ):
+            return {"ok": False, "reason": "NO_RADIO_CALL"}
         if "altitude_m" in data and "ref" not in data:
             data["ref"] = _wingman_ref(data["altitude_m"])
         text = None
@@ -2029,6 +2104,12 @@ def _optional_int(name: str, lo: int, hi: int) -> ActionParam:
 
 def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
     def invoke(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+        if name == "set_formation":
+            if args["delivery"] is not None:
+                delivery = _str_choice(args, "delivery", ("queued", "immediate"))
+                if delivery == "immediate":
+                    return _request_radio_formation(args)
+            args.pop("delivery")
         if ctx.wingman_formation is None:
             if name == "formation_layout":
                 return {"ok": True, "controller": 0}
@@ -2052,6 +2133,18 @@ def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
                 radio.formation_readback(number)
                 return {"ok": True, "applied": True}
             return {"ok": True, "applied": False}
+        if (
+            ctx.radio_only_commands
+            and scope.recipients is None
+            and name
+            not in ("formation_layout", "get_formation", "get_position", "get_lead")
+        ) and (
+            name not in ("detach", "set_position", "set_lead")
+            or scope.lost
+            or scope.number is None
+            or args["wingman"] != scope.number
+        ):
+            return {"ok": False, "reason": "NO_RADIO_CALL"}
         result = ctx.wingman_formation(name, args, scope.recipients)
         numbers = result.pop("numbers", ())
         if result.get("ok") and isinstance(numbers, (list, tuple)):
@@ -2061,25 +2154,7 @@ def _wingman_formation_action(name: str, *params: ActionParam) -> Action:
     return Action(name=name, params=params, invoke=invoke)
 
 
-def _set_radio_channel(
-    _ctx: ActionContext, args: dict[str, object]
-) -> dict[str, object]:
-    radio, channel = args["radio"], args["channel"]
-    assert isinstance(radio, str) and isinstance(channel, int)
-    actions = _radio_actions.get()
-    return {
-        "ok": True,
-        "queued": (
-            actions is not None
-            and actions.set_channel is not None
-            and actions.set_channel(radio, channel)
-        ),
-    }
-
-
-def _request_radio_formation(
-    _ctx: ActionContext, args: dict[str, object]
-) -> dict[str, object]:
+def _request_radio_formation(args: dict[str, object]) -> dict[str, object]:
     shape, spacing = args["shape"], args["spacing"]
     assert isinstance(shape, str) and (spacing is None or isinstance(spacing, str))
     actions = _radio_actions.get()
@@ -2151,9 +2226,56 @@ def _set_frequency(_ctx: ActionContext, args: dict[str, object]) -> dict[str, ob
     }
 
 
+def _radio_mark_address(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    recipient = args["recipient"]
+    assert isinstance(recipient, str)
+    if ctx.radio_mark_address is None:
+        return {"ok": True, "text": "Unable, radio unavailable."}
+    return ctx.radio_mark_address(recipient)
+
+
+def _radio_mark_grid(_ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    snail = args["snail"]
+    assert isinstance(snail, str)
+    return {"ok": True, "speech": mark_grid_words(snail)}
+
+
+def _radio_transmit_mark(
+    ctx: ActionContext, args: dict[str, object]
+) -> dict[str, object]:
+    speech, snail, recipient = args["speech"], args["snail"], args["recipient"]
+    assert isinstance(speech, str)
+    assert isinstance(snail, str)
+    assert isinstance(recipient, str)
+    if not speech.strip() or len(speech) > MAX_SAY_LEN:
+        raise RuleRuntimeError("radio.transmit: invalid speech length")
+    error = (
+        ctx.radio_transmit_mark(speech, _int_arg(args, "index"), snail, recipient)
+        if ctx.radio_transmit_mark is not None
+        else "Unable, radio unavailable."
+    )
+    return {"ok": True, "text": error}
+
+
 _RADIO_NAME = ActionParam(name="radio", kind="str")
 _CHANNEL = ActionParam(name="channel", lo=0, hi=2**53 - 1)
+_MARK_RECIPIENT = ActionParam(name="recipient", kind="str")
+_MARK_SNAIL = ActionParam(name="snail", kind="str")
 RADIO_ACTIONS = (
+    Action(name="mark_address", params=(_MARK_RECIPIENT,), invoke=_radio_mark_address),
+    Action(name="mark_grid", params=(_MARK_SNAIL,), invoke=_radio_mark_grid),
+    Action(
+        name="transmit_mark",
+        params=(
+            ActionParam(name="speech", kind="str"),
+            ActionParam(name="index", lo=1, hi=MARK_INDEX_MAX),
+            _MARK_SNAIL,
+            _MARK_RECIPIENT,
+        ),
+        invoke=_radio_transmit_mark,
+    ),
     Action(name="reception", params=(), invoke=_radio_reception),
     Action(
         name="after_readback",
@@ -2179,10 +2301,82 @@ _SPEED = _optional_int("speed_kmh", 0, 2000)
 _ALTITUDE = _optional_int("altitude_m", 0, 20_000)
 _REF = ActionParam(name="ref", kind="str", optional=True)
 
+
 #: WB-3 wingman flight control. Every parameter is optional so a rule
 #: passes only what it wants changed (`nil` for a gap); `wingman` is the
 #: flight number, left out for every wingman.
+def _recovery_state(ctx: ActionContext, _args: dict[str, object]) -> dict[str, object]:
+    scope = ctx.wingman_scope
+    if scope.lost or scope.recipients is not None or ctx.wingman_recovery_state is None:
+        return {"ok": True}
+    return {**ctx.wingman_recovery_state(scope.number), "ok": True}
+
+
+def _recovery_action(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    scope = ctx.wingman_scope
+    if (
+        scope.lost
+        or scope.recipients is not None
+        or ctx.wingman_recovery_action is None
+    ):
+        return {"ok": True, "accepted": False}
+    action, episode = args["action"], args["episode"]
+    assert isinstance(action, str)
+    assert episode is None or type(episode) is int
+    result = ctx.wingman_recovery_action(scope.number, action, episode)
+    # A refused operation is an ordinary rule decision, not a Lua abort.
+    return {**result, "ok": True, "accepted": result.get("ok") is True}
+
+
+def _recall_follower(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    scope = ctx.wingman_scope
+    return {
+        "ok": True,
+        "queued": (
+            scope.number is not None
+            and not scope.lost
+            and scope.recipients is None
+            and ctx.wingman_recall_follower is not None
+            and ctx.wingman_recall_follower(scope.number, _int_arg(args, "follower"))
+        ),
+    }
+
+
+def _wingman_contacts(ctx: ActionContext, args: dict[str, object]) -> dict[str, object]:
+    scope = ctx.wingman_scope
+    number = cast(int | None, args["wingman"])
+    if number is None:
+        number = scope.number
+    if (
+        scope.lost
+        or number is None
+        or (scope.number is not None and scope.number != number)
+        or (
+            scope.recipients is not None
+            and (scope.number is None or number not in scope.recipients)
+        )
+    ):
+        return {"ok": True}
+    view = ctx.wingman_contacts(number)
+    return {**view, "ok": True} if view is not None else {"ok": True}
+
+
 WINGMAN_ACTIONS: tuple[Action, ...] = (
+    Action(name="get_contacts", params=(_WINGMAN,), invoke=_wingman_contacts),
+    Action(name="recovery_state", params=(), invoke=_recovery_state),
+    Action(
+        name="recall_follower",
+        params=(ActionParam(name="follower", lo=1, hi=MAX_FLIGHT_NUMBER),),
+        invoke=_recall_follower,
+    ),
+    Action(
+        name="recovery",
+        params=(
+            ActionParam(name="action", kind="str"),
+            _optional_int("episode", 1, 2**53 - 1),
+        ),
+        invoke=_recovery_action,
+    ),
     _wingman_action(
         "set_target",
         *_TARGET_FILTER_PARAMS[:-1],
@@ -2220,6 +2414,7 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
         "set_formation",
         ActionParam(name="shape", kind="str"),
         _optional_text("spacing"),
+        _optional_text("delivery"),
     ),
     _wingman_formation_action("get_formation"),
     _wingman_formation_action(
@@ -2241,16 +2436,6 @@ WINGMAN_ACTIONS: tuple[Action, ...] = (
             lo=-MAX_FORMATION_OFFSET_M,
             hi=MAX_FORMATION_OFFSET_M,
         ),
-    ),
-    Action(
-        name="request_formation",
-        params=(ActionParam(name="shape", kind="str"), _optional_text("spacing")),
-        invoke=_request_radio_formation,
-    ),
-    Action(
-        name="set_radio_channel",
-        params=(_RADIO_NAME, _CHANNEL),
-        invoke=_set_radio_channel,
     ),
     _wingman_formation_action(
         "set_position",
@@ -2285,12 +2470,12 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
         Action(
             name="observ_on",
             params=(),
-            invoke=lambda ctx, args: ctx.console._handle_observ_on(),
+            invoke=lambda ctx, args: _request_observ(ctx, on=True),
         ),
         Action(
             name="observ_off",
             params=(),
-            invoke=lambda ctx, args: ctx.console._handle_observ_off(),
+            invoke=lambda ctx, args: _request_observ(ctx, on=False),
         ),
         Action(
             name="weapons_armed",
@@ -2307,11 +2492,38 @@ ACTION_NAMESPACES: dict[str, tuple[Action, ...]] = {
         ),
     ),
     "scan": (
-        _look_action("relative", ActionParam(name="direction", kind="str")),
-        _look_action("sector", ActionParam(name="direction", kind="str")),
-        _look_action("clock", ActionParam(name="hour", lo=1, hi=12)),
-        _look_action("bearing", ActionParam(name="bearing_degrees", lo=0, hi=359)),
-        _look_action("boresight"),
+        Action(
+            name="azimuth",
+            params=(
+                ActionParam(name="frame", kind="str"),
+                ActionParam(name="left_deg", kind="real", lo=-180, hi=360),
+                ActionParam(name="right_deg", kind="real", lo=-180, hi=360),
+                ActionParam(name="callout", kind="str", optional=True),
+                ActionParam(name="glass_search", kind="bool", optional=True),
+                *(
+                    ActionParam(name=name, kind="real", lo=-180, hi=180, optional=True)
+                    for name in (
+                        "sight_left_deg",
+                        "sight_right_deg",
+                        "alternate_left_deg",
+                        "alternate_right_deg",
+                    )
+                ),
+            ),
+            invoke=_scan_azimuth,
+        ),
+        Action(
+            name="box",
+            params=(
+                ActionParam(name="left_deg", kind="real", lo=-15, hi=15),
+                ActionParam(name="right_deg", kind="real", lo=-15, hi=15),
+                ActionParam(name="down_deg", kind="real", lo=-40, hi=15),
+                ActionParam(name="up_deg", kind="real", lo=-40, hi=15),
+                ActionParam(name="callout", kind="str", optional=True),
+            ),
+            invoke=_scan_box,
+        ),
+        Action(name="hud_bounds", params=(), invoke=_scan_hud_bounds),
     ),
     "report": (
         Action(

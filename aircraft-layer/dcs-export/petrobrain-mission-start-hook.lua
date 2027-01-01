@@ -36,6 +36,13 @@ not holding where it is; speed, altitude and ref are `fly` and `fly_to`;
 `target` and `weapons` are `attack` (WB-6, `plans/wb-6-attack/plan.md`).
 A command for another `sequence` is dropped.
 
+**WB-B12 recovery guidance.** `recover_to` and `rendezvous` use the
+`fly_to` fields. The first keeps a continuing search course and the
+second installs a terminal orbit. A `follow` with `visual_required`
+keeps independent guidance when the reference is unavailable.
+`signal_flare` takes a flight number, sequence, goal ID and color. It
+presents a one-shot effect separately from the aircraft's flight task.
+
 **BL-B182 on-screen text** (`body-layer/ROADMAP/BL-B182.md`). The same
 listener takes `{"op": "message", "text": "<string>"}`
 (`collector.command_sender.WingmanSender.send_message`) and shows it once
@@ -147,6 +154,7 @@ end
 _G.PetrobrainFlight = {
     units = units, playerName = playerName, steer = {}, sequence = petrobrainSequence,
     groupId = grp:getID(), roster = roster, withUnitId = withUnitId, leadNames = leadNames,
+    signalFlares = {},
 }
 return table.concat(lines, "\n")
 ]]
@@ -260,6 +268,89 @@ local FLY_TO_BODY = [[
 local agl = %d
 mission(ctrl, %d, %d, speedMps(%d), altitude(%d, agl), agl)
 return "fly_to"
+]]
+
+--: Pass through the search point. Keep the continuing waypoint under
+--: the lease so DCS does not end the independent task at the cue.
+local RECOVER_TO_BODY = [[
+local agl, x, z = %d, %d, %d
+local speed, alt = speedMps(%d), altitude(%d, agl)
+if not u:inAir() or not p or not finite(p.x) or not finite(p.z) then
+    error("bad recovery state", 0)
+end
+local dx, dz = x - p.x, z - p.z
+if dx * dx + dz * dz < 1 then
+    local attitude = u:getPosition()
+    local ahead = attitude and attitude.x
+    if not ahead or not finite(ahead.x) or not finite(ahead.z)
+        or ahead.x * ahead.x + ahead.z * ahead.z < 0.01 then
+        error("bad recovery heading", 0)
+    end
+    dx, dz = ahead.x, ahead.z
+end
+local h = math.atan2(dz, dx)
+local s = { h = h, speed = speed, alt = alt, agl = agl }
+s.x, s.z = x + 1500 * math.cos(h), z + 1500 * math.sin(h)
+mission(ctrl, s.x, s.z, s.speed, s.alt, s.agl)
+f.steer[n] = s
+return "recover_to"
+]]
+
+local RENDEZVOUS_BODY = [[
+local agl, x, z = %d, %d, %d
+local speed, alt = speedMps(%d), altitude(%d, agl)
+if not u:inAir() then error("unit on ground", 0) end
+local point = { x = x, y = z }
+local orbit = {
+    pattern = AI.Task.OrbitPattern.CIRCLE,
+    point = point,
+    speed = speed,
+}
+-- An omitted orbit altitude inherits the waypoint's altitude reference.
+if agl == 0 then orbit.altitude = alt end
+mission(ctrl, x, z, speed, alt, agl, {
+    { id = "Orbit", enabled = true, auto = false, number = 1, params = orbit },
+})
+f.steer[n] = nil
+return "rendezvous"
+]]
+
+--: Independent of steering. Record an attempted presentation before
+--: invoking the effect so a lost acknowledgement cannot launch twice.
+local SIGNAL_FLARE_CODE = MISSION_FN .. [[
+local f = _G.PetrobrainFlight
+if not f or f.sequence ~= %d then return "ERR|wrong mission" end
+local n, request, color = %d, %d, %d
+local player = world.getPlayer()
+if not player or player:getName() ~= f.playerName then return "ERR|no active flight" end
+local name = f.leadNames[n]
+local u = name and Unit.getByName(name)
+if not u or not u:isExist() or not u:inAir() or u:getLife() <= 0 then
+    return "ERR|unit unavailable"
+end
+local group = u:getGroup()
+local aircraft = u:getTypeName()
+local capable = aircraft == "Mi-24P" or aircraft == "Mi-24V" or aircraft == "Mi-8MT"
+    or aircraft == "Mi-8MTV2" or aircraft == "Mi-8MTV-2"
+if not group or group:getID() ~= f.groupId or not capable
+    or (name ~= f.playerName and u:getPlayerName() ~= nil) then
+    return "ERR|signal flare unavailable"
+end
+local attempts = f.signalFlares[n]
+if not attempts then
+    attempts = { count = 0 }
+    f.signalFlares[n] = attempts
+end
+if attempts[request] then return "OK|already attempted" end
+if attempts.count >= 8 then return "ERR|no signal flares" end
+local p = u:getPoint()
+local show = trigger and trigger.action and trigger.action.signalFlare
+if type(show) ~= "function" or not p or not finite(p.x) or not finite(p.y) or not finite(p.z) then
+    return "ERR|no signal flare position or effect"
+end
+attempts[request], attempts.count = true, attempts.count + 1
+local ok = pcall(show, p, color, 0)
+return ok and "OK|signal_flare" or "ERR|presentation failed"
 ]]
 
 --: Splices: has_point 0/1, x, z. WB-1's hold: `Orbit` at speed 0 hovers a
@@ -385,8 +476,9 @@ return "rejoin"
 --: both identities afresh and releases the active task if the geometry is lost.
 local FOLLOW_BODY = [[
 local heliCode, airplaneCode = %d, %d
+local guarded = %d == 1
 if (heli and heliCode == 0) or (not heli and airplaneCode == 0) then
-    ctrl:resetTask()
+    if not guarded then ctrl:resetTask() end
     error("formation unavailable for this category", 0)
 end
 local leader, leadSlot, leadId = %d, %d, %.0f
@@ -394,7 +486,7 @@ f.steer[n] = {
     leader = leader ~= 0 and leader or nil,
     leadSlot = leadSlot ~= 0 and leadSlot or nil,
     leadId = leadId ~= 0 and leadId or nil,
-    forward = %d, right = %d, up = %d, heli = heli, following = true,
+    forward = %d, right = %d, up = %d, heli = heli, following = true, guarded = guarded,
     active = %d == 1
         or (previousSteer ~= nil and (not previousSteer.following or previousSteer.active)),
 }
@@ -505,6 +597,46 @@ end
 --: Only leases confirmed active by the hook may move waypoints. The
 --: caller prefixes a list of the corresponding validated flight numbers.
 local STEER_CODE = MISSION_FN .. FOLLOW_FN .. [[
+local function steerCourse(u, s)
+    local p = u:getPoint()
+    if not p or not finite(p.x) or not finite(p.z) then return false end
+    local dx, dz = s.x - p.x, s.z - p.z
+    if dx * dx + dz * dz >= 800 * 800 then return false end
+    local x, z = p.x + 1500 * math.cos(s.h), p.z + 1500 * math.sin(s.h)
+    mission(u:getController(), x, z, s.speed, s.alt, s.agl)
+    s.x, s.z = x, z
+    return true
+end
+
+local function keepIndependentCourse(u, s)
+    if s.course then return steerCourse(u, s.course) end
+    local p, v, attitude = u:getPoint(), u:getVelocity(), u:getPosition()
+    local ahead = attitude and attitude.x
+    if not u:inAir() or not p or not v or not ahead or not finite(p.x)
+        or not finite(p.y) or not finite(p.z) or not finite(v.x) or not finite(v.z)
+        or not finite(ahead.x) or not finite(ahead.z) then
+        return false
+    end
+    local speed = math.sqrt(v.x * v.x + v.z * v.z)
+    local h
+    if speed >= 1 then
+        h = math.atan2(v.z, v.x)
+    elseif ahead.x * ahead.x + ahead.z * ahead.z >= 0.01 then
+        h = math.atan2(ahead.z, ahead.x)
+    else
+        return false
+    end
+    speed = math.max(s.heli and 40 / 3.6 or 200 / 3.6, math.min(s.heli and 320 / 3.6 or 1100 / 3.6, speed))
+    local ground = land.getHeight({x = p.x, y = p.z})
+    if not finite(ground) then return false end
+    local alt = math.max(s.heli and 10 or 50, math.min(s.heli and 3000 or 12000, p.y - ground))
+    local x, z = p.x + 1500 * math.cos(h), p.z + 1500 * math.sin(h)
+    mission(u:getController(), x, z, speed, alt, 1)
+    s.course = {x = x, z = z, h = h, speed = speed, alt = alt, agl = 1}
+    s.x = nil
+    return true
+end
+
 local f = _G.PetrobrainFlight
 if f == nil then return "OK|0" end
 local moved = 0
@@ -516,20 +648,18 @@ for _, n in ipairs(active) do
             f.steer[n] = nil
         elseif s.following then
             local ok, available = pcall(follow, f, u, s)
-            if (not ok or not available) and s.active then
+            if ok and available then
+                s.course = nil
+            elseif s.guarded then
+                pcall(keepIndependentCourse, u, s)
+            elseif s.active then
                 local released = pcall(function() u:getController():resetTask() end)
                 if released then
                     s.active, s.x = false, nil
                 end
             end
-        else
-            local p = u:getPoint()
-            local dx, dz = s.x - p.x, s.z - p.z
-            if dx * dx + dz * dz < 800 * 800 then
-                s.x, s.z = p.x + 1500 * math.cos(s.h), p.z + 1500 * math.sin(s.h)
-                mission(u:getController(), s.x, s.z, s.speed, s.alt, s.agl)
-                moved = moved + 1
-            end
+        elseif steerCourse(u, s) then
+            moved = moved + 1
         end
     end
 end
@@ -804,6 +934,9 @@ local function buildGoal(number, decoded, current)
         local forward = strictInt(decoded.forward_m, -3000, 3000)
         local right = strictInt(decoded.right_m, -3000, 3000)
         if forward == nil or right == nil then return nil, "bad follow offset" end
+        if decoded.visual_required ~= nil and type(decoded.visual_required) ~= "boolean" then
+            return nil, "bad follow visual guard"
+        end
         local leader, leadSlot, leadId, up = 0, 0, 0, 0
         local heliCode, airplaneCode = 1, 1
         if decoded.lead_slot ~= nil or decoded.lead_unit_id ~= nil then
@@ -831,7 +964,8 @@ local function buildGoal(number, decoded, current)
         end
         local replace = current and current.kind ~= "rejoin" and current.kind ~= "follow"
         return goalChunk(number, string.format(FOLLOW_BODY, heliCode, airplaneCode,
-            leader, leadSlot, leadId, forward, right, up, replace and 1 or 0))
+            decoded.visual_required and 1 or 0, leader, leadSlot, leadId,
+            forward, right, up, replace and 1 or 0), decoded.visual_required)
     end
     if kind == "attack" then
         local target = decoded.target
@@ -869,11 +1003,13 @@ local function buildGoal(number, decoded, current)
         if heading == nil then return nil, "bad heading" end
         return goalChunk(number, string.format(FLY_BODY, heading, agl, speed, alt))
     end
-    if kind == "fly_to" then
+    if kind == "fly_to" or kind == "recover_to" or kind == "rendezvous" then
         local x = clampedInt(decoded.x, -MAX_COORD_ABS_M, MAX_COORD_ABS_M)
         local z = clampedInt(decoded.z, -MAX_COORD_ABS_M, MAX_COORD_ABS_M)
         if x == nil or z == nil then return nil, "bad point" end
-        return goalChunk(number, string.format(FLY_TO_BODY, agl, x, z, speed, alt))
+        local body = kind == "recover_to" and RECOVER_TO_BODY
+            or kind == "rendezvous" and RENDEZVOUS_BODY or FLY_TO_BODY
+        return goalChunk(number, string.format(body, agl, x, z, speed, alt), kind ~= "fly_to")
     end
     return nil, "unknown kind"
 end
@@ -903,7 +1039,8 @@ local function applyWingman(decoded, now)
     local ok, result = dostring("scripting", chunk)
     logi("wingman " .. tostring(number) .. " goal " .. tostring(goalId) .. ": " .. tostring(ok) .. " " .. tostring(result))
     -- These goals earn a lease only after the scripting state installs them.
-    if (decoded.kind == "follow" or decoded.kind == "hold_position")
+    if (decoded.kind == "follow" or decoded.kind == "hold_position"
+        or decoded.kind == "recover_to" or decoded.kind == "rendezvous")
         and (not ok or result ~= "OK|" .. decoded.kind) then
         return
     end
@@ -912,6 +1049,19 @@ local function applyWingman(decoded, now)
         return
     end
     goals[number] = { goalId = goalId, kind = decoded.kind, lastSeen = now }
+end
+
+local SIGNAL_FLARE_COLORS = { green = 0, red = 1, white = 2, yellow = 3 }
+
+local function showSignalFlare(decoded)
+    if decoded.sequence ~= sequence then return end
+    local number = strictInt(decoded.number, 1, MAX_FLIGHT_NUMBER)
+    local request = strictInt(decoded.goal_id, 0, MAX_GOAL_ID)
+    local color = SIGNAL_FLARE_COLORS[decoded.color]
+    if number == nil or request == nil or color == nil then return end
+    local ok, result = dostring("scripting", string.format(SIGNAL_FLARE_CODE, sequence, number, request, color))
+    logi("signal flare " .. tostring(number) .. " request " .. tostring(request) .. ": "
+        .. tostring(ok) .. " " .. tostring(result))
 end
 
 --: BL-B182: shows one checked text message; a bad one is dropped.
@@ -927,7 +1077,7 @@ local function showMessage(text)
 end
 
 --: Drains pending commands; per flight number only the last one this frame
---: is applied, with the last formation and every screen message.
+--: is applied, with the last formation and independent one-shot effects.
 --: `now` is real time.
 local function pollWingmanCommands(now)
     if listenSocket == nil then
@@ -936,6 +1086,7 @@ local function pollWingmanCommands(now)
     local latest = {}
     local formation = nil
     local messages = {}
+    local flares = {}
     local recoveryRequested = false
     for _ = 1, MAX_WINGMAN_DATAGRAMS_PER_FRAME do
         local data = listenSocket:receivefrom()
@@ -948,6 +1099,8 @@ local function pollWingmanCommands(now)
                 if decoded.sequence == sequence and decoded.number == nil and decoded.goal_id == nil then
                     formation = FORMATIONS[decoded.formation] or formation
                 end
+            elseif decoded.kind == "signal_flare" then
+                flares[#flares + 1] = decoded
             else
                 local number = strictInt(decoded.number, 1, MAX_FLIGHT_NUMBER)
                 if number ~= nil then
@@ -971,6 +1124,9 @@ local function pollWingmanCommands(now)
     for _, message in ipairs(messages) do
         showMessage(message.text)
     end
+    for _, flare in ipairs(flares) do
+        showSignalFlare(flare)
+    end
     if recoveryRequested then replayMissionState(now) end
 end
 
@@ -992,7 +1148,7 @@ local function steerAndRelease(modelNow, realNow)
             else
                 logi("wingman " .. tostring(number) .. " release failed: " .. tostring(result))
             end
-        elseif goal.kind == "fly" or goal.kind == "follow" then
+        elseif goal.kind == "fly" or goal.kind == "follow" or goal.kind == "recover_to" then
             active[#active + 1] = tostring(number)
         end
     end

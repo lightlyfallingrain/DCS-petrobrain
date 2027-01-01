@@ -210,6 +210,8 @@ class WorldObjectCandidate:
     #: `None` is treated as air everywhere this is consumed -- the flat
     #: model, for an older `Export.lua` or any other unrecognised category.
     is_surface: bool | None = None
+    #: Source-side identity provenance for rejecting a sighting after ID reuse.
+    unit_name: str | None = None
 
     @staticmethod
     def from_dict(
@@ -263,6 +265,7 @@ class WorldObjectCandidate:
         )
         category_raw = data.get("category")
         subcategory_raw = data.get("subcategory")
+        name_raw = data.get("unit_name")
         return WorldObjectCandidate(
             object_id=int(data["object_id"]),
             object_type=str(data["object_type"]),
@@ -282,6 +285,7 @@ class WorldObjectCandidate:
                 _finite_int(subcategory_raw),
                 agl_m,
             ),
+            unit_name=name_raw if isinstance(name_raw, str) and name_raw else None,
         )
 
 

@@ -48,13 +48,15 @@ class ZigzagFeeds(FakeFeeds):
 
 
 class Flight:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, start_rule_first: bool = False) -> None:
         self.feeds = ZigzagFeeds()
         self.feeds.roster = _roster(
             1, ("Two", "Mi-24P", False), ("Three", "Mi-24P", False)
         )
         self.feeds.units = {"Two": (12, 40.0), "Three": (13, 40.0)}
-        self.manager = WingbrainManager(self.feeds, theatre=lambda: "Caucasus")
+        self.manager = WingbrainManager(
+            self.feeds, theatre=lambda: "Caucasus", visual_rejoin=False
+        )
         x, z = wgs84_to_dcs("Caucasus", 42.0, 40.99)
         self.player: OwnshipState | None = OwnshipState(100.0, x, z, 350.0, 180.0)
         self.orders: list[dict[str, object]] = []
@@ -69,7 +71,8 @@ class Flight:
         (path / "wingman.lua").write_bytes(
             (DEFAULT_RULES_DIR / "wingman.lua").read_bytes()
         )
-        (path / "zigzag_test.lua").write_text(
+        start_rule = "start_test.lua" if start_rule_first else "zigzag_test.lua"
+        (path / start_rule).write_text(
             'when.trigger("wingman-start", "wingman", function() trigger.fire("fly-zigzag") end)\n'
         )
         self.rules = RuleSet.load(path, self.sandbox, ACTION_NAMESPACES, self.ctx)
@@ -124,8 +127,11 @@ def _fly(number: int, heading: int, altitude: int) -> dict[str, object]:
     }
 
 
-def test_zigzag_timing_bounds_speed_and_independent_wingmen(tmp_path: Path) -> None:
-    flight = Flight(tmp_path)
+@pytest.mark.parametrize("start_rule_first", [False, True])
+def test_zigzag_timing_bounds_speed_and_independent_wingmen(
+    tmp_path: Path, start_rule_first: bool
+) -> None:
+    flight = Flight(tmp_path, start_rule_first=start_rule_first)
     flight.position(2, 60)
     flight.position(3, 0)
     flight.start(2)

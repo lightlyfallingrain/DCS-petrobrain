@@ -2005,18 +2005,23 @@ def test_active_gaze_resolves_a_pending_relative_sector_task() -> None:
 
 
 def test_active_gaze_boresight_scan_gets_the_hud_search_box() -> None:
-    """A `scan_boresight` task resolves to the eye
-    staring down the nose (fixed look azimuth/elevation 0) plus the
-    HUD search box the binocular and sight sweeps consume."""
-    from belief.crew_console import BORESIGHT_SCAN_REASON
+    """The eye and optics share the same bounded HUD rectangle."""
+    from belief.boresight import hud_scan_box
 
     tasks = TaskStore()
     tasks.create(
         "scan_area",
-        _relative_area("AREA_1", "ahead"),
+        AttentionArea(
+            "AREA_1",
+            GeoPosition(0.0, 0.0, 500.0),
+            None,
+            "normal",
+            "scan_area",
+            scan_goal=hud_scan_box(),
+        ),
         created_sim=3.0,
         deadline_sim=60.0,
-        reason=BORESIGHT_SCAN_REASON,
+        reason="scan area",
     )
     ownship = OwnshipState(t_sim=3.0, x=0.0, z=0.0, alt_m=500.0, heading_true_deg=0.0)
 
@@ -2024,7 +2029,11 @@ def test_active_gaze_boresight_scan_gets_the_hud_search_box() -> None:
 
     assert plan.fixed_look is not None
     assert plan.fixed_look.center_azimuth_deg == 0.0
-    assert plan.boresight_scan
+    assert plan.angular_box == hud_scan_box()
+    assert plan.fixed_look.elevation_limits_deg == (
+        hud_scan_box().down_deg,
+        hud_scan_box().up_deg,
+    )
     assert plan.search_box is None
 
 
@@ -2034,8 +2043,8 @@ def test_boresight_sweeps_cover_hud_in_body_frame(pitch: float, bank: float) -> 
         BORESIGHT_AZ_HALF_DEG,
         BORESIGHT_EL_DOWN_DEG,
         BORESIGHT_EL_UP_DEG,
+        hud_scan_box,
     )
-    from belief.crew_console import BORESIGHT_SCAN_REASON
     from perception.optics import (
         BINOCULAR_OPTIC,
         within_field_of_regard,
@@ -2045,10 +2054,17 @@ def test_boresight_sweeps_cover_hud_in_body_frame(pitch: float, bank: float) -> 
     tasks = TaskStore()
     tasks.create(
         "scan_area",
-        _relative_area("AREA_1", "ahead"),
+        AttentionArea(
+            "AREA_1",
+            GeoPosition(0.0, 0.0, 500.0),
+            None,
+            "normal",
+            "scan_area",
+            scan_goal=hud_scan_box(),
+        ),
         created_sim=3.0,
         deadline_sim=60.0,
-        reason=BORESIGHT_SCAN_REASON,
+        reason="scan area",
     )
     ownship = _ownship_for_search(alt_agl_m=500.0, pitch_deg=pitch, bank_deg=bank)
     plan = _active_gaze(tasks, 0.0, ownship=ownship)
@@ -3671,7 +3687,7 @@ def test_observ_off_command_stops_the_sight_through_the_real_poll_loop() -> None
     # The real command surface: "Observ off" sets the transition
     # immediately -- the line itself is spoken by the engine when the
     # `observ-off` sequence row completes, not returned here.
-    install_rules(console)
+    install_rules(console, aircraft_type="Mi-24P")
     lines = console.handle_command("observ_off", now_sim=1.0)
     assert lines == []
     assert console.observ_transition == "off"
@@ -3866,6 +3882,8 @@ def test_run_once_flying_clamps_the_optic_to_naked_eye(
     aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
     runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
 
+    runner.sources = [_naked_eye_source()]
+
     def fake_decide_optic(
         state: OpticState, **_kwargs: object
     ) -> tuple[OpticState, OpticDecision]:
@@ -3875,10 +3893,37 @@ def test_run_once_flying_clamps_the_optic_to_naked_eye(
 
     runner.run_once(flying=False)
     assert runner.optic is BINOCULAR_OPTIC
+    assert runner.rule_look is not None
+    assert runner.rule_look["optic"] == "binoculars"
 
     telemetry["dcs_model_time_s"] = 1.0
     runner.run_once(flying=True)
     assert runner.optic is UNAIDED_OPTIC
+    gaze = gaze_at(1.0, runner.scan_plan)
+    assert runner.rule_look == {
+        "azimuth_deg": gaze.center_azimuth_deg,
+        "elevation_deg": gaze.center_elevation_deg,
+        "optic": "eye",
+    }
+
+    runner.optic_state = replace(runner.optic_state, hands_busy_until_sim=3.0)
+    telemetry["dcs_model_time_s"] = 2.0
+    runner.run_once()
+    assert runner.rule_look is None
+
+    telemetry["dcs_model_time_s"] = 3.0
+    runner.run_once()
+    assert runner.rule_look is not None
+
+    telemetry["altitude_agl_m"] = 0.0
+    runner.run_once()
+    assert runner.rule_look is None
+
+    telemetry["altitude_agl_m"] = 500.0
+    runner.run_once()
+    assert runner.rule_look is not None
+    runner.reset_for_new_mission()
+    assert runner.rule_look is None
 
 
 def test_run_once_pilot_seat_caps_sight_to_binoculars_not_flying(
@@ -4084,6 +4129,8 @@ def test_run_once_perceives_through_the_world_stabilised_head_not_the_desired_ai
 
     aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
     runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
+    runner.sources = [_naked_eye_source()]
+    assert runner.rule_look is None
     runner.guidance_unit_state = GuidanceUnitState(
         observ_observed=True, align_observed=True
     )
@@ -4104,6 +4151,11 @@ def test_run_once_perceives_through_the_world_stabilised_head_not_the_desired_ai
         telemetry["dcs_model_time_s"] = sim_t
         runner.run_once()
         actual_az.append(runner.optic_state.actual_aim_azimuth_deg)
+        assert runner.rule_look == {
+            "azimuth_deg": pytest.approx(actual_az[-1], abs=1e-9),
+            "elevation_deg": pytest.approx(0.0),
+            "optic": "9k113",
+        }
         sim_t += 1.0
 
     assert actual_az == [
@@ -6692,7 +6744,7 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
     cmd 3020) -- all through the real `handle_command` ->
     `_run_crew_text_poll_loop` drain path, not just the handler setting
     the one-shot transition field. Also: "Observ on" *before* ready writes
-    nothing and is refused (the gate is synchronous in `_handle_observ_on`,
+    nothing and is refused (the Lua speech rule checks readiness synchronously,
     unit-tested in `test_crew_console.py`, but reproduced here against the
     real loop so a future change to the gate's wiring is caught here too).
 
@@ -6737,14 +6789,15 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
         ),
         kwargs={
             "effector_registry": {"mi-24p": effector_registry},
+            "polled_args": {"mi-24p": (886, 960)},
         },
     )
     poll_thread.start()
     try:
         deadline = time.monotonic() + 5.0
-        while runner.last_t_sim is None and time.monotonic() < deadline:
+        while crew_console.aircraft_config is None and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert runner.last_t_sim is not None
+        assert crew_console.aircraft_config is not None
         assert crew_console.sight_ready is False
 
         # OBSERV on before ready: refused, no write.
@@ -6754,17 +6807,12 @@ def test_observ_and_weapons_safety_write_through_the_real_poll_loop(
         time.sleep(0.1)
         assert aircraft_client.cockpit_switch_writes == []
 
-        # Make the guidance unit ready without re-running takeoff detection
-        # (already covered above) -- jump the state directly, same as the
-        # second-takeoff test. Readback for "observ"/"weapon_safety"
+        # Report the ready lamp without re-running takeoff detection.
+        # Readback for "observ"/"weapon_safety"
         # (886/673) is seeded known-off, so each row's own implicit self-
         # check (R12) writes immediately rather than waiting on sim time
         # the test's polling loops below never advance.
-        runner.guidance_unit_state = GuidanceUnitState(
-            ready_observed=True,
-            guidance_unit_ready_prev_observed=True,
-        )
-        aircraft_client.raw_args = {"886": 0.0, "673": 0.0}
+        aircraft_client.raw_args = {"886": 0.0, "673": 0.0, "960": 1.0}
         deadline = time.monotonic() + 5.0
         while not crew_console.sight_ready and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -8456,11 +8504,6 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
 
     aircraft_client = FakeConsoleAircraftClient(telemetry, {"objects": []})
     runner = ConsolePerceptionRunner(aircraft_client=aircraft_client)  # type: ignore[arg-type]
-    # Already ready -- the power-up sequence itself is covered above.
-    runner.guidance_unit_state = GuidanceUnitState(
-        ready_observed=True,
-        guidance_unit_ready_prev_observed=True,
-    )
     # The guidance unit is already powered, so the startup takeoff table
     # can self-check and clear ahead of the OBSERV request in the FIFO.
     aircraft_client.raw_args = {
@@ -8469,6 +8512,7 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
         "761": 1.0,
         "885": 1.0,
         "955": 1.0,
+        "960": 1.0,
     }
     crew_console = CrewConsole(store=runner.store, tasks=runner.tasks)
     effector_sequences, effector_registry = _fixture_effector_config()
@@ -8490,6 +8534,7 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
         kwargs={
             "slew_trace_path": slew_trace_path,
             "effector_registry": {"mi-24p": effector_registry},
+            "polled_args": {"mi-24p": (886, 898, 960)},
         },
     )
     poll_thread.start()
@@ -8505,6 +8550,11 @@ def test_slew_trace_is_written_from_the_real_poll_loop(tmp_path: Path) -> None:
         while not slew_trace_path.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert slew_trace_path.exists(), "no row was ever written"
+
+        deadline = time.monotonic() + 5.0
+        while not crew_console.sight_ready and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert crew_console.sight_ready
 
         install_rules(crew_console)
         lines = crew_console.handle_command("observ_on", now_sim=sim_t)

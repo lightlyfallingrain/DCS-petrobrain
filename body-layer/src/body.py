@@ -171,7 +171,6 @@ from belief.attention import (
     effective_attention,
 )
 from belief.audio_client import AudioAdapterClient, AudioAdapterError
-from belief.boresight import BORESIGHT_AZ_HALF_DEG
 from belief.brain_client import BrainLayerClient
 from belief.briefing import (
     MI_BUSY_PHASES,
@@ -180,12 +179,11 @@ from belief.briefing import (
     advance_briefing_state,
 )
 from belief.contacts import Contact, ContactStore
+from belief.crew_console import HELP_TEXT as CREW_TEXT_HELP_TEXT
 from belief.crew_console import (
-    BORESIGHT_SCAN_REASON,
     ON_GROUND_AGL_THRESHOLD_M,
     CrewConsole,
 )
-from belief.crew_console import HELP_TEXT as CREW_TEXT_HELP_TEXT
 from belief.effector_engine import EffectorRunState, EffectorTrigger
 from belief.effector_engine import advance as advance_effectors
 from belief.effector_engine import drain_fired as drain_fired_effector_triggers
@@ -277,8 +275,8 @@ from belief.optic_policy import (
     OpticPhase,
     OpticState,
     advance_sight_aim,
+    angular_box_sweep,
     area_look_covers,
-    boresight_sweep,
     deliberate_look_pending,
     is_steady,
     look_target_for,
@@ -314,7 +312,6 @@ from belief.waypoints import WaypointList, waypoints_from_route
 from belief_truth_log import BeliefTruthLogWriter
 from connection_reporter import ConnectionReporter
 from dcs_coords import dcs_to_wgs84, has_projection
-from dcs_coords.snail import dcs_to_snail
 from debug_api import DEFAULT_PORT as DEBUG_API_DEFAULT_PORT
 from debug_api import DebugStateServer, SaidLog
 from detection_trace_writer import DetectionTraceWriter
@@ -350,6 +347,7 @@ from perception.cockpit_mask import (
 from perception.detection_trace import DetectionTrace, DetectionTraceCollector
 from perception.forest import ForestOcclusion
 from perception.gaze import (
+    FOCUS_CONE_HALF_WIDTH_DEG,
     FOCUS_DWELL_S,
     FREE_SCAN_PLAN,
     GLASS_BUDGET_PER_CYCLE_S,
@@ -359,7 +357,10 @@ from perception.gaze import (
     SIGHT_AHEAD_LEGS,
     SIGHT_AHEAD_WINDOW_DWELL_S,
     SIGHT_SECTOR_WEDGE_DEG,
+    AzimuthSweep,
     Gaze,
+    ScanAzimuth,
+    ScanBox,
     ScanPlan,
     SearchBox,
     _gaze_for_clock_hour,
@@ -373,10 +374,12 @@ from perception.gaze import (
 from perception.geometry import (
     GeoPosition,
     alignment_direction,
+    angular_delta_deg,
     heading_relative_to_body_relative,
     open_world_model,
     range_m,
     sector_runs_for_legs,
+    world_direction_from_body,
 )
 from perception.hybrid_source import HybridPerceptionSource
 from perception.light_level import MISSION_CLOCK_MAX_AGE_S, SIGHT_FULL_DARK_SUN_ELEV_DEG
@@ -422,7 +425,9 @@ from tuning import render_print_tuning, render_startup_block, validate_against_d
 from waypoint_api import DEFAULT_PORT as WAYPOINT_API_DEFAULT_PORT
 from waypoint_api import WaypointApiServer
 from wingbrain.auto_status import AutomaticStatus
+from wingbrain.commands import WingmanCommandError, parse_command
 from wingbrain.contact_radio import ContactRadio
+from wingbrain.flare_presenter import PRESENTATION_TIMEOUT_S, FlarePresenter
 from wingbrain.manager import WingbrainManager
 from wingbrain.mark_radio import MarkRadio
 from wingbrain.radio import WingmanRadio, WingmanSpeech, callsign
@@ -431,11 +436,19 @@ from wingbrain.radio_client import (
     RADIO_SAY_AGAIN,
     RadioAddressee,
     RadioClient,
+    RadioRecoveryCall,
     valid_radio_addressee,
 )
-from wingbrain.radio_mark import SNAIL_DEPTH
 from wingbrain.radio_replies import WingmanReplies
 from wingbrain.radio_worker import RadioWorker
+from wingbrain.recovery_message import COCKPIT_RECOVERY_TRIGGER, RecoveryMessage
+from wingbrain.recovery_radio import (
+    SOURCE_MAX_AGE_S,
+    AircraftPosition,
+    RecoveryRadio,
+    recovery_coordinates,
+)
+from wingbrain.triggers import WINGMAN_RECOVERY_UPDATE
 
 logger = logging.getLogger(__name__)
 
@@ -642,6 +655,10 @@ class ConsolePerceptionRunner:
     #: parity with `last_t_sim`'s "latest telemetry snapshot" role and any
     #: future non-enrichment consumer.
     last_ownship_state: OwnshipState | None = None
+    #: `(previous, latest)` ownship snapshots, replaced in one assignment so a
+    #: rule on another thread never pairs samples from different polls;
+    #: `param.ownship_velocity()` differences the two.
+    ownship_pair: tuple[OwnshipState | None, OwnshipState | None] = (None, None)
     #: The player aircraft's configuration, latched by `latch_aircraft`
     #: from the first trustworthy ownship sample of the mission (BL-18:
     #: selected at mission start, held for the mission). `None` until
@@ -754,6 +771,8 @@ class ConsolePerceptionRunner:
     #: pilot where Petrovich is currently looking without recomputing it or
     #: reaching into `self.sources` to find the naked-eye one back out.
     scan_plan: ScanPlan = field(default_factory=lambda: FREE_SCAN_PLAN)
+    #: Replaced as one snapshot so rule handlers cannot mix poll directions and optics.
+    rule_look: dict[str, str | float] | None = None
 
     #: The binocular cycle's own state, carried across polls because the
     #: cycle spans them -- a glass phase begins at the end of one scan and
@@ -1054,6 +1073,7 @@ class ConsolePerceptionRunner:
     #: returns, to the sequence just processed, so a reset never leaves
     #: this field looking like "never checked" for the poll that follows.
     last_mission_start_sequence: int | None = None
+    last_mission_start_receipt: float | None = None
 
     #: Whether `_check_for_new_mission` has seen the collector report *no*
     #: mission-start event at all (`GET /mission_start/latest` empty) while
@@ -1439,6 +1459,7 @@ class ConsolePerceptionRunner:
         if telemetry is None:
             return []
         ownship = OwnshipState.from_telemetry_dict(telemetry)
+        self.ownship_pair = (self.last_ownship_state, ownship)
         self.last_ownship_state = ownship
         self.latch_aircraft(ownship)
         ias_mps = telemetry.get("ias_mps")
@@ -1460,6 +1481,8 @@ class ConsolePerceptionRunner:
         self.store.reproject_relative_areas(
             GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m),
             ownship.heading_true_deg,
+            ownship.pitch_deg,
+            ownship.bank_deg,
         )
         ownship_position = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
         if self.mission_phase_tracker is not None:
@@ -1510,7 +1533,10 @@ class ConsolePerceptionRunner:
         # recomputation) resets the sector bookkeeping: a stale index from
         # a different scan mode's own partition means nothing under the new
         # one.
-        if commanded_scan_plan.command_t_sim != self._last_scan_command_t_sim:
+        scan_changed = (
+            commanded_scan_plan.command_t_sim != self._last_scan_command_t_sim
+        )
+        if scan_changed:
             self._last_scan_command_t_sim = commanded_scan_plan.command_t_sim
             self.optic_state = replace(
                 self.optic_state,
@@ -1667,6 +1693,11 @@ class ConsolePerceptionRunner:
             ownship,
             self.enrichment.iff_facts if self.enrichment is not None else None,
         )
+        sight_scan_goal = _sight_scan_goal(self.scan_plan)
+        sweep = self.scan_plan.azimuth_sweep
+        glass_scan_goal = (
+            sweep.goal if sweep is not None else self.scan_plan.angular_box
+        )
         self.optic_state, optic_decision = decide_optic(
             self.optic_state,
             now_sim=ownship.t_sim,
@@ -1678,6 +1709,15 @@ class ConsolePerceptionRunner:
             # the glass step's own target filter, sector count (the rolling
             # budget's own window length) and binocular-time budget.
             sector_wedge_deg=sector_wedge_deg,
+            sector_wedge_world=(
+                self.scan_plan.azimuth_sweep is not None
+                and self.scan_plan.azimuth_sweep.goal.world_relative
+            ),
+            refresh_search_pattern=(
+                scan_changed
+                or self.scan_plan.azimuth_sweep is not None
+                or self.scan_plan.angular_box is not None
+            ),
             n_sectors=n_sectors,
             glass_budget_per_cycle_s=GLASS_BUDGET_PER_CYCLE_S,
             # The sight's own, higher manoeuvre-tolerance threshold, read
@@ -1698,6 +1738,9 @@ class ConsolePerceptionRunner:
             # fourth leg here -- a binocular excursion for whatever a
             # commanded sector left outside the sight's own field of
             # regard.
+            sight_scan_goal=sight_scan_goal,
+            sight_aim_allowed=_scan_aim_filter(sight_scan_goal, ownship),
+            glass_aim_allowed=_scan_aim_filter(glass_scan_goal, ownship),
             sight_wide_near_search=sight_wide_near,
             sight_wide_far_search=sight_wide_far,
             sight_narrow_far_sweep_search=sight_narrow_far,
@@ -1920,6 +1963,11 @@ class ConsolePerceptionRunner:
         # in this method.
         _resolve_expected_area_checks(self, ownship)
         self.last_t_sim = ownship.t_sim
+        self.rule_look = (
+            _rule_look_snapshot(self.sources, ownship.t_sim)
+            if ownship.alt_agl_m > ON_GROUND_AGL_THRESHOLD_M
+            else None
+        )
         if self.output is not None:
             print(
                 f"t_sim={ownship.t_sim:.2f} "
@@ -1928,6 +1976,74 @@ class ConsolePerceptionRunner:
                 file=self.output,
             )
         return observations
+
+
+def _resolve_angular_scan(
+    goal: ScanAzimuth,
+    created_sim: float,
+    heading_true_deg: float,
+    ownship: OwnshipState | None,
+) -> ScanPlan:
+    center = goal.center_deg
+    half_width = goal.half_width_deg
+    if goal.world_relative:
+        center = (center - heading_true_deg + 180.0) % 360.0 - 180.0
+    relative_wedge = (center, half_width)
+
+    def airframe_direction(azimuth: float) -> tuple[float, float]:
+        if not goal.world_relative or ownship is None:
+            return azimuth, 0.0
+        direction = heading_relative_to_body_relative(
+            azimuth,
+            0.0,
+            heading_true_deg=heading_true_deg,
+            pitch_deg=ownship.pitch_deg,
+            bank_deg=ownship.bank_deg,
+        )
+        return direction.azimuth_deg, direction.elevation_deg
+
+    cone = min(half_width, FOCUS_CONE_HALF_WIDTH_DEG)
+    aims: tuple[float, ...]
+    if half_width <= FOCUS_CONE_HALF_WIDTH_DEG:
+        aims = (center,)
+    else:
+        hours = legs_within_wedge(center, half_width)
+        if not goal.world_relative and center == 0.0 and half_width == 90.0:
+            hours = tuple(hour for hour in SCAN_PLAN if hour in hours)
+        elif not goal.world_relative and center + half_width <= 0.0:
+            hours = tuple(reversed(hours))
+        aims = tuple(_gaze_for_clock_hour(hour).center_azimuth_deg for hour in hours)
+
+    gazes = []
+    for aim in aims or (center,):
+        az, el = airframe_direction(aim)
+        gazes.append(
+            Gaze(
+                center_azimuth_deg=az,
+                half_width_deg=cone,
+                label="angular_scan",
+                center_elevation_deg=el,
+                azimuth_limit_deg=None if goal.world_relative else relative_wedge,
+                world_azimuth_limit_deg=(goal.center_deg, half_width)
+                if goal.world_relative
+                else None,
+            )
+        )
+    sight_wedge = relative_wedge
+    if goal.sight_windows:
+        now = ownship.t_sim if ownship is not None else created_sim
+        window = int(now // SIGHT_AHEAD_WINDOW_DWELL_S) % len(goal.sight_windows)
+        sight_wedge = goal.sight_windows[window]
+    return ScanPlan(
+        commanded_sector=None,
+        command_t_sim=created_sim,
+        azimuth_sweep=AzimuthSweep(
+            goal,
+            relative_wedge,
+            sight_wedge,
+            tuple(gazes),
+        ),
+    )
 
 
 def _active_gaze(
@@ -2094,12 +2210,26 @@ def _active_gaze(
             return replace(look, search_box=box)
         if task.kind != "scan_area" or task.area is None:
             continue
-        if task.reason == BORESIGHT_SCAN_REASON:
-            return replace(
-                ScanPlan.fixed_look_at(azimuth_deg=0.0, elevation_deg=0.0),
-                boresight_scan=True,
-            )
         area = task.area
+        goal = area.scan_goal
+        if isinstance(goal, ScanAzimuth):
+            return _resolve_angular_scan(
+                goal, task.created_sim, heading_true_deg, ownship
+            )
+        if isinstance(goal, ScanBox):
+            center, half_width = goal.azimuth
+            return ScanPlan(
+                commanded_sector=None,
+                command_t_sim=task.created_sim,
+                fixed_look=Gaze(
+                    center_azimuth_deg=center,
+                    half_width_deg=half_width,
+                    center_elevation_deg=(goal.down_deg + goal.up_deg) / 2,
+                    elevation_limits_deg=(goal.down_deg, goal.up_deg),
+                    label="angular_box",
+                ),
+                angular_box=goal,
+            )
         if area.relative_sector is not None:
             return ScanPlan(
                 commanded_sector=area.relative_sector,
@@ -2160,15 +2290,19 @@ def _resolve_sector_scan(
       legs): treated as *one* sector spanning the whole commanded leg
       set -- `n_sectors=1`, `sector_period_s` is that set's own length (so
       a faster commanded scan brings binoculars round sooner).
-      `resolved_scan_plan` is `scan_plan` unchanged -- `gaze_at` already
-      cycles `commanded_legs`/`commanded_sector` continuously from
-      `command_t_sim`, which needs no sector anchor of its own.
+      `gaze_at` cycles the commanded directions from `command_t_sim`.
+      An explicit world sweep supplies a true-bearing wedge for the optic's
+      candidate filter. Other wedges are aircraft-relative.
     - **Fixed look** (an attack run's own `fixed_look_at`): passed
       through unchanged, with no sector mechanism at all."""
     if scan_plan.fixed_look is not None:
-        if scan_plan.boresight_scan:
-            half = BORESIGHT_AZ_HALF_DEG + _SECTOR_MARGIN_DEG
-            return scan_plan, SCAN_CYCLE_PERIOD_S, (-half, half), 1
+        if scan_plan.angular_box is not None:
+            angular_box = scan_plan.angular_box
+            wedge = (
+                angular_box.left_deg - _SECTOR_MARGIN_DEG,
+                angular_box.right_deg + _SECTOR_MARGIN_DEG,
+            )
+            return scan_plan, SCAN_CYCLE_PERIOD_S, wedge, 1
         box = scan_plan.search_box
         if box is not None:
             # `scan_point`: only contacts inside the box (plus the usual
@@ -2180,6 +2314,17 @@ def _resolve_sector_scan(
             wedge = (box.center_azimuth_deg - half, box.center_azimuth_deg + half)
             return scan_plan, SCAN_CYCLE_PERIOD_S, wedge, 1
         return scan_plan, SCAN_CYCLE_PERIOD_S, None, 1
+
+    sweep = scan_plan.azimuth_sweep
+    if sweep is not None:
+        center, width = sweep.goal.center_deg, sweep.goal.half_width_deg
+        half = width + _SECTOR_MARGIN_DEG
+        return (
+            scan_plan,
+            len(sweep.gazes) * FOCUS_DWELL_S,
+            (center - half, center + half),
+            1,
+        )
 
     if scan_plan.commanded_sector is not None:
         legs = sector_legs_for(scan_plan.commanded_sector)
@@ -2710,7 +2855,10 @@ _SEARCH_BAND_M: tuple[float, float] = (2_333.0, 5_647.0)
 
 
 def _to_body_relative_steps(
-    steps: Sequence[tuple[float, float]], ownship: OwnshipState
+    steps: Sequence[tuple[float, float]],
+    ownship: OwnshipState,
+    *,
+    preserve_azimuth: bool = False,
 ) -> list[tuple[float, float]]:
     """Rotate `search_pattern`'s ground-anchored (heading-relative azimuth,
     horizon-relative depression) steps into true body-relative directions,
@@ -2730,7 +2878,12 @@ def _to_body_relative_steps(
             pitch_deg=ownship.pitch_deg,
             bank_deg=ownship.bank_deg,
         )
-        body_steps.append((direction.azimuth_deg, direction.elevation_deg))
+        body_steps.append(
+            (
+                azimuth_deg if preserve_azimuth else direction.azimuth_deg,
+                direction.elevation_deg,
+            )
+        )
     return body_steps
 
 
@@ -2772,12 +2925,17 @@ def _search_sweep(
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     if fov_full_width_deg <= 0.0:
         return []
-    if scan_plan.boresight_scan:
-        return boresight_sweep(BINOCULAR_OPTIC)
+    if scan_plan.angular_box is not None:
+        return angular_box_sweep(BINOCULAR_OPTIC, scan_plan.angular_box)
+    sweep = scan_plan.azimuth_sweep
     box = scan_plan.search_box
     if box is not None:
         center_deg, half_width_deg = box.center_azimuth_deg, box.half_width_deg
         near_m, far_m, height_m = box.near_m, box.far_m, box.height_m
+    elif sweep is not None and sweep.goal.glass_search:
+        center_deg, half_width_deg = sweep.relative_wedge
+        near_m, far_m = _SEARCH_BAND_M
+        height_m = max(ownship.alt_agl_m, 0.0)
     elif scan_plan.commanded_sector is not None:
         center_deg, half_width_deg = SECTOR_WEDGE_DEG[scan_plan.commanded_sector]
         near_m, far_m = _SEARCH_BAND_M
@@ -2792,7 +2950,11 @@ def _search_sweep(
         altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
     )
-    return _to_body_relative_steps(steps, ownship)
+    return _to_body_relative_steps(
+        steps,
+        ownship,
+        preserve_azimuth=sweep is not None and not sweep.goal.world_relative,
+    )
 
 
 def _split_sector_by_regard(
@@ -2837,6 +2999,42 @@ def _split_sector_by_regard(
     return in_span, out_spans
 
 
+def _scan_aim_filter(
+    goal: ScanAzimuth | ScanBox | None, ownship: OwnshipState
+) -> Callable[[float, float], bool] | None:
+    if goal is None:
+        return None
+
+    def inside(azimuth: float, elevation: float) -> bool:
+        if isinstance(goal, ScanBox):
+            return (
+                goal.left_deg <= azimuth <= goal.right_deg
+                and goal.down_deg <= elevation <= goal.up_deg
+            )
+        if goal.world_relative:
+            azimuth, _ = world_direction_from_body(
+                azimuth,
+                elevation,
+                heading_true_deg=ownship.heading_true_deg,
+                pitch_deg=ownship.pitch_deg,
+                bank_deg=ownship.bank_deg,
+            )
+        return angular_delta_deg(azimuth, goal.center_deg) <= goal.half_width_deg
+
+    return inside
+
+
+def _sight_scan_goal(scan_plan: ScanPlan) -> ScanAzimuth | ScanBox | None:
+    """The live 9K113 search bounds, in the frame used by the scan order."""
+    sweep = scan_plan.azimuth_sweep
+    if sweep is None:
+        return scan_plan.angular_box
+    if sweep.goal.world_relative:
+        return sweep.goal
+    center, half_width = sweep.sight_wedge
+    return replace(sweep.goal, center_deg=center, half_width_deg=half_width)
+
+
 def _sight_commanded_sector(
     scan_plan: ScanPlan, ownship: OwnshipState
 ) -> tuple[float, float] | None:
@@ -2859,6 +3057,8 @@ def _sight_commanded_sector(
     `commanded_legs` (a compass-absolute scan) spans its legs. A
     `scan_point` box is not a sector: `_sight_in_regard_sweep` and
     `_sight_out_of_regard_sweep` read `ScanPlan.search_box` themselves."""
+    if scan_plan.azimuth_sweep is not None:
+        return scan_plan.azimuth_sweep.sight_wedge
     if scan_plan.commanded_sector == "ahead":
         index = int(ownship.t_sim // SIGHT_AHEAD_WINDOW_DWELL_S) % len(SIGHT_AHEAD_LEGS)
         return SIGHT_AHEAD_LEGS[index]
@@ -2891,7 +3091,8 @@ def _scan_is_commanded(scan_plan: ScanPlan) -> bool:
         scan_plan.commanded_sector is not None
         or scan_plan.commanded_legs is not None
         or scan_plan.search_box is not None
-        or scan_plan.boresight_scan
+        or scan_plan.azimuth_sweep is not None
+        or scan_plan.angular_box is not None
     )
 
 
@@ -2945,8 +3146,10 @@ def _sight_in_regard_sweep(
     transient nose-up attitude is reachable again the moment the nose
     comes back down, with no extra state to reset."""
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
-    if scan_plan.boresight_scan:
-        return boresight_sweep(optic)
+    if scan_plan.angular_box is not None:
+        return angular_box_sweep(optic, scan_plan.angular_box)
+    sweep = scan_plan.azimuth_sweep
+    world = sweep is not None and sweep.goal.world_relative
     box = scan_plan.search_box
     if box is not None:
         # A `scan_point` box (scan mark) -- this leg covers the part of its
@@ -2963,7 +3166,13 @@ def _sight_in_regard_sweep(
             scan_plan, ownship, regard
         )
         height_m = max(ownship.alt_agl_m, 0.0)
-    in_span, _ = _split_sector_by_regard(center_deg, half_width_deg, regard)
+    in_span: tuple[float, float] | None
+    if world:
+        # Gimbal limits apply after the ground direction rotates into the
+        # airframe. Clipping in the heading frame can discard reachable aim.
+        in_span = (center_deg, half_width_deg)
+    else:
+        in_span, _ = _split_sector_by_regard(center_deg, half_width_deg, regard)
     if in_span is None:
         return []
     in_center_deg, in_half_width_deg = in_span
@@ -2977,9 +3186,11 @@ def _sight_in_regard_sweep(
         far_m=far_m,
         altitude_agl_m=height_m,
         fov_full_width_deg=fov_full_width_deg,
-        max_half_width_deg=regard,
+        max_half_width_deg=half_width_deg if world else regard,
     )
-    body_steps = _to_body_relative_steps(steps, ownship)
+    body_steps = _to_body_relative_steps(
+        steps, ownship, preserve_azimuth=sweep is not None and not world
+    )
     return [
         step for step in body_steps if within_field_of_regard(optic, step[0], step[1])
     ]
@@ -3024,7 +3235,12 @@ def _sight_out_of_regard_sweep(
         return []
     regard = SIGHT_WIDE_OPTIC.regard_azimuth_half_deg or 0.0
     center_deg, half_width_deg = commanded
-    _, out_spans = _split_sector_by_regard(center_deg, half_width_deg, regard)
+    sweep = scan_plan.azimuth_sweep
+    world = sweep is not None and sweep.goal.world_relative
+    if world and half_width_deg <= FOCUS_CONE_HALF_WIDTH_DEG:
+        out_spans = [(center_deg, half_width_deg)]
+    else:
+        _, out_spans = _split_sector_by_regard(center_deg, half_width_deg, regard)
     fov_full_width_deg = (BINOCULAR_OPTIC.fov_half_angle_deg or 0.0) * 2.0
     if fov_full_width_deg <= 0.0:
         return []
@@ -3040,7 +3256,12 @@ def _sight_out_of_regard_sweep(
                 fov_full_width_deg=fov_full_width_deg,
             )
         )
-    return _to_body_relative_steps(steps, ownship)
+    body_steps = _to_body_relative_steps(
+        steps, ownship, preserve_azimuth=sweep is not None and not world
+    )
+    if world:
+        return [step for step in body_steps if abs(step[0]) > regard]
+    return body_steps
 
 
 def _sight_point_sweep(
@@ -3475,6 +3696,33 @@ def _apply_active_gaze(
     return updated_state
 
 
+def _rule_look_snapshot(
+    sources: list[PerceptionSource], t_sim: float
+) -> dict[str, str | float] | None:
+    """Read the visual source's resolved body-relative look for this poll."""
+    for source in sources:
+        if not isinstance(source, NakedEyePerceptionSource):
+            continue
+        if (
+            source.suppressed_until_sim is not None
+            and t_sim < source.suppressed_until_sim
+        ):
+            return None
+        gaze = gaze_at(t_sim, source.scan_plan)
+        optic = {
+            UNAIDED_OPTIC.name: "eye",
+            BINOCULAR_OPTIC.name: "binoculars",
+            SIGHT_WIDE_OPTIC.name: "9k113",
+            SIGHT_NARROW_OPTIC.name: "9k113",
+        }[source.optic.name]
+        return {
+            "azimuth_deg": gaze.center_azimuth_deg,
+            "elevation_deg": gaze.center_elevation_deg,
+            "optic": optic,
+        }
+    return None
+
+
 def _warn_live_los_coverage_gap_once(
     sources: list[PerceptionSource], already_warned: bool
 ) -> bool:
@@ -3671,7 +3919,7 @@ def _render_eyesight_frame(
     ownship = runner.last_ownship_state
     observer = GeoPosition(x=ownship.x, z=ownship.z, alt_m=ownship.alt_m)
     gaze = _resolve_active_gaze(runner)
-    rear_cutoff_deg = mask_for(runner.station).rear_cutoff_deg
+    rear_cutoff_deg = mask_for(runner.station).widest_rear_cutoff_deg
     return render_eyesight_frame(
         gaze=gaze,
         optic_name=runner.optic.name,
@@ -5694,10 +5942,20 @@ def _check_for_new_mission(
         logger.warning("mission-start event missing/invalid 'sequence': %r", event)
         return False
 
+    raw_receipt = event.get("received_wall_clock_s")
+    receipt = (
+        float(raw_receipt)
+        if isinstance(raw_receipt, (int, float))
+        and not isinstance(raw_receipt, bool)
+        and 0 < raw_receipt < math.inf
+        else None
+    )
+    previously_received = runner.last_mission_start_receipt
     if runner.last_mission_start_sequence is None and (
         not runner.mission_start_absent_seen or event.get("recovered") is True
     ):
         runner.last_mission_start_sequence = sequence
+        runner.last_mission_start_receipt = receipt
         # No reset (the process has just started with clean state), but
         # the latest event's theatre is still the live mission's own --
         # adopt it now rather than waiting for the next mission (re)start.
@@ -5734,7 +5992,10 @@ def _check_for_new_mission(
             adopted=True,
         )
         return False
-    if sequence == runner.last_mission_start_sequence:
+    if (
+        sequence == runner.last_mission_start_sequence
+        and receipt == previously_received
+    ):
         return False
 
     logger.info(
@@ -5840,6 +6101,7 @@ def _check_for_new_mission(
     # docstring for why this is wall-clock time, not a poll count.
     runner.mission_start_resolving_since_wall = time.monotonic()
     runner.last_mission_start_sequence = sequence
+    runner.last_mission_start_receipt = receipt
     return True
 
 
@@ -6029,7 +6291,6 @@ def _mark_ops_fn(
     memory: MissionMemory,
     runner: ConsolePerceptionRunner,
     console: CrewConsole,
-    mark_radio: MarkRadio | None = None,
 ) -> MarkActionOps:
     """Builds `ActionContext.mark_ops` -- the closures
     `rules.actions.MARK_ACTIONS` calls, over the live
@@ -6113,27 +6374,16 @@ def _mark_ops_fn(
                     break
         return {"ok": True, "found": found}
 
-    def _origin_position(origin_index: int) -> tuple[float, float] | None:
-        return _mark_position_xz(memory, origin_index)
-
-    def from_mark(
-        origin_index: int, bearing_deg: int, distance_m: int
-    ) -> dict[str, object]:
-        return _mark_offset_from(
-            _origin_position(origin_index), bearing_deg, distance_m
-        )
-
-    def _mark_offset_from(
-        origin: tuple[float, float] | None, bearing_deg: int, distance_m: int
-    ) -> dict[str, object]:
-        """The one offset-mark write `from_mark` and `from_waypoint` share
-        -- only the origin differs (a mark, or a mission waypoint)."""
-        if origin is None or runner.world_model_conn is None or runner.theatre is None:
+    def from_here(bearing_deg: int, distance_m: int) -> dict[str, object]:
+        position = _ptt_ownship_xz()
+        if position is None:
+            return {"ok": False, "reason": "NOT_READY"}
+        if runner.world_model_conn is None or runner.theatre is None:
             return {"ok": False, "reason": "OFF_MAP"}
         region = load_only_region(runner.world_model_conn)
         if region is None:
             return {"ok": False, "reason": "OFF_MAP"}
-        origin_x, origin_z = origin
+        origin_x, origin_z = position
         result = offset_from_mark(
             origin_x,
             origin_z,
@@ -6145,22 +6395,6 @@ def _mark_ops_fn(
         if result is None:
             return {"ok": False, "reason": "OFF_MAP"}
         return _write_location_mark(*result, None, "offset")
-
-    def from_waypoint(
-        origin_index: int, bearing_deg: int, distance_m: int
-    ) -> dict[str, object]:
-        """The "set mark from waypoint N, bearing B, D" closure: the same
-        offset as `from_mark`, from the waypoint's `x`/`z`."""
-        waypoint = runner.waypoints.get(origin_index)
-        if waypoint is None:
-            return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
-        return _mark_offset_from((waypoint.x, waypoint.z), bearing_deg, distance_m)
-
-    def from_here(bearing_deg: int, distance_m: int) -> dict[str, object]:
-        position = _ptt_ownship_xz()
-        if position is None:
-            return {"ok": False, "reason": "NOT_READY"}
-        return _mark_offset_from(position, bearing_deg, distance_m)
 
     def snail(letter1_in: str, letter2_in: str, digits: str) -> dict[str, object]:
         letter1 = _snail_letter(letter1_in)
@@ -6200,22 +6434,6 @@ def _mark_ops_fn(
         assert isinstance(entry.payload, MarkPayload)
         queue_mark_elevation(runner, entry)
         return {"ok": True, "index": entry.payload.index}
-
-    def fly_to(index: int) -> dict[str, object]:
-        """The `mark.fly_to` closure -- resolves the mark's own position
-        (the one thing only `body.py` has, per the import-direction wall)
-        and hands it, with this poll's live ownship, to
-        `CrewConsole.fly_to_mark`. Has-controls is already checked by the
-        rule's own `"flight_control"` category gate before this is ever
-        reached."""
-        if runner.enrichment is None:
-            return {"ok": False, "reason": "NOT_READY"}
-        position = _origin_position(index)
-        if position is None:
-            return {"ok": False, "reason": "NO_SUCH_MARK"}
-        return console.fly_to_mark(
-            index, position, runner.enrichment.ownship, _mark_now_sim(runner)
-        )
 
     def _write_location_mark(
         x: float, z: float, label: str | None, anchor: Literal["rule", "offset"]
@@ -6283,51 +6501,56 @@ def _mark_ops_fn(
         }
         return {"ok": True, "count": len(indices)}
 
-    def send_to(index: int, recipient: str) -> str:
-        theatre = runner.theatre
-        if mark_radio is None:
-            return "Unable, radio unavailable."
-        position = _mark_position_xz(memory, index)
-        if position is None:
-            return f"Unable, no mark {index}."
-        if theatre is None:
-            return "Unable, no grid reference."
-        try:
-            snail = dcs_to_snail(theatre, *position, SNAIL_DEPTH)
-        except ValueError:
-            return "Unable, no grid reference."
-        reading = runner.mission_reading
-        artifact = reading.compact_artifact if reading is not None else None
-        tagged = artifact.get("briefing_facts") if artifact is not None else None
-        facts = tagged.get("value") if isinstance(tagged, Mapping) else None
-        own_name = facts.get("own_callsign") if isinstance(facts, Mapping) else None
-        send, reply = mark_radio.prepare(
-            runner.last_mission_start_sequence,
-            index,
-            snail,
-            recipient,
-            own_name if isinstance(own_name, str) else None,
-        )
-        if send is not None and not console.stage_mark_send(send):
-            return "Unable, radio unavailable."
-        return reply
-
     return MarkActionOps(
         here=here,
         target=target,
         target_referent=target_referent,
         exists=exists,
-        from_mark=from_mark,
-        from_waypoint=from_waypoint,
         from_here=from_here,
         snail=snail,
-        fly_to=fly_to,
         add=add,
         add_offset=add_offset,
         get=get,
         count=count,
-        send_to=send_to,
     )
+
+
+def _bind_mark_radio(
+    ctx: ActionContext,
+    runner: ConsolePerceptionRunner,
+    console: CrewConsole,
+    mark_radio: MarkRadio,
+) -> None:
+    def own_callsign() -> str | None:
+        reading = runner.mission_reading
+        artifact = reading.compact_artifact if reading is not None else None
+        tagged = artifact.get("briefing_facts") if artifact is not None else None
+        facts = tagged.get("value") if isinstance(tagged, Mapping) else None
+        name = facts.get("own_callsign") if isinstance(facts, Mapping) else None
+        return name if isinstance(name, str) else None
+
+    def address(recipient: str) -> dict[str, object]:
+        return mark_radio.address(
+            runner.last_mission_start_sequence, recipient, own_callsign()
+        )
+
+    def transmit(speech: str, index: int, snail: str, recipient: str) -> str | None:
+        send, error = mark_radio.prepare(
+            runner.last_mission_start_sequence,
+            index,
+            snail,
+            recipient,
+            own_callsign(),
+            speech,
+        )
+        if send is None:
+            return error
+        if not console.stage_mark_send(send):
+            return "Unable, radio unavailable."
+        return None
+
+    ctx.radio_mark_address = address
+    ctx.radio_transmit_mark = transmit
 
 
 def _fly_to_location(
@@ -6345,9 +6568,7 @@ def _fly_to_location(
     )
 
 
-def _waypoint_ops_fn(
-    runner: ConsolePerceptionRunner, console: CrewConsole
-) -> WaypointActionOps:
+def _waypoint_ops_fn(runner: ConsolePerceptionRunner) -> WaypointActionOps:
     """Builds `ActionContext.waypoint_ops` -- read-only closures over
     `runner.waypoints`, read live on every call (the list is replaced by
     MI's Send and cleared at every mission start). No write closure exists:
@@ -6378,25 +6599,7 @@ def _waypoint_ops_fn(
     def count() -> dict[str, object]:
         return {"ok": True, "count": runner.waypoints.count()}
 
-    def fly_to(index: int) -> dict[str, object]:
-        """Heading only, no auto-advance (next-waypoint tracking is the
-        pilot's job). The goal keeps this point even if the list changes
-        while it runs. Has-controls is the rule's own `"flight_control"`
-        gate."""
-        if runner.enrichment is None:
-            return {"ok": False, "reason": "NOT_READY"}
-        waypoint = runner.waypoints.get(index)
-        if waypoint is None:
-            return {"ok": False, "reason": "NO_SUCH_WAYPOINT"}
-        return console.fly_to_mark(
-            index,
-            (waypoint.x, waypoint.z),
-            runner.enrichment.ownship,
-            _mark_now_sim(runner),
-            kind="waypoint",
-        )
-
-    return WaypointActionOps(get=get, count=count, fly_to=fly_to)
+    return WaypointActionOps(get=get, count=count)
 
 
 #: Bounds the place-handle cache `_brain_tool_fns` keeps across turns:
@@ -7292,6 +7495,32 @@ _effector_trigger_origin: ContextVar[EffectorTrigger | None] = ContextVar(
 )
 
 
+def _bind_rule_cockpit_reads(
+    ctx: ActionContext,
+    effector_registries: Mapping[str, Mapping[str, EffectorDef]],
+    polled_by_aircraft: Mapping[str, PolledSet],
+) -> None:
+    """Bind the rule readers to the current aircraft and its observed state."""
+
+    def _read_rule_effector(name: str) -> str | None:
+        aircraft = ctx.console.aircraft_config
+        key = aircraft_dir_name(aircraft.type_name) if aircraft is not None else ""
+        return ctx.console.cockpit_readback.read_switch(
+            aircraft, effector_registries.get(key, {}), name
+        )
+
+    def _read_rule_indicator(name: str) -> bool | float | None:
+        aircraft = ctx.console.aircraft_config
+        key = aircraft_dir_name(aircraft.type_name) if aircraft is not None else ""
+        polled = polled_by_aircraft.get(key)
+        return ctx.console.cockpit_readback.read_indicator(
+            aircraft, polled.indicators if polled is not None else {}, name
+        )
+
+    ctx.read_effector = _read_rule_effector
+    ctx.read_indicator = _read_rule_indicator
+
+
 def _make_rule_effector_table(
     specs: list[TableRowSpec],
     step_delay_s: float | None,
@@ -7365,6 +7594,7 @@ def _run_crew_text_poll_loop(
     automatic_status: AutomaticStatus | None = None,
     contact_radio: ContactRadio | None = None,
     mark_radio: MarkRadio | None = None,
+    recovery_radio: RecoveryRadio | None = None,
 ) -> None:
     """The crew session's background poll thread: opens `world_model_conn`
     and builds `runner.sources` here, on this thread (`sqlite3.Connection`s
@@ -7473,10 +7703,10 @@ def _run_crew_text_poll_loop(
     # "<compass> of mark N" reads mark positions directly.
     crew_console.mark_position = functools.partial(_mark_position_xz, mission_memory)
     if rule_runtime is not None:
-        rule_runtime.ctx.mark_ops = _mark_ops_fn(
-            mission_memory, runner, crew_console, mark_radio
-        )
-        rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner, crew_console)
+        rule_runtime.ctx.mark_ops = _mark_ops_fn(mission_memory, runner, crew_console)
+        if mark_radio is not None:
+            _bind_mark_radio(rule_runtime.ctx, runner, crew_console, mark_radio)
+        rule_runtime.ctx.waypoint_ops = _waypoint_ops_fn(runner)
         rule_runtime.ctx.fly_to_location = functools.partial(
             _fly_to_location, runner, crew_console
         )
@@ -7586,6 +7816,16 @@ def _run_crew_text_poll_loop(
                     own_weapon_tracker=own_weapon_tracker,
                     mission_reading_client=mission_reading_client,
                 ):
+                    if radio_worker is not None:
+                        radio_worker.poll(None, (), initial_frequency_hz=None)
+                    if wingman_replies is not None:
+                        wingman_replies.refresh(None, {})
+                    if contact_radio is not None:
+                        contact_radio.refresh(None, {})
+                    if mark_radio is not None:
+                        mark_radio.refresh(None, {}, None)
+                    if recovery_radio is not None:
+                        recovery_radio.refresh(None, None, {})
                     trace_writer, belief_truth_writer, slew_trace_writer = (
                         _reroll_run_logs(
                             runner,
@@ -7656,9 +7896,21 @@ def _run_crew_text_poll_loop(
                 # WB-2: start/stop wingbrains for the current mission, after
                 # `run_once` so they tick with the current mission and clock. Own
                 # guard: a wingbrain fault must never cost Petrovich's poll.
+                if recovery_radio is not None:
+                    recovery_radio.refresh(
+                        mission,
+                        runner.last_mission_start_receipt,
+                        {
+                            member.number: member
+                            for member in wingbrain_manager.wingbrains
+                        },
+                    )
                 try:
                     wingbrains_ready = wingbrain_manager.poll(
-                        mission, time.monotonic(), runner.last_t_sim
+                        mission,
+                        time.monotonic(),
+                        runner.last_t_sim,
+                        mission_receipt=runner.last_mission_start_receipt,
                     )
                 except Exception:
                     logger.warning("wingbrain poll failed (continuing)", exc_info=True)
@@ -7672,11 +7924,14 @@ def _run_crew_text_poll_loop(
                             aircraft_client,
                             "Wingbrain active for " + ",".join(map(str, numbers)),
                         )
+                members = {
+                    wingman.number: wingman for wingman in wingbrain_manager.wingbrains
+                }
+                if recovery_radio is not None:
+                    recovery_radio.refresh(
+                        mission, runner.last_mission_start_receipt, members
+                    )
                 if radio_worker is not None and wingman_radio is not None:
-                    members = {
-                        wingman.number: wingman
-                        for wingman in wingbrain_manager.wingbrains
-                    }
                     if automatic_status is not None:
                         automatic_status.observe(
                             mission,
@@ -7689,13 +7944,29 @@ def _run_crew_text_poll_loop(
                         )
                     if wingman_replies is not None:
                         wingman_replies.refresh(mission, members)
+                    initial_hz = runner.briefing_state.radio_preset_hz("R-863", 0)
+                    aircraft = runner.aircraft_config
                     calls = radio_worker.poll(
                         mission,
                         tuple(sorted(members)),
-                        initial_frequency_hz=runner.briefing_state.radio_preset_hz(
-                            "R-863", 0
-                        ),
+                        initial_frequency_hz=initial_hz,
                         identities=members,
+                        mission_receipt=runner.last_mission_start_receipt,
+                        player_startup_hz=(
+                            initial_hz
+                            if aircraft is not None and aircraft.type_name == "Mi-24P"
+                            else None
+                        ),
+                        simulated_flight=(
+                            aircraft is not None
+                            and aircraft.type_name
+                            in (
+                                "Mi-8MT",
+                                "SA342M",
+                                "SA342L",
+                                "SA342Minigun",
+                            )
+                        ),
                     )
                     if contact_radio is not None:
                         contact_radio.refresh(mission, members)
@@ -7704,7 +7975,10 @@ def _run_crew_text_poll_loop(
                             mission, members, wingbrain_manager.player_number
                         )
                     for call in calls:
-                        if wingman_radio.receive(call):
+                        if isinstance(call, RadioRecoveryCall):
+                            if recovery_radio is not None:
+                                recovery_radio.receive(call)
+                        elif wingman_radio.receive(call):
                             crew_console.action_file_error_pending = True
                 # WB-4: the wingman triggers of that poll run their rules
                 # here, after every wingbrain has ticked.
@@ -7725,6 +7999,8 @@ def _run_crew_text_poll_loop(
                         )
                     if wingman_error:
                         crew_console.action_file_error_pending = True
+                if recovery_radio is not None:
+                    recovery_radio.poll()
                 if contact_radio is not None:
                     contact_radio.poll()
                 if mark_radio is not None:
@@ -7835,7 +8111,7 @@ def _run_crew_text_poll_loop(
                         # `drain_pending_point_request` can wait for the
                         # phase cycle actually reaching `SIGHTING` (not
                         # merely the power-up lamp, already checked
-                        # synchronously at `_handle_observ_on`) without
+                        # synchronously by the OBSERV-on rule) without
                         # reaching into `runner.optic_state` itself.
                         crew_console.sight_phase_is_sighting = (
                             runner.optic_state.home_phase is OpticPhase.SIGHTING
@@ -7886,6 +8162,10 @@ def _run_crew_text_poll_loop(
                             and watched_args_latest is not None
                             else None
                         )
+                        if readback_args is not None and not isinstance(
+                            readback_args, Mapping
+                        ):
+                            readback_args = None
                         if watch_args_due(
                             watched_args_latest,
                             desired_watch_id,
@@ -7915,6 +8195,13 @@ def _run_crew_text_poll_loop(
                                 WATCH_ARGS_UNCONFIRMED_WARN_S,
                             )
                             runner.watch_args_unconfirmed_warned = True
+                        cockpit_aircraft = runner.aircraft_config
+                        if cockpit_aircraft is not None:
+                            crew_console.cockpit_readback = (
+                                crew_console.cockpit_readback.update(
+                                    cockpit_aircraft, desired_watch_args, readback_args
+                                )
+                            )
                         runner.guidance_unit_state = refresh_cockpit_switch_readback(
                             runner.guidance_unit_state,
                             readback_args,
@@ -8201,9 +8488,6 @@ def _run_crew_text_poll_loop(
                         is_sight_ready = guidance_unit_sight_ready(
                             runner.guidance_unit_state
                         )
-                        # Refreshed every poll, same as `on_ground` --
-                        # `_handle_observ_on` reads this to gate the
-                        # command.
                         crew_console.sight_ready = is_sight_ready
                         crew_console.aircraft_config = runner.aircraft_config
                         # Mission-start triggers, and the one reason
@@ -8503,9 +8787,6 @@ def _run_crew_text_poll_loop(
                                     runner.last_t_sim + HANDS_BUSY_DURATION_S
                                 ),
                             )
-                            # `_handle_observ_on` has already gated this
-                            # on `sight_ready` at command time, so reaching
-                            # here means the request was accepted.
                             runner.effector_state = fire_effector_trigger(
                                 runner.effector_state,
                                 EffectorTrigger.OBSERV_ON,
@@ -9241,6 +9522,8 @@ def _run_crew_text_poll_loop(
     finally:
         if automatic_status is not None:
             automatic_status.observe(None, {}, {})
+        if recovery_radio is not None:
+            recovery_radio.refresh(None, None, {})
         wingbrain_manager.shutdown()
         _log_live_los_coverage_summary(runner.sources)
         if trace_writer is not None:
@@ -10349,6 +10632,7 @@ def main() -> None:
         ),
         config_error_pending=had_config_errors,
     )
+
     # `ActionContext.request_effector_write`'s own closure, built here (not
     # in `rules.actions`: keeps `rules.*` from importing
     # `belief.effector_engine`/`belief.effector_registry` directly, the
@@ -10435,12 +10719,15 @@ def main() -> None:
         now_sim=lambda: crew_runner.last_t_sim,
         theatre=lambda: crew_runner.theatre,
         mission_phase=lambda: _mission_phase_name(crew_runner),
+        look=lambda: crew_runner.rule_look,
+        ownship_pair=lambda: crew_runner.ownship_pair,
         waypoint_reached=lambda: crew_runner.held_waypoint_tracker.reached(),
         sun_elevation_deg=lambda: (
             crew_runner.light_level_sun_elevation_deg
             if crew_runner.light_level_from_clock
             else None
         ),
+        radio_only_commands=True,
         wingman_command=lambda data: wingbrain_manager.submit_rule(
             data, crew_runner.last_mission_start_sequence
         ),
@@ -10467,10 +10754,17 @@ def main() -> None:
             crew_runner.last_t_sim,
             crew_runner.last_ownship_state,
         ),
+        wingman_contacts=lambda number: wingbrain_manager.rule_contacts(
+            number,
+            crew_runner.last_mission_start_sequence,
+            crew_runner.last_mission_start_receipt,
+            crew_runner.last_t_sim,
+        ),
         flight_unit_ids=lambda: wingbrain_manager.rule_unit_ids(
             crew_runner.last_mission_start_sequence
         ),
     )
+    _bind_rule_cockpit_reads(rules_ctx, effector_registries, polled_by_aircraft)
     rule_runtime = RuleRuntime(
         sandbox=rules_sandbox,
         ctx=rules_ctx,
@@ -10514,7 +10808,14 @@ def main() -> None:
 
     crew_console.trigger_rule_runner = _run_trigger_rules
     radio_client = RadioClient(args.radio_url) if args.radio_url else None
-    radio_worker = RadioWorker(radio_client) if radio_client is not None else None
+    radio_worker = (
+        RadioWorker(
+            radio_client,
+            read_simulated_frequency=aircraft_client.get_simulated_flight_frequency_hz,
+        )
+        if radio_client is not None
+        else None
+    )
     if radio_worker is not None:
         radio_worker.open()
     wingman_speech = (
@@ -10554,8 +10855,6 @@ def main() -> None:
     ) -> None:
         if wingman_replies is not None:
             wingman_replies.playback_ended(correlation_id, received_at, finished)
-        if contact_radio is not None:
-            contact_radio.playback_ended(correlation_id, received_at, finished)
         if mark_radio is not None:
             mark_radio.playback_ended(correlation_id, received_at, finished)
 
@@ -10568,6 +10867,33 @@ def main() -> None:
         if wingman_speech is not None
         else None
     )
+
+    def _wingman_scope_guard(
+        recipients: frozenset[int] | None, actor: int | None
+    ) -> Callable[[], bool]:
+        if recipients is not None and radio_worker is not None:
+            return radio_worker.scope_guard(recipients, actor)
+        session = (
+            crew_runner.last_mission_start_sequence,
+            crew_runner.last_mission_start_receipt,
+        )
+        member = next(
+            (brain for brain in wingbrain_manager.wingbrains if brain.number == actor),
+            None,
+        )
+
+        def current() -> bool:
+            return session == (
+                crew_runner.last_mission_start_sequence,
+                crew_runner.last_mission_start_receipt,
+            ) and (
+                actor is None
+                or member is not None
+                and member in wingbrain_manager.wingbrains
+            )
+
+        return current
+
     wingman_radio = WingmanRadio(
         lambda: rule_runtime.rule_set,
         rule_runtime.sandbox,
@@ -10586,10 +10912,132 @@ def main() -> None:
         wingman_type=wingbrain_manager.aircraft_type,
         contacts=contact_radio,
         receive_mark=mark_radio.receive if mark_radio is not None else None,
+        typed_command=rules_ctx.wingman_radio_command,
+        scope_guard=_wingman_scope_guard,
         acknowledge_bingo=automatic_status.acknowledge
         if automatic_status is not None
         else None,
     )
+
+    def _recovery_actor_position(number: int) -> AircraftPosition | None:
+        if number == wingbrain_manager.player_number:
+            own = crew_runner.last_ownship_state
+            aircraft_type = flown_type()
+            if own is None or aircraft_type is None:
+                return None
+            unit_id, _ = wingbrain_manager.rule_unit_ids(
+                crew_runner.last_mission_start_sequence
+            )
+            return AircraftPosition(
+                ("player", unit_id if unit_id is not None else number),
+                aircraft_type,
+                own.x,
+                own.z,
+                own.alt_m,
+                own.t_sim,
+            )
+        brain = next(
+            (brain for brain in wingbrain_manager.wingbrains if brain.number == number),
+            None,
+        )
+        state = brain.state if brain is not None else None
+        if (
+            brain is None
+            or state is None
+            or state.x_m is None
+            or state.z_m is None
+            or brain.gone
+        ):
+            return None
+        return AircraftPosition(
+            ("wingman", brain.unit_name),
+            brain.unit_type,
+            state.x_m,
+            state.z_m,
+            state.alt_m,
+            state.dcs_model_time_s,
+        )
+
+    def _run_recovery_rules(actor: int | None) -> None:
+        if actor is None:
+            lines, error = _run_trigger_rules(
+                COCKPIT_RECOVERY_TRIGGER, crew_console.current_crew_state().seat
+            )
+        else:
+            lines, error = wingman_radio.trigger(WINGMAN_RECOVERY_UPDATE, actor)
+        if lines and crew_runner.last_t_sim is not None:
+            crew_console.drain_effector_speech(crew_runner.last_t_sim, tuple(lines))
+        if error:
+            crew_console.action_file_error_pending = True
+
+    flare_transport = AircraftLayerClient(
+        aircraft_client.base_url, timeout_s=PRESENTATION_TIMEOUT_S
+    )
+    flare_presenter = FlarePresenter(
+        flare_transport.post_wingman_goal, lambda: crew_runner.last_t_sim
+    )
+    recovery_radio = RecoveryRadio(
+        radio_worker,
+        now=lambda: crew_runner.last_t_sim,
+        player=lambda: wingbrain_manager.player_number,
+        source=_recovery_actor_position,
+        status=wingbrain_manager.recovery_status,
+        move=wingbrain_manager.recovery_action,
+        sighting=wingbrain_manager.recovery_flare_sighting,
+        present=flare_presenter.submit,
+        clear_presentations=flare_presenter.clear,
+        dispatch=_run_recovery_rules,
+        theatre=lambda: crew_runner.theatre,
+    )
+    wingbrain_manager.recovery_effects = recovery_radio.effects
+    rules_ctx.wingman_recovery_state = recovery_radio.state
+    rules_ctx.wingman_recovery_action = recovery_radio.action
+    rules_ctx.wingman_recall_follower = recovery_radio.recall_follower
+
+    def _player_recovery_order(
+        transcript: str,
+        token: str,
+        slots: dict[str, int | str] | None,
+        addressee: RadioAddressee,
+    ) -> None:
+        if radio_worker is None:
+            return
+        if token == "wingman_rejoin_here":
+            own = crew_runner.last_ownship_state
+            now = crew_runner.last_t_sim
+            if (
+                own is None
+                or now is None
+                or not -0.5 <= now - own.t_sim <= SOURCE_MAX_AGE_S
+            ):
+                return
+            point = recovery_coordinates(own.x, own.z)
+            code = "recall"
+        else:
+            index = slots.get("index") if slots is not None else None
+            ops = (
+                rules_ctx.mark_ops
+                if token == "wingman_rendezvous_mark"
+                else rules_ctx.waypoint_ops
+            )
+            if (
+                ops is None
+                or ops.get is None
+                or type(index) is not int
+                or not 0 <= index <= 9999
+            ):
+                return
+            location = ops.get(index)
+            point = (
+                recovery_coordinates(location.get("x"), location.get("z"))
+                if location.get("found")
+                else None
+            )
+            code = "rendezvous"
+        if point is not None:
+            radio_worker.transmit_recovery(
+                transcript, RecoveryMessage(code, addressee or "flight", 0, *point)
+            )
 
     def _transmit_radio_command(
         transcript: str,
@@ -10610,12 +11058,43 @@ def main() -> None:
         token = wingman_radio.token_for(transcript, token, ambiguous)
         if token == RADIO_CHECK_IN and (addressee != "flight" or slots is not None):
             return False
+        if token in {
+            "wingman_rendezvous_mark",
+            "wingman_rendezvous_waypoint",
+            "wingman_rejoin_here",
+        }:
+            _player_recovery_order(transcript, token, slots, addressee)
+            return False
         if token is not None and radio_worker is not None:
             radio_worker.transmit(transcript, token, slots, addressee)
         return False
 
+    def _send_rule_command(
+        speech: str,
+        token: str,
+        slots: dict[str, int | str],
+        recipient: int | str,
+        actor: int | None,
+    ) -> bool:
+        if radio_worker is None or not valid_radio_addressee(recipient):
+            return False
+        command = wingman_radio.token_for(speech, token, False)
+        return bool(
+            command is not None
+            and command != RADIO_CHECK_IN
+            and radio_worker.transmit(
+                speech,
+                command,
+                slots or None,
+                recipient,
+                actor=actor,
+                petrovich=actor is None,
+            )
+        )
+
     if radio_worker is not None:
         crew_console.radio_rule_runner = _transmit_radio_command
+        rules_ctx.radio_send_command = _send_rule_command
     crew_console.wingman_trigger_runner = wingman_radio.trigger
     _push_rules(rule_runtime, audio_adapter_client, crew_console)
     stop_event = threading.Event()
@@ -10658,6 +11137,7 @@ def main() -> None:
             automatic_status,
             contact_radio,
             mark_radio,
+            recovery_radio,
         ),
         daemon=True,
     )
@@ -10673,6 +11153,8 @@ def main() -> None:
                 crew_runner, op, generation, count, console=crew_console
             ),
         ).open()
+    if radio_worker is not None:
+        flare_presenter.open()
     poll_thread.start()
     if said_log is not None:
 
@@ -10688,14 +11170,26 @@ def main() -> None:
                 "wingmen": list(wingbrain_manager.view),
             }
 
-        DebugStateServer(
-            _debug_state, said_log, wingman=wingbrain_manager.submit
-        ).open()
+        def _debug_wingman(data: dict[str, object]) -> dict[str, object]:
+            command = parse_command(data)
+            if command.kind == "set_target" and command.number is None:
+                raise WingmanCommandError(
+                    "'number' is required for a wingman's local contact"
+                )
+            admitted = radio_worker is not None and radio_worker.transmit_order(data)
+            return (
+                {"ok": True, "queued": True}
+                if admitted
+                else {"ok": False, "reason": "RADIO_UNAVAILABLE"}
+            )
+
+        DebugStateServer(_debug_state, said_log, wingman=_debug_wingman).open()
     print(CREW_TEXT_HELP_TEXT, file=sys.stdout)
     try:
         _run_crew_text_repl(crew_runner, crew_console)
     finally:
         stop_event.set()
+        flare_presenter.close()
         if audio_events is not None:
             audio_events.wake.set()  # `_wait_for_next_tick` waits on it
         poll_thread.join()

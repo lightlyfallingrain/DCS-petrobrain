@@ -14,9 +14,9 @@ answers two reads and one write:
   with model time.
 - `POST /debug/wingman` -- one wingman command (WB-3; `attack` WB-6)
   (`wingbrain.commands`, e.g. `{"kind": "fly", "heading_deg": 90,
-  "number": 2}`), queued exactly as a `wingman.*` rule action queues it.
-  The one write here: a command without speaking it on the radio (WB-4).
-  `200` with the queue's answer (`ok`, or `ok: false` and a `reason`),
+  "number": 2}`), submitted as a player radio transmission.
+  `200` with queue admission (`ok` and `queued`, or `ok: false`
+  and a `reason`). Tuned, addressed wingmen receive the command.
   `400` on a malformed command.
 
 Petrovich's commands go in through his normal command path instead:

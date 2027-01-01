@@ -104,7 +104,7 @@ creating/deleting the flag file.
 -- indefinitely (once, a sortie's data was traced for an hour to a bug
 -- already fixed in the repository, because nothing recorded which version
 -- of this file had produced it).
-local EXPORT_SCRIPT_VERSION = "2026-12-27"
+local EXPORT_SCRIPT_VERSION = "2027-01-01.1"
 
 local MOD_DIR = lfs.writedir() .. "Scripts\\Petrobrain\\"
 
@@ -221,6 +221,7 @@ function LuaExportStart()
     if fresh then
         call_if(effectors, "force_resend")
         call_if(radio, "force_resend")
+        call_if(ptt_ics, "force_resend")
     end
     call_if(commands, "on_start")
 end
@@ -314,7 +315,7 @@ function LuaExportAfterNextFrame()
     -- open -- and the front of an utterance is where the verb is ("SCAN
     -- east", "WATCH nearest"). So this reads every frame and sends only on
     -- change: a real trigger produces two lines per press, not a stream.
-    call_if(ptt_ics, "push_ptt_state", t)
+    call_if(ptt_ics, "push_ptt_state", t, call_if(aircraft, "type_name"), core.wall_time)
     -- Same "every frame, send only on change" reasoning as push_ptt_state
     -- immediately above.
     call_if(ptt_ics, "push_spu8_state", t)
@@ -388,6 +389,7 @@ function LuaExportAfterNextFrame()
         -- Same reasoning as the LuaExportStart call site above.
         call_if(effectors, "force_resend")
         call_if(radio, "force_resend")
+        call_if(ptt_ics, "force_resend")
     end
 
     -- `telemetry.send_ownship` returns `true` only once the ownship line

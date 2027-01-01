@@ -2,6 +2,7 @@
 
 ## Open / in progress
 
+- [x] [BL-B189](BL-B189.md) — Lua rules can build and combine vectors
 - [[BL-B1]] — Threat-database follow-on extraction
 - [[BL-B2]] — `OP_SRSAM`'s internal range spread
 - [[BL-B3]] — Class-level threat rollup joined 3 of ~19 rows

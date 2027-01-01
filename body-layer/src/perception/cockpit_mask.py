@@ -14,13 +14,14 @@ a hard rear cutoff matching `docs/concept/state-transitions.jpg`'s "no
 visibility to rear hemisphere": beyond `rear_cutoff_deg` nothing is visible
 at all, regardless of elevation.
 
-**Symmetric, not left/right-asymmetric:** one table, mirrored across
-the centreline via `abs(azimuth_deg)` in `is_visible` below. The real
-cockpit is not actually symmetric (the left seat structure is more
-obstructed than the right in the reference screenshots), but modelling that
-would make `scan_left`/`scan_right` differ in detection performance for a
-questionable amount of realism at this coarseness. The mechanism itself does not assume symmetry (nothing
-below stops a future per-side table); only the populated values do.
+**Symmetric by default, optionally two-sided:** one table, mirrored across
+the centreline via `abs(azimuth_deg)` in `is_visible` below (the Mi-24P
+tandem cockpit is close enough to symmetric). Side-by-side cockpits (Mi-8,
+SA342) are not: the other crew member's panel and seat block the cross-cab
+side. Such a mask sets `left`, a second `OcclusionMask` used for negative
+azimuth; the top-level tables then describe the right side (and dead ahead).
+`rear_cutoff_deg` is per side, so consumers needing one number for the whole
+mask (canvas size, "no view" wording) read `widest_rear_cutoff_deg`.
 
 **Per aircraft and station, not global:** `COCKPIT_MASKS` is keyed by
 `cockpit_station(aircraft_type, seat)` ("Mi-24P/co_pilot"). Masks are
@@ -37,12 +38,14 @@ rear seat's roof needs one because it drops below the horizon near
 90--100 degrees and hides ground targets there (measured 2026-12-12).
 Both edge tables are signed, so a negative
 value is valid -- each comparison is signed, with no assumption that either
-table stays non-negative.
+table stays non-negative. (The Mi-24P's measured tables happen to be
+non-negative; the screenshot-derived Mi-8 and Ka-50 ones are not, where the
+airframe blocks everything below the horizon.)
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Final, Literal
 
@@ -105,11 +108,28 @@ class OcclusionMask:
 
     `top_breakpoints` is an optional tuple of `(abs_azimuth_deg,
     max_elevation_deg)` pairs, sorted ascending by azimuth; positive =
-    above boresight. `None` (the default) means no top limit."""
+    above boresight. `None` (the default) means no top limit.
+
+    `left`, when set, replaces all three tables for negative azimuth."""
 
     breakpoints: tuple[tuple[float, float], ...]
     rear_cutoff_deg: float
     top_breakpoints: tuple[tuple[float, float], ...] | None = None
+    #: Mask for negative (left) azimuth; `None` mirrors this mask.
+    left: OcclusionMask | None = None
+
+    @property
+    def widest_rear_cutoff_deg(self) -> float:
+        """The larger rear cutoff of the two sides."""
+        if self.left is None:
+            return self.rear_cutoff_deg
+        return max(self.rear_cutoff_deg, self.left.rear_cutoff_deg)
+
+    def side(self, azimuth_deg: float) -> OcclusionMask:
+        """The table that applies at signed `azimuth_deg`."""
+        if azimuth_deg < 0.0 and self.left is not None:
+            return self.left
+        return self
 
     def max_depression_deg(self, abs_azimuth_deg: float) -> float | None:
         """Max depression Petrovich can see down to at `abs_azimuth_deg`
@@ -195,12 +215,187 @@ _PILOT_MASK: Final[OcclusionMask] = OcclusionMask(
     ),
 )
 
+#: **Derived from snap-view screenshots (2027-01-01)** for the side-by-side
+#: and single-seat cockpits; method, tables and uncertainty in
+#: `research/2027-01-01-cockpit-masks-from-screenshots.md`. Screenshot-derived,
+#: so coarser than the Mi-24P's measured masks: retune from a fresh in-cockpit
+#: measurement. Tables are `(abs azimuth, value)`; the top-level tables are
+#: the right side, `left` the left side. Window frames, bars, levers and crew
+#: bodies are ignored; the cross-cab cutoff is the other seat's bulkhead.
+_MI8_PILOT_MASK: Final[OcclusionMask] = OcclusionMask(  # left seat
+    breakpoints=((0.0, 5.0), (20.0, 10.0), (40.0, 12.0), (55.0, 0.0), (80.0, -8.0)),
+    rear_cutoff_deg=80.0,
+    top_breakpoints=((0.0, 33.0), (40.0, 27.0), (60.0, 25.0), (80.0, 22.0)),
+    left=OcclusionMask(
+        breakpoints=(
+            (0.0, 5.0),
+            (20.0, 7.0),
+            (30.0, 15.0),
+            (45.0, 26.0),
+            (60.0, 30.0),
+            (110.0, 30.0),
+        ),
+        rear_cutoff_deg=110.0,
+        top_breakpoints=((0.0, 33.0), (110.0, 34.0)),
+    ),
+)
+
+_MI8_COPILOT_MASK: Final[OcclusionMask] = OcclusionMask(  # right seat
+    breakpoints=((0.0, 3.0), (22.0, 12.0), (45.0, 25.0), (90.0, 30.0), (110.0, 30.0)),
+    rear_cutoff_deg=110.0,
+    top_breakpoints=((0.0, 35.0), (50.0, 37.0), (110.0, 37.0)),
+    left=OcclusionMask(
+        breakpoints=((0.0, 3.0), (25.0, 12.0), (40.0, 15.0), (55.0, 0.0), (80.0, -8.0)),
+        rear_cutoff_deg=80.0,
+        top_breakpoints=((0.0, 35.0), (20.0, 27.0), (60.0, 24.0), (80.0, 22.0)),
+    ),
+)
+
+_SA342_PILOT_MASK: Final[OcclusionMask] = OcclusionMask(  # right seat
+    breakpoints=((0.0, 3.0), (15.0, 3.0), (22.0, 50.0), (110.0, 50.0)),
+    rear_cutoff_deg=110.0,
+    top_breakpoints=(
+        (0.0, 62.0),
+        (25.0, 60.0),
+        (47.0, 55.0),
+        (68.0, 50.0),
+        (110.0, 45.0),
+    ),
+    left=OcclusionMask(
+        breakpoints=(
+            (0.0, 3.0),
+            (35.0, 3.0),
+            (45.0, -2.0),
+            (65.0, -2.0),
+            (70.0, 28.0),
+            (110.0, 30.0),
+        ),
+        rear_cutoff_deg=110.0,
+        top_breakpoints=(
+            (0.0, 62.0),
+            (25.0, 58.0),
+            (45.0, 56.0),
+            (65.0, 45.0),
+            (70.0, 27.0),
+            (110.0, 27.0),
+        ),
+    ),
+)
+
+_SA342_COPILOT_MASK: Final[OcclusionMask] = OcclusionMask(  # left seat
+    breakpoints=((0.0, 4.0), (42.0, 4.0), (50.0, 28.0), (110.0, 30.0)),
+    rear_cutoff_deg=110.0,
+    top_breakpoints=(
+        (0.0, 63.0),
+        (15.0, 60.0),
+        (30.0, 42.0),
+        (50.0, 35.0),
+        (110.0, 30.0),
+    ),
+    left=OcclusionMask(
+        breakpoints=((0.0, 4.0), (7.0, 4.0), (12.0, 38.0), (110.0, 42.0)),
+        rear_cutoff_deg=110.0,
+        top_breakpoints=((0.0, 62.0), (110.0, 62.0)),
+    ),
+)
+
+#: Single seat: used only for a Ka-50 wingman (`WINGBRAIN_MASKS`).
+_KA50_MASK: Final[OcclusionMask] = OcclusionMask(
+    breakpoints=(
+        (0.0, 3.0),
+        (25.0, 10.0),
+        (50.0, 13.0),
+        (90.0, 12.0),
+        (100.0, -10.0),
+        (110.0, -14.0),
+    ),
+    rear_cutoff_deg=110.0,
+    top_breakpoints=(
+        (0.0, 31.0),
+        (35.0, 38.0),
+        (50.0, 42.0),
+        (75.0, 45.0),
+        (110.0, 38.0),
+    ),
+    left=OcclusionMask(
+        breakpoints=(
+            (0.0, 3.0),
+            (25.0, 10.0),
+            (40.0, 22.0),
+            (60.0, 28.0),
+            (110.0, 25.0),
+        ),
+        rear_cutoff_deg=110.0,
+        top_breakpoints=(
+            (0.0, 31.0),
+            (35.0, 40.0),
+            (45.0, 48.0),
+            (60.0, 50.0),
+            (110.0, 48.0),
+        ),
+    ),
+)
+
+#: DCS type names sharing one cockpit.
+_SA342_TYPES: Final[tuple[str, ...]] = (
+    "SA342M",
+    "SA342L",
+    "SA342Minigun",
+    "SA342Mistral",
+)
+_KA50_TYPES: Final[tuple[str, ...]] = ("Ka-50", "Ka-50_3")
+
 #: Measured occlusion masks by `cockpit_station`. `STATION_PILOT`'s entry
 #: is measured (2026-12-12) -- see `_PILOT_MASK`'s own comment.
 COCKPIT_MASKS: Final[dict[str, OcclusionMask]] = {
     STATION_CO_PILOT: _CO_PILOT_MASK,
     STATION_PILOT: _PILOT_MASK,
+    cockpit_station("Mi-8MT", "pilot"): _MI8_PILOT_MASK,
+    cockpit_station("Mi-8MT", "copilot"): _MI8_COPILOT_MASK,
+    **{cockpit_station(t, "pilot"): _SA342_PILOT_MASK for t in _SA342_TYPES},
+    **{cockpit_station(t, "copilot"): _SA342_COPILOT_MASK for t in _SA342_TYPES},
 }
+
+#: **Wingbrain masks, one per aircraft type.** A wingman's crew is not
+#: modelled seat by seat: each side uses whichever seat looks out that side
+#: (Mi-8: pilot sits left, copilot right; SA342: pilot right, copilot left).
+_MI8_WINGBRAIN_MASK: Final[OcclusionMask] = replace(
+    _MI8_COPILOT_MASK, left=_MI8_PILOT_MASK.left
+)
+_SA342_WINGBRAIN_MASK: Final[OcclusionMask] = replace(
+    _SA342_PILOT_MASK, left=_SA342_COPILOT_MASK.left
+)
+
+WINGBRAIN_MASKS: Final[dict[str, OcclusionMask]] = {
+    "Mi-8MT": _MI8_WINGBRAIN_MASK,
+    **{t: _SA342_WINGBRAIN_MASK for t in _SA342_TYPES},
+    **{t: _KA50_MASK for t in _KA50_TYPES},
+}
+
+#: Type-name prefixes for wingman types without a stored mask, first match
+#: wins; anything else (NATO types: UH-1, AH-1, AH-64, ...) gets the SA342.
+_WINGBRAIN_PREFIX_FALLBACKS: Final[tuple[tuple[tuple[str, ...], str], ...]] = (
+    (("Mi-2", "Mi-3"), "Mi-24P"),
+    (("Mi-8", "Mi-1"), "Mi-8MT"),
+)
+
+
+def wingbrain_mask_for(aircraft_type: str) -> OcclusionMask:
+    """The single mask Wingbrain applies to a wingman of `aircraft_type`:
+    the combined-seat mask, else the type's stored copilot mask (Mi-24P),
+    else a prefix family's (Mi-2x/Mi-3x -> Mi-24P copilot, Mi-8x/Mi-1x ->
+    Mi-8), else the SA342's. An empty type is the Mi-24P copilot mask, as for
+    Petrovich's own before the type is latched."""
+    stored = WINGBRAIN_MASKS.get(aircraft_type) or COCKPIT_MASKS.get(
+        cockpit_station(aircraft_type, "copilot")
+    )
+    if stored is not None:
+        return stored
+    for prefixes, family in _WINGBRAIN_PREFIX_FALLBACKS:
+        if aircraft_type.startswith(prefixes):
+            return wingbrain_mask_for(family)
+    return _SA342_WINGBRAIN_MASK
+
 
 #: No mask (BL-18 U4): every direction down to straight below, no top
 #: limit; the rear cutoff at 180 deg blocks only dead astern, a single
@@ -221,7 +416,9 @@ def is_visible(mask: OcclusionMask, azimuth_deg: float, elevation_deg: float) ->
     BodyRelativeDirection.azimuth_deg` convention) / `elevation_deg`
     (signed, same convention) clears `mask`. Symmetric mirroring
     happens here, via `abs(azimuth_deg)` -- `OcclusionMask` itself only
-    ever sees an already-folded `[0, 180]` azimuth."""
+    ever sees an already-folded `[0, 180]` azimuth. A two-sided mask
+    picks its left or right table first."""
+    mask = mask.side(azimuth_deg)
     abs_azimuth_deg = abs(azimuth_deg)
     max_depression_deg = mask.max_depression_deg(abs_azimuth_deg)
     if max_depression_deg is None:

@@ -104,7 +104,7 @@ logger = logging.getLogger(__name__)
 #: `Scripts\Petrobrain\` deploy, so it must change whenever the deployed
 #: file set does; a mismatch warning costs one log line and makes that
 #: failure loud instead of invisible.
-EXPECTED_EXPORT_VERSION = "2026-12-27"
+EXPECTED_EXPORT_VERSION = "2027-01-01.1"
 #: Loopback-only by design -- Export.lua and the collector run on the same
 #: Windows box; nothing outside this machine should be able to push
 #: telemetry samples.
@@ -277,7 +277,7 @@ class CollectorServer:
                 return
             logger.info("Export.lua connected from %s", addr)
             try:
-                self._handle_connection(conn)
+                self._handle_connection(conn, local=addr[0].startswith("127."))
             except OSError:
                 logger.warning(
                     "Export.lua connection from %s dropped abruptly",
@@ -286,11 +286,18 @@ class CollectorServer:
                 )
             finally:
                 conn.close()
+                self._clear_intercom()
                 if self._radio_cache is not None:
                     self._radio_cache.clear()
                 logger.info("Export.lua connection from %s closed", addr)
 
-    def _handle_connection(self, conn: socket.socket) -> None:
+    def _clear_intercom(self) -> None:
+        if self._spu8_cache is not None:
+            self._spu8_cache.clear()
+        if self._ptt_cache is not None:
+            self._ptt_cache.clear()
+
+    def _handle_connection(self, conn: socket.socket, *, local: bool) -> None:
         buffered = ""
         while True:
             chunk = conn.recv(4096)
@@ -299,9 +306,9 @@ class CollectorServer:
             buffered += chunk.decode("utf-8", errors="replace")
             while "\n" in buffered:
                 line, buffered = buffered.split("\n", 1)
-                self._handle_line(line)
+                self._handle_line(line, local=local)
 
-    def _handle_line(self, line: str) -> None:
+    def _handle_line(self, line: str, *, local: bool = True) -> None:
         stripped = line.strip()
         if not stripped:
             return
@@ -351,6 +358,9 @@ class CollectorServer:
             # clearing turns the cache's stale pre-restart line into `None`,
             # which is what tells body-layer to re-send its `watch_args`
             # install.
+            if self._radio_cache is not None:
+                self._radio_cache.begin_session()
+            self._clear_intercom()
             if self._watched_args_cache is not None:
                 self._watched_args_cache.clear()
             # The same applies to these three "latest of one" mode/status
@@ -403,11 +413,27 @@ class CollectorServer:
                 self._on_cockpit_event(event)
             return
 
+        if "gazelle_seat" in data:
+            if local and self._ptt_cache is not None:
+                self._ptt_cache.observe_gazelle(
+                    data.get("gazelle_aircraft"),
+                    data["gazelle_seat"],
+                    data.get("saved_profile"),
+                    data.get("t"),
+                )
+            return
+
         if "ptt" in data:
             # Ahead of the telemetry fallthrough for the same reason every
             # other named kind is: a line carrying "ptt" is never a
             # telemetry sample, and letting it reach TelemetrySample.
             # from_dict would log it as malformed.
+            if data["ptt"] is None and data.get("ptt_aircraft") == "Mi-8MT":
+                if self._ptt_cache is not None:
+                    prior = self._ptt_cache.latest()
+                    if isinstance(prior, PttSample) and prior.aircraft == "Mi-8MT":
+                        self._ptt_cache.clear()
+                return
             try:
                 ptt_sample = PttSample.from_dict(
                     data, received_wall_clock_s=time.time()
@@ -434,7 +460,9 @@ class CollectorServer:
 
         if "radio_aircraft" in data:
             if self._radio_cache is not None:
-                self._radio_cache.push(resolve_radio(data))
+                self._radio_cache.push(
+                    resolve_radio(data), has_seat=data.get("seat") is not None
+                )
             return
 
         if "net1" in data:

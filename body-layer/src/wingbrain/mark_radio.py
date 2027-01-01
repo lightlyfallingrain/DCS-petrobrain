@@ -10,11 +10,10 @@ from time import monotonic
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from belief.voice_repair import phonetic_letter
 from wingbrain.radio import callsign
 from wingbrain.radio_client import RadioMarkCall
 from wingbrain.radio_exchange import Reply
-from wingbrain.radio_mark import MarkAddressee, MarkReport
+from wingbrain.radio_mark import MarkAddressee, MarkReport, mark_grid_words
 from wingbrain.radio_replies import PLAYBACK_TIMEOUT_S, WingmanReplies
 from wingbrain.radio_worker import RadioWorker
 
@@ -31,9 +30,9 @@ class _Prepared:
     epoch: str
     player_number: int
     report: MarkReport
+    speech: str
     members: dict[int, Wingbrain]
     name: str
-    sender: str
 
 
 @dataclass
@@ -41,7 +40,6 @@ class _OnRadio:
     prepared: _Prepared
     expires: float
     received: RadioMarkCall | None = None
-    played: bool = False
 
 
 def _address(
@@ -76,12 +74,7 @@ def _address(
 
 
 def _mark_words(report: MarkReport) -> str:
-    square, digits = report.spoken_grid()
-    grid = " ".join(
-        [phonetic_letter(letter).capitalize() for letter in square]
-        + [str(digit) for digit in digits]
-    )
-    return f"mark {report.index}, snail {grid}"
+    return f"mark {report.index}, snail {mark_grid_words(report.snail)}"
 
 
 class MarkRadio:
@@ -123,6 +116,35 @@ class MarkRadio:
             self._player_number = player_number
             self._members = dict(members)
 
+    def _resolve(
+        self, mission: int | None, recipient: str, own_name: str | None
+    ) -> tuple[tuple[MarkAddressee, str, str] | None, str]:
+        if mission is None or mission != self._mission or self._epoch is None:
+            return None, "Unable, radio unavailable."
+        if self._player_number is None:
+            return None, "Unable, own callsign unavailable."
+        address = _address(recipient, own_name, self._player_number)
+        if address is None:
+            return None, "Unable, unknown recipient."
+        addressee = address[0]
+        if (
+            addressee == self._player_number
+            or (addressee == "flight" and not self._members)
+            or (isinstance(addressee, int) and addressee not in self._members)
+        ):
+            return None, "Unable, recipient unavailable."
+        return address, ""
+
+    def address(
+        self, mission: int | None, recipient: str, own_name: str | None
+    ) -> dict[str, object]:
+        with self._lock:
+            address, error = self._resolve(mission, recipient, own_name)
+            if address is None:
+                return {"ok": True, "text": error}
+            _, name, sender = address
+            return {"ok": True, "name": name, "sender": sender}
+
     def prepare(
         self,
         mission: int | None,
@@ -130,37 +152,30 @@ class MarkRadio:
         snail: str,
         recipient: str,
         own_name: str | None,
-    ) -> tuple[Callable[[str | None], None] | None, str]:
+        speech: str,
+    ) -> tuple[Callable[[str | None], None] | None, str | None]:
         with self._lock:
-            if mission is None or mission != self._mission or self._epoch is None:
-                return None, "Unable, radio unavailable."
-            player_number = self._player_number
-            if player_number is None:
-                return None, "Unable, own callsign unavailable."
+            address, error = self._resolve(mission, recipient, own_name)
+            if address is None:
+                return None, error
             if len(self._ics) >= _PENDING_LIMIT or len(self._radio) >= _PENDING_LIMIT:
                 return None, "Unable, radio busy."
-            address = _address(recipient, own_name, player_number)
-            if address is None:
-                return None, "Unable, unknown recipient."
-            addressee, name, sender = address
-            if addressee == player_number:
-                return None, "Unable, recipient unavailable."
+            addressee, name, _ = address
+            assert mission is not None
+            assert self._epoch is not None
+            assert self._player_number is not None
             members = (
                 self._members.copy()
                 if addressee == "flight"
                 else {addressee: self._members[addressee]}
-                if addressee in self._members
-                else {}
             )
-            if not members:
-                return None, "Unable, recipient unavailable."
             report = MarkReport(index, snail, addressee)
             if MarkReport.from_wire(report.wire()) is None:
                 return None, "Unable, no grid reference."
             prepared = _Prepared(
-                mission, self._epoch, player_number, report, members, name, sender
+                mission, self._epoch, self._player_number, report, speech, members, name
             )
-        return lambda ics_id: self._acknowledge(prepared, ics_id), "Copy."
+        return lambda ics_id: self._acknowledge(prepared, ics_id), None
 
     def _active(self, prepared: _Prepared) -> frozenset[int]:
         if (
@@ -191,7 +206,7 @@ class MarkRadio:
         key = uuid4().hex
         self._radio[key] = _OnRadio(prepared, self._clock() + PLAYBACK_TIMEOUT_S)
         self._worker.transmit_mark(
-            f"{prepared.name}, {prepared.sender}, set {_mark_words(prepared.report)}",
+            prepared.speech,
             prepared.report,
             key,
             prepared.mission,
@@ -216,13 +231,6 @@ class MarkRadio:
                 prepared, expires = ics
                 if finished and at < expires:
                     self._send(prepared)
-            pending = self._radio.get(key)
-            if pending is None:
-                return
-            if finished and at < pending.expires:
-                pending.played = True
-            else:
-                del self._radio[key]
 
     def poll(self) -> None:
         with self._lock:
@@ -234,7 +242,7 @@ class MarkRadio:
                 call = pending.received
                 if now >= pending.expires:
                     del self._radio[key]
-                elif call is not None and pending.played:
+                elif call is not None:
                     del self._radio[key]
                     self._deliver(pending.prepared, call)
 

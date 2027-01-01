@@ -117,12 +117,14 @@ end)
 ```
 
 `tools.get_point(kind, index)` returns a mark or waypoint, or speaks the numbered
-refusal and returns `nil`. `tools.mark_exists(index)` performs the mark existence
-check with the same refusal and returns a boolean.
+refusal and returns `nil`. Use `mark.exists(index).found` to check for a mark
+record when its coordinate is unnecessary.
 
 Each importing file gets its own module table and local state. Helpers can use
 rule actions and readbacks. Keep speech and trigger registrations in rule files.
 The sandbox import accepts the name `tools` and uses the sibling `tools.lua`.
+
+Unlike `tools`, `vec` (vectors, see API.md) is a global shared by every rule file, like `coord`: no `require`, and its maths lives in the body-layer source (`src/rules/vec.lua`), not in the rules directory.
 
 `tools.get_ground_position(kind, index)` returns the numbered point’s coordinate and DCS
 ground height, or speaks a refusal and returns `nil`. `tools.scan_at(coord, ground_altitude,
@@ -316,17 +318,20 @@ for arguments and return values.
 
 - **Built-in wingman triggers** (WB-4) bind role `wingman`. Each fires for the one wingman it
   happened to, after the wingbrains' tick. `param.wingman()` is its flight
-  number:
+  number. A live wingman may use direct actions for its own aircraft. Use
+  `radio.send_command` to send commands to other wingmen.
 
   | trigger | fires when |
   |---|---|
   | `wingman-start` | its wingbrain starts: at mission start, or when the wingman appears later |
   | `wingman-arrived` | it reaches a `wingman.fly_to` point, after switching to hold or rejoin; a command from the handler replaces that |
   | `wingman-damaged` | its damage level drops; at most once per `DAMAGED_COOLDOWN_S` (tuning, 30 s) |
+  | `wingman-no-visual` | the wingman first needs to identify its assigned lead, or loses that visual contact |
+  | `wingman-recovery-update` | the wingman receives a recovery radio message or fresh evidence permits a formation handoff |
   | `wingman-separated` | flying formation, it is farther than `SEPARATED_M` (tuning, 3 km) from you; again only after it came back within `REJOINED_M` (2 km) |
   | `wingman-target-destroyed` | the last live member of an engaged contact is gone and the wingman rejoins |
   | `wingman-target-lost` | a queued engagement or the next attack cannot resolve its contact |
-  | `wingman-lost` | its unit is destroyed or removed, not at mission end. Petrovich speaks the lines, and `wingman.*` without a number goes to every remaining wingman |
+  | `wingman-lost` | its unit is destroyed or removed during the mission. Petrovich speaks the lines and may command remaining wingmen through `radio.send_command` |
 ### Port a custom Markdown sequence
 
 Body-layer loads cockpit procedures from Lua. Move a custom sequence into a

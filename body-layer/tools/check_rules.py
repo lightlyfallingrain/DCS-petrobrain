@@ -51,7 +51,7 @@ import argparse
 import json
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -73,12 +73,14 @@ from belief.aircraft_config import (
 from belief.contacts import ContactStore
 from belief.crew_console import CrewConsole
 from belief.effector_registry import (
+    EffectorDef,
+    PolledSet,
     aircraft_dir_name,
-    load_registries_by_aircraft,
 )
 from belief.effector_sequences import Row, SwitchRow, WaitRow, make_effector_table
 from belief.flight_authority import FlightAuthorityState
 from belief.flight_control import FlightControlState
+from body import _bind_rule_cockpit_reads, _load_effector_config
 from rules.actions import ACTION_NAMESPACES, Action, ActionContext, TableRowSpec
 from rules.engine import (
     FIRING_EVENTS_TRIGGER,
@@ -108,12 +110,11 @@ def _aircraft_cases() -> list[AircraftConfig]:
 
 
 def _registry_for(
-    registries: dict[str, tuple[dict[str, Any], list[Any]]], aircraft: AircraftConfig
-) -> dict[str, Any]:
+    registries: Mapping[str, Mapping[str, EffectorDef]], aircraft: AircraftConfig
+) -> Mapping[str, EffectorDef]:
     if aircraft.type_name == UNCONFIGURED_AIRCRAFT:
         return {}
-    registry, _errors = registries.get(aircraft_dir_name(aircraft.type_name), ({}, []))
-    return registry
+    return registries.get(aircraft_dir_name(aircraft.type_name), {})
 
 
 def _effector_source(aircraft: AircraftConfig) -> str:
@@ -324,9 +325,11 @@ def _slot_sets(
 
 
 def _dry_run(
-    rules_dir: Path, samples: dict[str, list[dict[str, Any]]] | None
+    rules_dir: Path,
+    samples: dict[str, list[dict[str, Any]]] | None,
+    cockpit_registries: Mapping[str, Mapping[str, EffectorDef]],
+    cockpit_polled: Mapping[str, PolledSet],
 ) -> list[Finding]:
-    registries = load_registries_by_aircraft()
     findings: list[Finding] = []
     reported: set[tuple[str, str]] = set()
     current: dict[str, str] = {}
@@ -342,7 +345,7 @@ def _dry_run(
         name: str, value: str, _says: str | None
     ) -> dict[str, object]:
         aircraft = flown["aircraft"]
-        effector = _registry_for(registries, aircraft).get(name)
+        effector = _registry_for(cockpit_registries, aircraft).get(name)
         if effector is None or value not in effector.values:
             report(f"effector.write({name!r}, {value!r}): {_effector_source(aircraft)}")
             return {"ok": False, "reason": "UNKNOWN_EFFECTOR"}
@@ -352,7 +355,14 @@ def _dry_run(
         flown["aircraft"] = aircraft
         findings.extend(
             _dry_run_aircraft(
-                rules_dir, samples, aircraft, request_effector_write, current, reported
+                rules_dir,
+                samples,
+                aircraft,
+                request_effector_write,
+                current,
+                reported,
+                cockpit_registries,
+                cockpit_polled,
             )
         )
     return findings
@@ -365,6 +375,8 @@ def _dry_run_aircraft(
     request_effector_write: Any,
     current: dict[str, str],
     reported: set[tuple[str, str]],
+    cockpit_registries: Mapping[str, Mapping[str, EffectorDef]],
+    cockpit_polled: Mapping[str, PolledSet],
 ) -> list[Finding]:
     findings: list[Finding] = []
     for label, state, axes_state, axes_authority, all_fail in _SCENARIOS:
@@ -378,6 +390,7 @@ def _dry_run_aircraft(
             wingman_view=lambda: ({"number": 2, "target": "dry"},),
             wingman_has_target=lambda _n, _cid, _now: True,
         )
+        _bind_rule_cockpit_reads(ctx, cockpit_registries, cockpit_polled)
         namespaces = _failing_namespaces() if all_fail else ACTION_NAMESPACES
         rule_set = RuleSet.load(
             rules_dir, sandbox, namespaces, ctx, known_aircraft_types()
@@ -425,15 +438,18 @@ _WHO_FLIES: tuple[tuple[str, str], ...] = (
 _PLAYER_SEATS: tuple[str, ...] = ("pilot", "operator")
 
 
-def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
-    registries = load_registries_by_aircraft()
+def _dry_run_triggers(
+    rules_dir: Path,
+    cockpit_registries: Mapping[str, Mapping[str, EffectorDef]],
+    cockpit_polled: Mapping[str, PolledSet],
+) -> list[Finding]:
     findings: list[Finding] = []
     reported: set[tuple[str, str]] = set()
     flown: dict[str, AircraftConfig] = {}
 
     def validate_row(name: str, value: str) -> str | None:
         aircraft = flown["aircraft"]
-        effector = _registry_for(registries, aircraft).get(name)
+        effector = _registry_for(cockpit_registries, aircraft).get(name)
         if effector is None:
             return f"unknown effector {name!r} ({aircraft.type_name})"
         if value not in effector.values:
@@ -449,7 +465,7 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
         ]
         try:
             make_effector_table(
-                rows, step, label, _registry_for(registries, flown["aircraft"])
+                rows, step, label, _registry_for(cockpit_registries, flown["aircraft"])
             )
         except ValueError as exc:
             return f"effector.execute: {exc}"
@@ -483,6 +499,7 @@ def _dry_run_triggers(rules_dir: Path) -> list[Finding]:
         wingman_view=lambda: ({"number": 2, "target": "dry"},),
         wingman_has_target=lambda _n, _cid, _now: True,
     )
+    _bind_rule_cockpit_reads(ctx, cockpit_registries, cockpit_polled)
     rule_set = RuleSet.load(
         rules_dir, sandbox, ACTION_NAMESPACES, ctx, known_aircraft_types()
     )
@@ -596,8 +613,9 @@ def check(rules_dir: Path, adapter_python: Path) -> tuple[list[Finding], list[st
     if warning is not None:
         warnings.append(warning)
         warnings.append("rules with slots were not dry-run (no sample values)")
-    findings.extend(_dry_run(rules_dir, samples))
-    findings.extend(_dry_run_triggers(rules_dir))
+    cockpit_registries, _, cockpit_polled = _load_effector_config()
+    findings.extend(_dry_run(rules_dir, samples, cockpit_registries, cockpit_polled))
+    findings.extend(_dry_run_triggers(rules_dir, cockpit_registries, cockpit_polled))
     return findings, warnings
 
 

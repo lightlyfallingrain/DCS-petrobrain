@@ -100,9 +100,13 @@ Each reader takes zero arguments and reports the simulated crew’s current stat
 
 **Returns** `"pilot"` or `"operator"`. Every mission starts with you in the pilot seat.
 
+### `param.observ_available()`
+
+**Returns** Whether the current aircraft is a Mi-24P equipped with the 9K113.
+
 ### `param.observ()`
 
-**Returns** `"off"`, `"aligning"` (OBSERV on or just commanded, gyros still aligning — about 10–13 s) or `"ready"` (the 9K113 can be used).
+**Returns** `"off"`, `"aligning"` (OBSERV on or just commanded, gyros still aligning — about 10–13 s) or `"ready"` (the 9K113 can be used). Calling this reader without the Mi-24P's 9K113 raises a rule error.
 
 ### `param.ground_speed_kmh()`
 
@@ -123,6 +127,24 @@ Each reader takes zero arguments and reports the simulated crew’s current stat
 ### `param.light()`
 
 **Returns** `"day"`, `"dusk"` (dawn too) or `"night"`, from the sun's elevation: day from +6° up, night from −12° down (the tuning `EYE_FULL_DAYLIGHT_SUN_ELEV_DEG` / `SIGHT_FULL_DARK_SUN_ELEV_DEG`, the same limits his eyes and optics use). `nil` until the mission clock has been read, and while it is lost.
+
+### `param.look()`
+
+**Returns** A table with Petrovich's look direction and active optic from the
+latest visual poll, or `nil` before a look is available, on the ground, or
+while he briefly pauses scanning to operate a switch.
+
+- `azimuth_deg` — aircraft-relative degrees, positive right.
+- `elevation_deg` — aircraft-relative degrees, positive up.
+- `optic` — `"eye"`, `"binoculars"`, or `"9k113"` (either sight magnification).
+
+### `param.ownship_attitude()`
+
+**Returns** `{heading_deg, pitch_deg, bank_deg}` from the latest ownship snapshot (true heading; nose up and right bank positive), or `nil` before the first one. Prefer `vec.boresight()` for direction maths.
+
+### `param.ownship_velocity()`
+
+**Returns** `{x, y, z}` in m/s (DCS frame: x north, z east, y up): the position change between the two latest ownship snapshots over their sim-time gap. Not smoothed, so one step is noisy. `nil` before two snapshots or when sim time has not advanced. Prefer `vec.speed()`.
 
 ### `param.wingman()`
 
@@ -172,6 +194,12 @@ Reads the current pedal margin gate.
 
 ## Effectors
 
+### `effector.read(name)`
+
+Reads a switch by its name in the current aircraft's `effectors.toml`. Register the switch under `effectors` in `polled.toml` for continuous readback. Unsupported names raise a rule error.
+
+**Returns** The observed named position, such as `"off"`, or `nil` if no position can be read. Pending writes appear only after cockpit readback confirms their position.
+
 ### `effector.write(name, value [, says])`
 
 Queues a switch write. A pending write for the same switch and value is reused, and a different value replaces it. Unknown names or values refuse with `UNKNOWN_EFFECTOR`.
@@ -215,6 +243,14 @@ Queues the current rows in order. Sequences run one at a time. An empty table do
 - `t` — sequence table from `effector.sequence` in the same file.
 
 **Returns** No values.
+
+## Indicators
+
+### `indicator.read(name)`
+
+Reads a named indicator from the current aircraft's `polled.toml`. Unsupported names raise a rule error.
+
+**Returns** `true` for lit and `false` for unlit with `kind = "lamp"`. A gauge (`kind = "gauge"`, the default) returns its numeric reading. A supported indicator without a reading returns `nil`.
 
 ## Coordinates
 
@@ -282,13 +318,47 @@ Formats the position as MGRS.
 
 **Returns** A string at 1 m precision.
 
-### `c:snail(depth)`
+### `c:snail(depth [, allow_missing])`
 
 Formats the position as a snail reference.
 
 - `depth` — integer 1–10 (3 gives a cell about 3.7 km wide).
+- `allow_missing` — pass `true` to handle unavailable conversion in the rule.
 
-**Returns** A string including zone and band.
+**Returns** A string including zone and band, or `nil` for an unavailable conversion when allowed.
+
+## Vectors
+
+`vec` is a global, like `coord`; no `require`. Pure Lua maths, no theatre needed. DCS frame: `x` north, `z` east, `y` up, metres. Bearings are true, clockwise from north. A vec has plain fields `v.x`, `v.y`, `v.z`. Any non-finite (`NaN`/`inf`) component, a wrong argument type or a zero-length `normalize()` is a rule error at the calling line.
+
+### `vec.new(x, y, z)`
+
+**Returns** a vec.
+
+### `vec.between(from_coord, to_coord [, vertical_m])`
+
+**Returns** the vec from one `coord` to another. A `coord` has no height, so `vertical_m` (default 0) is the height difference you supply.
+
+### `vec.from_bearing(bearing_deg, distance_m [, vertical_m])`
+
+**Returns** the vec `distance_m` along a true bearing, with optional height (default 0).
+
+### `vec.boresight()`
+
+**Returns** the unit vector along ownship's nose, from the latest heading and pitch (bank does not move the nose), or `nil` before the first ownship snapshot.
+
+### `vec.speed()`
+
+**Returns** ownship's ground velocity in m/s from the two latest snapshots (see `param.ownship_velocity()`), unsmoothed, or `nil` before two snapshots. At hover it is a zero vector.
+
+### Methods
+
+- `v:add(o)`, `v:sub(o)` — component-wise; return a vec.
+- `v:scale(k)` — multiply by a number; returns a vec.
+- `v:dot(o)` — returns a number.
+- `v:length()`, `v:horizontal_length()` — metres (or m/s).
+- `v:normalize()` — unit vec; errors on a zero-length vec.
+- `v:angle_to(o)` — **Returns** `horizontal_deg, vertical_deg`. Horizontal is in (−180, 180], positive when `o` points clockwise of `v` (seen from above). Vertical is positive when `o` points higher. Horizontal is `nil` when either vec points straight up or down. Errors on a zero-length vec.
 
 ## Marks and waypoints
 
@@ -315,31 +385,11 @@ Marks the referenced contact. Refuses with `NO_REFERENT` if it cannot resolve th
 
 ### `mark.exists(index)`
 
-Checks whether a mark exists.
+Checks whether a mark record exists, even before a position is available.
 
 - `index` — mark number (integer 1–9999).
 
 **Returns** An action result with `found` (boolean).
-
-### `mark.from_mark(origin_index, bearing_deg, distance_m)`
-
-Compatibility action. Marks a point offset from a mark, using grid north in the origin’s UTM zone.
-
-- `origin_index` — mark number (integer 1–9999).
-- `bearing_deg` — grid bearing (integer 0–359).
-- `distance_m` — offset in metres (integer 0–1,000,000).
-
-**Returns** An action result with `index` (integer), the new mark number.
-
-### `mark.from_waypoint(origin_index, bearing_deg, distance_m)`
-
-Compatibility action. Marks a point offset from a mission waypoint using grid north.
-
-- `origin_index` — waypoint number (integer 0–9999).
-- `bearing_deg` — grid bearing (integer 0–359).
-- `distance_m` — offset in metres (integer 0–1,000,000).
-
-**Returns** An action result with `index` (integer), the new mark number.
 
 ### `mark.from_here(bearing_deg, distance_m)`
 
@@ -376,30 +426,13 @@ Looks up a mark.
 
 - `index` — mark number (integer 1–9999).
 
-**Returns** `nil` if missing, otherwise `{index, coord, altitude, label, anchor}` where `coord` is a coordinate object, `altitude` is the ground height in metres MSL or `nil` pending terrain data, and `label` and `anchor` are text fields.
+**Returns** `nil` if no position is available, otherwise `{index, coord, altitude, label, anchor}` where `coord` is a coordinate object, `altitude` is the ground height in metres MSL or `nil` pending terrain data, and `label` and `anchor` are text fields.
 
 ### `mark.count()`
 
 Counts current mission marks.
 
 **Returns** An integer.
-
-### `mark.fly_to(index)`
-
-Compatibility action. Steers toward a mark until overflight, then holds heading.
-
-- `index` — mark number (integer 1–9999).
-
-**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, 0 when already there).
-
-### `mark.send_to(index, recipient)`
-
-Sends a mark’s snail cell on the selected radio channel.
-
-- `index` — mark number (integer 1–9999).
-- `recipient` — resolved callsign slot or `"flight"` (string).
-
-**Returns** An action result with `text` (string readback).
 
 ### `waypoint.get(index)`
 
@@ -414,14 +447,6 @@ Looks up a mission waypoint.
 Counts the loaded mission waypoints.
 
 **Returns** An integer.
-
-### `waypoint.fly_to(index)`
-
-Compatibility action. Steers toward one waypoint until overflight, then holds heading.
-
-- `index` — waypoint number (integer 0–9999).
-
-**Returns** An action result with `already_there` (boolean) and `heading_deg` (integer, 0 when already there).
 
 ## Flight
 
@@ -644,13 +669,13 @@ Acknowledges and suppresses further speech until the next command.
 
 ### `crew.observ_on()`
 
-Requests OBSERV on from the operator seat with guidance ready. The sequence handles readback.
+Queues the OBSERV-on transition. The speech rule checks aircraft, seat and guidance readiness before calling this action. The sequence handles readback. Calling this action without the Mi-24P's 9K113 raises a rule error.
 
 **Returns** An action result.
 
 ### `crew.observ_off()`
 
-Requests OBSERV off from the operator seat. The sequence handles readback.
+Queues the OBSERV-off transition and cancels any deferred sight look. The speech rule checks aircraft and seat before calling this action. The sequence handles readback. Calling this action without the Mi-24P's 9K113 raises a rule error.
 
 **Returns** An action result.
 
@@ -670,49 +695,46 @@ Requests the safe safety-switch state. The sequence handles readback.
 
 Presses the operator’s Fire Shturm button. Requires speech rule ID `launch`.
 
-**Returns** A line result.
+**Returns** `{ ok = true, count = 1, ["1"] = readback }` in the `launch` speech rule.
+The readback is stored under the string key `"1"`. `ok = true` indicates that the
+action produced a readback, including when the request was refused.
+
+| `readback` | Condition |
+|---|---|
+| `"Launching."` | The simulated button press was started asynchronously. |
+| `"Unable."` | Required equipment is missing or the current seat is the pilot seat. |
+| `"Unable, no aircraft link."` | The aircraft link is unavailable. |
+
+Outside the `launch` speech rule, the action refuses with `NOT_READY` and stops the handler.
 
 ## Scans and reports
 
 Scan actions in this section supersede the previous scan or sight look. Scans can refuse with `ON_GROUND`. For a point scan plus sight look, call the scan first.
 
-### `scan.relative(direction)`
+### `scan.azimuth(frame, left_deg, right_deg [, callout [, glass_search [, sight_left_deg, sight_right_deg [, alternate_left_deg, alternate_right_deg]]]])`
 
-Starts a standing relative scan.
+Starts a standing scan over an azimuth span.
 
-- `direction` — `"left"`, `"right"`, `"ahead"` or `"full"`.
+- `frame` — `"aircraft"` for signed angles from the nose (−180 to 180°), or `"world"` for true compass bearings (0 to less than 360°). The sweep runs clockwise from left to right and can wrap through north in the world frame. The span must be greater than 0° and at most 180°.
+- `callout` — optional short label for cancellation replies. The rule speaks its own opening readback.
+- `glass_search` — boolean, defaults to true. Enables the existing binocular search band. Optic readiness and reach still govern the sweep.
+- `sight_left_deg, sight_right_deg` — optional 9K113 window for an aircraft-relative scan. Provide both bounds. An additional pair alternates with the first at the usual sight cadence.
 
-**Returns** An action result with `direction` (an empty string).
+**Returns** An action result.
 
-### `scan.sector(direction)`
+### `scan.box(left_deg, right_deg, down_deg, up_deg [, callout])`
 
-Starts a standing compass-sector scan.
+Starts a standing scan of an aircraft-relative angular rectangle. Azimuth must be within −15 to 15° and elevation within −40 to 15°. Both pairs must increase. Optics use their existing raster spacing and limits.
 
-- `direction` — one of the eight compass words (lowercase string).
+**Returns** An action result.
 
-**Returns** An action result with `direction` (the compass word).
+### `scan.hud_bounds()`
 
-### `scan.clock(hour)`
+Reads the calibrated HUD field. Pass these values to `scan.box` for a boresight scan.
 
-Starts a forward clock-sector scan.
+**Returns** An action result with `left_deg`, `right_deg`, `down_deg` and `up_deg`.
 
-- `hour` — integer 8–12 or 1–4.
-
-**Returns** An action result with `direction` (an empty string).
-
-### `scan.bearing(bearing_degrees)`
-
-Scans the compass sector nearest the requested bearing.
-
-- `bearing_degrees` — bearing in degrees (integer 0–359).
-
-**Returns** An action result with `direction` (string compass word).
-
-### `scan.boresight()`
-
-Scans the HUD box.
-
-**Returns** An action result with `direction` (an empty string).
+For example, `scan.azimuth("world", 305, 335, "bearing 3 2 0")` centers one 30° sector on true bearing 320°. Ground locations use [`point.scan`](#pointscanx-z-alt_m-radius_m).
 
 ### `report.contacts([descriptor [, clock [, sector [, relative [, band]]]]])`
 
@@ -930,7 +952,66 @@ Ends standing contact watches.
 
 ## Wingmen
 
-Calls queue commands for the addressed wingmen. `wingman` is an optional flight number (integer 1–16). Omit it to use the current recipients, the trigger’s wingman, or all flying AI wingmen, depending on context. For flight goals, omitted heading, speed and altitude retain existing goals or fall back to current flight values. Use `nil` for gaps.
+A received radio rule can command the addressed wingmen that heard the call.
+For actions with an optional `wingman` argument, omit it to use those recipients
+or pass a flight number from 1 to 16. In a live wingman's own trigger, direct
+actions apply only to that wingman and default to it when the number is optional.
+Petrovich, including in `wingman-lost`, and wingmen addressing other aircraft
+issue commands through `radio.send_command`.
+
+For flight goals, omitted heading, speed and altitude retain existing goals or
+fall back to current flight values. Use `nil` for gaps.
+
+### `wingman.get_contacts([wingman])`
+
+Reads one active Wingbrain's own contact belief. Pass its flight number in a
+crew rule. A Wingbrain's trigger or per-actor radio handler can omit the
+number or pass its own. Radio handlers with only a recipient list and
+`wingman-lost` handlers receive no contact data.
+
+- `selected_targets` is an array of applied selections. A queued selection
+  appears after it is applied. Each entry has a `belief_id`, a `group` of
+  resolved unit rows, and a `unit` row when the selection is an individually
+  resolved unit. A Wingbrain currently has at most one applied selection.
+  Its group's resolved members are available at any range.
+- `groups` is an array of groups with at least one resolved member within
+  5 km horizontally of the queried Wingbrain. Each group is an array of all
+  its resolved unit rows. An ungrouped unit appears as a group of one.
+  `groups` is `nil` without a fresh Wingbrain position.
+- A unit row has `belief_id`, `x` and `z` in DCS grid metres, plus
+  `altitude_m` in metres MSL, `iff`, `unit_class`, `unit_type`, and boolean
+  `destroyed` where known. Belief IDs are local to the individual Wingbrain.
+  Unknown fields are `nil`. Direct visual altitudes are estimates. An
+  airborne radio report alone currently supplies no altitude estimate, and
+  Wingbrain belief currently supplies no per-unit destruction verdict.
+
+The result always has `ok = true`. If the actor or mission is unavailable, the
+other fields are `nil`. Available arrays can be empty, and their tables are
+fresh on each call. Editing them leaves Wingbrain belief and selections intact.
+
+### `radio.mark_address(recipient)`
+
+Resolves a spoken mark recipient such as `"flight"`, `"2"`, or `"dragonfly12"`.
+Returns `name` and `sender` as spoken callsigns, or refusal `text`.
+
+### `radio.mark_grid(snail)`
+
+Returns `speech` for a depth-3 snail reference as phonetic square letters and
+three digits. An invalid reference has no `speech`.
+
+### `radio.transmit(message)`
+
+Stages a mark call in the send-mark speech dispatch. Pass `speech` and a data table
+with `kind = "mark"`, `index`, `snail`, and the spoken `addressee`.
+The result provides `text` if staging is refused. On success, the rule says
+“Copy.” and the call goes out on the selected radio after that intercom acknowledgment.
+
+### `radio.send_command(speech, token, slots, recipient)`
+
+Queues a loaded wingman speech rule over radio from Petrovich or the
+wingman running its own trigger. In `wingman-lost`, Petrovich is the sender.
+Pass `nil` or a table of string and integer slot values. Address a flight number or `"flight"`. The result
+reports `queued`. Actual recipients depend on radio reception.
 
 ### `radio.reception()`
 
@@ -942,8 +1023,8 @@ the array is empty.
 ### `radio.after_readback(handler)`
 
 Registers one Lua function for the live player radio call. It receives
-`(number, aircraft_type)` for each replying wingman after that wingman's own
-successful playback. Use `say(...)` in the speech rule for the readback.
+`(number, aircraft_type)` for each replying wingman after its radio transmission
+is accepted and any queued local playback settles. Use `say(...)` in the speech rule for the readback.
 A handler can also use `say(...)` for a follow-up while still tuned to the
 original frequency. Pending handlers expire with the call and are discarded
 on replacement, mission change or rule reload. Returns an action result with
@@ -957,40 +1038,10 @@ available. Set a positive whole frequency in Hz for the replying wingman
 only. The setter returns an action result with `queued`. Tuning is applied
 when the handler succeeds and the wingman is still on the original frequency.
 
-### `wingman.set_radio_channel(radio, channel)`
-
-Requests a channel change for the recipients of the current wingman radio
-command. Use `"R-863"` or `"R-828"` and a whole channel number from the
-mission briefing. Only one preset can be queued per exchange. Use `say(...)`
-for the readback. Each recipient changes after its reply is transmitted on the
-old frequency.
-
-**Returns** An action result with `queued`. It is false if there is no live
-radio exchange, no matching preset, or a request is already queued.
-
-```lua
-when.speech("wingman_switch_to_backup", "switch to backup", "wingman", function()
-  if wingman.set_radio_channel("R-863", 3).queued then
-    say("Switching to backup.")
-  end
-end)
-```
-
-### `wingman.request_formation(shape [, spacing])`
-
-Requests a shared formation while handling a wingman radio command. Use the
-same shape and spacing as `wingman.set_formation`. The unaddressed or
-flight-wide command must reach every AI wingman. At most one formation
-request is sent per exchange.
-
-**Returns** An action result with `requested` and, on refusal, one of
-`NO_RADIO_CALL`, `NO_RECIPIENTS`, `WHOLE_FLIGHT_REQUIRED`,
-`INVALID_FORMATION`, or `FORMATION_UNAVAILABLE`. The last includes a
-native request that failed to send. Use `say(...)` to choose the reply.
-
 ### `wingman.formation_layout(shape)` and `wingman.set_formation_offset(wingman, lead, forward_m, right_m)`
 
-The layout result reports the current `controller` mode. In Mode 1 it
+Formation queries are available outside radio reception. The layout result
+reports the current `controller` mode. In Mode 1 it
 includes `slots` for supported shapes, indexed by flight numbers 2 through
 4, and the `spacing` factors for tight, normal and spread. Each slot contains
 `lead`, `forward_m` and `right_m` at normal spacing. Two and Three use One
@@ -1002,41 +1053,51 @@ pass signed forward and right distances within 3,000 metres of its lead.
 Distances are rounded to whole metres. The result reports `applied`.
 `wingman.get_position` and `wingman.get_lead` report the resulting assignment.
 
-### `wingman.set_formation(shape [, spacing])` and `wingman.get_formation()`
+### `wingman.set_formation(shape [, spacing [, delivery]])` and `wingman.get_formation()`
 
-Selects the shared flight preset. Mode 1 spoken formation changes update
+The setter requires a radio rule whose call reached the whole flight. It
+selects the shared flight preset. Mode 1 spoken formation changes update
 individual assignments visible through `wingman.get_position`. Use a [formation
 name supported by the aircraft category](../../../docs/help/formation.md).
 Spacing defaults to `"normal"`. The Mode 1 four-ship also accepts `"tight"`
 and `"spread"`. Selecting a preset restores its offsets, retaining explicit
 lead assignments and detach state.
 
-The setter returns an action result when the request is accepted.
-For native formation, the crew poll sends the latest pending Lua preset.
-The getter reports the requested `shape` and `spacing` as soon as the
-setter accepts them.
+With `delivery` omitted or `"queued"`, the setter returns an action result
+when the request is accepted. For native formation, the crew poll sends the
+latest pending Lua preset. The getter can be called outside radio reception
+and reports the requested `shape` and `spacing` as soon as the setter accepts them.
+
+Use `"immediate"` when a live radio rule needs delivery confirmed before
+choosing its reply. The unaddressed or Flight command must reach every AI
+wingman. At most one formation request is sent per exchange. The action
+result has `requested` and, on refusal, one of `NO_RADIO_CALL`,
+`NO_RECIPIENTS`, `WHOLE_FLIGHT_REQUIRED`, `INVALID_FORMATION` or
+`FORMATION_UNAVAILABLE`. The last includes a native transmission failure.
 
 ### `wingman.set_position(wingman, forward_m, right_m [, up_m])` and `wingman.get_position(wingman)`
 
-Sets one AI wingman's goal relative to its lead. Positive offsets mean
-ahead, right and above. Each offset is an integer from −3,000 to 3,000
+Sets one AI wingman's goal relative to its lead. The wingman must be in the
+current radio audience, or be the actor running its own trigger. Positive
+offsets mean ahead, right and above. Each offset is an integer from −3,000 to 3,000
 metres. Omit `up_m` for zero. Heading changes by the lead rotate forward
 and right offsets with it.
 
-The setter returns an action result. The getter returns a table with
-`forward_m`, `right_m` and `up_m` when Wingbrain has a slot goal. Native DCS
-slot geometry is unavailable to the getter.
+The setter returns an action result. The getter can be called outside radio
+reception and returns a table with `forward_m`, `right_m` and `up_m` when
+Wingbrain has a slot goal. Native DCS slot geometry is unavailable to the getter.
 
 ### `wingman.set_lead(wingman, kind, id)` and `wingman.get_lead(wingman)`
 
-Assigns one AI wingman to follow an aircraft. Use `"flight_number"` with a
-current flight slot or `"unit_id"` with a positive DCS Mission Scripting
+Assigns one AI wingman to follow an aircraft. The wingman must be in the
+current radio audience, or be the actor running its own trigger. Use
+`"flight_number"` with a current flight slot or `"unit_id"` with a positive DCS Mission Scripting
 unit ID below 2⁵³. The lead can be a human-controlled aircraft or an aircraft
 from another flight. Self-follow and cycles within the roster are rejected.
 
-The setter returns an action result. The getter returns a table with
-`flight_number` and `unit_id` where known for the assigned lead or Wingbrain's
-default reference. A lead outside the flight has only `unit_id`.
+The setter returns an action result. The getter can be called outside radio
+reception and returns a table with `flight_number` and `unit_id` where known
+for the assigned lead or Wingbrain's default reference. A lead outside the flight has only `unit_id`.
 
 Setting a lead or a position enables Wingbrain guidance for the addressed
 wingman in any formation mode. The controller uses the existing lead or
@@ -1046,10 +1107,11 @@ functions report requests and configured goals. DCS needs an airborne lead
 and usable flight geometry before it can steer the wingman.
 
 ```lua
--- Position Two behind an aircraft from another flight.
-wingman.set_lead(2, "unit_id", other_flight_unit_id)
-wingman.set_position(2, -300, 150, 25)
-wingman.rejoin(2)
+-- Inside a live wingman's trigger, position itself behind a known aircraft.
+local number = param.wingman()
+wingman.set_lead(number, "unit_id", other_flight_unit_id)
+wingman.set_position(number, -300, 150, 25)
+wingman.rejoin(number)
 ```
 
 ### `wingman.fly(heading_deg, speed_kmh, altitude_m, ref, wingman)`
@@ -1085,6 +1147,31 @@ Hovers or circles at the specified point or current position.
 - `wingman` — optional flight number.
 
 **Returns** An action result.
+
+### Formation recovery over radio
+
+Use “rendezvous mark N”, “rendezvous waypoint N”, or “rejoin here” with an
+individual callsign or the flight. Rendezvous and recall transmit a position
+resolved at the sender. A receiving Wingbrain must acquire visual before
+joining. A wingman accepts recall coordinates only from its effective lead.
+An aircraft that missed the call continues its own assignment.
+
+`wingman.recall_follower(follower)` is available in a wingman’s own trigger.
+It radios that wingman’s current position to one intended follower and
+returns whether the call was queued. The follower must hear it on the radio.
+
+`wingman.recovery_state()` reads the current wingman’s recovery episode.
+`wingman.recovery(action [, episode])` lets the rule act on that episode.
+Use `search`, `request`, `flare`, `fallback`, `fallback_two`, `handoff`, and `flare_cue`
+from wingman triggers. `receive` and `respond` require the currently
+dispatched radio receipt. A cockpit `cockpit-recovery-request` trigger can
+call `respond` for the aircraft Petrovich is aboard. Read `accepted` on
+the recovery action’s result to check whether the operation was accepted.
+Four’s shipped rule uses `fallback` to follow One temporarily after Three
+misses a position reply. Four’s own rule can select `fallback_two` instead
+when Two is live in the current roster. Both actions require the same
+unanswered recovery episode. A deliberate lead assignment uses
+`wingman.set_lead`.
 
 ### `wingman.hold_position([wingman])`
 
@@ -1146,7 +1233,39 @@ Resolves a contact in the addressed wingman’s belief. Targeting requires a sin
 
 Engages the addressed wingman’s selected contact. Targeting requires a single recipient.
 
-- `weapon` — optional weapon name (string).
+- `weapon` — optional string. Accepted values are `"missiles"` (anti-tank guided missiles),
+  `"guns"` (cannon), and `"rockets"`. An explicit choice requests only that weapon type.
+  Omit `weapon` or pass `nil` to use the first carried type in that order. If none are carried,
+  the simulator receives a missile request.
 - `wingman` — optional flight number.
 
 **Returns** An action result with `queued` (boolean) and `reason` (string code) when targeting is refused.
+
+## Migrating older custom rules
+
+- For `mark.from_mark` or `mark.from_waypoint`, retrieve the origin with
+  `mark.get(index)` or `waypoint.get(index)`. If found, call
+  `mark.add(origin.coord:translate(bearing, distance), nil, "offset")`.
+- For `mark.fly_to` or `waypoint.fly_to`, retrieve the point the same way
+  and call `flight.fly_to(point.coord, label)` from a `flight_control` rule.
+- Replace `wingman.request_formation(shape, spacing)` with
+  `wingman.set_formation(shape, spacing, "immediate")` in a radio rule.
+
+To replace `wingman.set_radio_channel`, tune the replying wingman inside
+the readback handler:
+
+```lua
+when.speech("wingman_switch_to_backup", "switch to backup", "wingman", function()
+  local continuation = radio.after_readback(function()
+    local preset = radio.channel_frequency("R-863", 3)
+    if preset.frequency_hz then
+      radio.set_frequency(preset.frequency_hz)
+    else
+      say("petrobrain error - no radio channel data")
+    end
+  end)
+  if continuation.queued then
+    say("Switching to backup.")
+  end
+end)
+```

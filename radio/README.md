@@ -16,8 +16,17 @@ PYTHONPATH=src .venv/bin/python -m flight_radio \
 The service defaults to loopback port 7808. Configure body-layer with
 `--radio-url http://localhost:7808` and point `--mission-interpreter-url` at
 the running Mission Interpreter. Once Mission Interpreter reads the active
-mission, wingmen join its Mi-24 R-863 channel 0 frequency. Select R-863
-channel 0 in the cockpit and say “Flight” to check in.
+mission, wingmen join its Mi-24 R-863 channel 0 frequency. The player starts
+with that preset while the Export session awaits its first cockpit radio
+sample. Afterwards, the selected and powered R-863 or R-828 in Radio mode
+sets the player's frequency. ICS, unsupported sources, and disconnected
+telemetry clear it. Select R-863 channel 0 and say “Flight” to check in.
+
+Radio queues speech for the player's tuned and audible receive path.
+Aircraft-layer checks the frequency and applies current cockpit volume at
+playback. Lowering receive volume to zero still allows transmission. A
+wingman that receives a mark stores its spoken grid even when the player
+cannot hear the call.
 
 The run script and launcher use the aircraft-layer and audio-adapter
 addresses from the existing environment file. For launcher setup, set
@@ -49,11 +58,12 @@ to body-layer.
 3. Set body-layer’s `--audio-events-host` to a listener address reachable
    from audio-adapter. Its `--audio-events-port` defaults to 7806.
 
-The reply gap starts at playback completion. If the event is missing,
-replies can continue after the playback timeout. The wingman whose readback
-timed out stays on its original frequency.
+The reply gap starts at playback completion when the player can hear the
+line. A wingman can acknowledge and switch channels without local playback.
+An accepted readback with no terminal event settles at the playback timeout.
 
-Use `GET /state` to see registered wingmen. Set `--transmission-log` to append
+Use `GET /state` to see registered wingmen and the player's current frequency.
+Set `--transmission-log` to append
 frequencies, speech, data and recipients to a JSONL file. Each transmission
 also appears on stdout with its sequence number, sender and speech text,
 including transmissions without recipients.

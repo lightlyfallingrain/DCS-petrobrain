@@ -6,12 +6,6 @@ the DCS type -- and so the profile key -- is "Mi-8MT", `body-layer/
 ROADMAP/BL-21.md`). Mode 1 gains are `flight_profile.lua`'s
 `PROFILES["Mi-8MT"]`, keyed by the same type.
 
-**ICS/radio/intercom not yet added** -- BL-21 stage 2's own scope
-(`ptt`/`intercom`/`radio`, the Mi-24P's template fields above), not this
-plan's. A module that reads one of those tables from this profile reads
-`nil` and (same nil-safe posture every `configure` here already has)
-self-disables for this aircraft rather than erring.
-
 `equipment` must equal the list in `body-layer/config/rules/mi-8mt/
 aircraft.toml` (`body-layer/tests/test_aircraft_config.py`).
 --]]
@@ -19,6 +13,9 @@ aircraft.toml` (`body-layer/tests/test_aircraft_config.py`).
 return {
     type = "Mi-8MT",
     equipment = { "flight_mode1" },
+
+    -- DCS VOIP stick triggers, left and right seats. See AC-9.
+    ptt = { pilot = 182, operator = 225 },
 
     -- Seat from the camera's offset (`ai_pilot_wheel.lua`). Settled,
     -- research findings "Seats": both seats sit the same 4.0 m ahead of

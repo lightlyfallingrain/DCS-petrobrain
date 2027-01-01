@@ -1,20 +1,8 @@
-"""`push_ptt_state` (`plans/flight-control/plan.md`, Stage P-ICS) run
-against a real Lua interpreter, not just read -- the debounce-on-either-
-change behaviour: a line is sent when the pilot's trigger (arg 738)
-moves, when the operator's (arg 856) moves, when both move on the same
-frame, and not sent when neither has moved since the last send.
-
-Same extraction technique as `test_payload_lua.py`'s own
-`_extract_lua_function`/`_run_payload_frames` shape (duplicated rather
-than imported across test modules, this project's own convention): slice
-the real, currently-deployed `Export.lua` and execute it standalone, so
-this exercises the actual source rather than a hand-copied duplicate
-that could drift from it. Skips cleanly without a Lua interpreter on
-`PATH`."""
+"""Run the deployed trigger reader and aircraft profiles in a Lua harness."""
 
 from __future__ import annotations
 
-import re
+import json
 import shutil
 import subprocess
 import tempfile
@@ -25,7 +13,6 @@ import pytest
 _PETROBRAIN_DIR = Path(__file__).resolve().parent.parent / "dcs-export" / "Petrobrain"
 _CORE_LUA = _PETROBRAIN_DIR / "core.lua"
 _PTT_ICS_LUA = _PETROBRAIN_DIR / "ptt_ics.lua"
-_MI24P_PROFILE_LUA = _PETROBRAIN_DIR / "profiles" / "mi-24p.lua"
 
 _EXEC_TOOLS: tuple[str, ...] = ("luajit", "lua5.5", "lua5.1", "lua")
 
@@ -41,97 +28,63 @@ def _lua_executable() -> str | None:
     return None
 
 
-def _extract_lua_function(path: Path, name: str) -> str:
-    """Same technique as `test_payload_lua.py`'s own helper -- counts
-    `function`/`if`/`for`/`while`/`end` as block openers/closer, `--`
-    line comments skipped while counting (`test_sight_servo_lua.py`'s
-    refinement)."""
-    text = path.read_text(encoding="utf-8")
-    start_match = re.search(rf"local function {name}\(", text)
-    assert start_match is not None, f"{name} not found in {path.name}"
-    token_re = re.compile(r"--[^\n]*|\b(function|if|for|while|end)\b")
-    depth = 1
-    for token_match in token_re.finditer(text, start_match.end()):
-        keyword = token_match.group(1)
-        if keyword is None:
-            continue
-        if keyword == "end":
-            depth -= 1
-            if depth == 0:
-                return text[start_match.start() : token_match.end()]
-        else:
-            depth += 1
-    raise AssertionError(f"unbalanced function body while extracting {name}")
-
-
-def _extract_lua_constant(path: Path, name: str) -> str:
-    text = path.read_text(encoding="utf-8")
-    match = re.search(rf"^local {name} = (.+)$", text, re.MULTILINE)
-    assert match is not None, f"{name} not found in {path.name}"
-    return f"local {name} = {match.group(1)}"
-
-
-def _run_ptt_frames(frames: list[str]) -> list[str | None]:
-    """Each entry in `frames` is a Lua statement block that sets the
-    globals `PTT_VALUE`/`PTT_OP_VALUE` (consumed by the mocked
-    `GetDevice(0):get_argument_value`) before `push_ptt_state(1.5)` is
-    called. Returns, per frame, the line actually sent to the mocked
-    `client` this call (stripped of its trailing newline), or `None` if
-    nothing was sent -- `last_ptt_sent`/`last_ptt_op_sent` persist across
-    frames exactly as they do across real polls, since all frames run in
-    one Lua process."""
+def _run_ptt_frames(frames: list[str], aircraft: str = "Mi-24P") -> list[str | None]:
     exe = _lua_executable()
     if exe is None:
         pytest.skip(f"no Lua interpreter on PATH (tried: {', '.join(_EXEC_TOOLS)})")
 
-    preamble = """
-local sent_lines = {}
-client = {
-    send = function(self, line)
-        table.insert(sent_lines, line)
-        return true
-    end,
-}
+    profile = _PETROBRAIN_DIR / "profiles" / f"{aircraft.lower()}.lua"
+    pilot_arg, operator_arg = (182, 225) if aircraft == "Mi-8MT" else (738, 856)
+    gazelle = aircraft.startswith("SA342")
+    config = "nil" if gazelle else f"dofile({json.dumps(str(profile))})"
+    preamble = f"""lfs = {{ writedir = function() return "C:/example/Saved Games/DCS.openbeta/" end }}
+package.preload["socket.core"] = function() return {{}} end
+dofile({json.dumps(str(_CORE_LUA))})
+local ptt = dofile({json.dumps(str(_PTT_ICS_LUA))})
+ptt.configure({config})
+local self_data = {{ Name = {json.dumps(aircraft)} }}
+function LoGetSelfData() return self_data end
+local seat = 0
+local wall = 0
+function LoGetPlayerSeat() return seat end
+local function wall_time() return wall end
+
+local sent_lines = {{}}
+local function connect()
+    client = {{
+        send = function(self, line)
+            table.insert(sent_lines, line)
+            return true
+        end,
+    }}
+end
+connect()
 
 PTT_VALUE = 0.0
 PTT_OP_VALUE = 0.0
 
-local DEVICE = {
+local DEVICE = {{
     get_argument_value = function(self, arg)
-        if arg == ARG_PILOT_PTT then
+        if arg == {pilot_arg} then
             return PTT_VALUE
-        elseif arg == ARG_OPERATOR_PTT then
+        elseif arg == {operator_arg} then
             return PTT_OP_VALUE
         end
         error("unexpected arg " .. tostring(arg))
     end,
-}
+}}
 
 function GetDevice(id)
     return DEVICE
 end
-
-local function debug_log(msg) end
 """
-    # BL-18: the trigger args are the shipped Mi-24P profile's
-    # (`ptt_ics.configure` binds them from it on a real mission).
-    constants = (
-        f'local _PROFILE = dofile("{_MI24P_PROFILE_LUA.as_posix()}")\n'
-        "local ARG_PILOT_PTT = _PROFILE.ptt.pilot\n"
-        "local ARG_OPERATOR_PTT = _PROFILE.ptt.operator\n"
-        + _extract_lua_constant(_PTT_ICS_LUA, "PTT_EPSILON")
-    )
-    lines = [constants, preamble]
-    lines.extend(
-        _extract_lua_function(path, name)
-        for path, name in (
-            (_CORE_LUA, "safe_call"),
-            (_PTT_ICS_LUA, "push_ptt_state"),
-        )
-    )
+    lines = [preamble]
     lines.append("local out = {}")
     for frame in frames:
-        lines.append(f"local before = #sent_lines\n{frame}\npush_ptt_state(1.5)")
+        lines.append(
+            f"local before = #sent_lines\n{frame}\n"
+            f"ptt.push_ptt_state(1.5, {json.dumps(aircraft)}, wall_time)"
+        )
         lines.append(
             "if #sent_lines > before then\n"
             "    table.insert(out, (sent_lines[#sent_lines]:gsub('\\n$', '')))\n"
@@ -198,3 +151,82 @@ class TestPushPttStateDebounce:
         second = "PTT_VALUE = 0.505\nPTT_OP_VALUE = 0.000"
         _, line = _run_ptt_frames([first, second])
         assert line is None
+
+
+@pytest.mark.parametrize("seat", ["PTT_VALUE", "PTT_OP_VALUE"])
+def test_mi8_triggers_publish_both_channels_and_release(seat: str) -> None:
+    frames = ["", *(f"{seat} = {value}" for value in (0.5, 1, 0))]
+    lines = _run_ptt_frames(frames, aircraft="Mi-8MT")
+    for line, value in zip(lines, (0, 0.5, 1, 0), strict=True):
+        assert line is not None
+        assert json.loads(line) == {
+            "t": 1.5,
+            "ptt": value if seat == "PTT_VALUE" else 0,
+            "ptt_op": value if seat == "PTT_OP_VALUE" else 0,
+            "ptt_aircraft": "Mi-8MT",
+        }
+
+
+def test_mi8_revokes_unavailable_cockpit_and_resends_on_reconnect() -> None:
+    held, repeat, revoke, absent, restored, wrong, reconnect = _run_ptt_frames(
+        [
+            "PTT_VALUE = 0.5",
+            "",
+            "PTT_OP_VALUE = nil",
+            "",
+            "PTT_OP_VALUE = 0",
+            'self_data.Name = "UH-1H"',
+            'self_data.Name = "Mi-8MT"; connect(); ptt.force_resend()',
+        ],
+        aircraft="Mi-8MT",
+    )
+    assert held == restored == reconnect
+    assert held is not None
+    assert repeat is None and absent is None
+    assert revoke == wrong == '{"ptt":null,"ptt_aircraft":"Mi-8MT"}'
+
+
+def test_mi8_resends_stationary_snapshot_on_reconnect() -> None:
+    first, duplicate, fresh = _run_ptt_frames(
+        ["", "", "connect(); ptt.force_resend()"], aircraft="Mi-8MT"
+    )
+    assert first == fresh
+    assert first is not None and duplicate is None
+
+
+@pytest.mark.parametrize("aircraft", ["SA342M", "SA342L", "SA342Minigun"])
+def test_gazelle_uses_native_seat_and_wall_heartbeat(aircraft: str) -> None:
+    raw = _run_ptt_frames(
+        [
+            "",
+            "wall = 0.1",
+            "wall = 0.3",
+            "seat = 1",
+            "seat = 2",
+            "",
+            "seat = 0",
+            "client = nil",
+            "connect(); ptt.force_resend()",
+            "self_data = nil",
+        ],
+        aircraft=aircraft,
+    )
+    observations = [json.loads(line) if line is not None else None for line in raw]
+    expected = {
+        "gazelle_seat": 0,
+        "gazelle_aircraft": aircraft,
+        "saved_profile": "DCS.openbeta",
+        "t": 1.5,
+    }
+    assert observations == [
+        expected,
+        None,
+        expected,
+        {**expected, "gazelle_seat": 1},
+        {"gazelle_seat": None},
+        None,
+        expected,
+        None,
+        expected,
+        {"gazelle_seat": None},
+    ]

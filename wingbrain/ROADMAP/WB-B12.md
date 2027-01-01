@@ -1,23 +1,23 @@
 # WB-B12 — Visual contact and rejoin for Wingbrain formation flight
 
-- [ ] **WB-B12 — Visual contact and rejoin for Wingbrain formation flight**
+- [x] **WB-B12 — Visual contact and rejoin for Wingbrain formation flight**
 
-Continue after WB-B11. Require a wingman to see the aircraft it is following
-before flying formation with it or completing a rejoin.
+Wingbrain-controlled formation and rejoin require the follower’s own
+visual identification using eyes or binoculars. Lua handles loss of
+visual, search, and radio requests to the assigned lead. Four normally
+falls back to One after an unanswered request to Three. A Lua rule can
+select Two temporarily. Four returns to Three on visual while closing
+or waits for Three to join if already established in formation.
 
-If the wingman cannot see its lead, it first turns toward the lead's
-expected location to acquire visual contact. Once it sees the lead, it
-resumes formation flight or the normal rejoin. If it still cannot see the
-lead, it requests the lead's location over the radio.
+An addressed player command sends the receiving wingman or element to
+a waypoint or mark to orbit. It can rejoin when its lead arrives or the
+wingman hears its lead’s recall. Both paths require visual.
 
-- If aircraft 4 is following aircraft 3, aircraft 3 replies with its
-  location. Aircraft 4 acknowledges and flies toward the reported location.
-- If aircraft 2 or 3 is following the player, or aircraft 4 has lost
-  aircraft 3 and falls back to the player as lead, Petrovich replies with
-  the player's location. The requesting aircraft acknowledges and flies
-  toward it.
+Capable Mi-24 and Mi-8 leads carry two red, two green, two yellow, and
+two white signal flares per mission. The lead uses the same color for
+the DCS effect, the simulated cue, and the radio report. Shutdown and
+command bridge expiry hand control back to DCS.
 
-Allow a waypoint or mark to be designated as a rejoin point. When an
-aircraft or element finishes its task and is out of formation because its
-lead is out of range, it flies to the designated point and orbits there
-until the lead arrives or commands a rejoin at the lead's current location.
+[Offline verification](../../plans/wb-b12/dod-check.md) passed.
+Player-visible flare presentation and live rejoin await the
+[DCS check](../../body-layer/RUN.md#check-visual-rejoin-and-signal-flares-in-dcs).

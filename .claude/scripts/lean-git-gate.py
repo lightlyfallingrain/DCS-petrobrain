@@ -203,10 +203,18 @@ def check(payload):
         if op == "worktree" and rest and rest[0] == "add":
             if "-B" in rest or "--force" in rest or "-f" in rest:
                 return "Create worktrees without force or resetting a branch."
-            if "-b" in rest and rest[-1] != BASE:
-                return f"New manual feature worktrees must start from {BASE}."
+            if "-b" in rest:
+                try:
+                    start_ref = git(
+                        here, "rev-parse", "--symbolic-full-name", "--verify",
+                        "--end-of-options", rest[-1],
+                    )
+                except subprocess.CalledProcessError:
+                    start_ref = ""
+                if not start_ref.startswith(("refs/heads/", "refs/remotes/")):
+                    return "Specify an existing branch as the worktree start point."
         if op in ("switch", "checkout") and any(a in ("-b", "-B", "-c", "-C", "--create", "--force-create") for a in rest):
-            return f"Create feature branches using git worktree add -b from {BASE}."
+            return "Create feature branches using git worktree add -b <branch> <path> <start-branch>."
         if op in ("update-ref", "branch") and any(a in ("main", "master", "refs/heads/main", "refs/heads/master", "experiment/lean-agents", "refs/heads/experiment/lean-agents") for a in rest):
             if op == "update-ref" or any(a.startswith("-") and any(c in a for c in ("f", "D", "d", "m", "M")) for a in rest):
                 return "Do not rewrite or delete protected branch refs."

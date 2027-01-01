@@ -36,7 +36,7 @@ thread:
 
 Export.lua-fed caches (via `CollectorServer`): telemetry, world objects,
 Petrovich indication/wheel, PTT, SPU-8 (`/spu8/state`, also gating
-`/ptt/state`'s `"intercom"` field), sight servo, payload, AI-pilot wheel,
+Mi-24P intercom), sight servo, payload, AI-pilot wheel,
 flight control, flight desired, and `WatchedArgsCache`.
 
 `ArgReadBroker` is different in kind from every cache: it is not fed by
@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import sys
 import threading
 import time
 from pathlib import Path
@@ -83,6 +84,7 @@ from collector.cache import (
     UnitVelocityCache,
     WatchedArgsCache,
     WorldObjectsCache,
+    intercom_gate_state,
 )
 from collector.command_sender import DEFAULT_HOST as COMMAND_DEFAULT_HOST
 from collector.command_sender import DEFAULT_PORT as COMMAND_DEFAULT_PORT
@@ -99,6 +101,8 @@ from collector.debug_buffer import DebugBuffer
 from collector.firing_receiver import DEFAULT_HOST as FIRING_DEFAULT_HOST
 from collector.firing_receiver import DEFAULT_PORT as FIRING_DEFAULT_PORT
 from collector.firing_receiver import EmitterTracker, FiringEventsReceiver
+from collector.gazelle_ptt import GazellePoller
+from collector.gazelle_windows import windows_gazelle_input, windows_saved_games
 from collector.json_event_sender import JsonEventSender
 from collector.line_of_sight_receiver import DEFAULT_HOST as LOS_DEFAULT_HOST
 from collector.line_of_sight_receiver import DEFAULT_PORT as LOS_DEFAULT_PORT
@@ -242,6 +246,11 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--dcs-saved-games",
+        type=Path,
+        help="override the active DCS Saved Games profile root for Gazelle joystick PTT",
+    )
+    parser.add_argument(
         "--debug-api",
         action="store_true",
         help=(
@@ -319,11 +328,20 @@ def main() -> None:
     # One cache, handed to both halves: the collector fills it from
     # Export.lua's ptt lines and the API serves it to the capture process.
     ptt_cache = PttCache()
+    gazelle_poller = None
+    if sys.platform == "win32":
+        try:
+            gazelle_poller = GazellePoller(
+                ptt_cache.gazelle,
+                windows_gazelle_input(),
+                windows_saved_games,
+                args.dcs_saved_games,
+            )
+        except (OSError, AttributeError):
+            logger.warning("Windows Gazelle joystick PTT unavailable", exc_info=True)
+        else:
+            gazelle_poller.open()
 
-    # Same shape as ptt_cache above, plus `AudioPlaybackSender`'s gate/
-    # volume provider -- real wiring passes `spu8_cache.gate_state`
-    # (fail-safe-closed when no SPU-8 sample has arrived yet), unlike
-    # `AudioPlaybackSender`'s own constructor default (`_always_open`).
     spu8_cache = Spu8Cache()
     radio_cache = RadioCache()
     playback_events: PlaybackEventSender | None = None
@@ -331,8 +349,8 @@ def main() -> None:
         playback_events = PlaybackEventSender(args.playback_events_url)
         playback_events.open()
     audio_sender = AudioPlaybackSender(
-        gate_state=spu8_cache.gate_state,
-        radio_gate_state=radio_cache.gate_state,
+        gate_state=lambda: intercom_gate_state(ptt_cache.latest(), spu8_cache),
+        radio_gate_state=lambda hz: radio_cache.gate_state(hz, ptt_cache.latest()),
         on_event=playback_events.emit if playback_events is not None else None,
     )
     audio_sender.open()
@@ -438,6 +456,8 @@ def main() -> None:
     finally:
         api.close()
         collector.close()
+        if gazelle_poller is not None:
+            gazelle_poller.close()
         command_sender.close()
         audio_sender.close()
         if playback_events is not None:

@@ -364,6 +364,7 @@ end
 
 M.init = init
 M.tick_due = tick_due
+M.wall_time = socket.gettime
 M.ensure_connected = ensure_connected
 M.on_start = on_start
 M.on_stop = on_stop

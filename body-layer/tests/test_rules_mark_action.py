@@ -27,18 +27,8 @@ def _fake_mark_ops(
     target_result: dict[str, object] | None = None,
     target_referent_result: dict[str, object] | None = None,
     exists_found: bool = True,
-    from_mark_result: dict[str, object] | None = None,
     snail_result: dict[str, object] | None = None,
-    fly_to_result: dict[str, object] | None = None,
-    from_waypoint_calls: list[tuple[int, int, int]] | None = None,
 ) -> MarkActionOps:
-    def from_waypoint(
-        origin_index: int, bearing_deg: int, distance_m: int
-    ) -> dict[str, object]:
-        if from_waypoint_calls is not None:
-            from_waypoint_calls.append((origin_index, bearing_deg, distance_m))
-        return {"ok": True, "index": 4}
-
     return MarkActionOps(
         here=lambda: {"ok": True, "index": here_index},
         target=lambda: target_result or {"ok": True, "index": 2},
@@ -46,15 +36,7 @@ def _fake_mark_ops(
             target_referent_result or {"ok": True, "index": 2}
         ),
         exists=lambda index: {"ok": True, "found": exists_found},
-        from_mark=lambda origin_index, bearing_deg, distance_m: (
-            from_mark_result or {"ok": True, "index": 3}
-        ),
-        from_waypoint=from_waypoint,
         snail=lambda letter1, letter2, digits: snail_result or {"ok": True, "index": 4},
-        # This fake exists only so `MarkActionOps`'s required `fly_to`
-        # field constructs, not because this file tests the action
-        # (`test_fly_to_mark.py` does).
-        fly_to=lambda index: fly_to_result or {"ok": False, "reason": "NOT_READY"},
     )
 
 
@@ -150,36 +132,6 @@ def test_mark_exists_is_always_ok_true_even_when_not_found(tmp_path: Path) -> No
     assert outcome.lines == ["unable, no mark 7."]
 
 
-def test_from_mark_off_map_speaks_unable(tmp_path: Path) -> None:
-    ctx = ActionContext(
-        console=_console(),
-        mark_ops=_fake_mark_ops(from_mark_result={"ok": False, "reason": "OFF_MAP"}),
-    )
-    sandbox = RuleSandbox()
-    rule_body = (
-        'local r = mark.from_mark(1, 90, 15000)\nsay("mark " .. digits(r.index) .. ".")'
-    )
-    rule_set = _load(tmp_path, rule_body, ctx, sandbox)
-    outcome = run_rule(rule_set, "probe_mark", None, sandbox)
-    assert outcome.error is False
-    assert outcome.lines == ["Unable, not on this map."]
-
-
-def test_from_mark_bearing_out_of_bounds_is_an_action_file_error(
-    tmp_path: Path,
-) -> None:
-    ctx = ActionContext(console=_console(), mark_ops=_fake_mark_ops())
-    sandbox = RuleSandbox()
-    rule_body = (
-        "local r = mark.from_mark(1, 999, 15000)\n"
-        'say("mark " .. digits(r.index) .. ".")'
-    )
-    rule_set = _load(tmp_path, rule_body, ctx, sandbox)
-    outcome = run_rule(rule_set, "probe_mark", None, sandbox)
-    assert outcome.error is True
-    assert outcome.lines == []
-
-
 def test_snail_not_on_map_speaks_unable(tmp_path: Path) -> None:
     ctx = ActionContext(
         console=_console(),
@@ -194,23 +146,6 @@ def test_snail_not_on_map_speaks_unable(tmp_path: Path) -> None:
     outcome = run_rule(rule_set, "probe_mark", None, sandbox)
     assert outcome.error is False
     assert outcome.lines == ["Unable, not on this map."]
-
-
-def test_from_waypoint_passes_three_args(tmp_path: Path) -> None:
-    calls: list[tuple[int, int, int]] = []
-    ctx = ActionContext(
-        console=_console(), mark_ops=_fake_mark_ops(from_waypoint_calls=calls)
-    )
-    sandbox = RuleSandbox()
-    rule_body = (
-        "local r = mark.from_waypoint(0, 90, 2000)\n"
-        'say("mark " .. digits(r.index) .. ".")'
-    )
-    rule_set = _load(tmp_path, rule_body, ctx, sandbox)
-    outcome = run_rule(rule_set, "probe_mark", None, sandbox)
-    assert outcome.error is False
-    assert outcome.lines == ["mark 4."]
-    assert calls == [(0, 90, 2000)]
 
 
 def test_mark_ops_none_degrades_every_action_to_not_ready(tmp_path: Path) -> None:

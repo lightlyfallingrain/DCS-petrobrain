@@ -35,7 +35,7 @@ from __future__ import annotations
 import re
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -409,6 +409,12 @@ _INDICATOR_NAME_RE: Final[re.Pattern[str]] = re.compile(r"[a-z0-9_]+")
 
 
 @dataclass(frozen=True, slots=True)
+class IndicatorDef:
+    arg: int
+    kind: Literal["lamp", "gauge"]
+
+
+@dataclass(frozen=True, slots=True)
 class PolledSet:
     """The final resolved continuous-poll set -- `args` is
     ordered (code-required first, then `polled.toml`'s own file order,
@@ -417,6 +423,7 @@ class PolledSet:
 
     args: tuple[int, ...]
     names: Mapping[int, str]
+    indicators: Mapping[str, IndicatorDef] = field(default_factory=dict)
 
 
 def load_polled_config(
@@ -526,6 +533,7 @@ def load_polled_config(
         names[arg] = name
         order.append(arg)
 
+    indicators: dict[str, IndicatorDef] = {}
     indicators_entry = doc.get("indicators", {})
     if not isinstance(indicators_entry, dict):
         errors.append(
@@ -578,21 +586,30 @@ def load_polled_config(
                 )
             )
             continue
-        config_covered.add(ind_arg)
-        if ind_arg in names:
-            if ind_arg in required:
-                names[ind_arg] = ind_name
-            else:
-                errors.append(
-                    RegistryError(
-                        scope="entry",
-                        name=ind_name,
-                        reason=f"duplicate arg {ind_arg} already polled",
-                    )
+        kind = ind_value.get("kind", "gauge")
+        if kind not in ("lamp", "gauge"):
+            errors.append(
+                RegistryError(
+                    scope="entry",
+                    name=ind_name,
+                    reason="indicator 'kind' must be 'lamp' or 'gauge'",
                 )
+            )
             continue
+        if ind_arg in names and ind_arg not in required:
+            errors.append(
+                RegistryError(
+                    scope="entry",
+                    name=ind_name,
+                    reason=f"duplicate arg {ind_arg} already polled",
+                )
+            )
+            continue
+        config_covered.add(ind_arg)
+        if ind_arg not in names:
+            order.append(ind_arg)
         names[ind_arg] = ind_name
-        order.append(ind_arg)
+        indicators[ind_name] = IndicatorDef(ind_arg, kind)
 
     warnings = [
         f"polled.toml does not list arg {arg} ({reason}); polling it "
@@ -623,5 +640,10 @@ def load_polled_config(
             )
         order = kept
         names = {arg: names[arg] for arg in order}
+        indicators = {
+            name: definition
+            for name, definition in indicators.items()
+            if definition.arg in names
+        }
 
-    return PolledSet(args=tuple(order), names=names), errors, warnings
+    return PolledSet(tuple(order), names, indicators), errors, warnings

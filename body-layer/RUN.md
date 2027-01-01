@@ -280,3 +280,23 @@ Slot distances are estimates. Wingbrain falls back to native flight when a
 reference is unavailable, on the ground or outside the follower speed
 range. Record fallback or unsuccessful convergence alongside completed
 runs. Repeated waypoint response requires a live DCS observation.
+
+## Check visual rejoin and signal flares in DCS
+
+Use Wingbrain formation Mode 1 and a player-led four-ship. Let Four lose
+visual on Three and observe the turn toward the expected location,
+followed by a position request if the search fails. Listen for a flare
+request if contact still has not been made. On a Mi-24P or Mi-8MT lead,
+check that one visible signal flare appears at the correct aircraft and
+matches the radio color. Repeat with the player and Three as the
+responding lead. Wingbrain uses a simulated cue to guide the search.
+Wingbrain still needs its own visual identification of the aircraft.
+The modeled cue uses fresh DCS fog visibility when available and a
+conservative visibility limit otherwise.
+
+Say “Three, rendezvous waypoint two” or “Three, rendezvous mark two”
+with the referenced point available. Check the transit and orbit, then
+say “Three, rejoin here” while moving. Check that Three searches near the
+position you reported and requires visual before joining. Confirm that
+stopping body-layer or letting the command bridge expire returns control
+to DCS.

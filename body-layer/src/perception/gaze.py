@@ -211,6 +211,9 @@ class Gaze:
     #: level boresight the instrument could never be aimed at the contacts
     #: it exists to resolve.
     center_elevation_deg: float = 0.0
+    elevation_limits_deg: tuple[float, float] | None = None
+    azimuth_limit_deg: tuple[float, float] | None = None
+    world_azimuth_limit_deg: tuple[float, float] | None = None
 
 
 #: The forward hemisphere, matching `RelativeSector.full`'s own wedge --
@@ -345,6 +348,43 @@ WORST_REVISIT_S: Final[float] = (
 
 
 @dataclass(frozen=True, slots=True)
+class ScanAzimuth:
+    """An explicit sweep in world bearings or signed aircraft angles."""
+
+    center_deg: float
+    half_width_deg: float
+    world_relative: bool
+    glass_search: bool = True
+    sight_windows: tuple[tuple[float, float], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ScanBox:
+    """An angular rectangle in the aircraft's body frame."""
+
+    left_deg: float
+    right_deg: float
+    down_deg: float
+    up_deg: float
+
+    @property
+    def azimuth(self) -> tuple[float, float]:
+        return (self.right_deg + self.left_deg) / 2, (
+            self.right_deg - self.left_deg
+        ) / 2
+
+
+@dataclass(frozen=True, slots=True)
+class AzimuthSweep:
+    """A scan resolved against the aircraft pose for the current poll."""
+
+    goal: ScanAzimuth
+    relative_wedge: tuple[float, float]
+    sight_wedge: tuple[float, float]
+    gazes: tuple[Gaze, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class SearchBox:
     """An azimuth x range box the binocular search pattern sweeps --
     `scan_point`'s ground point +- radius across (azimuth) and +- radius
@@ -447,28 +487,12 @@ def _segment_distance_m(
 
 @dataclass(frozen=True, slots=True)
 class ScanPlan:
-    """What the naked-eye focus channel is currently doing -- a frozen
-    value, never a state machine. `commanded_sector is None`
-    means free scan; `commanded_sector` set means a commanded scan, cycling
-    that sector's own o'clock legs (`_SECTOR_LEGS`) from `command_t_sim`
-    (the sim time the command was issued) rather than from absolute sim
-    time, so a scan a player just ordered starts at that sector's first
-    leg. `command_t_sim` must be `None` exactly when `commanded_sector` is
-    `None` -- `__post_init__` enforces this pairing rather than leaving it
-    an unchecked convention.
+    """An eye/optic scan plan resolved for one poll.
 
-    **`commanded_legs` is the same cycling mechanism for a commanded
-    scan that is not one of the four named `RelativeSector`s** -- a single
-    o'clock hour (`scan_clock_1`..`scan_clock_12`) is a one-leg tuple, and
-    a compass-absolute scan (`scan north`/`scan bearing 320`) converts to
-    its current-heading-relative legs every poll (`body._active_gaze`,
-    via `legs_within_wedge` below). A separate field rather than twelve
-    more `RelativeSector` literals: a single o'clock hour is not one of the
-    four named sectors, and twelve more literals would ripple through
-    `_RELATIVE_SECTOR_WEDGE_DEG`/`belief.attention`'s re-export/the label
-    tables for no shared behaviour.
-    Mutually exclusive with `commanded_sector`: at most one may be set,
-    and `command_t_sim` must be set iff either one is."""
+    Free scans cycle the tuned clock pattern. A commanded scan uses the
+    existing clock legs or explicit resolved aim directions, timed from
+    the order. A fixed look overrides the timed sweep.
+    """
 
     commanded_sector: RelativeSector | None
     command_t_sim: float | None
@@ -512,19 +536,12 @@ class ScanPlan:
     #: _search_sweep`), set alongside `fixed_look` (the naked eye stares at
     #: the point, binoculars sweep the box around it). `None` otherwise.
     search_box: SearchBox | None = None
-    #: HUD scan angles are already body-relative, independent of ground range.
-    boresight_scan: bool = False
+    azimuth_sweep: AzimuthSweep | None = None
+    angular_box: ScanBox | None = None
 
     #: **`__post_init__` deliberately does not forbid `fixed_look`
-    #: co-existing with `commanded_sector`/`commanded_legs`.** No
-    #: production path constructs that combination: `fixed_look_at` above always
-    #: passes `commanded_sector=None` and leaves `commanded_legs` at its
-    #: `None` default, and `body._apply_active_gaze` only ever
-    #: *replaces* `resolved_plan` wholesale with a fresh
-    #: `fixed_look_at(...)`, never merges one onto an existing commanded
-    #: plan -- `tests/test_gaze.py::test_fixed_look_wins_over_commanded_
-    #: legs` constructs the combination directly only to prove `gaze_at`'s
-    #: tie-break (`fixed_look` always wins), not as a production shape.
+    #: co-existing with a commanded scan.** A HUD rectangle uses this
+    #: combination for a centered eye look and an optic raster.
     #: **Left loose on purpose**: `fixed_look` exists so binoculars can
     #: override a commanded scan, and "override" plausibly means a glass
     #: phase remembers *what* was commanded underneath the stare (so
@@ -541,11 +558,19 @@ class ScanPlan:
                 "ScanPlan.commanded_sector and commanded_legs are mutually "
                 "exclusive -- set at most one"
             )
-        commanded = self.commanded_sector is not None or self.commanded_legs is not None
+        commanded = any(
+            item is not None
+            for item in (
+                self.commanded_sector,
+                self.commanded_legs,
+                self.azimuth_sweep,
+                self.angular_box,
+            )
+        )
         if commanded != (self.command_t_sim is not None):
             raise ValueError(
                 "ScanPlan.command_t_sim must be set if and only if "
-                "commanded_sector or commanded_legs is set"
+                "a commanded scan is set"
             )
         if self.commanded_legs is not None and len(self.commanded_legs) == 0:
             raise ValueError("ScanPlan.commanded_legs must not be empty")
@@ -683,6 +708,11 @@ def gaze_at(t_sim: float, plan: ScanPlan) -> Gaze:
     inputs, just one that ignores the clock."""
     if plan.fixed_look is not None:
         return plan.fixed_look
+    if plan.azimuth_sweep is not None:
+        gazes = plan.azimuth_sweep.gazes
+        assert plan.command_t_sim is not None
+        index = int(((t_sim - plan.command_t_sim) / FOCUS_DWELL_S) % len(gazes))
+        return gazes[index]
     legs: tuple[int, ...]
     if plan.commanded_sector is not None:
         legs = _SECTOR_LEGS[plan.commanded_sector]

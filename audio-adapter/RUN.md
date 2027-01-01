@@ -27,9 +27,9 @@ and that machine can be **either the Mac or the Windows box** (`AA-6`):
 Petrovich's voice is the Piper voice `en_GB-northern_english_male-medium` on
 both machines. The wingmen's radio readbacks use `en_US-ryan-medium`
 (`--wingman-voice`); download it next to Petrovich's (below), or their
-readbacks fail and are logged. With `--ptt dcs` the trigger's intercom stop
-talks to Petrovich and its radio stop to the wingmen. The server's own code is stdlib only; Piper is an external
-process in a venv of its own, so it never becomes a dependency of the adapter.
+readbacks fail and are logged. With `--ptt dcs`, the aircraft's intercom
+trigger talks to the crew and its radio trigger to the flight. The server
+uses the Python standard library and runs Piper in its own external process.
 
 For the design see `CLAUDE.md`; for milestone status see
 `ROADMAP/audio-adapter-roadmap.md`.
@@ -103,7 +103,7 @@ python3 -m venv .venv
   the stdlib `winsound` module.
 - **sox**, e.g. `E:\sox-14-4-2\sox.exe`. Put that path in
   `run-scripts/petrobrain.env` as `SOX_PATH`.
-- For `--ptt dcs` (the real Mi-24P intercom trigger), the **aircraft-layer
+- For `--ptt dcs`, the **aircraft-layer
   collector running on the same box** — capture reads `GET /ptt/state` from it.
   See `aircraft-layer/RUN.md`.
 
@@ -233,9 +233,12 @@ sox.
 
 | `--ptt` | talk control | use |
 |---|---|---|
-| `dcs` | the Mi-24P's own intercom trigger, read from the collector | **flying** |
+| `dcs` | the aircraft's intercom and radio triggers, read from the collector | **flying** |
 | `joystick` | a joystick button via `winmm` (`--joystick-device`, an id or `all`; `--joystick-button`) | Windows without DCS |
 | `key` (default) | SPACE starts, SPACE stops — a terminal gets no key-release event | dev, on the Mac |
+
+For the Gazelle, use the [DCS VOIP bindings](../aircraft-layer/RUN.md#gazelle-talk-controls)
+for the pilot and copilot seats.
 
 For `joystick`, find the numbers first:
 

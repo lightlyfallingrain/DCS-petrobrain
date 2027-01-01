@@ -19,14 +19,36 @@ when.speech("silence", {"silence", "be quiet", "shut up"}, "always", function()
   crew.silence()
 end)
 
+local MI_24P = { aircraft = { "Mi-24P" } }
+
 -- Equipment sequences speak when the switch actually moves.
 when.speech("observ_on", "<verb:observ|observe> on", "always", function()
+  if not param.observ_available() then
+    say(unable("NO_EQUIPMENT"))
+    return
+  end
+  if param.player_seat() ~= "pilot" then
+    say(unable("PILOT_SEAT"))
+    return
+  end
+  if indicator.read("ready_lamp") ~= true then
+    say(unable("GUIDANCE_NOT_READY"))
+    return
+  end
   crew.observ_on()
-end)
+end, MI_24P)
 
 when.speech("observ_off", "<verb:observ|observe> off", "always", function()
+  if not param.observ_available() then
+    say(unable("NO_EQUIPMENT"))
+    return
+  end
+  if param.player_seat() ~= "pilot" then
+    say(unable("PILOT_SEAT"))
+    return
+  end
   crew.observ_off()
-end)
+end, MI_24P)
 
 when.speech("weapons_armed", "weapons armed", "always", function()
   crew.weapons_armed()
@@ -39,5 +61,5 @@ end)
 -- The operator's Fire Shturm button; the handler answers either way.
 when.speech("launch", "launch", "always", function()
   local r = crew.launch()
-  for i = 1, r.count do say(r[tostring(i)]) end
+  say(r["1"])
 end)

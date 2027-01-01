@@ -450,10 +450,8 @@ class AircraftLayerClient:
         sample as a dict (see `aircraft-layer/src/schema/ptt.py`'s
         `PttSample.to_api_dict`, i.e. `{"t", "received_wall_clock_s",
         "raw", "intercom", "radio", "last_seat"}` -- `"intercom"` is
-        already gated by the SPU-8 switches, server-side), or `None` if
-        the trigger has not moved at all this collector process's
-        lifetime -- same "not an error" posture as `get_spu8_state_
-        latest`."""
+        already gated server-side), or `None` while the trigger feed is
+        unavailable."""
         result = self._get_json("/ptt/state")
         if result is None:
             return None
@@ -462,6 +460,18 @@ class AircraftLayerClient:
                 f"expected a JSON object or null from /ptt/state, got {type(result).__name__}"
             )
         return result
+
+    def get_simulated_flight_frequency_hz(self) -> int | None:
+        """Read the software flight channel on the radio worker."""
+        state = self._get_json("/radio/state")
+        transmit = state.get("transmit") if isinstance(state, dict) else None
+        if not isinstance(transmit, dict) or transmit.get("radio") not in (
+            "Mi-8MT simulated flight",
+            "SA342 simulated flight",
+        ):
+            return None
+        hz = transmit.get("frequency_hz")
+        return hz if type(hz) is int and hz > 0 else None
 
     def write_cockpit_switch(self, device: int, cmd: int, value: float) -> None:
         """`POST /command/cockpit_switch` -> writes any clickable cockpit

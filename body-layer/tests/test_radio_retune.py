@@ -14,6 +14,7 @@ from test_radio_replies import _session
 from test_wingbrain_lifecycle import FakeFeeds
 from test_wingbrain_radio import Radio, _manager, _rules
 
+from aircraft_client import AircraftLayerClient
 from belief.briefing import BriefingState
 from rules.engine import run_rule
 from rules.loader import DEFAULT_RULES_DIR
@@ -48,12 +49,16 @@ when.speech("wingman_radio_channel",
     "set radio channel <channel:quantity> <radio:radio_name>",
     "wingman", function() end)
 when.speech("backup_radio", "switch to backup", "wingman", function()
-    if wingman.set_radio_channel("R-863", 3).queued then say("Going to backup.") end
+    local result = radio.after_readback(function()
+        local preset = radio.channel_frequency("R-863", 3)
+        radio.set_frequency(preset.frequency_hz)
+    end)
+    if result.queued then say("Going to backup.") end
 end)
 """,
     )
     harness = Radio(rules, _manager(FakeFeeds(), "Two", "Three"))
-    replies, speech, _, _ = _session()
+    replies, speech, clock, _ = _session()
     old_hz, new_hz = 125_000_000, 126_000_000
     briefing = BriefingState(radio_presets_hz=(("R-863", 3, new_hz),))
     tuning = []
@@ -102,7 +107,11 @@ end)
     assert reply.claim()
     reply.done(sent)
     replies.poll()
-    assert tuning == ([] if sent is None else [(2, old_hz, new_hz)])
+    assert tuning == ([(2, old_hz, new_hz)] if sent is False else [])
+    clock.now = 1
+    replies.playback_ended(reply.correlation_id, clock.now)
+    replies.poll()
+    assert tuning == ([(2, old_hz, new_hz)] if sent is not None else [])
 
 
 @pytest.mark.parametrize("delay", [0, 2])
@@ -117,7 +126,11 @@ when.speech("backup_radio", "switch to backup", "wingman", function()
     trigger.fire("switch-radio", {delay})
 end)
 when.trigger("switch-radio", "wingman", function()
-    if wingman.set_radio_channel("R-863", 3).queued then
+    local result = radio.after_readback(function()
+        local preset = radio.channel_frequency("R-863", 3)
+        radio.set_frequency(preset.frequency_hz)
+    end)
+    if result.queued then
         local missing
         say(missing + 1)
     end
@@ -158,7 +171,7 @@ end)
     if delay:
         harness.rule_set.advance_delayed_triggers(100.0, harness.sandbox, None)
         harness.rule_set.advance_delayed_triggers(102.0, harness.sandbox, None)
-    assert presets == ([] if delay else [("R-863", 3)])
+    assert presets == []
     replies.poll()
     assert speech.queued == []
     assert tuning == []
@@ -172,8 +185,8 @@ def test_radio_actions_are_local_to_the_running_dispatch(
         """
 when.speech("flight_call", "flight call", "wingman", function() end)
 when.speech("cockpit_call", "cockpit call", "always", function()
-    say(tostring(wingman.set_radio_channel("R-863", 3).queued))
-    say(wingman.request_formation("wedge").reason or "formation requested")
+    say(tostring(radio.after_readback(function() end).queued))
+    say(wingman.set_formation("wedge", nil, "immediate").reason or "formation requested")
 end)
 """,
     )
@@ -361,7 +374,7 @@ def test_shipped_lua_looks_up_each_preset_after_its_own_playback(
         "expired",
     ],
 )
-def test_shipped_lua_ignores_invalid_playback_completions(failure: str) -> None:
+def test_shipped_lua_resolves_transmitted_readbacks(failure: str) -> None:
     harness = Radio(DEFAULT_RULES_DIR, _manager(FakeFeeds(), "Two"))
     replies, speech, clock, members = _session()
     lookups = []
@@ -410,7 +423,10 @@ def test_shipped_lua_ignores_invalid_playback_completions(failure: str) -> None:
         reply.correlation_id, clock.now, finished=failure != "interrupted"
     )
     replies.poll()
-    assert lookups == tuning == []
+    assert tuning == []
+    assert lookups == (
+        [("R-863", 3)] if failure in {"interrupted", "unqueued", "expired"} else []
+    )
 
 
 def test_after_readback_error_rolls_back_staged_retune(tmp_path: Path) -> None:
@@ -475,7 +491,7 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
     monkeypatch.syspath_prepend(
         str(Path(__file__).resolve().parents[2] / "radio" / "src")
     )
-    radio_type = import_module("flight_radio.service").Radio
+    radio_module = import_module("flight_radio.service")
     make_handler = import_module("flight_radio.__main__").make_handler
     old_hz, new_hz = 125_000_000, 126_000_000
     player_hz = old_hz
@@ -494,14 +510,16 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
             playback.append(correlation_id)
         return correlation_id is not None
 
-    radio = radio_type(lambda: player_hz, speak)
+    radio = radio_module.Radio(
+        lambda: radio_module.PlayerRadio(player_hz, player_hz), speak
+    )
     register = radio.register
 
-    def delayed_registration(host, members) -> None:
+    def delayed_registration(host, members, *, startup=None) -> None:
         if members.get("wingman-2") == new_hz and not release_registration.is_set():
             changing.set()
             release_registration.wait(2)
-        register(host, members)
+        register(host, members, startup=startup)
 
     radio.register = delayed_registration
 
@@ -639,13 +657,74 @@ def test_preset_ack_precedes_retune_and_check_in_is_explicit(monkeypatch) -> Non
             serving.join()
 
 
+@pytest.mark.parametrize(
+    "route_label", ["Mi-8MT simulated flight", "SA342 simulated flight"]
+)
+def test_simulated_flight_can_hear_check_in_and_send_a_reply(
+    monkeypatch, route_label
+) -> None:
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "radio" / "src")
+    )
+    radio_module = import_module("flight_radio.service")
+    http = import_module("flight_radio.__main__")
+    channel_hz = 1_000_000
+    transmit = {"radio": route_label, "frequency_hz": channel_hz}
+    state = {"transmit": transmit, "receive": {**transmit, "gain": 1.0}}
+    heard: list[tuple[str, int]] = []
+
+    def speak(text: str, frequency_hz: int, _correlation: str | None) -> bool:
+        heard.append((text, frequency_hz))
+        return True
+
+    radio = radio_module.Radio(lambda: http._cockpit_radio(state), speak)
+    with ThreadingHTTPServer(("127.0.0.1", 0), http.make_handler(radio)) as server:
+        serving = threading.Thread(target=server.serve_forever)
+        serving.start()
+        client = RadioClient(f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setattr(AircraftLayerClient, "_get_json", lambda self, path: state)
+        aircraft = AircraftLayerClient("http://127.0.0.1")
+        worker = RadioWorker(
+            client, read_simulated_frequency=aircraft.get_simulated_flight_frequency_hz
+        )
+        worker.open()
+        received = []
+
+        def tick() -> None:
+            received.extend(
+                worker.poll(
+                    1,
+                    (2,),
+                    initial_frequency_hz=None,
+                    mission_receipt=10.0,
+                    simulated_flight=True,
+                )
+            )
+
+        try:
+            _until(
+                tick,
+                lambda: client.registration_confirmed and worker.tuned(2, channel_hz),
+            )
+            assert worker.transmit("Flight, check in", RADIO_CHECK_IN, None, "flight")
+            _until(tick, lambda: bool(received))
+            assert received[0].recipients == frozenset({2})
+            assert worker.transmit("Two", RADIO_CHECK_IN, None, actor=2)
+            _until(tick, lambda: bool(heard))
+            assert heard == [("Two", channel_hz)]
+        finally:
+            worker.close()
+            server.shutdown()
+            serving.join()
+
+
 def test_say_again_repeats_latest_full_status_after_callsign_acknowledgements(
     monkeypatch,
 ) -> None:
     monkeypatch.syspath_prepend(
         str(Path(__file__).resolve().parents[2] / "radio" / "src")
     )
-    radio_type = import_module("flight_radio.service").Radio
+    radio_module = import_module("flight_radio.service")
     make_handler = import_module("flight_radio.__main__").make_handler
     hz = 125_000_000
     heard = []
@@ -656,7 +735,7 @@ def test_say_again_repeats_latest_full_status_after_callsign_acknowledgements(
             replies.playback_ended(correlation, monotonic())
         return correlation is not None
 
-    radio = radio_type(lambda: hz, speak)
+    radio = radio_module.Radio(lambda: radio_module.PlayerRadio(hz, hz), speak)
     with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(radio)) as server:
         serving = threading.Thread(target=server.serve_forever)
         serving.start()

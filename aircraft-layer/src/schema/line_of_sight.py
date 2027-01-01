@@ -131,12 +131,14 @@ class WingmanSightlines:
     clear: tuple[bool | None, ...]
     dcs_model_time_s: float
     received_wall_clock_s: float
+    fog_visibility_m: float | None = None
 
     @classmethod
     def from_wire(
         cls, raw: str, *, dcs_model_time_s: float, received_wall_clock_s: float
     ) -> WingmanSightlines | None:
-        request, separator, answers = raw.partition("|")
+        request, separator, suffix = raw.partition("|")
+        answers, _, fog = suffix.partition("|")
         if not (
             separator
             and 0 <= dcs_model_time_s < math.inf
@@ -151,11 +153,21 @@ class WingmanSightlines:
         request_id = int(request)
         if not 0 < request_id <= WINGMAN_RAY_MAX_ID:
             return None
+        fog_visibility = None
+        if 1 <= len(fog) <= 16:
+            try:
+                value = float(fog)
+            except ValueError:
+                pass
+            else:
+                if 0 <= value <= 2_000_000:
+                    fog_visibility = value
         return cls(
             request_id,
             tuple(None if token == "?" else token == "1" for token in answers),
             dcs_model_time_s,
             received_wall_clock_s,
+            fog_visibility,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -164,6 +176,11 @@ class WingmanSightlines:
             "clear": list(self.clear),
             "dcs_model_time_s": self.dcs_model_time_s,
             "received_wall_clock_s": self.received_wall_clock_s,
+            **(
+                {"fog_visibility_m": self.fog_visibility_m}
+                if self.fog_visibility_m is not None
+                else {}
+            ),
         }
 
 

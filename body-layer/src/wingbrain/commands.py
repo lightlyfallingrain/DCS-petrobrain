@@ -39,7 +39,17 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 if TYPE_CHECKING:
     from wingbrain.wingbrain import WingmanState
 
-Kind = Literal["fly", "fly_to", "hold", "hold_position", "rejoin", "attack", "follow"]
+Kind = Literal[
+    "fly",
+    "fly_to",
+    "hold",
+    "hold_position",
+    "rejoin",
+    "attack",
+    "follow",
+    "recover_to",
+    "rendezvous",
+]
 #: `set_target` and `engage` change what a wingbrain is after, not a goal
 #: directly: the wingbrain turns an engage into `attack` goals (WB-7).
 CommandKind = Literal[

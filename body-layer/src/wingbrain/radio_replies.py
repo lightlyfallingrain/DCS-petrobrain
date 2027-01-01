@@ -59,7 +59,6 @@ class _Exchange:
     queued_until: float
     check_in: bool = False
     readbacks: Mapping[int, tuple[str, ...]] | None = None
-    on_sent: Callable[[int], None] | None = None
     on_played: Callable[[int], None] | None = None
     after_readback: ReadbackContinuation | None = None
     player_revision: int = 0
@@ -105,8 +104,9 @@ class WingmanReplies:
         self._members: dict[int, object] = {}
         self._transmission: tuple[str, int] | None = None
         self._player_revision = 0
+        self._recipient_revisions: dict[int, int] = {}
         self._active: _Exchange | None = None
-        self._deferred_player: _Exchange | None = None
+        self._deferred_player: deque[_Exchange] = deque(maxlen=16)
         self._reports: deque[_Exchange] = deque(maxlen=16)
         self._delivery: _Delivery | None = None
 
@@ -119,7 +119,8 @@ class WingmanReplies:
                 self._transmission = None
                 self._player_revision += 1
                 self._active = None
-                self._deferred_player = None
+                self._deferred_player.clear()
+                self._recipient_revisions.clear()
                 self._reports.clear()
             self._mission = mission
             self._members = dict(members)
@@ -132,7 +133,6 @@ class WingmanReplies:
         *,
         check_in: bool = False,
         readbacks: Mapping[int, tuple[str, ...]] | None = None,
-        on_sent: Callable[[int], None] | None = None,
         after_readback: ReadbackContinuation | None = None,
     ) -> None:
         with self._lock:
@@ -147,6 +147,8 @@ class WingmanReplies:
                 return
             self._transmission = received
             self._player_revision += 1
+            for number in call.recipients:
+                self._recipient_revisions[number] = self._player_revision
             expected = (
                 (call.addressee,)
                 if type(call.addressee) is int
@@ -161,12 +163,14 @@ class WingmanReplies:
                 self._clock() + EXCHANGE_TIMEOUT_S,
                 check_in,
                 readbacks,
-                on_sent,
                 after_readback=after_readback,
                 player_revision=self._player_revision,
             )
-            if self._active is not None and self._active.on_played is not None:
-                self._deferred_player = exchange
+            if self._active is not None and (
+                self._active.on_played is not None
+                or self._active.accepted - call.recipients
+            ):
+                self._deferred_player.append(exchange)
             else:
                 self._begin(exchange, self._clock())
 
@@ -211,11 +215,11 @@ class WingmanReplies:
             if now < report.queued_until:
                 self._begin(report, now)
                 return True
-        exchange = self._deferred_player
-        self._deferred_player = None
-        if exchange is not None and now < exchange.queued_until:
-            self._begin(exchange, now)
-            return True
+        while self._deferred_player:
+            exchange = self._deferred_player.popleft()
+            if now < exchange.queued_until:
+                self._begin(exchange, now)
+                return True
         return False
 
     def playback_ended(
@@ -234,7 +238,7 @@ class WingmanReplies:
             now = self._clock()
             if self._delivery is not None and self._delivery.correlation_id in dropped:
                 self._delivery.result = (None, now)
-            sent, played = self._process_result()
+            played = self._process_result(now)
             waiting = self._delivery
             if waiting is not None and waiting.sending:
                 return
@@ -254,8 +258,6 @@ class WingmanReplies:
                 )
                 self._delivery = send
                 text = active.format_reply(reply)
-        if sent is not None and sent.exchange.on_sent is not None:
-            sent.exchange.on_sent(sent.reply.number)
         if played is not None:
             if played.exchange.on_played is not None:
                 played.exchange.on_played(played.reply.number)
@@ -273,7 +275,8 @@ class WingmanReplies:
         def current() -> bool:
             with self._lock:
                 return (
-                    self._player_revision == exchange.player_revision
+                    self._recipient_revisions.get(delivery.reply.number)
+                    == exchange.player_revision
                     and self._clock() < exchange.queued_until
                     and self._same_member(delivery)
                     and (
@@ -301,7 +304,13 @@ class WingmanReplies:
             member is not None
             and self._active is not None
             and member is self._active.members.get(number)
+            and self._current_order(self._active, number)
             and self._speech.ready(number)
+        )
+
+    def _current_order(self, exchange: _Exchange, number: int) -> bool:
+        return exchange.on_played is not None or (
+            self._recipient_revisions.get(number) == exchange.player_revision
         )
 
     def _queue(self, delivery: _Delivery, text: str) -> None:
@@ -311,6 +320,7 @@ class WingmanReplies:
                 if (
                     self._delivery is not delivery
                     or not self._same_member(delivery)
+                    or not self._current_order(delivery.exchange, delivery.reply.number)
                     or not self._scheduler.is_current(delivery.reply, self._clock())
                     or (
                         frequency_hz is not None
@@ -348,31 +358,26 @@ class WingmanReplies:
             self._scheduler.complete(delivery.reply, self._clock())
             self._delivery = None
 
-    def _process_result(self) -> tuple[_Delivery | None, _Delivery | None]:
+    def _process_result(self, now: float) -> _Delivery | None:
         delivery = self._delivery
         if delivery is None or delivery.result is None:
-            return None, None
+            return None
         playback_queued, completed_at = delivery.result
-        sent = None
         played = None
         if not delivery.result_seen:
             delivery.result_seen = True
             if playback_queued is not None:
                 self._scheduler.mark_transmitted(delivery.reply, at=completed_at)
-                if self._same_member(delivery):
-                    sent = delivery
+        terminal = delivery.playback_ended_at
         if playback_queued is not True:
-            self._scheduler.complete(delivery.reply, completed_at)
-            self._delivery = None
-        elif delivery.playback_ended_at is not None:
-            if (
-                delivery.finished
-                and self._same_member(delivery)
-                and self._scheduler.playback_in_time(
-                    delivery.reply, delivery.playback_ended_at
-                )
-            ):
+            terminal = completed_at
+        elif terminal is None and not self._scheduler.playback_in_time(
+            delivery.reply, now
+        ):
+            terminal = now
+        if terminal is not None:
+            if playback_queued is not None and self._same_member(delivery):
                 played = delivery
-            self._scheduler.complete(delivery.reply, delivery.playback_ended_at)
+            self._scheduler.complete(delivery.reply, terminal)
             self._delivery = None
-        return sent, played
+        return played

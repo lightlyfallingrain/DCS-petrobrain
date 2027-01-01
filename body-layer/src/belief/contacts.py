@@ -131,6 +131,7 @@ from perception.emitters import EmitterKind
 if TYPE_CHECKING:
     # `belief.iff` imports this module; the held map only names the type.
     from belief.iff import IffBelief
+from perception.gaze import ScanAzimuth, ScanBox
 from perception.geometry import (
     GeoPosition,
     body_relative_direction,
@@ -1308,6 +1309,10 @@ class ContactStore:
         sector: Sector | None = None,
         relative_sector: RelativeSector | None = None,
         relative_clock_hour: int | None = None,
+        *,
+        scan_goal: ScanAzimuth | ScanBox | None = None,
+        scan_callout: str = "",
+        scan_attitude: tuple[float, float, float] = (0.0, 0.0, 0.0),
     ) -> AttentionArea:
         """Register a new `AttentionArea`, minting its `id` the same way
         `_new_contact_id`/`_new_event_id` mint theirs. Returns the stored
@@ -1329,6 +1334,7 @@ class ContactStore:
                 ("sector", sector),
                 ("relative_sector", relative_sector),
                 ("relative_clock_hour", relative_clock_hour),
+                ("scan_goal", scan_goal),
             )
             if value is not None
         ]
@@ -1349,11 +1355,21 @@ class ContactStore:
             relative_sector=relative_sector,
             relative_clock_hour=relative_clock_hour,
         )
+        if scan_goal is not None:
+            area = project_relative_area(
+                replace(area, scan_goal=scan_goal, scan_callout=scan_callout),
+                center,
+                *scan_attitude,
+            )
         self._areas[area.id] = area
         return area
 
     def reproject_relative_areas(
-        self, ownship_position: GeoPosition, heading_true_deg: float
+        self,
+        ownship_position: GeoPosition,
+        heading_true_deg: float,
+        pitch_deg: float = 0.0,
+        bank_deg: float = 0.0,
     ) -> int:
         """Re-anchor every ownship-anchored area onto ownship's current
         pose, returning how many were updated (0 when none are registered,
@@ -1367,7 +1383,9 @@ class ContactStore:
         call with any mix of the two kinds."""
         updated = 0
         for area_id, area in self._areas.items():
-            projected = project_relative_area(area, ownship_position, heading_true_deg)
+            projected = project_relative_area(
+                area, ownship_position, heading_true_deg, pitch_deg, bank_deg
+            )
             if projected is not area:
                 self._areas[area_id] = projected
                 updated += 1

@@ -79,7 +79,7 @@ class PlayerFeeds(FakeFeeds):
 def _manager(feeds: FakeFeeds, *names: str) -> WingbrainManager:
     feeds.roster = _roster(1, *((name, "Mi-24P", False) for name in names))
     feeds.units = {name: (index + 10, 40.0) for index, name in enumerate(names)}
-    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus")
+    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus", visual_rejoin=False)
     manager.poll(1, 0.0)
     return manager
 
@@ -286,7 +286,7 @@ class TestSecondElement:
             (3, "rejoin"),
         }
 
-    def test_direct_four_order_releases_threes_paired_goal(
+    def test_direct_four_order_preserves_threes_paired_goal(
         self, flight: Radio, feeds: PlayerFeeds
     ) -> None:
         self._heading(flight)
@@ -303,10 +303,31 @@ class TestSecondElement:
         )
         _poll(flight.manager, now)
         assert {(message["number"], message["kind"]) for message in feeds.sent} == {
-            (3, "rejoin"),
+            (3, "fly"),
             (4, "fly"),
         }
         assert flight.said[-1] == "Four, Heading 9 0."
+
+    def test_direct_three_disengage_preserves_fours_follow_goal(
+        self, flight: Radio, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("wingbrain.manager.CONTROLLER", 1)
+        self._heading(flight)
+        now = _poll(flight.manager, WINGBRAIN_TICK_S)
+        four = flight.manager.wingbrains[-1]
+        follow = four.goal
+        assert follow is not None and follow.kind == "follow"
+        flight.radio.receive(
+            RadioCommand(
+                "Three, disengage",
+                "wingman_disengage",
+                None,
+                frozenset({3}),
+                addressee=3,
+            )
+        )
+        _poll(flight.manager, now)
+        assert four.goal is follow
 
     def test_flight_wide_order_replaces_both_without_old_goal_retry(
         self, flight: Radio, feeds: PlayerFeeds
@@ -408,8 +429,8 @@ when.speech("wingman_formation", "formation <formation:formation>", "wingman",
             tmp_path,
             """
 when.speech("gather", "gather", "wingman", function()
-    if wingman.request_formation("wedge").requested then say("Gathering.") end
-    if wingman.request_formation("column").requested then say("Forming column.") end
+    if wingman.set_formation("wedge", nil, "immediate").requested then say("Gathering.") end
+    if wingman.set_formation("column", nil, "immediate").requested then say("Forming column.") end
 end)
 """,
         )
@@ -509,7 +530,7 @@ class TestCoverMe:
     @pytest.mark.parametrize(
         ("addressee", "recipients", "expected_readbacks"),
         [
-            (2, {2}, ["Two, Requested cover from the flight."]),
+            (2, {2}, ["Two, Unable to send cover request."]),
             ("flight", {2, 3}, ["Two, Requested cover from the flight.", "Three."]),
             (2, set(), []),
             (4, {4}, []),
@@ -536,7 +557,7 @@ class TestCoverMe:
                 addressee=addressee,
             )
         )
-        assert requests == ([None] if expected_readbacks else [])
+        assert requests == ([None] if recipients == {2, 3} else [])
         assert shipped.said == expected_readbacks
         assert shipped.queued() == []
 
@@ -880,7 +901,7 @@ end)
     roster["members"][2]["unit_id"] = 912
     feeds.roster = roster
     feeds.units = {"Two": (12, 40.0), "Four": (14, 40.0), "Five": (15, 40.0)}
-    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus")
+    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus", visual_rejoin=False)
     mission_sequence = 1
     ctx = ActionContext(
         console=CrewConsole(store=ContactStore()),

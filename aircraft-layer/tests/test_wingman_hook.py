@@ -106,6 +106,7 @@ function unit(name, category, playerName, coalitionId)
     u.getPoint = function() return u.point end
     u.getPosition = function() return { x = u.ahead or { x = 1, z = 0 } } end
     u.getVelocity = function() return u.velocity or { x = 50, z = 0 } end
+    u.getLife = function() return 100 end
     u.inAir = function() return true end
     u.getDesc = function() return { category = category } end
     u.getCoalition = function() return coalitionId or 2 end
@@ -169,9 +170,15 @@ SCRIPT = {
         MissileCategory = { AAM = 1, OTHER = 6 },
     },
     env = { mission = { theatre = "Syria", weather = { qnh = 760, atmosphere_type = 0 } } },
-    trigger = { action = { outText = function(text, seconds)
-        print("TEXT " .. tostring(seconds) .. " " .. text)
-    end } },
+    trigger = { action = {
+        outText = function(text, seconds)
+            print("TEXT " .. tostring(seconds) .. " " .. text)
+        end,
+        signalFlare = function(p, color, _)
+            print(string.format("FLARE x=%s y=%s z=%s color=%s",
+                fmt(p.x), fmt(p.y), fmt(p.z), tostring(color)))
+        end,
+    } },
     pairs = pairs, ipairs = ipairs, math = math, tostring = tostring, pcall = pcall,
     error = error, table = table, string = string, type = type,
 }
@@ -720,6 +727,123 @@ def test_follow_releases_after_lease_expires() -> None:
     assert len(calls) == 2
     assert calls[0].startswith("Two setTask")
     assert calls[1] == "Two resetTask"
+
+
+def test_guarded_follow_uses_own_course_without_early_native_release() -> None:
+    calls = _calls(
+        _run("""
+        send({ kind = "follow", goal_id = 1, leader = 1, visual_required = true,
+            formation = "wedge", forward_m = -300, right_m = 300 })
+        frame(1)
+        UNITS.Lead.velocity = { x = 0, z = 0 }
+        frame(1)
+        UNITS.Two.point = { x = 2200, y = 500, z = 2000 }
+        frame(1)
+        UNITS.Lead.velocity = { x = 50, z = 0 }
+        frame(1)
+        frame(11)
+    """)
+    )
+    assert calls == [
+        "Two setTask Mission x=2395.40 z=2550.34 alt=500.00 BARO speed=38.55",
+        "Two setTask Mission x=2500.00 z=2000.00 alt=500.00 RADIO speed=50.00",
+        "Two setTask Mission x=3700.00 z=2000.00 alt=500.00 RADIO speed=50.00",
+        "Two setTask Mission x=3687.66 z=2192.02 alt=500.00 BARO speed=30.64",
+        "Two resetTask",
+    ]
+
+
+def test_recovery_continues_past_reported_point_under_lease() -> None:
+    calls = _calls(
+        _run("""
+        send({ kind = "recover_to", goal_id = 1, x = 3000, z = 2000,
+            speed_kmh = 180, altitude_m = 500, ref = "msl" })
+        frame(1)
+        UNITS.Two.point = { x = 4300, y = 500, z = 2000 }
+        frame(1)
+        frame(11)
+    """)
+    )
+    assert calls == [
+        "Two setTask Mission x=4500.00 z=2000.00 alt=500.00 BARO speed=50.00",
+        "Two setTask Mission x=5800.00 z=2000.00 alt=500.00 BARO speed=50.00",
+        "Two resetTask",
+    ]
+
+
+def test_rendezvous_installs_positive_speed_orbit_in_route() -> None:
+    calls = _calls(
+        _run("""
+        send({ kind = "rendezvous", goal_id = 1, x = 3000, z = 2000,
+            speed_kmh = 0, altitude_m = 500, ref = "msl" })
+        send({ kind = "rendezvous", goal_id = 2, number = 4, x = 3500, z = 2500,
+            speed_kmh = 0, altitude_m = 550, ref = "agl" })
+        frame(1)
+    """)
+    )
+    assert calls == [
+        "Two setTask Mission x=3000.00 z=2000.00 alt=500.00 BARO speed=11.11",
+        "Two waypointTask Orbit Circle x=3000.00 z=2000.00 alt=500.00 speed=11.11",
+        "Four setTask Mission x=3500.00 z=2500.00 alt=550.00 RADIO speed=55.56",
+        "Four waypointTask Orbit Circle x=3500.00 z=2500.00 alt=nil speed=55.56",
+    ]
+
+
+def test_signal_flare_targets_live_supported_leads_without_replacing_guidance() -> None:
+    lines = _run("""
+        UNITS.Two.getTypeName = function() return "Mi-8MT" end
+        UNITS.Two.point = { x = 3000, y = 600, z = 3200 }
+        UNITS.Four.getTypeName = function() return "A-10C" end
+        send({ kind = "fly", number = 2, goal_id = 7, heading_deg = 0,
+            speed_kmh = 180, altitude_m = 500, ref = "msl" })
+        send({ kind = "signal_flare", number = 2, goal_id = 7, color = "yellow" })
+        send({ kind = "signal_flare", number = 2, goal_id = 7, color = "red" })
+        send({ kind = "signal_flare", number = 1, goal_id = 7, color = "green" })
+        send({ kind = "signal_flare", number = 1, goal_id = 8, sequence = 2, color = "red" })
+        send({ kind = "signal_flare", number = 1, goal_id = 9, color = "blue" })
+        send({ kind = "signal_flare", number = 3, goal_id = 8, color = "white" })
+        send({ kind = "signal_flare", number = 4, goal_id = 8, color = "red" })
+        frame(1)
+        UNITS.Two.point = { x = 4200, y = 500, z = 3200 }
+        frame(1)
+        frame(11)
+    """)
+    assert [line for line in lines if line.startswith("FLARE")] == [
+        "FLARE x=3000.00 y=600.00 z=3200.00 color=3",
+        "FLARE x=1000.00 y=500.00 z=2000.00 color=0",
+    ]
+    assert _calls(lines) == [
+        "Two setTask Mission x=4500.00 z=3200.00 alt=500.00 BARO speed=50.00",
+        "Two setTask Mission x=5700.00 z=3200.00 alt=500.00 BARO speed=50.00",
+        "Two resetTask",
+    ]
+
+
+@pytest.mark.parametrize("aircraft", ["Mi-24V", "Mi-8MTV2", "Mi-8MTV-2"])
+def test_signal_flare_capable_ai_variants(aircraft: str) -> None:
+    result = _run(f"""
+        UNITS.Two.getTypeName = function() return "{aircraft}" end
+        send({{ kind = "signal_flare", number = 2, goal_id = 1, color = "yellow" }})
+        frame(1)
+    """)
+    assert len([line for line in result if line.startswith("FLARE")]) == 1
+
+
+def test_signal_flare_ambiguous_presentation_failure_does_not_repeat() -> None:
+    lines = _run("""
+        local show = SCRIPT.trigger.action.signalFlare
+        SCRIPT.trigger.action.signalFlare = function(...)
+            show(...)
+            error("simulator presentation result unavailable")
+        end
+        for _ = 1, 2 do
+            send({ kind = "signal_flare", number = 1, goal_id = 1, color = "white" })
+            frame(1)
+        end
+    """)
+    assert [line for line in lines if line.startswith("FLARE")] == [
+        "FLARE x=1000.00 y=500.00 z=2000.00 color=2",
+    ]
 
 
 def test_four_uses_threes_motion_even_when_player_motion_differs() -> None:

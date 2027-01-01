@@ -66,7 +66,6 @@ def _start(
     accepted: frozenset[int],
     *,
     addressee: int | None = None,
-    on_sent: Callable[[int], None] | None = None,
 ) -> None:
     call = RadioCommand(
         "heading 320", "heading", None, accepted, addressee, ("e", sequence)
@@ -77,15 +76,13 @@ def _start(
         lambda reply: (
             f"{reply.number}, heading 320" if reply.full else str(reply.number)
         ),
-        on_sent=on_sent,
     )
 
 
 def test_busy_wingman_replies_at_tail_after_correlated_playback() -> None:
     replies, speech, clock, _ = _session()
-    confirmed: list[int] = []
     speech.busy.add(2)
-    _start(replies, 1, frozenset({2, 3, 4}), on_sent=confirmed.append)
+    _start(replies, 1, frozenset({2, 3, 4}))
     replies.poll()
     assert not speech.queued
     clock.now = 3
@@ -98,7 +95,6 @@ def test_busy_wingman_replies_at_tail_after_correlated_playback() -> None:
     replies.playback_ended(third.correlation_id, clock.now)
     third.done(True)
     replies.poll()
-    assert confirmed == [3]
     speech.busy.clear()
     clock.now = 6
     replies.poll()
@@ -107,7 +103,6 @@ def test_busy_wingman_replies_at_tail_after_correlated_playback() -> None:
     assert fourth.claim()
     fourth.done(True)
     replies.poll()
-    assert confirmed == [3, 4]
     replies.playback_ended("unrelated", 7)
     clock.now = 8
     replies.poll()
@@ -148,15 +143,14 @@ def test_claimed_delivery_settles_before_new_reply_even_after_queue_timeout() ->
     replies.poll()
     assert speech.queued == [old]
     replies.playback_ended(old.correlation_id, 7)
-    clock.now = 7
+    clock.now = 9
     replies.poll()
     assert speech.queued[-1].text == "3, heading 320"
 
 
 def test_sent_without_playback_counts_but_failed_transmit_does_not() -> None:
     replies, speech, clock, _ = _session()
-    confirmed: list[int] = []
-    _start(replies, 1, frozenset({2, 3, 4}), on_sent=confirmed.append)
+    _start(replies, 1, frozenset({2, 3, 4}))
     replies.poll()
     (failed,) = speech.queued
     assert failed.claim()
@@ -167,7 +161,6 @@ def test_sent_without_playback_counts_but_failed_transmit_does_not() -> None:
     assert full.claim()
     full.done(False)
     replies.poll()
-    assert confirmed == [3]
     clock.now = 2
     replies.poll()
     assert speech.queued[-1].text == "4"

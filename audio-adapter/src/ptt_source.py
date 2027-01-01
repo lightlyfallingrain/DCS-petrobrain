@@ -450,6 +450,11 @@ class DcsPTT:
         self._monotonic = monotonic
         self._intercom_since: float | None = None
         self._radio_latched = False
+        self._legacy_down = False
+        self._gazelle_capture_id: str | None = None
+        self._gazelle_channel: str | None = None
+        self._gazelle_rearm = False
+        self._interrupted = False
 
     def _read(self) -> dict[str, object] | None:
         try:
@@ -468,8 +473,59 @@ class DcsPTT:
             )
         return payload
 
+    def _gazelle_down(self, payload: dict[str, object], capture_id: str) -> bool:
+        intercom = payload.get("intercom") is True
+        radio = payload.get("radio") is True
+        channel = ("radio" if radio else "ics") if intercom != radio else None
+        interrupted = self._legacy_down or (
+            self._gazelle_channel is not None
+            and (
+                capture_id != self._gazelle_capture_id
+                or (channel is not None and channel != self._gazelle_channel)
+                or (intercom and radio)
+            )
+        )
+        self._legacy_down = False
+        self._intercom_since = None
+        self._gazelle_capture_id = capture_id
+        if interrupted or (intercom and radio):
+            self._interrupted = True
+            self._gazelle_rearm = intercom or radio
+            self._gazelle_channel = None
+            self._radio_latched = False
+            return False
+        if channel is None:
+            self._gazelle_rearm = False
+            self._gazelle_channel = None
+            return False
+        if self._gazelle_rearm:
+            return False
+        self._gazelle_channel = channel
+        self._radio_latched = radio
+        return True
+
     def is_down(self) -> bool:
         payload = self._read()
+        if payload is not None and "capture_id" in payload:
+            capture_id = payload["capture_id"]
+            if not isinstance(capture_id, str) or not capture_id:
+                raise PTTError("Gazelle PTT has an invalid capture identifier")
+            return self._gazelle_down(payload, capture_id)
+
+        if self._gazelle_capture_id is not None:
+            interrupted = self._gazelle_channel is not None
+            self._gazelle_capture_id = None
+            self._gazelle_channel = None
+            self._gazelle_rearm = False
+            if interrupted:
+                self._interrupted = True
+                self._radio_latched = False
+                return False
+
+        self._legacy_down = self._legacy_pressed(payload)
+        return self._legacy_down
+
+    def _legacy_pressed(self, payload: dict[str, object] | None) -> bool:
         if payload is None:
             self._intercom_since = None
             return False
@@ -489,6 +545,27 @@ class DcsPTT:
         if self._intercom_since is None:
             self._intercom_since = now
         return (now - self._intercom_since) >= self._debounce_s
+
+    def take_interruption(self) -> bool:
+        """Consume an interrupted capture before treating it as a release."""
+        interrupted, self._interrupted = self._interrupted, False
+        return interrupted
+
+    def release_is_current(self) -> bool:
+        """Check the Gazelle recording's continuity without polling a new press."""
+        capture_id = self._gazelle_capture_id
+        if capture_id is None:
+            return True
+        try:
+            payload = self._read()
+        except PTTError:
+            return False
+        return (
+            payload is not None
+            and payload.get("capture_id") == capture_id
+            and payload.get("intercom") is False
+            and payload.get("radio") is False
+        )
 
     def take_channel(self) -> str:
         """`"radio"` once if the trigger reached the radio stop since the

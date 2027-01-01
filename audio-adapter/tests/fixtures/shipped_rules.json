@@ -847,6 +847,30 @@
   "channel": "radio"
  },
  {
+  "id": "wingman_rejoin_here",
+  "patterns": [
+   "rejoin here"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
+  "id": "wingman_rendezvous_mark",
+  "patterns": [
+   "rendezvous mark <index:quantity>"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
+  "id": "wingman_rendezvous_waypoint",
+  "patterns": [
+   "rendezvous waypoint <index:quantity>"
+  ],
+  "category": "wingman",
+  "channel": "radio"
+ },
+ {
   "id": "wingman_set_target",
   "patterns": [
    "set target <filters:target_filters>",

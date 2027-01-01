@@ -276,7 +276,7 @@ def test_native_lua_preset_sends_only_latest_request_on_poll(
         """
         wingman.set_formation("wedge")
         say(wingman.get_formation().shape)
-        wingman.set_formation("echelon left")
+        wingman.set_formation("echelon left", nil, "queued")
         say(wingman.get_formation().shape)
         wingman.set_formation("echelon right")
         say(wingman.get_formation().shape)
@@ -502,7 +502,7 @@ def test_lua_flight_lead_identity_cycle_and_recipient_scope(
         row["unit_id"] = 100 + row["number"]
     feeds.roster = roster
     feeds.units = {"Two": (12, 40.0), "Four": (14, 40.0)}
-    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus")
+    manager = WingbrainManager(feeds, theatre=lambda: "Caucasus", visual_rejoin=False)
     now = _poll(manager, 0, ticks=2)
     assert _lua_do(
         tmp_path,

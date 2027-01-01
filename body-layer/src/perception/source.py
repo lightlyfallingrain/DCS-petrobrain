@@ -348,6 +348,8 @@ class Observation:
     #: (flat model) and for construction sites that do not set it. The one fact that lets belief place a
     #: ground unit at its own height instead of the observer's.
     surface_alt_m: float | None = None
+    #: A visual channel's noisy altitude estimate in metres MSL, when measured.
+    estimated_altitude_m: float | None = None
 
 
 @runtime_checkable

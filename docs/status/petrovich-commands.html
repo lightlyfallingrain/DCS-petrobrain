@@ -40,7 +40,7 @@ footer{color:var(--muted);font-size:.8rem}
 <div class="wrap">
 <header>
   <h1>Petrovich Command Map</h1>
-  <p>Every deterministic voice command on <code>main</code>, updated 2026-12-30. Read left to right and say the words on each node in order. Dashed arrows show optional words.</p>
+  <p>Every deterministic voice command on <code>main</code>, updated 2027-01-01. Read left to right and say the words on each node in order. Dashed arrows show optional words.</p>
   <p><b>Half-heard is not "say again" any more.</b> A short command with one word mis-heard, or one that only <i>sounds</i> like a command, is acted on — “break right” is break turn right, “and develop a clock” is scan twelve o'clock — and his readback tells you which he picked; correct him if it is wrong. Numbers are never guessed (“fly heading seven zero” → “Say again heading.”). If two different commands fit equally he asks “Scan or report?”; “have controls” with no I/you is just “Say again?”. Watch, follow, target, group, step and engage are no longer matched loosely: half-heard, the brain picks the command and his readback says which (up to 1.5 s; with the brain off, “Say again”).</p>
   <p>A half-heard command still needs its first word to sound right: “candle task” cancels the task, “be careful” does nothing. Every command's wording now comes from the rule files: reword a command in <code>body-layer/config/rules/</code>, restart, and he hears and matches the new wording; the old one stops working.</p>
 </header>
@@ -85,7 +85,7 @@ flowchart LR
 <div class="grid2">
 <section>
   <h2><span class="n">3</span> Search</h2>
-  <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock and bearing are relative to the nose and to north respectively. “Look” is no longer a scan word — see card 7. <b>Line scans</b>: between two waypoints or marks, from here to one, or along the route leg into a waypoint; contacts in the corridor are reported as found.</p>
+  <p class="note">Points Petrovich's search; every optic works the commanded area — eyes, binoculars, and the 9K113 when OBSERV is on, its gyros have aligned and it can reach (otherwise it is not used). Clock sectors turn with the nose. A numeric bearing scans 30° centered on that true bearing as the aircraft turns. “Look” is no longer a scan word — see card 7. <b>Line scans</b>: between two waypoints or marks, from here to one, or along the route leg into a waypoint; contacts in the corridor are reported as found.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   SB(["scan boresight"]) --> HUD["Search the HUD field as the nose moves"]
@@ -177,7 +177,7 @@ flowchart LR
 <div class="grid2">
 <section>
   <h2><span class="n">7</span> 9K113 sight &amp; weapons</h2>
-  <p class="note">After takeoff Petrovich powers the guidance unit up by himself and says “Guidance unit ready”. Observ on before that gets “Unable, guidance unit not ready.” <b>Look</b> asks for the 9K113 explicitly: left/right/ahead keeps scanning that sector; an o'clock (30°) or compass point (45°) gets two near-to-far sweeps, then “&lt;where&gt; clear”. With observ off he asks “Need observ, confirm” — yes / confirm / observ on, or no. Refused during an attack run.</p>
+  <p class="note">Observ on and off are available in the Mi-24P when Petrovich is in the operator seat. After takeoff Petrovich powers the guidance unit up by himself and says “Guidance unit ready”. Observ on before that gets “Unable, guidance unit not ready.” <b>Look</b> asks for the 9K113 explicitly: left/right/ahead keeps scanning that sector; an o'clock (30°) or compass point (45°) gets two near-to-far sweeps, then “&lt;where&gt; clear”. With observ off he asks “Need observ, confirm” — yes / confirm / observ on, or no. Refused during an attack run.</p>
   <div class="g"><pre class="mermaid">
 flowchart LR
   AUTO["after takeoff (automatic)"] --> RDY["“Guidance unit ready”"]
@@ -282,10 +282,12 @@ flowchart LR
   G -.-> W
   W --> V["guns · rockets · missiles"]
   E --> C["attack selected contact"]
-  HP(["hold position ⟵ new"]) -.-> HPO["circle"]
+  HP(["hold position"]) -.-> HPO["circle"]
   HP --> HC["circle at current position"]
   HPO --> HC
   RJ(["rejoin [formation]"]) --> RF["return to formation"]
+  RZ(["rendezvous ⟵ new"]) --> RP{{"mark or waypoint number"}} --> RO["fly to the point and orbit"]
+  RH(["rejoin here ⟵ new"]) --> RC["search near your reported position"]
   X(["abort · disengage · stop attack"]) --> J["rejoin and keep target"]
   WS(["status"]) --> SR["remaining weapons, total fuel, overall damage"]
   BK(["copy · roger"]) -.-> BF(["bingo fuel"])
@@ -342,6 +344,9 @@ flowchart LR
   "rule:wingman_engage": 11,
   "rule:wingman_hold_position": 11,
   "rule:wingman_rejoin": 11,
+  "rule:wingman_rejoin_here": 11,
+  "rule:wingman_rendezvous_mark": 11,
+  "rule:wingman_rendezvous_waypoint": 11,
   "rule:wingman_disengage": 11,
   "rule:set_mark_snail": 8,
   "rule:turn_heading_relative": 9,
@@ -409,7 +414,7 @@ flowchart LR
   "rule:cancel_scan": 3,
   "rule:cancel_watch": 4
  },
- "rules_sha256": "c4c4f4f5259826af7941c8ac42aef08e098ea72df7e084ac929aa11a8fa1df55"
+ "rules_sha256": "07e36c3d5dad46e45abdaabc907e244e3b12377153b9c03b740fc5167a47597f"
 }
 </script>
 </div>

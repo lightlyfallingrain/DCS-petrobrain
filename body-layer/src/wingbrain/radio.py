@@ -41,6 +41,7 @@ from wingbrain.radio_client import (
     RadioContactCall,
     RadioMarkCall,
     RadioReception,
+    RadioRecoveryCall,
     member_id,
 )
 from wingbrain.radio_replies import (
@@ -257,7 +258,6 @@ class WingmanSpeech:
 class _RuleRadioReply:
     # Radio actions can speak without superseding a pending flight order.
     recipients: set[int] = field(default_factory=set)
-    on_sent: Callable[[int], None] | None = None
     after_readback: ReadbackContinuation | None = None
 
 
@@ -284,6 +284,12 @@ class WingmanRadio:
         request_cover_me: Callable[[], None] | None = None,
         receive_mark: Callable[[RadioMarkCall], None] | None = None,
         wingman_type: Callable[[int], str | None] = lambda _: None,
+        typed_command: Callable[
+            [dict[str, object], frozenset[int], bool | None], dict[str, object]
+        ]
+        | None = None,
+        scope_guard: Callable[[frozenset[int] | None, int | None], Callable[[], bool]]
+        | None = None,
     ) -> None:
         self._rule_set = rule_set
         self._sandbox = sandbox
@@ -301,8 +307,12 @@ class WingmanRadio:
         self._request_cover_me = request_cover_me
         self._receive_mark = receive_mark
         self._wingman_type = wingman_type
+        self._typed_command = typed_command
+        self._scope_guard = scope_guard
 
     def receive(self, call: RadioReception) -> bool:
+        if isinstance(call, RadioRecoveryCall):
+            return False  # Dispatched with checked recovery authority on the crew poll.
         if isinstance(call, RadioMarkCall):
             if self._receive_mark is not None:
                 self._receive_mark(call)
@@ -310,6 +320,15 @@ class WingmanRadio:
         if isinstance(call, RadioContactCall):
             if self._contacts is not None:
                 self._contacts.receive(call)
+            return False
+        if call.typed_order is not None:
+            if self._typed_command is not None:
+                four_heard = call.four_heard if call.addressee == 3 else None
+                result = self._typed_command(
+                    call.typed_order, call.recipients, four_heard
+                )
+                if self._contacts is not None and result.get("ok"):
+                    self._contacts.supersede(call.recipients)
             return False
         return self.command(
             call.speech,
@@ -411,11 +430,7 @@ class WingmanRadio:
         finally:
             numbers = self._scope.end()
         if outcome.error or (
-            outcome.trigger_error
-            and (
-                radio_reply.on_sent is not None
-                or radio_reply.after_readback is not None
-            )
+            outcome.trigger_error and radio_reply.after_readback is not None
         ):
             self._respond([], [], received)
             return True
@@ -429,7 +444,6 @@ class WingmanRadio:
             sorted(replies),
             outcome.lines,
             received,
-            on_sent=radio_reply.on_sent,
             after_readback=radio_reply.after_readback,
         )
         return False
@@ -446,10 +460,8 @@ class WingmanRadio:
             return
 
         line = "Unable to send cover request."
-        if self._request_cover_me is not None:
+        if self._request_cover_me is not None and addressed == flight:
             try:
-                # The stock shortcut addresses the flight even when this
-                # transmission reached only one wingman.
                 self._request_cover_me()
             except AircraftLayerError as exc:
                 logger.warning("cover request not sent: %s", exc)
@@ -539,32 +551,6 @@ class WingmanRadio:
                 return "FORMATION_UNAVAILABLE"
             return None
 
-        def set_radio_channel(radio: str, channel: int) -> bool:
-            origin = call.frequency_hz
-            retune = self._retune
-            if (
-                not call.recipients
-                or radio not in ("R-863", "R-828")
-                or origin is None
-                or self._replies is None
-                or self._preset_frequency is None
-                or retune is None
-                or reply.on_sent is not None
-                or reply.after_readback is not None
-            ):
-                return False
-            destination = self._preset_frequency(radio, channel)
-            if destination is None:
-                return False
-
-            def on_sent(number: int) -> None:
-                if number in call.recipients:
-                    retune(number, origin, destination)
-
-            reply.recipients.update(call.recipients)
-            reply.on_sent = on_sent
-            return True
-
         def after_readback(handler: Callable[[int, str | None], None]) -> bool:
             origin = call.frequency_hz
             retune = self._retune
@@ -574,7 +560,6 @@ class WingmanRadio:
                 or self._replies is None
                 or retune is None
                 or reply.after_readback is not None
-                or reply.on_sent is not None
             ):
                 return False
 
@@ -620,7 +605,6 @@ class WingmanRadio:
             return True
 
         return RadioRuleActions(
-            set_channel=set_radio_channel,
             request_formation=request_formation,
             addressee=call.addressee,
             recipients=call.recipients,
@@ -635,7 +619,6 @@ class WingmanRadio:
         received: RadioCommand | None,
         *,
         check_in: bool = False,
-        on_sent: Callable[[int], None] | None = None,
         after_readback: ReadbackContinuation | None = None,
     ) -> None:
         if self._replies is not None and received is not None:
@@ -644,7 +627,6 @@ class WingmanRadio:
                 frozenset(numbers),
                 lambda reply: readback([reply.number], lines if reply.full else [])[0],
                 check_in=check_in,
-                on_sent=on_sent,
                 after_readback=after_readback,
             )
             return
@@ -657,8 +639,15 @@ class WingmanRadio:
         lost = self._scope.lost
         recipients = self._scope.recipients
         four_heard = self._scope.four_heard_element_order
+        current = (
+            self._scope_guard(recipients, number if not lost else None)
+            if self._scope_guard is not None
+            else None
+        )
 
         def deliver(run: Callable[[], TriggerOutcome]) -> TriggerOutcome:
+            if current is not None and not current():
+                return TriggerOutcome([], False)
             self._scope.begin(
                 number,
                 lost=lost,

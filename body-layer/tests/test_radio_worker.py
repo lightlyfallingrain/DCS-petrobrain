@@ -12,7 +12,14 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from wingbrain.radio_client import RADIO_CHECK_IN, RadioClient, RadioCommand
+from aircraft_client import AircraftLayerClient
+from perception.radio_report import TargetReport
+from wingbrain.radio_client import (
+    RADIO_CHECK_IN,
+    RadioClient,
+    RadioCommand,
+    RadioContactCall,
+)
 from wingbrain.radio_worker import RadioWorker
 
 
@@ -26,6 +33,10 @@ class _Service:
     receive_started: Event = field(default_factory=Event)
     release_receive: Event = field(default_factory=Event)
     removed: Event = field(default_factory=Event)
+    channel_started: Event = field(default_factory=Event)
+    release_channel: Event = field(default_factory=Event)
+    channel_reads: int = 0
+    channel_hz: int | None = None
     registered: int = 0
     frequencies: dict[str, int] = field(default_factory=dict)
     audience: tuple[str, ...] = ("wingman-2", "wingman-3")
@@ -80,6 +91,22 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
             self._reply({"ok": True})
 
         def do_GET(self) -> None:
+            if self.path == "/radio/state":
+                hz = state.channel_hz
+                state.channel_reads += 1
+                state.channel_started.set()
+                state.release_channel.wait(2)
+                self._reply(
+                    {
+                        "transmit": {
+                            "radio": "Mi-8MT simulated flight",
+                            "frequency_hz": hz,
+                        }
+                        if hz is not None
+                        else None
+                    }
+                )
+                return
             if state.stall_receive.is_set():
                 state.receive_started.set()
                 state.release_receive.wait(2)
@@ -96,7 +123,12 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server_thread = Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
-        worker = RadioWorker(RadioClient(f"http://127.0.0.1:{server.server_port}"))
+        base_url = f"http://127.0.0.1:{server.server_port}"
+        aircraft = AircraftLayerClient(base_url)
+        worker = RadioWorker(
+            RadioClient(base_url),
+            read_simulated_frequency=aircraft.get_simulated_flight_frequency_hz,
+        )
         worker.open()
         try:
             yield worker, state
@@ -104,6 +136,7 @@ def service() -> Iterator[tuple[RadioWorker, _Service]]:
             state.release_register.set()
             state.release_send.set()
             state.release_receive.set()
+            state.release_channel.set()
             worker.close()
             server.shutdown()
             server_thread.join(2)
@@ -119,6 +152,46 @@ def _receive(
         received.extend(worker.poll(mission, numbers, initial_frequency_hz=125_000_000))
         sleep(0.01)
     return received
+
+
+def test_mi8_discovers_channel_asynchronously_and_rejects_old_mission_response(
+    service: tuple[RadioWorker, _Service],
+) -> None:
+    worker, state = service
+    state.release_register.set()
+    state.channel_hz = 1_000_000
+
+    def tick(receipt: float) -> None:
+        worker.poll(
+            1,
+            (2,),
+            initial_frequency_hz=None,
+            mission_receipt=receipt,
+            simulated_flight=True,
+        )
+
+    tick(10)
+    assert state.channel_started.wait(1)
+    state.channel_hz = None
+    tick(20)
+    state.release_channel.set()
+    deadline = monotonic() + 2
+    while state.channel_reads < 2:
+        assert monotonic() < deadline
+        tick(20)
+        sleep(0.01)
+    assert not worker.tuned(2, 1_000_000)
+
+    state.channel_hz = 1_000_000
+    deadline = monotonic() + 2
+    while state.frequencies != {"wingman-2": 1_000_000}:
+        assert monotonic() < deadline
+        tick(20)
+        sleep(0.01)
+    reads = state.channel_reads
+    tick(20)
+    assert worker.tuned(2, 1_000_000)
+    assert state.channel_reads == reads
 
 
 def test_delayed_preset_joins_flight_without_replaying_earlier_calls(
@@ -360,3 +433,119 @@ def test_three_retains_fours_delivery_and_current_radio_eligibility(
     assert len(calls) == 1
     assert calls[0].recipients == frozenset({3})
     assert calls[0].four_heard is eligible
+
+
+@pytest.mark.parametrize("sender", ["player", "petrovich", "wingman-2"])
+def test_new_command_paths_require_matching_one_use_receipt(
+    monkeypatch: pytest.MonkeyPatch, sender: str
+) -> None:
+    client = RadioClient("http://radio.invalid")
+    frequency = 125_000_000
+    members = ((2, frequency), (3, frequency))
+    mission_receipt = 10.0
+    epoch = "current"
+    seq = 0
+    rows: list[dict[str, object]] = []
+    data: dict[str, object] = (
+        {"kind": "wingman_command", "order": {"kind": "fly", "heading_deg": 110}}
+        if sender == "player"
+        else {"command": "wingman_heading", "slots": {"heading_deg": 110}}
+    )
+
+    def request(method: str, _path: str, _payload=None, **_kwargs):
+        if method == "PUT":
+            return {"ok": True}
+        if method == "GET":
+            return {"epoch": epoch, "seq": seq, "transmissions": rows}
+        assert method == "POST"
+        return {
+            "epoch": epoch,
+            "seq": seq,
+            "frequency_hz": frequency,
+            "playback_queued": False,
+        }
+
+    def poll():
+        return client.poll(1, members, mission_receipt=mission_receipt)
+
+    def returned(**changes: object) -> dict[str, object]:
+        return {
+            "seq": seq,
+            "from": sender,
+            "sender_host": client._host,
+            "speech": "Fly course",
+            "data": data,
+            "frequency_hz": frequency,
+            "recipients": ["wingman-3"],
+            **changes,
+        }
+
+    monkeypatch.setattr(client, "_request", request)
+    assert poll() == []
+    seq = 1
+    rows = [returned()]
+    assert poll() == []
+
+    seq = 2
+    assert client.send(sender, "Fly course", data, record_command=True) is not None
+    wrong_payload = (
+        {"kind": "wingman_command", "order": {"kind": "fly", "heading_deg": 111}}
+        if sender == "player"
+        else {"command": "wingman_heading", "slots": {"heading_deg": 111}}
+    )
+    correct = returned()
+    rows = [
+        returned(data=wrong_payload),
+        returned(frequency_hz=frequency + 1),
+        correct,
+        correct,
+    ]
+    [call] = poll()
+    assert isinstance(call, RadioCommand)
+    assert call.sender == sender
+    assert call.recipients == {3}
+    assert poll() == []
+
+    seq = 3
+    assert client.send(sender, "Fly course", data, record_command=True) is not None
+    rows = [returned()]
+    mission_receipt = 11.0
+    assert poll() == []
+    assert poll() == []
+
+    seq = 4
+    assert client.send(sender, "Fly course", data, record_command=True) is not None
+    rows = [returned()]
+    epoch = "next"
+    assert poll() == []
+
+
+def test_only_petrovich_may_send_existing_structured_contact_reports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = RadioClient("http://radio.invalid")
+    frequency = 125_000_000
+    members = ((2, frequency), (3, frequency))
+    rows: list[dict[str, object]] = []
+
+    def request(method: str, _path: str, _payload=None, **_kwargs):
+        if method == "PUT":
+            return {"ok": True}
+        return {"epoch": "current", "seq": len(rows), "transmissions": rows}
+
+    monkeypatch.setattr(client, "_request", request)
+    assert client.poll(1, members) == []
+    report = TargetReport("01" * 16, 50.0, 60.0, 0.0, 50.0, 2.0, "OP_ARMORED", 2, True)
+    row = {
+        "sender_host": client._host,
+        "speech": "Target report",
+        "data": report.wire(),
+        "frequency_hz": frequency,
+        "recipients": ["wingman-3"],
+    }
+    rows.append({**row, "from": "wingman-2", "seq": 1})
+    assert client.poll(1, members) == []
+    rows.append({**row, "from": "petrovich", "seq": 2})
+    [call] = client.poll(1, members)
+    assert isinstance(call, RadioContactCall)
+    assert call.report == report

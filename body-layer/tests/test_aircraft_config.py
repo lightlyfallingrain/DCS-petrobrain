@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from shipped_rules import install_rules
 
 from aircraft_client import AircraftLayerClient
 from belief import flight_control
@@ -295,8 +296,6 @@ class TestEquipmentRefusals:
     def test_9k113_commands_refused_without_the_9k113(self) -> None:
         console = _console(frozenset())
         refused = {"ok": False, "reason": "NO_EQUIPMENT"}
-        assert console._handle_observ_on() == refused
-        assert console._handle_observ_off() == refused
         assert console._handle_weapons_armed() == refused
         assert console._handle_weapons_safe() == refused
         assert console._handle_launch() == [_BARE_UNABLE]
@@ -310,12 +309,17 @@ class TestEquipmentRefusals:
         assert console.weapon_safety_transition is None
         assert console.observ_transition is None
 
-    def test_mi_24p_reaches_the_seat_check_as_before(self) -> None:
-        console = _console(EQUIPMENT_FLAGS)
-        assert console._handle_observ_on()["reason"] in {
-            "PILOT_SEAT",
-            "GUIDANCE_NOT_READY",
-        }
+    @pytest.mark.parametrize("token", ["observ_on", "observ_off"])
+    @pytest.mark.parametrize("aircraft_type", [None, "Mi-8MT"])
+    def test_observ_commands_require_mi_24p(
+        self, token: str, aircraft_type: str | None
+    ) -> None:
+        console = CrewConsole(store=ContactStore())
+        console.sight_ready = True
+        install_rules(console, aircraft_type=aircraft_type)
+
+        assert console.handle_command(token, now_sim=0.0) == [_BARE_UNABLE]
+        assert console.observ_transition is None
 
     def test_not_latched_is_not_refused_for_equipment(self) -> None:
         console = _console(None)

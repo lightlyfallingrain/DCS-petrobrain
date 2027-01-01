@@ -66,10 +66,18 @@ from typing import Final, Literal
 from perception.gaze import (
     _RELATIVE_SECTOR_WEDGE_DEG,
     FOCUS_CONE_HALF_WIDTH_DEG,
+    ScanAzimuth,
+    ScanBox,
     _gaze_for_clock_hour,
 )
 from perception.gaze import RelativeSector as RelativeSector  # noqa: PLC0414
-from perception.geometry import GeoPosition, angular_delta_deg, bearing_deg, range_m
+from perception.geometry import (
+    GeoPosition,
+    angular_delta_deg,
+    bearing_deg,
+    body_relative_direction,
+    range_m,
+)
 
 #: The closed four-state set -- see module docstring for why there is no
 #: `"track"`. Ranked strictly `ignore < normal < watch < priority`;
@@ -171,6 +179,9 @@ class AttentionArea:
     #: `center`/`wedge_deg` hold its last projection, same staleness
     #: caveat as `relative_sector`.
     relative_clock_hour: int | None = None
+    scan_goal: ScanAzimuth | ScanBox | None = None
+    scan_callout: str = ""
+    scan_attitude: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 def area_wedge_deg(area: AttentionArea) -> tuple[float, float] | None:
@@ -196,21 +207,34 @@ def project_relative_area(
     area: AttentionArea,
     ownship_position: GeoPosition,
     heading_true_deg: float,
+    pitch_deg: float = 0.0,
+    bank_deg: float = 0.0,
 ) -> AttentionArea:
-    """Re-anchor an ownship-relative `area` onto ownship's current pose,
-    returning a new frozen `AttentionArea` whose `center` is
-    `ownship_position` and whose `wedge_deg` is `area.relative_sector` (or
-    `area.relative_clock_hour`) rotated by `heading_true_deg` into
-    absolute bearings.
+    """Re-anchor a scan area to the current observer pose.
 
-    Returns `area` unchanged when neither `relative_sector` nor
-    `relative_clock_hour` is set -- a fixed patch of ground is never
-    re-anchored (module docstring). Callers may apply this to every area
-    indiscriminately.
-
-    This is the single function that makes a relative area track ownship;
-    the tracking lives here and on `body.py`'s tick rather than inside
-    `area_contains` so that predicate stays pure (module docstring)."""
+    World sweeps move with the observer but keep their compass limits.
+    Aircraft-relative goals rotate with the aircraft. Fixed ground areas
+    have no moving frame and retain their original location.
+    """
+    goal = area.scan_goal
+    if isinstance(goal, ScanAzimuth) and goal.world_relative:
+        return replace(
+            area,
+            center=ownship_position,
+            wedge_deg=(goal.center_deg, goal.half_width_deg),
+        )
+    if goal is not None:
+        center, half_width = (
+            goal.azimuth
+            if isinstance(goal, ScanBox)
+            else (goal.center_deg, goal.half_width_deg)
+        )
+        return replace(
+            area,
+            center=ownship_position,
+            wedge_deg=((heading_true_deg + center) % 360.0, half_width),
+            scan_attitude=(heading_true_deg, pitch_deg, bank_deg),
+        )
     if area.relative_sector is not None:
         relative_center, half_width = _RELATIVE_SECTOR_WEDGE_DEG[area.relative_sector]
     elif area.relative_clock_hour is not None:
@@ -247,6 +271,29 @@ def area_contains(area: AttentionArea, position: GeoPosition) -> bool:
     creation," which nothing here should ever ask for."""
     if area.radius_m is not None and range_m(area.center, position) > area.radius_m:
         return False
+    goal = area.scan_goal
+    if (
+        isinstance(goal, ScanBox)
+        or isinstance(goal, ScanAzimuth)
+        and not goal.world_relative
+    ):
+        heading, pitch, bank = area.scan_attitude
+        direction = body_relative_direction(
+            area.center,
+            position,
+            heading_true_deg=heading,
+            pitch_deg=pitch,
+            bank_deg=bank,
+        )
+        if isinstance(goal, ScanBox):
+            return (
+                goal.left_deg <= direction.azimuth_deg <= goal.right_deg
+                and goal.down_deg <= direction.elevation_deg <= goal.up_deg
+            )
+        return (
+            angular_delta_deg(direction.azimuth_deg, goal.center_deg)
+            <= goal.half_width_deg
+        )
     wedge = area_wedge_deg(area)
     if wedge is None:
         return True

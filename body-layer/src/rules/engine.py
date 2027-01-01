@@ -59,6 +59,7 @@ from rules.loader import (
 )
 from rules.sandbox import RuleBudgetExceeded, RuleRuntimeError, RuleSandbox
 from rules.sandbox import RuleUnable as RuleUnable  # noqa: PLC0414
+from wingbrain.recovery_message import COCKPIT_RECOVERY_TRIGGER
 from wingbrain.triggers import WINGMAN_TRIGGER_NAMES
 
 logger = logging.getLogger(__name__)
@@ -157,7 +158,7 @@ FIRING_EVENTS_TRIGGER: Final = "firing-events"
 TRIGGER_NAMES: Final[frozenset[str]] = (
     frozenset(t.value for t in EffectorTrigger)
     | WINGMAN_TRIGGER_NAMES
-    | {FIRING_EVENTS_TRIGGER}
+    | {FIRING_EVENTS_TRIGGER, COCKPIT_RECOVERY_TRIGGER}
 )
 
 
@@ -539,6 +540,11 @@ def _make_action_wrapper(
                     reject(f"{param.name} must be a string, got {value!r}")
                 args[param.name] = value
                 continue
+            if param.kind == "bool":
+                if not isinstance(value, bool):
+                    reject(f"{param.name} must be a boolean")
+                args[param.name] = value
+                continue
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 reject(f"{param.name} must be a number, got {value!r}")
             if param.kind == "real":
@@ -848,8 +854,8 @@ def _digits_readback(n: object) -> str:
 #: `{index, coord, altitude, label, anchor}`; `mark.count()` -> a number.
 #: Likewise rewraps `waypoint.get` -> `nil` or `{index, coord, altitude,
 #: label, planned_altitude_m, planned_altitude_ref, speed_mps, tot,
-#: notes, action}` and `waypoint.count` -> a number (`waypoint.fly_to`
-#: is unwrapped). `flight.fly_to` accepts a coordinate and forwards the
+#: notes, action}` and `waypoint.count` -> a number. `flight.fly_to` accepts
+#: a coordinate and forwards the
 #: horizontal position and optional arrival label to its action wrapper.
 #: Runs in the trusted runtime (`RuleSandbox.trusted_function`) because it
 #: needs `setmetatable`, which rule files do not get.
@@ -871,8 +877,8 @@ function(conv, mark, waypoint, flight)
     return r.lat, r.lon
   end
   function Coord:mgrs() return conv.mgrs(round(self.x), round(self.z)).mgrs end
-  function Coord:snail(depth)
-    return conv.snail(round(self.x), round(self.z), depth).snail
+  function Coord:snail(depth, allow_missing)
+    return conv.snail(self.x, self.z, depth, allow_missing).snail
   end
   local function from(r) return new(r.x, r.z) end
   function Coord:translate(bearing, distance)
@@ -946,6 +952,29 @@ function(conv, mark, waypoint, flight)
 end
 """
 
+
+#: The global `vec` (BL-B189). The maths lives in `vec.lua` beside this file
+#: (read once; a stateless, process-wide instance, unlike `tools.lua`). It sits
+#: here, not in the rules directory, because the loader treats every
+#: `*.lua` there as a rule file. Trusted, like `_COORD_PRELUDE`, for
+#: `setmetatable`.
+_VEC_SOURCE = (Path(__file__).with_name("vec.lua")).read_text(encoding="utf-8")
+_VEC_PRELUDE = """
+function(param, source)
+  local Vec = {}
+  Vec.__index = Vec
+  Vec.__metatable = "vec"
+  local function finite(n) return type(n) == "number" and n - n == 0 end
+  local function new(x, y, z)
+    if not (finite(x) and finite(y) and finite(z)) then
+      error("vec needs three finite numbers", 2)
+    end
+    -- Floats only: integer components would wrap in products.
+    return setmetatable({ x = x + 0.0, y = y + 0.0, z = z + 0.0 }, Vec)
+  end
+  return load("return " .. source)()(new, Vec, param)
+end
+"""
 
 #: `effector.sequence()` / `effector.execute(t)`. Trusted, like `_COORD_PRELUDE`, for `setmetatable`
 #: (the weak-keyed table that ties a `t` to its rows, so `execute` only
@@ -1046,6 +1075,22 @@ def _make_sequence_api(
     return sequence, execute
 
 
+def _make_cockpit_reader(
+    api: str, read: Callable[[str], str | bool | float | None] | None
+) -> Callable[..., str | bool | float | None]:
+    def reader(*args: object) -> str | bool | float | None:
+        if len(args) != 1 or not isinstance(args[0], str):
+            raise RuleRuntimeError(f"{api} requires one string name")
+        if read is None:
+            raise RuleRuntimeError(f"{api}: cockpit readings unavailable")
+        try:
+            return read(args[0])
+        except ValueError as exc:
+            raise RuleRuntimeError(f"{api}: {exc}") from exc
+
+    return reader
+
+
 def _build_param_table(sandbox: RuleSandbox, ctx: ActionContext) -> Any:
     """One reader per `actions.PARAMS` entry, with fresh Lua tables for mappings."""
     table = sandbox.table()
@@ -1107,6 +1152,32 @@ def _build_trigger_table(
     return trigger
 
 
+_RADIO_PRELUDE = """
+function(radio)
+  local transmit_mark = radio.transmit_mark
+  radio.transmit_mark = nil
+  radio.transmit = function(message)
+    if type(message) ~= "table" or type(message.data) ~= "table" then
+      error("radio.transmit needs a message with speech and data", 2)
+    end
+    for key in pairs(message) do
+      if key ~= "speech" and key ~= "data" then
+        error("radio.transmit: unsupported message field", 2)
+      end
+    end
+    local data = message.data
+    if data.kind ~= "mark" then error("radio.transmit: unsupported message kind", 2) end
+    for key in pairs(data) do
+      if key ~= "kind" and key ~= "index" and key ~= "snail" and key ~= "addressee" then
+        error("radio.transmit: unsupported mark field", 2)
+      end
+    end
+    return transmit_mark(message.speech, data.index, data.snail, data.addressee)
+  end
+end
+"""
+
+
 def _make_env_builder(
     sandbox: RuleSandbox,
     action_namespaces: dict[str, tuple[Action, ...]],
@@ -1121,6 +1192,55 @@ def _make_env_builder(
     }
     for namespace, actions in action_namespaces.items():
         shared[namespace] = _build_action_table(sandbox, actions, ctx)
+    radio: Any = shared.get("radio")
+    if radio is not None and radio.transmit_mark is not None:
+        sandbox.trusted_function(_RADIO_PRELUDE)(radio)
+    if radio is not None:
+
+        def send_command(
+            speech: object, token: object, slots: Any, recipient: object
+        ) -> Any:
+            if (
+                not isinstance(speech, str)
+                or not speech.strip()
+                or len(speech) > MAX_SAY_LEN
+                or not isinstance(token, str)
+                or not (
+                    recipient == "flight"
+                    or type(recipient) is int
+                    and 1 <= recipient <= 16
+                )
+                or not (slots is None or sandbox.is_table(slots))
+            ):
+                raise RuleRuntimeError("radio.send_command: invalid command")
+            assert isinstance(recipient, (int, str))
+            payload: dict[str, int | str] = {}
+            if slots is not None:
+                for key, value in slots.items():
+                    if (
+                        not isinstance(key, str)
+                        or len(key) > 64
+                        or not (
+                            type(value) is int
+                            or isinstance(value, str)
+                            and len(value) <= MAX_SAY_LEN
+                        )
+                        or len(payload) >= 24
+                    ):
+                        raise RuleRuntimeError("radio.send_command: invalid slots")
+                    payload[key] = value
+            scope = ctx.wingman_scope
+            active = sink_holder.active.get()
+            actor = scope.number if not scope.lost else None
+            queued = (
+                active is not None
+                and (scope.recipients is None or actor is not None)
+                and ctx.radio_send_command is not None
+                and ctx.radio_send_command(speech, token, payload, recipient, actor)
+            )
+            return sandbox.table_from({"ok": True, "queued": queued})
+
+        radio["send_command"] = send_command
     conversions = _build_action_table(sandbox, COORD_CONVERSIONS, ctx)
     install = sandbox.trusted_function(_COORD_PRELUDE)
     shared["coord"] = install(
@@ -1128,7 +1248,10 @@ def _make_env_builder(
     )
 
     shared["param"] = _build_param_table(sandbox, ctx)
+    shared["vec"] = sandbox.trusted_function(_VEC_PRELUDE)(shared["param"], _VEC_SOURCE)
     effector_actions: Any = shared.get("effector")
+    read_effector = _make_cockpit_reader("effector.read", ctx.read_effector)
+    read_indicator = _make_cockpit_reader("indicator.read", ctx.read_indicator)
 
     def env_builder(
         file_label: str,
@@ -1142,10 +1265,14 @@ def _make_env_builder(
         if effector_actions is not None:
             for key, action in effector_actions.items():
                 effector[key] = action
+        effector["read"] = read_effector
         effector["sequence"], effector["execute"] = _make_sequence_api(
             sandbox, ctx, file_label
         )
         env["effector"] = effector
+        indicator = sandbox.table()
+        indicator["read"] = read_indicator
+        env["indicator"] = indicator
         env["when"] = _build_when_table(
             sandbox, file_label, registrations, failures, known_aircraft
         )

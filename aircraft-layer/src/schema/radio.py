@@ -37,6 +37,9 @@ def resolve_radio(data: dict[str, object]) -> RadioState:
     seat = data.get("seat")
     if seat not in ("pilot", "operator"):
         return RadioState()
+    ics = _arg(data, f"{seat}_ics")
+    if ics is None or ics > 0.02:
+        return RadioState()
     selector = _arg(data, f"{seat}_source")
     if selector is None:
         return RadioState()

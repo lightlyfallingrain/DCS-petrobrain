@@ -464,6 +464,28 @@ def test_hold_position_matches_the_shipped_rule(phrase: str) -> None:
     assert match.token == "wingman_hold_position"
 
 
+@pytest.mark.parametrize(
+    ("text", "addressee", "token", "slots"),
+    [
+        ("Four, rendezvous mark seven", 4, "wingman_rendezvous_mark", {"index": 7}),
+        (
+            "Flight, rendezvous waypoint two",
+            "flight",
+            "wingman_rendezvous_waypoint",
+            {"index": 2},
+        ),
+        ("Three, rejoin here", 3, "wingman_rejoin_here", {}),
+    ],
+)
+def test_shipped_rendezvous_calls_preserve_address_and_point(
+    text: str, addressee: int | str, token: str, slots: dict[str, int]
+) -> None:
+    match = match_radio_transcript(text, RADIO)
+    assert match.radio_addressee == addressee
+    assert match.token == token
+    assert (match.slots or {}) == slots
+
+
 def test_hold_position_hover_does_not_match_circle() -> None:
     assert match_radio_transcript("Two, hold position hover", RADIO).token is None
 
@@ -515,6 +537,9 @@ def test_the_shipped_intercom_rules_do_not_include_the_radio_ones() -> None:
         "wingman_engage",
         "wingman_disengage",
         "wingman_rejoin",
+        "wingman_rejoin_here",
+        "wingman_rendezvous_mark",
+        "wingman_rendezvous_waypoint",
         "wingman_hold_position",
         "wingman_status",
         "wingman_formation",

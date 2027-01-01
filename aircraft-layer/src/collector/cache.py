@@ -9,10 +9,8 @@ a generic "latest of anything" cache. No history is kept: consumers poll
 `/latest` as often as they need, and a receipt-time delta query would
 report paused, motionless samples as "new".
 
-`Spu8Cache` also exposes `gate_state()` -- a derived
-`Spu8GateState(gate_open, volume)` that
-`collector.audio_sender.AudioPlaybackSender`'s real wiring consults once
-per queued item, fail-safe-closed when no sample has arrived yet.
+`intercom_gate_state()` combines the current PTT source and SPU-8 gate.
+The capture API and playback worker use the same result.
 
 `WatchedArgsCache`, `AiPilotWheelCache`, `FlightControlCache` and
 `FlightDesiredCache` also carry **`clear()`**: a new `export_version` line
@@ -44,6 +42,7 @@ import time
 from dataclasses import replace
 from typing import NamedTuple
 
+from collector.gazelle_ptt import GazelleState
 from schema import (
     AiPilotWheelState,
     FlightControlState,
@@ -63,6 +62,7 @@ from schema import (
     WorldObjectsSnapshot,
 )
 from schema.gather import GatherAnswer
+from schema.ptt import GazellePttSample, PttObservation
 from schema.roads_airbases import AirbasesAnswer, RoadsAnswer
 from schema.scenery import SceneryAnswer
 
@@ -137,37 +137,33 @@ class PetrovichWheelCache:
 
 
 class PttCache:
-    """Holds the latest reading of the pilot's push-to-talk trigger.
-
-    Latest-of-one, like every cache above, and the fit is closer here than
-    anywhere else: the trigger is a *state*, not an event stream, and
-    `Export.lua` sends a line only when it changes. A queue would hold a
-    history nobody wants -- the one question a consumer ever asks is "is it
-    down right now".
-    """
+    """The latest trigger for the current Export session."""
 
     def __init__(self) -> None:
         self._latest: PttSample | None = None
+        self.gazelle = GazelleState()
 
     def push(self, sample: PttSample) -> None:
-        """Record a newly-received sample as the current trigger state."""
+        self.gazelle.clear()
         self._latest = sample
 
-    def latest(self) -> PttSample | None:
-        """Return the most recently pushed sample, or `None` if the trigger
-        has not moved since the collector started -- the normal state at
-        startup rather than an error: a trigger nobody has touched produces
-        no lines at all."""
-        return self._latest
+    def observe_gazelle(
+        self, aircraft: object, seat: object, profile: object, model_time: object
+    ) -> None:
+        if self.gazelle.observe(aircraft, seat, profile, model_time):
+            self._latest = None
+
+    def clear(self) -> None:
+        self._latest = None
+        self.gazelle.clear()
+
+    def latest(self) -> PttObservation | None:
+        return self.gazelle.latest() or self._latest
 
 
 class Spu8GateState(NamedTuple):
     """Snapshot `collector.audio_sender.AudioPlaybackSender` consults once
-    per queued item, immediately before playback -- see that module's own
-    docstring for why this is the single point gating/volume are checked.
-    `Spu8Cache.gate_state()` is the only place this is constructed; kept
-    here (not in `audio_sender.py`) since the cache is what actually knows
-    the current SPU-8 state and `audio_sender.py` only consumes it."""
+    per queued item, immediately before playback."""
 
     gate_open: bool
     volume: float
@@ -188,6 +184,9 @@ class Spu8Cache:
         """Record a newly-received sample as the current panel state."""
         self._latest = sample
 
+    def clear(self) -> None:
+        self._latest = None
+
     def latest(self) -> Spu8Sample | None:
         """Return the most recently pushed sample, or `None` if no SPU-8
         line has arrived yet this session (the normal state at startup,
@@ -195,19 +194,22 @@ class Spu8Cache:
         return self._latest
 
     def gate_state(self) -> Spu8GateState:
-        """`AudioPlaybackSender`'s real wiring (`__main__.py`) passes this
-        method, unbound, as its `gate_state` provider.
-
-        **Fail-safe-closed when no SPU-8 sample has arrived yet** -- an
-        unknown intercom state should not let anything through, in either
-        direction. This is the production-path default; it differs
-        deliberately from `AudioPlaybackSender`'s own constructor default
-        (always-open), which is for call sites/tests that never wire a
-        provider."""
+        """Resolve the measured SPU-8 gate and gain, closed while unknown."""
         sample = self._latest
         if sample is None:
             return Spu8GateState(gate_open=False, volume=1.0)
         return Spu8GateState(gate_open=sample.gate_open, volume=sample.vol)
+
+
+def intercom_gate_state(
+    trigger: PttObservation | None, spu8_cache: Spu8Cache
+) -> Spu8GateState:
+    """Resolve the current intercom path for both capture and playback."""
+    if isinstance(trigger, GazellePttSample) or (
+        isinstance(trigger, PttSample) and trigger.aircraft == "Mi-8MT"
+    ):
+        return Spu8GateState(gate_open=True, volume=1.0)
+    return spu8_cache.gate_state()
 
 
 class UnitVelocityCache:

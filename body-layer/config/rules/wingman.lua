@@ -9,9 +9,25 @@
 -- reaches no wingman gets no answer.
 --
 -- Wingman triggers bind role "wingman" and run once for the wingman they
--- happened to: `param.wingman()` is its number, `wingman.*` without a number
--- goes to it, and it speaks what the handler says. In "wingman-lost" the
--- lines are Petrovich's and `wingman.*` goes to the remaining wingmen.
+-- happened to. It speaks the lines and can issue direct actions for itself.
+-- In "wingman-lost" Petrovich speaks the lines. Use `radio.send_command`
+-- from either kind of handler to issue commands to other wingmen.
+
+-- Mission-local records, keyed by the flight number from param.wingman().
+local wingbrain_states = {}
+
+local function ensure_wingbrain_state(number)
+  local state = wingbrain_states[number]
+  if not state then
+    state = { number = number, callsign = "Number " .. number }
+    wingbrain_states[number] = state
+  end
+  return state
+end
+
+when.trigger("wingman-start", "wingman", function()
+  ensure_wingbrain_state(param.wingman())
+end)
 
 -- "speed <km/h>" -- the wingmen fly that indicated speed, heading and
 -- altitude kept. A value outside 1..2000 km/h reaches no wingman.
@@ -125,7 +141,7 @@ when.speech("wingman_formation",
       if applied then say("Requested " .. shape .. " formation" .. suffix .. ".") end
       return
     end
-    local result = wingman.request_formation(shape or "", spacing)
+    local result = wingman.set_formation(shape or "", spacing, "immediate")
     if result.requested then
       say("Requested " .. shape .. " formation" .. suffix .. ".")
     elseif result.reason == "WHOLE_FLIGHT_REQUIRED" then
@@ -153,66 +169,68 @@ trigger.register("fly-zigzag")
 trigger.register("zig")
 trigger.register("zag")
 
-local zigzags = {}
-
 local function fly_zigzag()
   local number = param.wingman()
-  if not number or zigzags[number] then return end
-  local state = param.wingman_flight()
-  if not state or state.right_m == nil or state.heading_deg == nil or
-    state.altitude_m == nil or state.lead_heading_deg == nil or state.lead_altitude_m == nil then
+  if not number then return end
+  local state = wingbrain_states[number]
+  if state and state.zigzag then return end
+  local flight = param.wingman_flight()
+  if not flight or flight.right_m == nil or flight.heading_deg == nil or
+    flight.altitude_m == nil or flight.lead_heading_deg == nil or flight.lead_altitude_m == nil then
     return
   end
 
-  wingman.detach(number)
-  zigzags[number] = {
-    actor_generation = state.actor_generation,
+  -- Another file's start handler can fire this before ours runs.
+  state = state or ensure_wingbrain_state(number)
+  wingman.detach(state.number)
+  state.zigzag = {
+    actor_generation = flight.actor_generation,
     zigzag_counter = 0,
-    side = state.right_m > 0 and "right" or "left"
+    side = flight.right_m > 0 and "right" or "left"
   }
   trigger.fire("zig")
 end
 
 local function zigzag_leg(is_zag)
-  local number = param.wingman()
-  local maneuver = zigzags[number]
+  local state = wingbrain_states[param.wingman()]
+  local maneuver = state and state.zigzag
   if not maneuver or is_zag ~= (maneuver.zigzag_counter % 2 == 1) then return end
 
   -- A refused order stops its handler. Clear progress before issuing it.
-  zigzags[number] = nil
-  local state = param.wingman_flight()
-  if not state or state.actor_generation ~= maneuver.actor_generation then return end
-  if state.roster_pending then
+  state.zigzag = nil
+  local flight = param.wingman_flight()
+  if not flight or flight.actor_generation ~= maneuver.actor_generation then return end
+  if flight.roster_pending then
     trigger.fire(is_zag and "zag" or "zig", 3)
-    zigzags[number] = maneuver
+    state.zigzag = maneuver
     return
   end
 
   local heading, altitude
   if is_zag then
-    if state.lead_heading_deg and state.lead_altitude_m then
-      heading = state.lead_heading_deg
-      altitude = math.max(state.lead_altitude_m - 10, 50)
+    if flight.lead_heading_deg and flight.lead_altitude_m then
+      heading = flight.lead_heading_deg
+      altitude = math.max(flight.lead_altitude_m - 10, 50)
     end
-  elseif state.heading_deg and state.altitude_m then
+  elseif flight.heading_deg and flight.altitude_m then
     local turn = maneuver.side == "right" and 20 or -20
-    heading = state.heading_deg + turn
-    altitude = state.altitude_m + 20
+    heading = flight.heading_deg + turn
+    altitude = flight.altitude_m + 20
   end
   if not heading then
-    wingman.rejoin(number)
+    wingman.rejoin(state.number)
     return
   end
 
   local heading_goal = math.floor(heading + 0.5) % 360
   local altitude_goal = math.max(0, math.min(20000, math.floor(altitude + 0.5)))
-  wingman.fly(heading_goal, nil, altitude_goal, "msl", number)
+  wingman.fly(heading_goal, nil, altitude_goal, "msl", state.number)
   maneuver.zigzag_counter = maneuver.zigzag_counter + 1
   if is_zag and maneuver.zigzag_counter > 5 then
-    wingman.rejoin(number)
+    wingman.rejoin(state.number)
   else
     trigger.fire(is_zag and "zig" or "zag", 3)
-    zigzags[number] = maneuver
+    state.zigzag = maneuver
   end
 end
 
@@ -229,7 +247,11 @@ when.trigger("wingman-damaged", "wingman", function()
 end)
 
 when.trigger("wingman-lost", "wingman", function()
-  say("Number " .. param.wingman() .. " is down.")
+  local number = param.wingman()
+  local state = wingbrain_states[number]
+  wingbrain_states[number] = nil
+  local callsign = state and state.callsign or ("Number " .. number)
+  say(callsign .. " is down.")
 end)
 
 local function select_contact(s)
@@ -280,3 +302,58 @@ end)
 when.trigger("wingman-target-lost", "wingman", function()
   say("Unable, target lost.")
 end)
+
+-- Flight recovery uses only this actor's evidence. Python validates the
+-- recovery episode and consumes the scoped radio receipt for each action.
+trigger.register("wingman-recovery-position")
+trigger.register("wingman-recovery-flare")
+trigger.register("wingman-recovery-fallback")
+
+when.trigger("wingman-no-visual", "wingman", function()
+  local status = wingman.recovery_state()
+  if not status.episode or status.waiting_at_point then return end
+  wingman.recovery("search", status.episode)
+  trigger.fire("wingman-recovery-position", status.search_s)
+end)
+
+when.trigger("wingman-recovery-position", "wingman", function()
+  local status = wingman.recovery_state()
+  if not status.episode then return end
+  local request = wingman.recovery("request", status.episode)
+  if request.accepted then
+    trigger.fire("wingman-recovery-flare", status.flare_delay_s)
+    trigger.fire("wingman-recovery-fallback", status.wait_s)
+  elseif request.retry_s then
+    trigger.fire("wingman-recovery-position", request.retry_s)
+  end
+end)
+
+when.trigger("wingman-recovery-flare", "wingman", function()
+  local status = wingman.recovery_state()
+  if status.episode then wingman.recovery("flare", status.episode) end
+end)
+
+when.trigger("wingman-recovery-fallback", "wingman", function()
+  local status = wingman.recovery_state()
+  if status.episode then wingman.recovery("fallback", status.episode) end
+end)
+
+when.trigger("wingman-recovery-update", "wingman", function()
+  wingman.recovery("respond")
+  wingman.recovery("receive")
+  local status = wingman.recovery_state()
+  if status.episode then
+    wingman.recovery("handoff", status.episode)
+    wingman.recovery("flare_cue", status.episode)
+  end
+end)
+
+when.trigger("cockpit-recovery-request", "any", function()
+  wingman.recovery("respond")
+end)
+
+-- The sender packages the checked position into the radio call. The receiving
+-- wingman uses that snapshot through the recovery update trigger.
+when.speech("wingman_rendezvous_mark", "rendezvous mark <index:quantity>", "wingman", function() end)
+when.speech("wingman_rendezvous_waypoint", "rendezvous waypoint <index:quantity>", "wingman", function() end)
+when.speech("wingman_rejoin_here", "rejoin here", "wingman", function() end)
