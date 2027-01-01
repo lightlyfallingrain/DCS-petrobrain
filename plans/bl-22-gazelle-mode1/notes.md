@@ -72,5 +72,6 @@ Until `PROFILES[type].one_law` exists a take is refused.
 - **Descent (2027-01-01):** *"Descend rate could be doubled"* (flown at 5 m/s).
 - **Verdict:** *"I'm very satisfied with Petrobrain SA342 flight"*; after the last flight (2027-01-02):
   *"This is good, further tests not needed"*. Merge: they see the reviews first.
+  R6 and 10 m/s (R5) wait: *"actual flight testing will show if needed"*.
 - **How it flies (user):** light, small, nimble, responds fast, a bit underpowered. So shorter lags and
   higher bandwidths than either Mi.

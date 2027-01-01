@@ -15,7 +15,7 @@ DCS World video game add-on. **Role:** implementer. **Base:** `7362e7ffc`.
 | U18 | Built: 7.5 m/s, up to 10 settable in flight |
 | F1 | Ignored (user) |
 | R1, R2, R3, R7 | Fixed, within the limits below |
-| R6 | Open: hand-over above 190 km/h |
+| R6 | Deferred (user): hand-over above 190 km/h |
 
 ## Rising ground (not flown; lowest clearance, m: before/now, worst cell)
 
