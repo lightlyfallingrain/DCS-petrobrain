@@ -369,6 +369,13 @@ local ONE_LAW_KEYS = {
     -- The start out of the hover; a profile without the value refuses it.
     hover_out_accel_mps2 = { 0.8, 3.0 },
     run_out_accel_mps2 = { 1.0, 3.5 },
+    -- Firm slowing, far from the hover and near it; the same.
+    slow_run_accel_mps2 = { 0.8, 3.5 },
+    slow_end_accel_mps2 = { 0.5, 3.0 },
+    -- How fast a speed run is shed when the order turns round; the same.
+    speed_turn_jerk_mps3 = { 1.0, 3.0 },
+    -- The climb kept while the speed comes first; the same.
+    speed_first_climb_mps = { 0.5, 3.0 },
     k_slip_pedal = { 0.0, 0.03 },
     k_slip_pedal_p = { 0.0, 0.03 },
     -- The best-climb speed and the lift's span, each in its in-flight range.

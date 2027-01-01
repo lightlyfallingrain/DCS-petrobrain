@@ -1105,6 +1105,17 @@ local function slack_targets(nx, inp, a_need_binds, speed_goal, profile, a_f, sp
     elseif inp.ias ~= nil and speed_goal > 0.0 then
         t.f = 1.0 - clamp(math.abs(inp.ias - speed_goal) / (band * speed_goal), 0.0, 1.0)
     end
+    -- Optional `speed_first_climb_mps`: below the best climb speed a speed-up
+    -- keeps what it asks for while an ordered climb runs faster than this,
+    -- over the climb the ground needs (`climb_ground_mps`). The climb rate
+    -- costs the torque but is no acceleration, so the sharing alone never
+    -- takes it back.
+    local most_w = cfg.speed_first_climb_mps
+    if finite(most_w) and not in_break and finite(inp.w) and finite(nx.plan_goal_h)
+            and nx.plan_goal_h - nx.ref_h.x > 2.0 and speed_goal - nx.ref_spd.x > 0.5
+            and nx.ref_spd.x * 3.6 < cfg.best_climb_kmh then
+        t.f = 1.0 - clamp((inp.w - nx.climb_ground_mps) / most_w, 0.0, 1.0)
+    end
     if in_break then
         t.f = 0.0
     end
@@ -1626,6 +1637,11 @@ end
 -- `run_out_accel_mps2` at k2, held to k3 and linear to 0 at k4, never under
 -- the routine one. Read at the plan's own speed `v_plan` (m/s), nothing
 -- measured, so the bound cannot hunt.
+-- With `slow_run_accel_mps2`, `slow_end_accel_mps2` and `slow_kmh` = { k1,
+-- k2 } the slowing bound is likewise never under the end value up to k1,
+-- linear to the run value at k2 and held above; the row then carries it as
+-- `slow`, which the ground's slowing pace may not undercut. Jerk and snap
+-- stay scheduled: they are what releases the nose into the hover.
 local function speed_row(profile, g_s, lam, speed_up, gaining, v_plan)
     local cfg = profile.one_law
     local cap = cfg.speed_accel_cap_mps2
@@ -1640,6 +1656,12 @@ local function speed_row(profile, g_s, lam, speed_up, gaining, v_plan)
         }
     end
     local v_max = cap * g_s
+    local slow = nil
+    local s_run, s_end, s_k = cfg.slow_run_accel_mps2, cfg.slow_end_accel_mps2, cfg.slow_kmh
+    if finite(s_run) and finite(s_end) and s_k ~= nil then
+        slow = math.max(v_max, interp({ { s_k[1], s_end }, { s_k[2], s_run } }, v_plan * 3.6))
+    end
+    local v_slow = slow or v_max
     local out = cfg.hover_out_accel_mps2
     local run, k = cfg.run_out_accel_mps2, cfg.run_out_kmh
     if gaining and finite(out) and finite(run) and k ~= nil then
@@ -1647,19 +1669,19 @@ local function speed_row(profile, g_s, lam, speed_up, gaining, v_plan)
         local shape = interp({ { k[1], out }, { k[2], run }, { k[3], run }, { k[4], 0.0 } },
             v_plan * 3.6)
         return {
-            v_lo = -v_max, v_hi = math.max(v_max, shape),
+            v_lo = -v_slow, v_hi = math.max(v_max, shape), slow = slow,
             a_max = cfg.jerk_speed_mps3 * g_out, j_max = cfg.snap_speed_mps4 * g_out,
         }
     end
     if gaining and lam < 1.0 and finite(out) then
         local g_out = lam * g_s + (1.0 - lam)
         return {
-            v_lo = -v_max, v_hi = math.max(v_max, lam * v_max + (1.0 - lam) * out),
+            v_lo = -v_slow, v_hi = math.max(v_max, lam * v_max + (1.0 - lam) * out), slow = slow,
             a_max = cfg.jerk_speed_mps3 * g_out, j_max = cfg.snap_speed_mps4 * g_out,
         }
     end
     return {
-        v_lo = -v_max, v_hi = v_max,
+        v_lo = -v_slow, v_hi = v_max, slow = slow,
         a_max = cfg.jerk_speed_mps3 * g_s, j_max = cfg.snap_speed_mps4 * g_s,
     }
 end
@@ -2394,20 +2416,38 @@ local function step_references(nx, inp, dt, limits, profile, g)
             nx.dbg_perf_v = inp.ias - speed_goal
             nx.dbg_slow_pace = M.slow_pace(inp.ias, speed_goal, cfg)
             s_row = copy(s_row)
-            s_row.v_lo = -nx.dbg_slow_pace * g_s
+            s_row.v_lo = -math.max(nx.dbg_slow_pace * g_s, s_row.slow or 0.0)
         end
     end
     local prev_spd = nx.ref_spd.x
     local e_spd = speed_goal - nx.ref_spd.x
     wait.spd = M.wait_factor(ahead_of(nx.ref_spd.x, inp.v_m, nx.ref_spd.v, e_spd, false),
         cfg.lead_speed_mps, wait_from)
+    local own = nil
     -- Nor while its own rate points away from its goal. Card 12: stopped
     -- going down after "speed 25", the plan kept that sign under
     -- "speed 100" and never ran again.
     if nx.ref_spd.v * e_spd < 0.0 then
         wait.spd = 1.0
+        -- Optional `speed_turn_jerk_mps3`: a rate pointing away from its
+        -- goal is shed at least this fast, the snap in the plan's own ratio;
+        -- not for the corrections around a held speed (0.5 m/s, as in
+        -- `slack_targets`).
+        -- The plan enters its new direction with no more than its ordinary
+        -- jerk (`own`): near the hover it could not unwind more in time and
+        -- would run past the goal, backward.
+        local turn = cfg.speed_turn_jerk_mps3
+        if finite(turn) and math.abs(e_spd) > 0.5 then
+            own = s_row.a_max
+            s_row = copy(s_row)
+            s_row.a_max = math.max(s_row.a_max, turn)
+            s_row.j_max = math.max(s_row.j_max, turn * cfg.snap_speed_mps4 / cfg.jerk_speed_mps3)
+        end
     end
     nx.ref_spd = M.advance_reference(nx.ref_spd, e_spd, 0.0, s_row, dt, pace * wait.spd, k_end)
+    if own ~= nil and nx.ref_spd.v * e_spd >= 0.0 then
+        nx.ref_spd.a = clamp(nx.ref_spd.a, -own, own)
+    end
     nx.d_v_ref_kmh = (nx.ref_spd.x - prev_spd) * 3.6
 
     -- Height, in the frame wanted: the goal's, except that an AGL goal with a
@@ -2497,6 +2537,10 @@ local function step_references(nx, inp, dt, limits, profile, g)
         end
     end
     nx.plan_goal_h, nx.plan_meas_h = plan_goal, h_meas
+    -- The part of the climb that is the ground's, not the order's: the
+    -- line's own rate, or all of it under a height the ground has raised.
+    nx.climb_ground_mps = finite(plan_goal) and finite(goal_h) and not ground_goal
+        and plan_goal > goal_h and math.huge or math.max(goal_rate, 0.0)
     nx.dbg_grate = ground_goal and goal_rate or nil
     goal_rate = goal_rate + hover_rate
     if goal_rate ~= 0.0 then
