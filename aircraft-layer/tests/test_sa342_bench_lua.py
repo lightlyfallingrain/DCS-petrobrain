@@ -968,6 +968,53 @@ def test_a_turn_or_a_height_while_slowing(order: str, cells: float) -> None:
     assert abs(res["2_v"]) < 0.5, res
 
 
+def _stop_in_a_descent(v_kmh: float, cells: float, per_vs: float) -> dict[str, float]:
+    """ "Speed 0" in a steady descent. `per_vs`: the lift a sink gives back, 0.23 as flown down at
+    100 km/h, 0.42 as in the flown climb. `sink40`: the fastest under 40 km/h, where the hand-back
+    counts it; `over`: over the law's own slow limits."""
+    return _fly(
+        f"""
+local o = slowly({v_kmh})
+o.lift_per_vs = {per_vs}
+fly_legs({cells}, o, {{ {{ 1.0, {{ alt_m = 50.0, alt_ref = "agl" }} }},
+    {{ 31.0, {{ ias_kmh = 0.0 }} }} }}, 65.0, function(p, out)
+    local v = T.ground_speeds(p) * 3.6
+    if v < 40.0 then out.sink40 = math.max(out.sink40 or 0.0, -p.w) end
+    if v < 50.0 then
+        local tight, full = LIMITS.vrs_tight_max_descent_mps, LIMITS.vrs_max_descent_mps
+        out.over = math.max(out.over or -99.0, -p.w - tight - (full - tight) * math.max(v, 0.0) / 50.0)
+    end
+end)
+"""
+    )
+
+
+_PER_VS = pytest.mark.parametrize("per_vs", [0.23, 0.42])
+
+
+@_CELLS
+@_SPEEDS
+@_PER_VS
+def test_a_stop_in_a_descent_stays_under_the_hand_back(
+    v_kmh: float, cells: float, per_vs: float
+) -> None:
+    """He hands back at 4.5 m/s."""
+    res = _stop_in_a_descent(v_kmh, cells, per_vs)
+    assert res["sink40"] < 4.0, res
+    assert abs(res["2_v"]) < 0.5, res
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="the speed falls faster than the sink: about 1 m/s over at 50 km/h",
+)
+@_SPEEDS
+@_PER_VS
+def test_a_stop_in_a_descent_keeps_the_slow_limits(v_kmh: float, per_vs: float) -> None:
+    assert _stop_in_a_descent(v_kmh, 1.0, per_vs)["over"] < 0.2
+
+
 # ---- Speed before climb.
 
 _CLIMB = '{ alt_m = 552.0, alt_ref = "agl" }'

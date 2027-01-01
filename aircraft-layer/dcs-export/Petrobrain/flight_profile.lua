@@ -382,7 +382,7 @@ M.PROFILES["Mi-24P"] = {
     -- Routine sink target, m/s, from `routine_descent_full_ias_kmh` up
     -- (below it the ramp, and below 50 km/h the VRS caps, rule). The user:
     -- "8 m/s in general unless slow speed regime rules override it." Range
-    -- 2-10; never above `routine_descent_rate_max_mps`.
+    -- 2-10, by choice: nothing in the code bounds it.
     routine_descent_rate_mps = 8.0,
     -- IAS, km/h, at which the routine sink limit reaches
     -- `routine_descent_rate_mps`; from the VRS threshold (50 km/h,
@@ -1250,6 +1250,9 @@ M.PROFILES["SA342"] = profile_with(M.PROFILES["Mi-24P"], {
     break_max_bank_deg = 30.0,
     -- Flown at 76 % torque at 150 km/h.
     routine_climb_rate_mps = 5.0,
+    -- Nothing makes a slowing wait for the sink, so "speed 0" in a descent
+    -- takes this rate under 50 km/h: from 6 m/s up he is over the hand-back's
+    -- 4.5 m/s there (bench).
     routine_descent_rate_mps = 5.0,
     -- No stop has been found: the largest pedal flown is 0.78.
     pedal_ceiling_seed_positive = 1.0,
