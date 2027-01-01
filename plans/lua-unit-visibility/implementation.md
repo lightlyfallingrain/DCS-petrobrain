@@ -1,14 +1,20 @@
 # Lua unit visibility and detection
 
 Role — Implementer
-Revision — 5af668dbd73caac8f415f37d2801e9fe0fe02707
-Verdict — Implemented and ready for independent review
+Revision — 8e10ecbe0eb0a98867c13e30eb906b2b9126f7c9
+Verdict — Review findings fixed and ready for independent re-review
 
 - U1 and E1. Crew rules use Petrovich. Wingman rules use the individual scoped actor. Tests exercise Lua actor dispatch, unavailable actor handling, mission resets and actor retirement.
 - E2. `can_see_unit` combines the cockpit mask and current DCS LOS. Fixtures exercise each obstruction, geometry before acquisition, independent wingman rays, ordinary-ray priority across polls, rejection of late replies, fog isolation and budget rotation.
 - U2 and E3. `is_detected` and `is_deteceted` use the observer's current visual acquisition. Tests cover the player acquisition cap and continued detections after emission deduplication, and wingman detection loss while belief observations persist.
 - The optional mission-ID companion is capped at 32 KiB and is dropped first under UDP size pressure. Tests cover exact IDs, collisions, stale data and legacy companion preservation. The API guide documents sampled LOS coverage and the optional feed requirement. Incoming-fire behavior remains open under BL-B185.
 
-Body-layer checks passed with 4,400 tests passed, one skipped, ten deselected and four expected failures. The focused body group passed 429 tests, and the final wingman group passed 29 tests including rotation. Aircraft-layer checks passed 237 tests, with 25 focused wire tests. Both subproject checks passed format, lint and types. All 14 shipped Lua rule files, generated defaults and Lua 5.1 syntax for the Hook and its embedded chunk passed. Verification was offline. The independent DoD stage will run the full suites.
+## Evidence provenance
 
-Next action — Independently review the committed source and regression evidence.
+- E2. Both endpoints of an ordinary or warm wingman ray carry the available mission IDs from scheduling through reply and cache lookup. Replacing a target under the same export key and name requires a new ray. Tests cover cached and late replies, and an observer whose ID changes or becomes unavailable.
+- E2. A known Petrovich name-to-ID cutover requires a LOS sample with a current simulation timestamp and receipt after the replacement association. Tests reject older samples on either clock and establish both visibility and detection with fresh LOS.
+- E3. A changed identity loses its export-key acquisition before the normal cap runs. Tests cover renamed and same-name replacements in both emission modes, continued acquisition across deduplication, and later acquisition of the new identity.
+
+Body-layer format, lint, types and changed-file checks passed with 4,413 tests passed, one skipped and four expected failures. The focused body suite passed 461 tests. All 14 shipped Lua rule files, generated defaults and the U1/U2 ledger passed. The aircraft layer was unchanged in this correction. Its implementation checks passed 237 tests, including 25 focused wire tests, and Lua 5.1 syntax passed for the Hook and its embedded chunk. Verification was offline. The independent DoD stage will run the full suites.
+
+Next action — Independently re-review the identity and stale-evidence regressions.
