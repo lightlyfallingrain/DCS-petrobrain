@@ -21,3 +21,15 @@ Petrobrain simulates crew interaction in the single-player DCS World flight-simu
 - E3. Preserve the requested `is_deteceted` spelling and support the clarified question's `is_detected` spelling as the same query. The user confirmed the meaning of detection, leaving spelling preference implicit.
 
 No outstanding user decision. BL-B185's warnings and responses remain separate. Next action — Architect should specify current evidence at each observer's cadence, LOS coverage independent of detection, and mission ID resolution, then return for plan alignment.
+
+## Plan check
+
+Role — Goal Aligner  
+Revision — e599bdda44fa77bd7d6c794ff7f0fef28a62cd37  
+Verdict — CONCERNS
+
+- E1–E2. The scoped observer, mission ID join and bounded DCS coverage fit the goal. Document false for unavailable coverage, including outside Petrovich's sampled wedge and pending wingman rays. Test a clear view before any acquisition for each actor.
+- E3. Successful draws through the latest complete scan, including deferred releases between scans, fit the simulated cadence. Verify replacement on a missed scan and immediate invalidation on loss of current data or identity. Detection can outlive an individual notification.
+- E3 requires a correction. In `wingbrain/sightlines.py`, an outstanding batch prevents allocation of ordinary rays. A delayed or dropped warm-only reply could suppress other actors' subsequent visual draws for the cache lifetime. Preserve ordinary capacity across polls by allowing ordinary requests to supersede a batch containing only warm work. Ignore superseded replies and keep warm-only observations out of ordinary perception, including the fog sample. Verify with a delayed reply and another actor due on the next poll.
+
+Next action — Architect should incorporate the cross-poll priority condition before implementation. No user decision is necessary.
